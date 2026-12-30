@@ -121,6 +121,37 @@ impl Stay {
     }
 }
 
+/// How much room a message notification takes, with the two sizes of Teams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ToastSize {
+    #[default]
+    Comfy,
+    /// One line of text, with the reply button beside it.
+    Compact,
+}
+
+impl ToastSize {
+    pub const ALL: [ToastSize; 2] = [ToastSize::Comfy, ToastSize::Compact];
+
+    pub fn label(self) -> String {
+        app_base::ui_locale::tr(match self {
+            ToastSize::Comfy => "settings.notifications.size_comfy",
+            ToastSize::Compact => "settings.notifications.size_compact",
+        })
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            ToastSize::Comfy => "comfy",
+            ToastSize::Compact => "compact",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<ToastSize> {
+        ToastSize::ALL.into_iter().find(|size| size.key() == key)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// Master switch: no toast, desktop notification, sound, flash, ring or reminder at all.
@@ -131,6 +162,7 @@ pub struct Settings {
     pub account: NotificationAccountSettings,
     pub corner: Corner,
     pub stay: Stay,
+    pub size: ToastSize,
     pub flash: bool,
     pub system_notifications: bool,
     pub unread_badge: bool,
@@ -164,6 +196,7 @@ impl Default for Settings {
             account: NotificationAccountSettings::default(),
             corner: Corner::BottomRight,
             stay: Stay::Automatic,
+            size: ToastSize::Comfy,
             flash: true,
             system_notifications: cfg!(target_os = "linux"),
             unread_badge: true,

@@ -396,6 +396,9 @@ settings:
     stay_seconds: "عدد الثواني: %{count}"
     stay_minute: "دقيقة واحدة"
     stay_minutes: "عدد الدقائق: %{count}"
+    size: "الحجم"
+    size_comfy: "مريحة"
+    size_compact: "مصغرة"
     test: إشعار اختبار
     test_detail: يعرض رسالة منبثقة بالإعدادات أعلاه
     system_notifications: استخدام إشعارات النظام للرسائل

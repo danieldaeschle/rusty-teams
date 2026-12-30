@@ -19,7 +19,7 @@ use super::layout::{
 };
 use super::platform;
 use super::ring_view::toast_radius;
-use super::rules::ChatKind;
+use super::rules::{ChatKind, ToastSize};
 use super::stack::{ReplyState, ToastModel, ToastReaction};
 use super::text::{DrawnPreview, PICTURE_ROOM, ToastText, describe};
 use crate::active_locale::follow_placeholder;
@@ -40,6 +40,7 @@ const REACTION_EMOJI: f32 = 20.;
 const SENT_REACTION: f32 = 48.;
 pub const REACTION_BUTTON_TAG: &str = "toast-reaction-button";
 pub const REACTION_BAR_TAG: &str = "toast-reaction-bar";
+pub const REPLY_BUTTON_TAG: &str = "toast-reply";
 pub const TOAST_CLOSE_TAG: &str = "toast-close";
 
 pub struct ToastView {
@@ -204,7 +205,7 @@ fn room_center(layout: &TextLayout, room: &Range<usize>) -> Option<Point<Pixels>
     Some(point(left + (end.x - left) / 2., after_first.y))
 }
 
-fn highlighted_preview(preview: DrawnPreview, mention: bool) -> AnyElement {
+fn highlighted_preview(preview: DrawnPreview, mention: bool, lines: usize) -> AnyElement {
     let DrawnPreview {
         text,
         images,
@@ -245,7 +246,7 @@ fn highlighted_preview(preview: DrawnPreview, mention: bool) -> AnyElement {
         .text_size(px(PREVIEW_SIZE))
         .line_height(px(18.))
         .text_color(theme::text())
-        .line_clamp(PREVIEW_MAX_LINES)
+        .line_clamp(lines)
         .text_ellipsis()
         .child(styled)
         .child(pictures)
@@ -403,7 +404,11 @@ impl ToastView {
             keep_clicks_in_toast(div().id("toast-reactions"))
                 .absolute()
                 .right_0()
-                .top(px(CLOSE_SIZE - 2.))
+                .top(px(match self.center.read(cx).settings().size {
+                    ToastSize::Comfy => CLOSE_SIZE - 2.,
+                    // The window ends right below the bar.
+                    ToastSize::Compact => CLOSE_SIZE - 10.,
+                }))
                 .pt(px(4.))
                 .on_hover(cx.listener(|this, hovered, _, cx| {
                     this.reaction_bar_hovered = *hovered;
@@ -471,19 +476,41 @@ impl ToastView {
             .into_any_element()
     }
 
-    fn body(
+    fn title_row(
         &self,
         model: &ToastModel,
         text: &ToastText,
         hovered: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let subtitle_icon = match &model.kind {
-            ChatKind::Group { .. } => Some("group"),
-            ChatKind::Channel { .. } => Some("tag"),
-            ChatKind::Direct => None,
-        };
-        let preview = if text.image_only {
+        h_flex()
+            .w_full()
+            .h(px(20.))
+            .gap(px(8.))
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme::text_body())
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text())
+                    .child(text.title.clone()),
+            )
+            .child(div().flex_none().child(self.side_slot(model, hovered, cx)))
+    }
+
+    fn preview(
+        &self,
+        model: &ToastModel,
+        text: &ToastText,
+        lines: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if text.image_only {
             h_flex()
                 .gap(px(6.))
                 .items_center()
@@ -500,32 +527,28 @@ impl ToastView {
                 .center
                 .clone()
                 .update(cx, |center, cx| center.drawn_preview(model, text, cx));
-            highlighted_preview(preview, model.mentions_me)
+            highlighted_preview(preview, model.mentions_me, lines)
+        }
+    }
+
+    fn body(
+        &self,
+        model: &ToastModel,
+        text: &ToastText,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let subtitle_icon = match &model.kind {
+            ChatKind::Group { .. } => Some("group"),
+            ChatKind::Channel { .. } => Some("tag"),
+            ChatKind::Direct => None,
         };
+        let preview = self.preview(model, text, PREVIEW_MAX_LINES, cx);
         v_flex()
             .flex_1()
             .min_w_0()
             .gap(px(2.))
-            .child(
-                h_flex()
-                    .w_full()
-                    .h(px(20.))
-                    .gap(px(8.))
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(theme::text_body())
-                            .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child(text.title.clone()),
-                    )
-                    .child(div().flex_none().child(self.side_slot(model, hovered, cx))),
-            )
+            .child(self.title_row(model, text, hovered, cx))
             .child(
                 h_flex()
                     .gap(px(4.))
@@ -537,6 +560,46 @@ impl ToastView {
                     .child(div().truncate().child(text.subtitle.clone())),
             )
             .child(preview)
+    }
+
+    /// As in Teams: the name, then one line of text with the reply button beside it.
+    fn compact_body(
+        &self,
+        model: &ToastModel,
+        text: &ToastText,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(4.))
+            .child(self.title_row(model, text, hovered, cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .h(px(ACTION_BUTTON))
+                    .gap(px(8.))
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.preview(model, text, 1, cx)),
+                    )
+                    .when(model.has_message_buttons(), |row| {
+                        row.child(self.reply_button(model.mentions_me, cx).flex_none())
+                    }),
+            )
+    }
+
+    fn reply_button(&self, mention: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        flat_button(REPLY_BUTTON_TAG, tr("notify.reply"), "reply", true, mention)
+            .debug_selector(|| REPLY_BUTTON_TAG.into())
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.open_reply(window, cx);
+            }))
     }
 
     fn action_row(&self, mention: bool, cx: &mut Context<Self>) -> Div {
@@ -560,14 +623,7 @@ impl ToastView {
                     center.update(cx, |center, cx| center.mark_read(id, cx));
                 }),
             )
-            .child(
-                flat_button("toast-reply", tr("notify.reply"), "reply", true, mention).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.open_reply(window, cx);
-                    }),
-                ),
-            )
+            .child(self.reply_button(mention, cx))
     }
 
     fn reply_field(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -719,11 +775,13 @@ fn target_name(model: &ToastModel) -> String {
 impl Render for ToastView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = self.id;
-        let (model, preview_on) = {
+        let (model, preview_on, size) = {
             let center = self.center.read(cx);
+            let settings = center.settings();
             (
                 center.model(id).cloned(),
-                center.settings().account.show_preview,
+                settings.account.show_preview,
+                settings.size,
             )
         };
         let Some(model) = model else {
@@ -769,6 +827,12 @@ impl Render for ToastView {
                         .child(self.body(&model, &text, true, cx)),
                 )
                 .child(self.reply_field(window, cx)),
+            ReplyState::Closed if size == ToastSize::Compact => h_flex()
+                .w_full()
+                .gap(px(AVATAR_GAP))
+                .items_center()
+                .child(self.avatar(&model, fill, cx))
+                .child(self.compact_body(&model, &text, hovered, cx)),
             ReplyState::Closed => v_flex()
                 .w_full()
                 .child(

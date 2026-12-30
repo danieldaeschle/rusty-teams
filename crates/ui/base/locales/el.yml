@@ -398,6 +398,9 @@ settings:
     stay_seconds: "%{count} δευτερόλεπτα"
     stay_minute: "1 λεπτό"
     stay_minutes: "%{count} λεπτά"
+    size: "Αλλαγή μεγέθους"
+    size_comfy: "Αραιή"
+    size_compact: "Συμπυκνωμένη"
     test: Δοκιμαστική ειδοποίηση
     test_detail: Εμφανίζει αναδυόμενη ειδοποίηση με τις παραπάνω ρυθμίσεις
     system_notifications: Χρήση ειδοποιήσεων συστήματος για μηνύματα

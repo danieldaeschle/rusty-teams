@@ -398,6 +398,9 @@ settings:
     stay_seconds: "%{count} seconds"
     stay_minute: "1 minute"
     stay_minutes: "%{count} minutes"
+    size: "Size"
+    size_comfy: "Comfy"
+    size_compact: "Compact"
     test: Test notification
     test_detail: Shows a toast with the settings above
     system_notifications: Use system notifications for messages

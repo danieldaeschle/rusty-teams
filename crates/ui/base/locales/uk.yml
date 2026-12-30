@@ -396,6 +396,9 @@ settings:
     stay_seconds: "%{count} секунд"
     stay_minute: "1 хвилина"
     stay_minutes: "%{count} хвилин"
+    size: "Розмір"
+    size_comfy: "Зручно"
+    size_compact: "Компактно"
     test: Тестове сповіщення
     test_detail: Показує спливне сповіщення з налаштуваннями вище
     system_notifications: Використовувати системні сповіщення для повідомлень

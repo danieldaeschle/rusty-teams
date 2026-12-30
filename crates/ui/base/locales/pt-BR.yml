@@ -396,6 +396,9 @@ settings:
     stay_seconds: "%{count} segundos"
     stay_minute: "1 minuto"
     stay_minutes: "%{count} minutos"
+    size: "Tamanho"
+    size_comfy: "Confortável"
+    size_compact: "Compacto"
     test: Notificação de teste
     test_detail: Mostra um aviso com as configurações acima
     system_notifications: Usar notificações do sistema para mensagens

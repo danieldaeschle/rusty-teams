@@ -396,6 +396,9 @@ settings:
     stay_seconds: "%{count} sekúnd"
     stay_minute: "1 minúta"
     stay_minutes: "%{count} minút"
+    size: "Veľkosť"
+    size_comfy: "Štandardné"
+    size_compact: "Kompaktné"
     test: Testovacie upozornenie
     test_detail: Zobrazí vyskakovacie upozornenie s vyššie uvedenými nastaveniami
     system_notifications: Používať systémové upozornenia na správy

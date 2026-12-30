@@ -1,6 +1,6 @@
 use super::platform::WorkArea;
-use super::rules::Corner;
-use super::stack::{ReplyState, ToastModel};
+use super::rules::{Corner, ToastSize};
+use super::stack::{ReplyState, ToastModel, ToastReaction};
 
 pub const TOAST_WIDTH: f32 = 360.;
 pub const HIDE_ALL_HEIGHT: f32 = 36.;
@@ -10,6 +10,9 @@ pub const STACK_GAP: f32 = 8.;
 pub const ACTION_BUTTON: f32 = 28.;
 pub const SEND_BUTTON: f32 = 32.;
 const BASE_HEIGHT: f32 = 62.;
+/// Teams: a compact standard notification.
+const COMPACT_HEIGHT: f32 = 76.;
+const REACTION_ERROR_ROW: f32 = 20.;
 const PREVIEW_LINE: f32 = 18.;
 pub const PREVIEW_SIZE: f32 = 13.;
 pub const PREVIEW_MAX_LINES: usize = 2;
@@ -36,7 +39,7 @@ pub struct Slot {
     pub height: i32,
 }
 
-pub fn toast_height(model: &ToastModel, preview_lines: usize) -> f32 {
+pub fn toast_height(model: &ToastModel, preview_lines: usize, size: ToastSize) -> f32 {
     if model.agent.is_some() {
         return AGENT_CHROME_HEIGHT
             + preview_lines.clamp(1, PREVIEW_MAX_LINES) as f32 * PREVIEW_LINE;
@@ -45,6 +48,10 @@ pub fn toast_height(model: &ToastModel, preview_lines: usize) -> f32 {
     match model.reply {
         ReplyState::Sent | ReplyState::Failed => CONFIRM_HEIGHT,
         ReplyState::Open => base + REPLY_SPACING + SEND_BUTTON + REPLY_FIELD_FRAME + REPLY_HINT_ROW,
+        ReplyState::Closed if size == ToastSize::Compact => {
+            let failed = model.reaction == ToastReaction::Failed;
+            COMPACT_HEIGHT + if failed { REACTION_ERROR_ROW } else { 0. }
+        }
         ReplyState::Closed if model.has_message_buttons() => {
             base + ACTION_ROW_SPACING + ACTION_BUTTON
         }
@@ -216,13 +223,23 @@ mod tests {
             org: None,
             source: None,
         };
-        assert_eq!(toast_height(&model("Hi"), 1), 112.);
-        assert_eq!(toast_height(&model("Hi"), 2), 130.);
-        assert_eq!(toast_height(&model("Hi"), 5), 130.);
-        assert_eq!(toast_height(&model("Hi"), 0), 112.);
+        assert_eq!(toast_height(&model("Hi"), 1, ToastSize::Comfy), 112.);
+        assert_eq!(toast_height(&model("Hi"), 2, ToastSize::Comfy), 130.);
+        assert_eq!(toast_height(&model("Hi"), 5, ToastSize::Comfy), 130.);
+        assert_eq!(toast_height(&model("Hi"), 0, ToastSize::Comfy), 112.);
         let mut without_buttons = model("Hi");
         without_buttons.status_change = true;
-        assert_eq!(toast_height(&without_buttons, 2), 98.);
+        assert_eq!(toast_height(&without_buttons, 2, ToastSize::Comfy), 98.);
+        for lines in [1, 2] {
+            assert_eq!(toast_height(&model("Hi"), lines, ToastSize::Compact), 76.);
+        }
+        assert_eq!(toast_height(&without_buttons, 2, ToastSize::Compact), 76.);
+        let mut replying = model("Hi");
+        replying.reply = ReplyState::Open;
+        assert_eq!(
+            toast_height(&replying, 1, ToastSize::Compact),
+            toast_height(&replying, 1, ToastSize::Comfy)
+        );
         let mut agent = model("Hi");
         agent.agent = Some(super::super::stack::AgentToast {
             kind: super::super::stack::AgentToastKind::Proposal {
@@ -232,8 +249,8 @@ mod tests {
             title: String::new(),
             body: "Hi".into(),
         });
-        assert_eq!(toast_height(&agent, 1), 134.);
-        assert_eq!(toast_height(&agent, 2), 152.);
-        assert_eq!(toast_height(&agent, 6), 152.);
+        assert_eq!(toast_height(&agent, 1, ToastSize::Comfy), 134.);
+        assert_eq!(toast_height(&agent, 2, ToastSize::Comfy), 152.);
+        assert_eq!(toast_height(&agent, 6, ToastSize::Comfy), 152.);
     }
 }

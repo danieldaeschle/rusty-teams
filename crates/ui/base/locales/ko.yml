@@ -396,6 +396,9 @@ settings:
     stay_seconds: "%{count}초"
     stay_minute: "1분"
     stay_minutes: "%{count}분"
+    size: "크기 조정"
+    size_comfy: "편안하게"
+    size_compact: "좁게"
     test: "테스트 알림"
     test_detail: "위 설정으로 팝업 알림을 표시합니다"
     system_notifications: 메시지에 시스템 알림 사용

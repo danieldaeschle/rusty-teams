@@ -1,6 +1,6 @@
 use store::Store;
 
-use super::rules::{Corner, Settings, Stay};
+use super::rules::{Corner, Settings, Stay, ToastSize};
 use super::sounds::{AlertSound, Ringtone, RingtoneAssignments, RingtoneCallType};
 
 const META_KEY: &str = "notifications.settings";
@@ -74,6 +74,7 @@ pub fn items(settings: &Settings) -> Vec<(String, String)> {
         ),
         ("corner".to_owned(), settings.corner.key().to_owned()),
         ("display_time".to_owned(), settings.stay.key()),
+        ("size".to_owned(), settings.size.key().to_owned()),
         ("taskbar_flash".to_owned(), settings.flash.to_string()),
         (
             "system_notifications".to_owned(),
@@ -118,6 +119,7 @@ fn parse(text: &str) -> Settings {
             "in_app_only" => settings.in_app_only = flag,
             "corner" => settings.corner = Corner::from_key(value).unwrap_or_default(),
             "display_time" => settings.stay = Stay::from_key(value).unwrap_or_default(),
+            "size" => settings.size = ToastSize::from_key(value).unwrap_or_default(),
             "taskbar_flash" => settings.flash = flag,
             "system_notifications" => settings.system_notifications = flag,
             "unread_badge" => settings.unread_badge = flag,
@@ -159,6 +161,7 @@ mod tests {
             account: Default::default(),
             corner: Corner::TopLeft,
             stay: Stay::Seconds(300),
+            size: ToastSize::Compact,
             flash: false,
             system_notifications: !Settings::default().system_notifications,
             unread_badge: false,
@@ -250,6 +253,7 @@ mod tests {
             ("all_off", "maybe"),
             ("corner", "nowhere"),
             ("display_time", "8"),
+            ("size", "huge"),
             ("sound_type", "nothing"),
             ("ringtone.regular", "nothing"),
             ("unknown", "true"),

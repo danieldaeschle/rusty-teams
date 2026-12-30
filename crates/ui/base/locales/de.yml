@@ -398,6 +398,9 @@ settings:
     stay_seconds: "%{count} Sekunden"
     stay_minute: "1 Minute"
     stay_minutes: "%{count} Minuten"
+    size: "Grösse"
+    size_comfy: "Komfortabel"
+    size_compact: "Kompakt"
     test: Testbenachrichtigung
     test_detail: Zeigt einen Toast mit den obigen Einstellungen
     system_notifications: Systembenachrichtigungen für Nachrichten verwenden

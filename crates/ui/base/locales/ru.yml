@@ -398,6 +398,9 @@ settings:
     stay_seconds: "%{count} секунд"
     stay_minute: "1 минута"
     stay_minutes: "%{count} минут"
+    size: "Размер"
+    size_comfy: "Комфортный"
+    size_compact: "Компактный"
     test: Тестовое уведомление
     test_detail: Показывает всплывающее уведомление с приведенными выше параметрами
     system_notifications: Использовать системные уведомления для сообщений

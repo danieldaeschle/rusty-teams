@@ -1824,7 +1824,10 @@ impl NotificationCenter {
                         preview_lines(&self.drawn_preview(toast, &text, cx).text, cx)
                     }
                 };
-                (toast.id, layout::toast_height(toast, lines))
+                (
+                    toast.id,
+                    layout::toast_height(toast, lines, self.settings.size),
+                )
             })
             .collect()
     }
@@ -5381,6 +5384,60 @@ mod tests {
             assert_eq!(center.model(id).unwrap().reply, ReplyState::Open);
             assert!(!center.finish_reaction(id, &message_id, "x".into(), false, cx));
             assert_eq!(center.model(id).unwrap().reaction, ToastReaction::Failed);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_compact_card_has_room_for_the_reply_button_and_the_reactions(cx: &mut TestAppContext) {
+        use gpui_kit::{Modifiers, VisualTestContext, px, size};
+
+        use super::ReplyState;
+        use crate::notify::rules::ToastSize;
+        use crate::notify::toast::{
+            REACTION_BAR_TAG, REACTION_BUTTON_TAG, REPLY_BUTTON_TAG, ToastView,
+        };
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(cx);
+        });
+        let made = std::rc::Rc::new(RefCell::new(None));
+        let (_, visual): (_, &mut VisualTestContext) = cx.add_window_view({
+            let made = made.clone();
+            move |window, cx| {
+                let (app, center) = read_only_center(window, cx);
+                app.update(cx, |state, _| state.mode.demo = true);
+                let id = center.update(cx, |center, _| {
+                    center.settings.size = ToastSize::Compact;
+                    push_post_in(center, "a", "first")
+                });
+                made.replace(Some((center.clone(), id)));
+                ToastView::new(center, id, window, cx)
+            }
+        });
+        let (center, id) = made.take().unwrap();
+        let height = px(center.update(visual, |center, cx| center.toast_heights(cx)[0].1));
+        assert_eq!(height, px(76.));
+        visual.simulate_resize(size(px(360.), height));
+        center.update(visual, |center, cx| center.set_hover(id, true, cx));
+        visual.run_until_parked();
+        let reactions = visual.debug_bounds(REACTION_BUTTON_TAG).expect("reactions");
+        visual.simulate_mouse_move(reactions.center(), None, Modifiers::default());
+        visual.run_until_parked();
+        let bar = visual
+            .debug_bounds(REACTION_BAR_TAG)
+            .expect("the bar opens");
+        assert!(bar.bottom() <= height, "{bar:?}");
+
+        visual.simulate_mouse_move(gpui_kit::point(px(5.), px(5.)), None, Modifiers::default());
+        visual.run_until_parked();
+        let reply = visual.debug_bounds(REPLY_BUTTON_TAG).expect("reply");
+        assert!(reply.bottom() <= height && reply.right() <= px(360.));
+        visual.simulate_click(reply.center(), Modifiers::default());
+        visual.run_until_parked();
+        center.update(visual, |center, cx| {
+            assert_eq!(center.model(id).unwrap().reply, ReplyState::Open);
+            assert!(center.toast_heights(cx)[0].1 > 76., "room to write");
         });
     }
 

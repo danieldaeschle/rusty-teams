@@ -396,6 +396,9 @@ settings:
     stay_seconds: "%{count} saniye"
     stay_minute: "1 dakika"
     stay_minutes: "%{count} dakika"
+    size: "Boyut"
+    size_comfy: "Rahat"
+    size_compact: "Kompakt"
     test: Test bildirimi
     test_detail: Yukarıdaki ayarlarla bir bildirim gösterir
     system_notifications: Mesajlar için sistem bildirimlerini kullan

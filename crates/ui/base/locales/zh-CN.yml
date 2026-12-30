@@ -396,6 +396,9 @@ settings:
     stay_seconds: "%{count} 秒"
     stay_minute: "1 分钟"
     stay_minutes: "%{count} 分钟"
+    size: "大小"
+    size_comfy: "舒适"
+    size_compact: "紧凑"
     test: 测试通知
     test_detail: 按上述设置显示一条弹出通知
     system_notifications: 使用系统通知接收消息提醒

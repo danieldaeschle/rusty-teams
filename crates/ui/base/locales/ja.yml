@@ -334,6 +334,9 @@ settings:
     stay_seconds: "%{count} 秒"
     stay_minute: "1 分"
     stay_minutes: "%{count} 分"
+    size: "サイズ"
+    size_comfy: "広め"
+    size_compact: "コンパクト"
     test: テスト通知
     test_detail: 上の設定でトーストを表示します
     system_notifications: メッセージにシステム通知を使用する
