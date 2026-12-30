@@ -832,6 +832,9 @@ calls:
     call_transferred: Anruf weitergeleitet
     call_transferred_to: "Anruf weitergeleitet an %{name}"
     hand_raised: "Ihre Hand ist erhoben"
+    role_presenter: "Sie sind Referent. Sie können Inhalte teilen und die Besprechung unterstützen."
+    role_attendee: "Ihre Rolle wurde in Teilnehmer geändert"
+    role_organizer: "Ihre Rolle wurde geändert. Sie sind jetzt Mitorganisator und können die Besprechung verwalten."
     pick_background_picture: "Wählen Sie ein JPG- oder PNG-Bild"
     transfer_failed: Die Weiterleitung ist fehlgeschlagen
     recording_join_failed: Der Aufzeichnungsdienst konnte nicht beitreten

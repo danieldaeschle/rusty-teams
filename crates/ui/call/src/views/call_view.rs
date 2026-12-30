@@ -19,7 +19,7 @@ use gpui_kit::*;
 use super::avatar::person_avatar;
 use super::call_banner::{
     banner_buttons, banner_text, call_banner, language_banner, lower_hand_banner,
-    meeting_end_banner, speaker_banner, spotlight_banner,
+    meeting_end_banner, role_banner, speaker_banner, spotlight_banner,
 };
 use super::call_breakout::breakout_button;
 use super::call_control_fold::{
@@ -1866,6 +1866,7 @@ pub fn render_call_view(
         .children(speaker_banner(app, state))
         .children(lower_hand_banner(app, model))
         .children(spotlight_banner(model))
+        .children(role_banner(model))
         .when(
             model.camera_on && state.call_backgrounds.selection_missing(),
             |banners| {
@@ -1954,9 +1955,10 @@ pub fn render_call_view(
     // In full screen the toolbar hides when idle. The side panels sit
     // below it, so hiding it would move their messages and composer:
     // with a panel open it stays. The banners come and go with it, so it
-    // also shows to say that everybody sees you big.
+    // also shows to say that everybody sees you big or that your role changed.
     let chrome_visible = !panels.is_empty()
         || model.spotlight_alert.shown().is_some()
+        || model.role_alert.shown().is_some()
         || call
             .fullscreen
             .is_none_or(|fullscreen| fullscreen.chrome_visible(now));

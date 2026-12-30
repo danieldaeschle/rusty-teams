@@ -832,6 +832,9 @@ calls:
     call_transferred: تم تحويل المكالمة
     call_transferred_to: "تم تحويل المكالمة إلى %{name}"
     hand_raised: "تم رفع يدك"
+    role_presenter: "أنت المقدم. يمكنك مشاركة المحتوى وتسهيل الاجتماع."
+    role_attendee: "دورك الآن هو \"حاضر\""
+    role_organizer: "تم تغيير دورك. أنت الآن منظم مشارك ويمكنك إدارة الاجتماع."
     pick_background_picture: "اختر صورة بصيغة JPG أو PNG"
     transfer_failed: لم يتم تنفيذ التحويل
     recording_join_failed: تعذّر انضمام خدمة التسجيل

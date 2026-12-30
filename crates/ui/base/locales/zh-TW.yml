@@ -832,6 +832,9 @@ calls:
     call_transferred: 通話已轉接
     call_transferred_to: "通話已轉接給 %{name}"
     hand_raised: "您的手已上移"
+    role_presenter: "您是簡報者。您可以分享內容並協助會議。"
+    role_attendee: "您的角色已變更為出席者"
+    role_organizer: "您的角色已變更。您現在是共同召集人，可以管理會議。"
     pick_background_picture: "請選擇 JPG 或 PNG 圖片"
     transfer_failed: 轉接未完成
     recording_join_failed: 錄製服務無法加入

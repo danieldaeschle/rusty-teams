@@ -832,6 +832,9 @@ calls:
     call_transferred: Chiamata trasferita
     call_transferred_to: "Chiamata trasferita a %{name}"
     hand_raised: "La tua mano è alzata"
+    role_presenter: "Sei un relatore. Puoi condividere contenuti e facilitare riunioni."
+    role_attendee: "Il ruolo è stato modificato in partecipante"
+    role_organizer: "Il tuo ruolo è stato modificato. Ora sei un co-organizzatore e puoi gestire la riunione."
     pick_background_picture: "Scegli un'immagine JPG o PNG"
     transfer_failed: Il trasferimento non è riuscito
     recording_join_failed: Il servizio di registrazione non è riuscito a partecipare
