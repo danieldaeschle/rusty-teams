@@ -1,11 +1,15 @@
 //! What the accessibility tree of the whole shell says about its buttons.
 
-use gpui_kit::{AccessibleAction, TestAppContext, VisualTestContext};
+use std::sync::Arc;
+
+use gpui_kit::{AccessibleAction, TestAppContext, VisualTestContext, point, px};
 use serde_json::Value;
 
 use super::chat_list_speech_tests::{change, node, nodes, offers, press, tree};
 use super::message_speech_tests::opened;
 use crate::app_state::Selection;
+use crate::demo;
+use crate::demo_profiles;
 use crate::i18n::locale_test_lock;
 
 const CHAT: &str = "demo-chat-release";
@@ -201,6 +205,105 @@ fn the_banner_of_pinned_messages_is_read_and_its_buttons_can_be_pressed(cx: &mut
     }
     click(&mut visual, "Unpin for everyone");
     assert_eq!(text(&node(&mut visual, "Group", "Pinned, ")), pinned);
+}
+
+#[gpui_kit::test]
+fn the_card_of_a_person_is_read_and_its_buttons_can_be_pressed(cx: &mut TestAppContext) {
+    use AccessibleAction::{Click, Collapse, Expand};
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, chat(), 1280.);
+    change(&mut visual, &app, |state, cx| {
+        for user in [demo::PRIYA_ID, demo::JONAS_ID] {
+            let profile = demo_profiles::profile(user).map(Arc::new);
+            let entry = state.profiles.entry(user.to_owned()).or_default();
+            (entry.profile, entry.fetching) = (profile, true);
+        }
+        state.open_profile_card(demo::PRIYA_ID, point(px(600.), px(200.)), cx)
+    });
+    let card = node(&mut visual, "Dialog", "Priya Nair, ");
+    let details = card["description"].as_str().unwrap_or_default();
+    assert!(
+        details.contains("Engineering Manager, Engineering, In the planning"),
+        "{card}"
+    );
+    assert!(!details.contains("local time"), "{card}");
+    let read = spoken_texts(&mut visual);
+    assert!(
+        read[0].contains("local time, Engineering Manager"),
+        "{read:?}"
+    );
+    assert_eq!(read[1..], ["Office: Berlin, Building A"]);
+    assert_eq!(mute_controls(&mut visual), Vec::<Value>::new());
+
+    // Windows asks for the state it wants, and can ask twice before the next frame.
+    let email = "Email: priya.nair@example.com";
+    for (request, shown) in [(Collapse, 0), (Expand, 1)] {
+        visual.update(|window, cx| {
+            window.request_a11y_action_for_test("Contact", request, cx);
+            window.request_a11y_action_for_test("Contact", request, cx);
+        });
+        visual.run_until_parked();
+        assert_eq!(
+            nodes(&mut visual, "Button", email).len(),
+            shown,
+            "{request:?}"
+        );
+    }
+    click(&mut visual, email);
+    let copied = visual.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("priya.nair@example.com"));
+    assert!(spoken_texts(&mut visual).contains(&"Copied".to_owned()));
+
+    press(&mut visual, "4 direct reports", Click);
+    click(&mut visual, "Jonas Ortega, Backend Engineer");
+    node(&mut visual, "Dialog", "Jonas Ortega, ");
+    assert_eq!(
+        nodes(&mut visual, "Button", "Back").len(),
+        2,
+        "of the window and of the card"
+    );
+}
+
+#[gpui_kit::test]
+fn the_source_behind_a_number_is_read(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = opened(cx, Selection::Chat("demo-chat-wiki-bot".into()), 1280.);
+    click(&mut visual, "[1]");
+    node(&mut visual, "Dialog", "1. Release handbook");
+    click(&mut visual, "Open link");
+    assert!(nodes(&mut visual, "Dialog", "").is_empty());
+}
+
+#[gpui_kit::test]
+fn the_card_of_a_person_and_of_a_source_take_the_place_of_each_other(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, Selection::Chat("demo-chat-wiki-bot".into()), 1280.);
+    for _ in 0..2 {
+        click(&mut visual, "[1]");
+        assert_eq!(nodes(&mut visual, "Dialog", "").len(), 1);
+        node(&mut visual, "Dialog", "1. Release handbook");
+        change(&mut visual, &app, |state, cx| {
+            let entry = state.profiles.entry(demo::PRIYA_ID.to_owned()).or_default();
+            entry.fetching = true;
+            state.open_profile_card(demo::PRIYA_ID, point(px(600.), px(200.)), cx)
+        });
+        assert_eq!(nodes(&mut visual, "Dialog", "").len(), 1);
+        node(&mut visual, "Dialog", "Priya Nair");
+    }
+}
+
+fn spoken_texts(visual: &mut VisualTestContext) -> Vec<String> {
+    let labels = tree(visual)
+        .into_values()
+        .filter(|node| node["aria"]["role"] == "Label");
+    labels
+        .map(|node| {
+            node["aria"]["value"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
 }
 
 fn text(aria: &Value) -> String {

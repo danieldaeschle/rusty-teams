@@ -753,6 +753,40 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn the_reach_of_a_mention_comes_back_with_its_draft(cx: &mut TestAppContext) {
+        const CHANNEL: &str = "demo-channel-1-1";
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        let entry =
+            app_widgets::views::proposal_parts::sample_entry("@General", &[("u1", "General")], &[]);
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation(CHANNEL, window, cx)
+            })
+        });
+        load(&mut typist, &entry);
+        let mut draft = typist.outgoing();
+        draft.mentions[0].target = teams_core::MentionTarget::Channel {
+            channel_id: CHANNEL.into(),
+        };
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.restore(&draft, window, cx);
+                composer.schedule_draft_save(cx);
+                composer.set_conversation("demo-chat", window, cx);
+                composer.audience = None;
+                composer.audience_asked = Some(CHANNEL.into());
+                composer.audience_arrived(CHANNEL.into(), 5, cx);
+                assert_eq!(composer.audience, None);
+                assert_eq!(composer.audience_asked, None);
+                composer.set_conversation(CHANNEL, window, cx);
+                assert!(composer.mentions_team_or_channel(cx));
+                assert!(composer.audience.is_some());
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_rewritten_text_keeps_the_mentions_it_still_names(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let draft = app_widgets::views::proposal_parts::sample_entry(

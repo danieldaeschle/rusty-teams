@@ -283,6 +283,11 @@ impl AppState {
         self.rebuild_calls_list(cx);
     }
 
+    pub fn set_call_history_query(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.calls_list.set_query(query);
+        self.rebuild_calls_list(cx);
+    }
+
     pub fn join_calendar_meeting(
         &mut self,
         join_url: Option<&str>,

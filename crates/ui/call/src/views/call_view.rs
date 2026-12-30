@@ -1973,8 +1973,8 @@ pub fn render_call_view(
             let row = event.bounds;
             let width = side_panel_width(
                 dragged_side_panel_width(
-                    f32::from(row.right()),
-                    f32::from(event.event.position.x),
+                    f32::from(row.size.width),
+                    f32::from(row.from_start(event.event.position.x)),
                     count,
                     ISLAND_GAP,
                 ),

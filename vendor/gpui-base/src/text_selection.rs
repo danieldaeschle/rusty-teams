@@ -2829,6 +2829,22 @@ impl<E: Element> Element for TextSelectionScopeMarker<E> {
         self.element.source_location()
     }
 
+    fn a11y_role(&self) -> Option<gpui::Role> {
+        self.element.a11y_role()
+    }
+
+    fn write_a11y_info(&self, node: &mut gpui::accesskit::Node) {
+        self.element.write_a11y_info(node);
+    }
+
+    fn a11y_synthetic_children(
+        &mut self,
+        prepaint: &mut Self::PrepaintState,
+        builder: &mut gpui::A11ySubtreeBuilder,
+    ) {
+        self.element.a11y_synthetic_children(prepaint, builder);
+    }
+
     fn request_layout(
         &mut self,
         id: Option<&GlobalElementId>,

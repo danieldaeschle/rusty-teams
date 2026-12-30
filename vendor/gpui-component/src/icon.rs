@@ -101,6 +101,48 @@ impl Default for Icon {
     }
 }
 
+/// Icons that show a direction of reading turn around with the interface.
+fn points_sideways(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let name = name.strip_suffix(".svg").unwrap_or(name).replace('_', "-");
+    let name = name.strip_prefix("keyboard-").unwrap_or(&name);
+    [
+        "chevron-left",
+        "chevron-right",
+        "chevrons-left",
+        "chevrons-right",
+        "arrow-left",
+        "arrow-right",
+        "arrow-back",
+        "arrow-forward",
+        "return",
+        "panel-left",
+        "panel-right",
+        "left-panel",
+        "right-panel",
+        "send",
+        "schedule-send",
+        "reply",
+        "forward",
+        "undo",
+        "redo",
+        "indent",
+        "outdent",
+        "format-indent",
+        "format-list-bulleted",
+        "list",
+        "view-list",
+        "logout",
+        "log-out",
+        "log-in",
+        "open-in-new",
+        "external-link",
+        "volume",
+    ]
+    .iter()
+    .any(|icon| name.starts_with(icon))
+}
+
 impl Icon {
     pub fn new(icon: impl Into<Icon>) -> Self {
         icon.into()
@@ -178,6 +220,10 @@ impl Icon {
 
     fn into_svg(self, text_size: Pixels, fallback_color: Hsla) -> Svg {
         let text_color = self.text_color.unwrap_or(fallback_color);
+        let transformation = self.transformation.or_else(|| {
+            let turns = matches!(&self.source, IconSource::Path(path) if points_sideways(path));
+            (turns && gpui::mirrored()).then(|| Transformation::scale(gpui::size(-1., 1.)))
+        });
         let has_base_size = self.style.size.width.is_some() || self.style.size.height.is_some();
 
         svg()
@@ -199,7 +245,7 @@ impl Icon {
                 IconSource::Path(path) => this.path(path),
                 IconSource::Data(data) => this.data(&data),
             })
-            .when_some(self.transformation, |this, transformation| {
+            .when_some(transformation, |this, transformation| {
                 this.with_transformation(transformation)
             })
     }

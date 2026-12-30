@@ -19,6 +19,13 @@ const CHANNEL_SUFFIXES: [&str; 2] = ["@thread.tacv2", "@thread.skype"];
 const DAY_SECONDS: i64 = 86_400;
 const UNNAMED_APP: &str = "an app";
 
+/// Whether the id alone tells that the conversation is a channel.
+pub fn has_channel_id(conversation_id: &str) -> bool {
+    CHANNEL_SUFFIXES
+        .iter()
+        .any(|suffix| conversation_id.ends_with(suffix))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RosterChange {
     Added,
@@ -155,9 +162,7 @@ impl RosterEvent {
             | RosterChange::Removed
             | RosterChange::Left
             | RosterChange::Invited => !self.member_ids.is_empty(),
-            _ => !CHANNEL_SUFFIXES
-                .iter()
-                .any(|suffix| conversation_id.ends_with(suffix)),
+            _ => !has_channel_id(conversation_id),
         }
     }
 

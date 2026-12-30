@@ -190,8 +190,8 @@ pub(crate) mod frames {
     use crate::views::call_view::{CHAT_PANEL_TAG, SIDE_PANEL_HANDLE_TAG};
     use crate::views::call_window::CALL_WINDOW_TAG;
     use crate::views::calls_page::{
-        CALLS_DIAL_TAG, CALLS_DIAL_TO_TAG, CALLS_HISTORY_FILTERS_TAG, CALLS_HISTORY_TAG,
-        CALLS_HISTORY_TITLE_TAG, PAGE_PADDING, history_filter_selector,
+        CALLS_DIAL_TAG, CALLS_DIAL_TO_TAG, CALLS_HISTORY_FILTERS_TAG, CALLS_HISTORY_SEARCH_TAG,
+        CALLS_HISTORY_TAG, CALLS_HISTORY_TITLE_TAG, PAGE_PADDING, history_filter_selector,
     };
     use crate::views::composer::delivery::{
         COMPOSER_IMPORTANCE_LABEL_TAG, COMPOSER_URGENT_BANNER_TAG, DELIVERY_MENU_TAG,
@@ -2258,8 +2258,13 @@ pub(crate) mod frames {
                     collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
                     let main = visual.debug_bounds("shell/islands/main").expect("main");
                     let more = visual.debug_bounds(CHANNEL_HEADER_MORE_TAG).expect("More");
+                    let after_more = if gpui_kit::mirrored() {
+                        more.left() - main.left()
+                    } else {
+                        main.right() - more.right()
+                    };
                     assert!(
-                        (f32::from(main.right() - more.right()) - HEADER_PADDING).abs() < TOLERANCE,
+                        (f32::from(after_more) - HEADER_PADDING).abs() < TOLERANCE,
                         "{locale} {channel} {conversation:?} at {width} px: More {} in {}",
                         describe(more),
                         describe(main)
@@ -6471,6 +6476,16 @@ pub(crate) mod frames {
         collect(&mut visual, Some(CALLS_HISTORY_FILTERS_TAG));
         let history = visual.debug_bounds(CALLS_HISTORY_TAG).expect("history");
         let padding = px(PAGE_PADDING);
+        let search = visual
+            .debug_bounds(CALLS_HISTORY_SEARCH_TAG)
+            .expect("search");
+        assert!(
+            search.left() >= history.left() + padding
+                && search.right() <= history.right() - padding,
+            "the search {} leaves the padded History {}",
+            describe(search),
+            describe(history)
+        );
         (0..crate::call::HistoryFilter::ALL.len())
             .map(|index| {
                 let filter: &'static str =

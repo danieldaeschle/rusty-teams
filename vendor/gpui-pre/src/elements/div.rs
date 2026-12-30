@@ -2571,7 +2571,12 @@ impl Interactivity {
                 scroll_handle_state.bounds = bounds;
             }
 
-            *scroll_offset
+            // An offset counts from the start of the content, which is at the right when mirrored.
+            let mut shift = *scroll_offset;
+            if crate::mirrored() {
+                shift.x = -shift.x;
+            }
+            shift
         } else {
             Point::default()
         }
@@ -3458,6 +3463,7 @@ impl Interactivity {
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
+            let mirrored = crate::mirrored();
             let area_id = Rc::as_ptr(&scroll_offset) as usize;
             let area: ScrollArea = Rc::new(move |delta, _, cx| {
                 scroll_within(&scroll_offset, delta, scroll_max, current_view, cx);
@@ -3478,6 +3484,7 @@ impl Interactivity {
                     }
 
                     let mut delta_x = match overflow.x {
+                        Overflow::Scroll if !delta.x.is_zero() && mirrored => -delta.x,
                         Overflow::Scroll if !delta.x.is_zero() => delta.x,
                         Overflow::Scroll
                             if !restrict_scroll_to_axis && overflow.y != Overflow::Scroll =>
@@ -4519,7 +4526,15 @@ impl ScrollHandle {
                 if state.overflow.x == Overflow::Scroll {
                     let child_width = bounds.size.width;
                     let viewport_width = state.bounds.size.width;
-                    if child_width > viewport_width {
+                    if crate::mirrored() {
+                        let start = bounds.right() - state.bounds.right();
+                        let end = bounds.left() - state.bounds.left();
+                        if child_width > viewport_width || start > scroll_offset.x {
+                            scroll_offset.x = start;
+                        } else if end < scroll_offset.x {
+                            scroll_offset.x = end;
+                        }
+                    } else if child_width > viewport_width {
                         scroll_offset.x = state.bounds.left() - bounds.left();
                     } else if bounds.left() + scroll_offset.x < state.bounds.left() {
                         scroll_offset.x = state.bounds.left() - bounds.left();

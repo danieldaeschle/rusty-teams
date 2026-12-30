@@ -38,16 +38,36 @@ pub struct TeamTag {
     pub version: Option<i64>,
 }
 
+/// What the owners of a team decide about its tags.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-struct TeamSettings {
-    only_owners_can_update: bool,
+pub struct TeamTagSettings {
+    pub only_owners_can_update: bool,
+    /// Tags from other apps, such as Shifts. `None` where Teams does not offer them.
+    #[serde(default)]
+    pub enable_automatic_tags: Option<bool>,
+    /// Goes back as it came.
+    #[serde(default)]
+    disallowed_sources: Option<Vec<Value>>,
+    #[serde(default)]
+    version: i64,
+}
+
+impl TeamTagSettings {
+    pub fn for_demo() -> Self {
+        TeamTagSettings {
+            only_owners_can_update: false,
+            enable_automatic_tags: Some(false),
+            disallowed_sources: None,
+            version: 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TeamTags {
     pub tags: Vec<TeamTag>,
-    only_owners: Option<bool>,
+    pub settings: Option<TeamTagSettings>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -86,7 +106,8 @@ impl TagPolicy {
         self.enabled()
             && (owner
                 || if self.owners_can_overwrite_tag_settings {
-                    team.only_owners == Some(false)
+                    let settings = team.settings.as_ref();
+                    settings.is_some_and(|settings| !settings.only_owners_can_update)
                 } else {
                     self.tag_permissions == TagPermissions::TeamOwnersAndMembers
                 })
@@ -241,15 +262,39 @@ impl<T: CsaTransport> Pins<T> {
                 .tags
                 .extend(cards.filter_map(|card| serde_json::from_value(card.clone()).ok()));
             if let Ok(settings) =
-                serde_json::from_value::<TeamSettings>(page["teamTagSettings"].clone())
+                serde_json::from_value::<TeamTagSettings>(page["teamTagSettings"].clone())
             {
-                found.only_owners = Some(settings.only_owners_can_update);
+                found.settings = Some(settings);
             }
         }
         found
             .tags
             .retain(|tag| !tag.tag_id.is_empty() && !tag.tag_name.trim().is_empty());
         Ok(found)
+    }
+
+    /// Returns the settings with their new version.
+    pub async fn change_tag_settings(
+        &self,
+        team_thread: &str,
+        settings: &TeamTagSettings,
+    ) -> Result<TeamTagSettings> {
+        let url = format!("{}/teams/{}/tagSettings", self.api_url, encode(team_thread));
+        let mut body = json!({
+            "onlyOwnersCanUpdate": settings.only_owners_can_update,
+            "disallowedSources": settings.disallowed_sources.as_deref().unwrap_or_default(),
+        });
+        if let Some(on) = settings.enable_automatic_tags {
+            body["enableAutomaticTags"] = json!(on);
+        }
+        let mut request = Request::with_body(Method::Put, url, body);
+        request
+            .headers
+            .push(("if-match".into(), settings.version.to_string()));
+        let answer = self.transport.send(request).await?;
+        ensure_success(&answer)?;
+        serde_json::from_value(answer.body)
+            .map_err(|_| Error::UnexpectedAnswer("invalid tag settings".into()))
     }
 
     pub async fn tag_members(&self, team_thread: &str, tag_id: &str) -> Result<Vec<TagMember>> {

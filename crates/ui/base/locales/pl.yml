@@ -914,6 +914,7 @@ calls:
     details: "Szczegóły połączenia"
     title: Połączenia
     history: Historia
+    filter_history: "Filtruj według nazwy lub numeru"
     speed_dial: Szybkie wybieranie
     speed_dial_empty: "Dodaj osoby do szybkiego wybierania, aby uzyskać szybki dostęp."
     expired: "Wcześniejsze rekordy historii połączeń są niedostępne. Starsza historia połączeń została usunięta ze względu na zasady przechowywania Twojej organizacji."
@@ -1297,6 +1298,7 @@ calls:
     no_missed: "Brak nieodebranych połączeń"
     no_incoming: "Brak połączeń przychodzących"
     no_outgoing: "Brak połączeń wychodzących"
+    no_match: "Nie znaleziono połączeń"
     audio_computer: "Dźwięk komputera"
     audio_room: "Dźwięk sali"
     audio_none: "Nie używaj dźwięku"
@@ -1411,6 +1413,8 @@ calls:
     hide_for_me: "Ukryj dla mnie"
     hold: "Wstrzymaj"
     lobby_view: "Wyświetl"
+    lobby_mute: "Wycisz powiadomienia"
+    lobby_muted: "Powiadomienia poczekalni są wyciszone przez pozostałą część spotkania."
     lobby_many: "Osoby czekające w poczekalni: %{count}"
     lobby_one: "1 osoba czeka w poczekalni"
     make_attendee: "Ustaw jako uczestnika"
@@ -1948,6 +1952,7 @@ sidebar:
   notify_banner_activity: Baner i aktywność
   notify_activity_only: Tylko aktywność
   notify_off: "Wyłączone"
+  notify_title: "Ustawienia powiadomień kanału"
   include_thread_replies: "Uwzględnij odpowiedzi na wątki"
   filter:
     placeholder: Filtruj według osoby lub nazwy czatu
@@ -2636,6 +2641,8 @@ composer:
     desc_leavemeeting: "Opuść spotkanie"
     desc_meetnow: "Rozpocznij szybkie spotkanie"
     desc_mute: "Wycisz czat"
+    desc_notifications_chat: "Zarządzaj powiadomieniami czatu"
+    desc_notifications_channel: "Zarządzaj powiadomieniami kanału"
     desc_offline: "Ustaw status na Niedostępny"
     desc_participants: "Zobacz, kto jest na czacie"
     desc_record: "Nagrywanie klipu audio"
@@ -3264,6 +3271,9 @@ channel_dialog:
   edit_title: "Edytuj kanał „%{channel}” w zespole „%{team}”"
   name_placeholder: "Dozwolone są litery, cyfry i spacje"
   private: "Prywatny: dostęp mają wybrani członkowie zespołu"
+  shared: "Udostępnione: osoby lub zespoły w Twojej organizacji lub spoza organizacji mają dostęp"
+  share_with_team: "Udostępnij ten kanał wszystkim osobom w zespole"
+  share_with_team_hint: "Zaznacz to, jeśli chcesz, aby wszyscy członkowie zespołu widzieli ten kanał i mieli do niego dostęp. Jeśli nie chcesz udostępniać kanału zespołowi, lub jeśli chcesz udostępniać go określonym osobom, usuń to zaznaczenie."
   standard: "Standardowy: dostęp mają wszyscy członkowie zespołu"
 chat_menu:
   all_new_messages: "Wszystkie nowe wiadomości"
@@ -3459,11 +3469,14 @@ profile_card:
   email: "E-mail"
   load_failed: "Nie udało się wczytać szczegółów profilu."
   manager: "Przełożony"
+  mobile_phone: "Telefon komórkowy"
+  office: "Biuro"
   one_direct_report: "1 bezpośredni podwładny"
   organization: "Organizacja"
   schedule_meeting: "Zaplanuj spotkanie"
   unknown_person: "Nieznana osoba"
   video_call_with: "Rozpocznij rozmowę wideo z użytkownikiem %{name}"
+  work_phone: "Telefon służbowy"
 quick_view:
   complete: "Zakończ"
   reminder_due: "Termin"
@@ -3471,6 +3484,10 @@ quick_view:
   reminder_completed: "Ukończone"
   unknown_author: "Nieznany"
   unsave: "Usuń z zapisanych"
+  saved_chats: "Wiadomości czatu"
+  saved_channels: "Wpisy na kanale"
+  saved_chats_empty: "Nie masz zapisanych wiadomości czatu."
+  saved_channels_empty: "Nie masz zapisanych wiadomości kanału."
   saved_detail_empty: "Gdy wybierzesz zapisaną wiadomość czatu, pojawi się ona tutaj."
 reactions:
   choose_emoji: "Wybierz emoji"
@@ -3838,6 +3855,7 @@ team_page:
   change_connectors: "Tworzenie, aktualizowanie i usuwanie łączników"
   delete_messages: "Usuwanie ich wiadomości"
   edit_messages: "Edytowanie ich wiadomości"
+  manage_tags: "Tworzenie, edytowanie i usuwanie tagów"
   guest_permissions: "Uprawnienia gościa"
   guests_about: "Włącz tworzenie kanałów"
   guests_create_channels: "Zezwalaj gościom na tworzenie i aktualizowanie kanałów"
@@ -3848,6 +3866,7 @@ team_page:
   mentions_about: "Wybierz, kto może korzystać ze wzmianek @zespół i @kanał"
   mention_team: "Zezwalaj na wzmianki @zespół lub @[nazwa zespołu] (spowoduje to wysłanie powiadomienia do wszystkich członków zespołu)"
   mention_channel: "Pozwalaj członkom wzmiankować @kanał lub @[nazwę kanału]. To spowoduje powiadomienie wszystkich osób, które dołączyły do kanału."
+  automatic_tags: "Automatycznie zastosuj tagi z innych aplikacji"
   team_code: "Kod zespołu"
   team_code_about: "Udostępnij ten kod, aby nowe osoby mogły bezpośrednio dołączać do zespołu — nie będziesz otrzymywać próśb o dołączenie"
   team_code_guests: "Uwaga: goście nie będą mogli dołączyć za pomocą kodu zespołu"

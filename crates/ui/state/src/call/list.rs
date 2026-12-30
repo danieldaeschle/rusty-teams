@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ops::Range;
 
 use app_base::format::Zone;
@@ -59,6 +60,25 @@ impl HistoryFilter {
     }
 }
 
+/// The number of every call with a phone, by call id.
+fn phone_numbers(history: &[CallLogEntry]) -> HashMap<&str, &str> {
+    history
+        .iter()
+        .filter_map(|entry| {
+            let number = entry.peer_id.as_deref()?.strip_prefix("4:")?;
+            Some((entry.call_id.as_str(), number))
+        })
+        .collect()
+}
+
+/// Spaces and signs that people write into a number do not count.
+fn number_matches(number: &str, query: &str) -> bool {
+    let is_number = |sign: char| sign.is_ascii_digit() || " +-()/.".contains(sign);
+    let digits = |text: &str| -> String { text.chars().filter(char::is_ascii_digit).collect() };
+    let wanted = digits(query);
+    query.chars().all(is_number) && !wanted.is_empty() && digits(number).contains(&wanted)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListEntry {
     Call(CallRow),
@@ -99,6 +119,7 @@ pub struct CallsList {
     built_at: Option<BuiltAt>,
     invalidated: bool,
     filter: HistoryFilter,
+    query: String,
 }
 
 impl CallsList {
@@ -113,6 +134,15 @@ impl CallsList {
     pub fn set_filter(&mut self, filter: HistoryFilter) {
         if self.filter != filter {
             self.filter = filter;
+            self.invalidated = true;
+        }
+    }
+
+    /// Shows only calls whose name has every word of the text, or whose number contains it.
+    pub fn set_query(&mut self, query: &str) {
+        let query = query.trim().to_lowercase();
+        if self.query != query {
+            self.query = query;
             self.invalidated = true;
         }
     }
@@ -148,9 +178,23 @@ impl CallsList {
         let mut entries = Vec::new();
         let filter = self.filter;
         let admitted = history.iter().filter(|entry| filter.admits(entry));
-        let calls = call_rows(admitted, chats, now, zone);
+        let mut calls = call_rows(admitted, chats, now, zone);
+        let any = !calls.is_empty();
+        if any && !self.query.is_empty() {
+            let numbers = phone_numbers(history);
+            calls.retain(|row| {
+                let title = row.title.to_lowercase();
+                (self.query.split_whitespace()).all(|word| title.contains(word))
+                    || (numbers.get(row.key.as_str()))
+                        .is_some_and(|number| number_matches(number, &self.query))
+            });
+        }
         if calls.is_empty() {
-            entries.push(ListEntry::Empty(self.filter.empty_text()));
+            entries.push(ListEntry::Empty(if any {
+                app_call_model::i18n::tr_static("calls.model.no_match")
+            } else {
+                self.filter.empty_text()
+            }));
         }
         entries.extend(calls.into_iter().map(ListEntry::Call));
         if self.ends_early {
@@ -286,6 +330,34 @@ mod tests {
             list.entries().last(),
             Some(&ListEntry::Empty("No missed calls"))
         );
+    }
+
+    #[test]
+    fn the_query_finds_names_and_numbers() {
+        let phone = CallLogEntry {
+            peer_id: Some("4:+493012345".into()),
+            peer_name: Some("Front desk".into()),
+            ..call("phone")
+        };
+        let history = [call("bea"), phone];
+        let found = |query: &str| -> Vec<String> {
+            let mut list = CallsList::default();
+            list.set_query(query);
+            list.rebuild(&history, &[], now(), zero());
+            list.entries()
+                .iter()
+                .map(|entry| match entry {
+                    ListEntry::Call(row) => row.key.clone(),
+                    ListEntry::Empty(text) => (*text).to_owned(),
+                    ListEntry::Expired => unreachable!(),
+                })
+                .collect()
+        };
+        assert_eq!(found(" "), ["bea", "phone"]);
+        assert_eq!(found("BE"), ["bea"]);
+        assert_eq!(found("desk fr"), ["phone"]);
+        assert_eq!(found("+49 30 123"), ["phone"]);
+        assert_eq!(found("desk 30"), ["No calls found"]);
     }
 
     #[test]

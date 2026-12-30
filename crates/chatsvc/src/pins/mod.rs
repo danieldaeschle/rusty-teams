@@ -19,7 +19,9 @@ pub use folders::{Folder, FolderKind, Folders, parse_folders};
 pub use pinbar::{ChatPinbar, PinnedMessage, entity_tab_link};
 pub use posts::{PINNED_POSTS_PAGE_SIZE, PinnedPostsPage, parse_pinned_posts};
 pub use state::{PinnedChannels, PinnedChats};
-pub use tags::{TagCard, TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTags};
+pub use tags::{
+    TagCard, TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTagSettings, TeamTags,
+};
 pub use teams::{
     ChannelAccess, ChannelLayout, ChannelLock, ChannelTab, ListedChannel, ListedTeam, TeamLayout,
     TeamRights, parse_team_layout, parse_team_listing, parse_team_rights,

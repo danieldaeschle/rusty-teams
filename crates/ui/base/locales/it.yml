@@ -914,6 +914,7 @@ calls:
     details: "Dettagli chiamata"
     title: Chiamate
     history: Cronologia
+    filter_history: "Filtra in base al nome o al numero"
     speed_dial: Composizione rapida
     speed_dial_empty: "Aggiungi persone alla chiamata rapida per l'accesso rapido."
     expired: "Record della cronologia delle chiamate precedenti non disponibili. La cronologia delle chiamate meno recenti è stata eliminata a causa dei criteri di conservazione dell'organizzazione."
@@ -1297,6 +1298,7 @@ calls:
     no_missed: Nessuna chiamata persa
     no_incoming: Nessuna chiamata in entrata
     no_outgoing: Nessuna chiamata in uscita
+    no_match: "Nessuna chiamata trovata"
     audio_computer: Audio del computer
     audio_room: "Audio della sala"
     audio_none: "Non usare l'audio"
@@ -1411,6 +1413,8 @@ calls:
     hide_for_me: Nascondi per me
     hold: Metti in attesa
     lobby_view: "Visualizza"
+    lobby_mute: "Disattiva notifiche"
+    lobby_muted: "L'audio delle notifiche della sala di attesa è disattivato per il resto della riunione."
     lobby_many: "%{count} persone attendono nella sala d'attesa"
     lobby_one: "1 persona attende nella sala d'attesa"
     make_attendee: Rendi partecipante
@@ -1948,6 +1952,7 @@ sidebar:
   notify_banner_activity: Banner e attività
   notify_activity_only: Solo attività
   notify_off: Disattivato
+  notify_title: "Impostazioni notifiche canale"
   include_thread_replies: "Includi risposte thread"
   filter:
     placeholder: "Filtra per nome di persona o chat"
@@ -2636,6 +2641,8 @@ composer:
     desc_leavemeeting: "Abbandona la riunione"
     desc_meetnow: "Avvia riunione rapida"
     desc_mute: "Disattiva l'audio della chat"
+    desc_notifications_chat: "Gestisci le notifiche chat"
+    desc_notifications_channel: "Gestisci le notifiche del canale"
     desc_offline: "Impostare lo stato su Offline"
     desc_participants: "Vedi i partecipanti alla chat"
     desc_record: "Registra una clip audio"
@@ -3264,6 +3271,9 @@ channel_dialog:
   edit_title: "Modifica il canale \"%{channel}\" nel team \"%{team}\""
   name_placeholder: "Sono consentiti lettere, numeri e spazi"
   private: "Privato: accesso solo a determinati membri del team"
+  shared: "Condiviso: persone o team dell'organizzazione o esterni all'organizzazione hanno accesso"
+  share_with_team: "Condividi questo canale con tutti i membri del team"
+  share_with_team_hint: "Seleziona questa opzione se vuoi che tutti i membri del team vedano e abbiano accesso al canale. Se non vuoi condividere il canale con il tuo team, o vuoi condividerlo solo con persone specifiche, deseleziona l’opzione."
   standard: "Standard: accesso a tutti i membri del team"
 chat_menu:
   all_new_messages: Tutti i nuovi messaggi
@@ -3459,11 +3469,14 @@ profile_card:
   email: Email
   load_failed: Impossibile caricare i dettagli del profilo.
   manager: Responsabile
+  mobile_phone: "Telefono cellulare"
+  office: "Ufficio"
   one_direct_report: 1 collaboratore diretto
   organization: Organizzazione
   schedule_meeting: Pianifica riunione
   unknown_person: Persona sconosciuta
   video_call_with: "Avvia una videochiamata con %{name}"
+  work_phone: "Telefono ufficio"
 quick_view:
   complete: "Completa"
   reminder_due: "Scaduto"
@@ -3471,6 +3484,10 @@ quick_view:
   reminder_completed: "Completati"
   unknown_author: Sconosciuto
   unsave: Rimuovi dai salvati
+  saved_chats: "Messaggi in chat"
+  saved_channels: "Post del canale"
+  saved_chats_empty: "Non hai messaggi di chat salvati."
+  saved_channels_empty: "Non hai messaggi di canale salvati."
   saved_detail_empty: "Quando selezioni un messaggio di chat salvato, verrà visualizzato qui."
 reactions:
   choose_emoji: "Scegli un'emoji"
@@ -3838,6 +3855,7 @@ team_page:
   change_connectors: "Crea, aggiorna e rimuovi connettori"
   delete_messages: "Eliminare i loro messaggi"
   edit_messages: "Modificare i loro messaggi"
+  manage_tags: "Crea, modifica ed elimina tag"
   guest_permissions: "Autorizzazioni guest"
   guests_about: "Abilita la creazione di canali"
   guests_create_channels: "Consenti agli utenti guest di creare e aggiornare i canali"
@@ -3848,6 +3866,7 @@ team_page:
   mentions_about: "Scegli chi può utilizzare le menzioni @team e @canale"
   mention_team: "Mostra ai membri la possibilità di utilizzare le menzioni @team o @[nome team] (in questo modo verrà inviata una notifica a tutti i membri del team)"
   mention_channel: "Fornisci ai membri l'opzione per @canale o @[nome del canale]. In tal modo, verrà inviata una notifica a tutti coloro che hanno aderito al canale."
+  automatic_tags: "Applica automaticamente tag da altre app"
   team_code: "Codice del team"
   team_code_about: "Condividi questo codice in modo che gli utenti possano partecipare direttamente al team; non riceverai alcuna richiesta di partecipazione"
   team_code_guests: "Nota: gli utenti guest non potranno partecipare con un codice del team"

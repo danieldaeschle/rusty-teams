@@ -480,9 +480,18 @@ impl RenderOnce for TitleBarRow {
                 let [leading, _, trailing] = children[..] else {
                     return;
                 };
+                let window_width = window.viewport_size().width;
+                let (leading_end, trailing_start) = if mirrored() {
+                    (
+                        window_width - leading.left(),
+                        window_width - trailing.right(),
+                    )
+                } else {
+                    (leading.right(), trailing.left())
+                };
                 let measured = Reserved {
-                    leading_end: f32::from(leading.right()),
-                    trailing_from_right: f32::from(window.viewport_size().width - trailing.left()),
+                    leading_end: f32::from(leading_end),
+                    trailing_from_right: f32::from(window_width - trailing_start),
                 };
                 reserved.update(cx, |current, cx| {
                     let unchanged = current.is_some_and(|current| {

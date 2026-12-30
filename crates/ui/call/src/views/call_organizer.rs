@@ -158,9 +158,25 @@ pub fn lobby_banner(
             (tile.mri.clone(), name)
         })
         .collect();
-    if guests.is_empty() {
+    if model.lobby_mute.is_shown() {
+        let undo_app = app.clone();
+        return Some(
+            call_banner("call-lobby-muted", theme::surface_raised(), theme::text())
+                .child(banner_text(tr("calls.organizer.lobby_muted")))
+                .child(
+                    Button::new("call-lobby-undo")
+                        .label(tr("state.label.undo"))
+                        .on_click(move |_, _, cx| {
+                            undo_app.update(cx, |state, cx| state.mute_call_lobby(false, cx))
+                        }),
+                )
+                .into_any_element(),
+        );
+    }
+    if guests.is_empty() || model.lobby_mute.is_muted() {
         return None;
     }
+    let mute_app = app.clone();
     let list_app = app.clone();
     let open_app = app.clone();
     let admit_app = app.clone();
@@ -205,6 +221,13 @@ pub fn lobby_banner(
                         .on_press(move |_, window, cx| {
                             confirm_meeting_action(&admit_app, MeetingAction::AdmitAll, window, cx)
                         }),
+                    )
+                    .child(
+                        pill("call-lobby-mute", tr("calls.organizer.lobby_mute"), false).on_press(
+                            move |_, _, cx| {
+                                mute_app.update(cx, |state, cx| state.mute_call_lobby(true, cx))
+                            },
+                        ),
                     ),
             )
             .into_any_element(),

@@ -260,7 +260,7 @@ fn pop_out_item(context: &MenuContext, target: &ChatMenuTarget) -> PopupMenuItem
         .on_click(move |_, _, cx| pop_out_conversation(&state, &chat_id, cx))
 }
 
-const CHAT_NOTIFICATION_MODES: [(&str, ChatNotificationMode); 2] = [
+pub(super) const CHAT_NOTIFICATION_MODES: [(&str, ChatNotificationMode); 2] = [
     (
         "chat_menu.all_new_messages",
         ChatNotificationMode::AllNewMessages,
@@ -268,7 +268,7 @@ const CHAT_NOTIFICATION_MODES: [(&str, ChatNotificationMode); 2] = [
     ("chat_menu.mute", ChatNotificationMode::Mute),
 ];
 
-const DESKTOP_NOTIFICATIONS: [(&str, DesktopNotifications); 2] = [
+pub(super) const DESKTOP_NOTIFICATIONS: [(&str, DesktopNotifications); 2] = [
     (
         "chat_menu.desktop_match",
         DesktopNotifications::MatchAllChats,
