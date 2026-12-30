@@ -5,7 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::shortcuts::{keys_for_label, number_tabs};
-use super::sidebar::spoken::{counted, joined, unread_words};
+use super::sidebar::spoken::unread_words;
 use super::sidebar::{SidebarTab, SidebarView};
 use super::widgets::{RAIL_BADGE, Unread, badge_pill, filled_icon, icon};
 use crate::activity_center::ActivityCenter;
@@ -15,6 +15,7 @@ use crate::i18n::tr;
 use crate::sidebar_model::{any_unread_channel, unread_chat_count};
 use crate::theme;
 use app_ui_kit::layout::{RAIL_ITEM_HEIGHT, RAIL_ITEM_WIDTH, RAIL_WIDTH};
+use app_ui_kit::spoken::{counted, joined};
 
 const ITEM_GAP: f32 = 2.;
 const ITEM_RADIUS: f32 = 8.;

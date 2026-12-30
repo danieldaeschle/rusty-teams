@@ -613,8 +613,13 @@ impl AdaptiveCard {
     }
 
     pub fn plain_text(&self) -> Option<String> {
+        self.text_where(&|_, initial| initial)
+    }
+
+    /// `visible` gets the id of an element and whether the card shows it at first.
+    pub fn text_where(&self, visible: &dyn Fn(Option<&str>, bool) -> bool) -> Option<String> {
         let mut lines = Vec::new();
-        collect_lines(&self.items, &mut lines);
+        collect_lines(&self.items, visible, &mut lines);
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
@@ -762,8 +767,13 @@ pub fn card_content_text(content: &str) -> Option<String> {
     AdaptiveCard::parse(content)?.plain_text()
 }
 
-fn collect_lines(items: &[CardItem], lines: &mut Vec<String>) {
-    for item in items.iter().filter(|item| item.visible) {
+fn collect_lines(
+    items: &[CardItem],
+    visible: &dyn Fn(Option<&str>, bool) -> bool,
+    lines: &mut Vec<String>,
+) {
+    let shown = |item: &&CardItem| visible(item.id.as_deref(), item.visible);
+    for item in items.iter().filter(shown) {
         match &item.element {
             CardElement::Text(text) => push_line(lines, &text.spans),
             CardElement::Facts(facts) => {
@@ -784,13 +794,14 @@ fn collect_lines(items: &[CardItem], lines: &mut Vec<String>) {
         }
         match &item.element {
             CardElement::Columns { columns, .. } => {
-                for column in columns.iter().filter(|column| column.visible) {
-                    collect_lines(&column.items, lines);
+                let shown = |column: &&CardColumn| visible(column.id.as_deref(), column.visible);
+                for column in columns.iter().filter(shown) {
+                    collect_lines(&column.items, visible, lines);
                 }
             }
             element => {
                 for nested in element.nested_items() {
-                    collect_lines(nested, lines);
+                    collect_lines(nested, visible, lines);
                 }
             }
         }

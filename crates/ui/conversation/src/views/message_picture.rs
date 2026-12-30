@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -98,10 +99,11 @@ impl RenderOnce for MessagePicture {
             .frame
             .group(group.clone())
             .cursor_pointer()
+            .role(Role::Button)
             .child(picture)
             .children(self.badge)
             .when(animated, |frame| frame.child(gif_button(playing, group)))
-            .on_click(move |_, _, cx| match &playback {
+            .on_press(move |_, _, cx| match &playback {
                 Some(playback) => playback.update(cx, |playback, cx| playback.toggle(cx)),
                 None => open(cx),
             });
