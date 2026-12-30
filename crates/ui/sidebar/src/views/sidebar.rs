@@ -1256,7 +1256,7 @@ impl SidebarView {
         let mut has_target = false;
         let teams_hidden = self.tab == SidebarTab::Chats
             && lists_channels(self.tab, state)
-            && state.collapsed.contains(TEAMS_SECTION_ID);
+            && self.teams_section_collapsed(cx);
         if self.tab == SidebarTab::Chats {
             let section_ids = self.section_ids.borrow();
             for id in section_ids.iter().filter(|id| !is_pending_folder(id)) {
@@ -1267,7 +1267,7 @@ impl SidebarView {
             }
             if lists_channels(self.tab, state) {
                 has_target = true;
-                if !state.collapsed.contains(TEAMS_SECTION_ID) {
+                if !teams_hidden {
                     return false;
                 }
             }
