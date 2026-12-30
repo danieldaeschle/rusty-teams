@@ -7716,4 +7716,52 @@ mod accessibility {
             .unwrap();
         assert_eq!(role, "MultilineTextInput");
     }
+
+    #[gpui_kit::test]
+    fn paste_and_copy_primary_shortcut_precedence(cx: &mut TestAppContext) {
+        use gpui_kit::component::input::{Copy, Paste};
+        use gpui_kit::{AsKeystroke, Focusable};
+
+        let (handle, host) = open_host(cx);
+        let (paste_key, paste_platform, paste_ctrl, copy_key, copy_platform, copy_ctrl) = cx
+            .update_window(handle, |_, window, cx| {
+                focus_message_box(&host, window, cx);
+                window.render_frame(cx);
+                let focus_handle = host.read(cx).composer.read(cx).input.focus_handle(cx);
+                let paste_binding = window
+                    .highest_precedence_binding_for_action_in(&Paste, &focus_handle)
+                    .expect("Paste should have a binding");
+                let copy_binding = window
+                    .highest_precedence_binding_for_action_in(&Copy, &focus_handle)
+                    .expect("Copy should have a binding");
+                let pk = paste_binding.keystrokes()[0].as_keystroke();
+                let ck = copy_binding.keystrokes()[0].as_keystroke();
+                (
+                    pk.key.clone(),
+                    pk.modifiers.platform,
+                    pk.modifiers.control,
+                    ck.key.clone(),
+                    ck.modifiers.platform,
+                    ck.modifiers.control,
+                )
+            })
+            .unwrap();
+
+        #[cfg(target_os = "macos")]
+        {
+            let _ = (paste_ctrl, copy_ctrl);
+            assert_eq!(paste_key, "v");
+            assert!(paste_platform);
+            assert_eq!(copy_key, "c");
+            assert!(copy_platform);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (paste_platform, copy_platform);
+            assert_eq!(paste_key, "v");
+            assert!(paste_ctrl);
+            assert_eq!(copy_key, "c");
+            assert!(copy_ctrl);
+        }
+    }
 }
