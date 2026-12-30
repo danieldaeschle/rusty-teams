@@ -480,6 +480,7 @@ impl NotificationCenter {
             _agent_subscription: agent_subscription,
             waker: Arc::new(waker),
         };
+        center.stack.stay = center.settings.stay;
         center.refresh_badge(cx);
         single_instance::wake_on_command(&center.waker);
         #[cfg(windows)]
@@ -758,6 +759,7 @@ impl NotificationCenter {
         let was_in_app = self.settings.in_app_only;
         let used_system = self.settings.use_system_notifications();
         change(&mut self.settings);
+        self.stack.stay = self.settings.stay;
         settings::save(&self.app.read(cx).store, &self.settings);
         if used_system != self.settings.use_system_notifications() {
             self.native_status = None;

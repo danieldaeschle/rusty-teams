@@ -390,6 +390,12 @@ settings:
     hide_in_calls_detail: Без спливних повідомлень, поки триває виклик
     position: Розташування на екрані
     position_detail: Кут основного екрана
+    stay: "Закрити сповіщення через визначений час"
+    stay_detail: "Автоматично: 6 секунд, згадки 10"
+    stay_automatic: "Автоматично"
+    stay_seconds: "%{count} секунд"
+    stay_minute: "1 хвилина"
+    stay_minutes: "%{count} хвилин"
     test: Тестове сповіщення
     test_detail: Показує спливне сповіщення з налаштуваннями вище
     system_notifications: Використовувати системні сповіщення для повідомлень

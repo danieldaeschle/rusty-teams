@@ -392,6 +392,12 @@ settings:
     hide_in_calls_detail: No message toasts while a call is active
     position: Position on the screen
     position_detail: Corner of the main screen
+    stay: "Dismiss notifications after this amount of time"
+    stay_detail: "Automatic: 6 seconds, mentions 10"
+    stay_automatic: "Automatic"
+    stay_seconds: "%{count} seconds"
+    stay_minute: "1 minute"
+    stay_minutes: "%{count} minutes"
     test: Test notification
     test_detail: Shows a toast with the settings above
     system_notifications: Use system notifications for messages

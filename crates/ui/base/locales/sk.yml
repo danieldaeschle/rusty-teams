@@ -390,6 +390,12 @@ settings:
     hide_in_calls_detail: Počas aktívneho hovoru nezobrazovať vyskakovacie upozornenia na správy
     position: "Umiestnenie na obrazovke"
     position_detail: Roh hlavnej obrazovky
+    stay: "Zrušiť oznámenia po uplynutí tohto času"
+    stay_detail: "Automaticky: 6 sekúnd, zmienky 10"
+    stay_automatic: "Automaticky"
+    stay_seconds: "%{count} sekúnd"
+    stay_minute: "1 minúta"
+    stay_minutes: "%{count} minút"
     test: Testovacie upozornenie
     test_detail: Zobrazí vyskakovacie upozornenie s vyššie uvedenými nastaveniami
     system_notifications: Používať systémové upozornenia na správy

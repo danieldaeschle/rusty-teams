@@ -390,6 +390,12 @@ settings:
     hide_in_calls_detail: "통화 중에는 메시지 팝업 알림을 표시하지 않습니다"
     position: "화면상의 위치"
     position_detail: "주 화면의 모서리"
+    stay: "이 시간 후 알림 해제"
+    stay_detail: "자동: 6초, 멘션은 10초"
+    stay_automatic: "자동"
+    stay_seconds: "%{count}초"
+    stay_minute: "1분"
+    stay_minutes: "%{count}분"
     test: "테스트 알림"
     test_detail: "위 설정으로 팝업 알림을 표시합니다"
     system_notifications: 메시지에 시스템 알림 사용

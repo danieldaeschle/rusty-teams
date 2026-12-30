@@ -390,6 +390,12 @@ settings:
     hide_in_calls_detail: 通話進行中不顯示訊息快顯通知
     position: "在畫面上的位置"
     position_detail: 主螢幕的角落
+    stay: "超過此時間後關閉通知"
+    stay_detail: "自動：6 秒，提及為 10 秒"
+    stay_automatic: "自動"
+    stay_seconds: "%{count} 秒"
+    stay_minute: "1 分鐘"
+    stay_minutes: "%{count} 分鐘"
     test: 測試通知
     test_detail: 依上方設定顯示測試通知
     system_notifications: 使用系統通知接收訊息提醒

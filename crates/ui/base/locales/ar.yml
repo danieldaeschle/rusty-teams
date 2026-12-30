@@ -390,6 +390,12 @@ settings:
     hide_in_calls_detail: لا رسائل منبثقة أثناء نشاط مكالمة
     position: الموضع على الشاشة
     position_detail: زاوية الشاشة الرئيسية
+    stay: "تجاهل الإعلامات بعد هذا المقدار من الوقت"
+    stay_detail: "تلقائي: 6 ثوانٍ، والإشارات 10"
+    stay_automatic: "تلقائي"
+    stay_seconds: "عدد الثواني: %{count}"
+    stay_minute: "دقيقة واحدة"
+    stay_minutes: "عدد الدقائق: %{count}"
     test: إشعار اختبار
     test_detail: يعرض رسالة منبثقة بالإعدادات أعلاه
     system_notifications: استخدام إشعارات النظام للرسائل

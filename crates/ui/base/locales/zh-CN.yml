@@ -390,6 +390,12 @@ settings:
     hide_in_calls_detail: 通话期间不弹出消息通知
     position: 屏幕上的位置
     position_detail: 主显示器的角落
+    stay: "在此时间后关闭通知"
+    stay_detail: "自动：6 秒，提及为 10 秒"
+    stay_automatic: "自动"
+    stay_seconds: "%{count} 秒"
+    stay_minute: "1 分钟"
+    stay_minutes: "%{count} 分钟"
     test: 测试通知
     test_detail: 按上述设置显示一条弹出通知
     system_notifications: 使用系统通知接收消息提醒
