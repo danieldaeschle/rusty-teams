@@ -10,6 +10,8 @@ supersedes: 0030 (for accounts added in the app)
 
 ADR 0030 runs every account as a process of its own. Teams for desktop shows several accounts in one window: the profile menu lists them, a click switches, "Add another account" adds one, and notifications come from all of them. #395 asks for that. A guest org already has an engine, a cache and a state of its own in the same process (ADR 0041), so an account can be loaded the same way.
 
+The base for this was the work of Chris Kruining (@chris-kruining) and Marco De Nittis (@mdnmdn) in #1261, and the reviews there.
+
 ## Decision
 
 - The default start keeps a list of accounts in `accounts.json` in the default account's data folder: the folders of ADR 0030 in the order of the menu, and the account shown last. Every one of them is loaded at start, with its own session, sign-in browser, cache and presence.
