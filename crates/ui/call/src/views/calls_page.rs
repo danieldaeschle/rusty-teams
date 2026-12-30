@@ -9,8 +9,11 @@ use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_heading, read_text};
+
 use super::avatar::person_avatar;
 use super::new_chat::{INPUT_MIN_WIDTH, NarrowField, NewChatDraft};
+use super::profile_card::audio_call_tooltip;
 use super::scroll_edge::{scroll_offset, with_top_edge};
 use super::widgets::{icon, menu_icon, symbol};
 use crate::app_state::{AppEvent, AppState};
@@ -78,6 +81,14 @@ fn row_avatar(directory: &crate::data::Directory, row: &CallRow, size: f32) -> A
     }
 }
 
+fn row_words(row: &CallRow) -> String {
+    joined([
+        row.title.clone(),
+        row.subline.clone(),
+        row.time_label.clone(),
+    ])
+}
+
 fn call_row(
     state: &Entity<AppState>,
     row: &CallRow,
@@ -102,6 +113,7 @@ fn call_row(
     let can_add_to_speed_dial = can_call_back && !on_speed_dial;
     h_flex()
         .id(group.clone())
+        .button_named(row_words(row))
         .debug_selector({
             let group = group.clone();
             move || group.to_string()
@@ -174,6 +186,8 @@ fn call_row(
                     .invisible()
                     .group_hover(group, |button| button.visible())
                     .hover(|button| button.bg(theme::border_strong()))
+                    // Shows only under the mouse, and a screen reader's press would reach the row
+                    // under it. The details have the same button.
                     .tooltip(|window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(tr("calls.page.call_back"))
                             .build(window, cx)
@@ -187,7 +201,7 @@ fn call_row(
                     }),
             )
         })
-        .on_click(move |_, window, cx| show_details(window, cx))
+        .on_press(move |_, window, cx| show_details(window, cx))
         .context_menu(move |popup, _, _| {
             let call_state = menu_state.clone();
             let call_row = menu_row.clone();
@@ -246,6 +260,8 @@ fn history_filters(state: &Entity<AppState>, current: HistoryFilter) -> AnyEleme
                 "calls-filter-{}",
                 filter.label()
             )))
+            .button_named(filter.label())
+            .aria_toggled(selected.into())
             .debug_selector(move || history_filter_selector(index))
             .h(px(HISTORY_FILTER_HEIGHT))
             .px(px(10.))
@@ -264,7 +280,7 @@ fn history_filters(state: &Entity<AppState>, current: HistoryFilter) -> AnyEleme
                     .hover(|pill| pill.bg(theme::border_strong()))
             })
             .child(filter.label())
-            .on_click(move |_, _, cx| {
+            .on_press(move |_, _, cx| {
                 state.update(cx, |state, cx| state.set_call_history_filter(filter, cx))
             })
     });
@@ -279,14 +295,13 @@ fn history_filters(state: &Entity<AppState>, current: HistoryFilter) -> AnyEleme
 }
 
 fn empty_row(text: &'static str) -> AnyElement {
-    div()
+    read_text("calls-history-empty", text)
         .h(px(EMPTY_HEIGHT))
         .flex()
         .items_center()
         .justify_center()
         .text_size(theme::text_label())
         .text_color(theme::text_muted())
-        .child(text)
         .into_any_element()
 }
 
@@ -298,7 +313,11 @@ fn expired_row() -> AnyElement {
         .px(px(10.))
         .text_size(theme::text_small())
         .text_color(theme::text_muted())
-        .child(div().w_full().text_center().child(tr("calls.page.expired")))
+        .child(
+            read_text("calls-history-expired", tr("calls.page.expired"))
+                .w_full()
+                .text_center(),
+        )
         .into_any_element()
 }
 
@@ -313,6 +332,7 @@ fn speed_dial_row(
     let menu_user_id = entry.user_id.clone();
     h_flex()
         .id(SharedString::from(format!("speed-dial-{}", entry.user_id)))
+        .button_named(audio_call_tooltip(&entry.name))
         .h(px(CALL_ROW_HEIGHT))
         .flex_none()
         .px(px(10.))
@@ -336,7 +356,7 @@ fn speed_dial_row(
                 .text_color(theme::text())
                 .child(entry.name.clone()),
         )
-        .on_click(move |_, _, cx| {
+        .on_press(move |_, _, cx| {
             click_state.update(cx, |state, cx| state.call_person(&user_id, false, cx));
         })
         .context_menu(move |popup, _, _| {
@@ -548,12 +568,11 @@ impl CallsPage {
             .justify_center()
             .gap(px(12.))
             .child(
-                div()
+                read_text("speed-dial-empty", tr("calls.page.speed_dial_empty"))
                     .px(px(20.))
                     .text_center()
                     .text_size(theme::text_label())
-                    .text_color(theme::text_muted())
-                    .child(tr("calls.page.speed_dial_empty")),
+                    .text_color(theme::text_muted()),
             )
             .child(
                 Button::new("speed-dial-empty-add")
@@ -603,11 +622,10 @@ impl CallsPage {
                     .items_center()
                     .justify_between()
                     .child(
-                        div()
+                        read_heading("speed-dial-title", tr("calls.page.speed_dial"))
                             .text_size(theme::text_body())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child(tr("calls.page.speed_dial")),
+                            .text_color(theme::text()),
                     )
                     .child(
                         div()
@@ -619,14 +637,9 @@ impl CallsPage {
                             .rounded(px(6.))
                             .cursor_pointer()
                             .hover(|button| button.bg(theme::row_hover()))
-                            .tooltip(|window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(tr(
-                                    "calls.page.speed_dial_add",
-                                ))
-                                .build(window, cx)
-                            })
+                            .icon_button_named(tr("calls.page.speed_dial_add"))
                             .child(symbol("person_add", 18., theme::text_soft()))
-                            .on_click(cx.listener(|this, _, window, cx| {
+                            .on_press(cx.listener(|this, _, window, cx| {
                                 this.open_speed_dial_add(window, cx)
                             })),
                     ),
@@ -645,12 +658,11 @@ impl CallsPage {
         let can_call = !row.meeting && row.user_id.is_some();
         let (call_app, call_row) = (self.app.clone(), row.clone());
         let (chat_app, chat_row) = (self.app.clone(), row.clone());
-        let line = |text: String, color| {
-            div()
+        let line = |id: &'static str, text: String, color| {
+            read_text(id, text)
                 .text_center()
                 .text_size(theme::text_label())
                 .text_color(color)
-                .child(text)
         };
         v_flex()
             .debug_selector(|| CALLS_DETAILS_TAG.into())
@@ -675,21 +687,15 @@ impl CallsPage {
                             .rounded(px(6.))
                             .cursor_pointer()
                             .hover(|button| button.bg(theme::row_hover()))
-                            .tooltip(|window, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(tr(
-                                    "calls.meeting.back_to_form",
-                                ))
-                                .build(window, cx)
-                            })
+                            .icon_button_named(tr("calls.meeting.back_to_form"))
                             .child(icon(IconName::ArrowLeft, 16., theme::text_soft()))
-                            .on_click(cx.listener(|this, _, _, cx| this.show_details(None, cx))),
+                            .on_press(cx.listener(|this, _, _, cx| this.show_details(None, cx))),
                     )
                     .child(
-                        div()
+                        read_heading("call-details-title", tr("calls.page.details"))
                             .text_size(theme::text_body())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child(tr("calls.page.details")),
+                            .text_color(theme::text()),
                     ),
             )
             .child(
@@ -703,14 +709,14 @@ impl CallsPage {
                     .items_center()
                     .child(row_avatar(&state.directory, row, DETAILS_AVATAR_SIZE))
                     .child(
-                        div()
+                        read_text("call-details-name", row.title.clone())
                             .text_center()
                             .text_size(theme::text_heading())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child(row.title.clone()),
+                            .text_color(theme::text()),
                     )
                     .child(line(
+                        "call-details-kind",
                         row.subline.clone(),
                         if row.missed {
                             theme::red_soft()
@@ -718,7 +724,11 @@ impl CallsPage {
                             theme::text_soft()
                         },
                     ))
-                    .child(line(row.when_label.clone(), theme::text_muted()))
+                    .child(line(
+                        "call-details-when",
+                        row.when_label.clone(),
+                        theme::text_muted(),
+                    ))
                     .child(
                         h_flex()
                             .pt(px(8.))
@@ -857,15 +867,14 @@ impl CallsPage {
                     .child(
                         // As tall as a filter: the title is as far from the top with
                         // the filters under it as with the filters beside it.
-                        div()
+                        read_heading("calls-history-title", tr("calls.page.history"))
                             .debug_selector(|| CALLS_HISTORY_TITLE_TAG.into())
                             .h(px(HISTORY_FILTER_HEIGHT))
                             .flex()
                             .items_center()
                             .text_size(theme::text_body())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child(tr("calls.page.history")),
+                            .text_color(theme::text()),
                     )
                     .child(history_filters(&self.app, filter)),
             )
@@ -904,11 +913,10 @@ impl Render for CallsPage {
                     .px(px(PAGE_PADDING))
                     .items_center()
                     .child(
-                        div()
+                        read_heading("calls-title", tr("calls.page.title"))
                             .text_size(theme::text_heading())
                             .font_weight(FontWeight::BOLD)
-                            .text_color(theme::text())
-                            .child(tr("calls.page.title")),
+                            .text_color(theme::text()),
                     )
                     .when(!wide, |header| {
                         header.child(div().flex_1()).child(
@@ -918,6 +926,7 @@ impl Render for CallsPage {
                                 .icon(IconName::Users)
                                 .label(tr("calls.page.speed_dial"))
                                 .selected(self.speed_dial_open)
+                                .toggled(self.speed_dial_open)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.speed_dial_open = !this.speed_dial_open;
                                     this.details = None;
