@@ -5566,6 +5566,29 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_chat_request_marked_unread_is_not_read_before_it_is_accepted(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut asked = chat("asked", "First", true);
+        asked.request = Some(true);
+        store.upsert_chats(&[asked]).unwrap();
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), mode)));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.reload_sidebar(cx);
+                state.selection = Some(Selection::Chat("asked".into()));
+                state.follow_unread_mark("asked".into(), true);
+                state.select(Selection::Chat("asked".into()), cx);
+            })
+        });
+        assert!(store.chat("asked").unwrap().unwrap().unread);
+    }
+
+    #[gpui_kit::test]
     fn the_badge_goes_while_the_read_mark_is_on_its_way_and_returns_when_it_fails(
         cx: &mut TestAppContext,
     ) {

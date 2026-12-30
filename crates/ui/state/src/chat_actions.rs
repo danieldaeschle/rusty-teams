@@ -41,9 +41,12 @@ impl AppState {
         self.keep_unread.remove(chat_id);
     }
 
-    /// Writing in the chat or a click on it ends its mark as unread.
+    /// Writing in the chat or a click on it ends its mark as unread. A request stays unread until it
+    /// is accepted: the sender must not learn that it was read.
     pub fn read_kept_unread(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        if self.keeps_unread(chat_id) {
+        if self.is_chat_request(chat_id) {
+            self.stop_keeping_unread(chat_id);
+        } else if self.keeps_unread(chat_id) {
             self.mark_chat_read(chat_id, cx);
         }
     }
