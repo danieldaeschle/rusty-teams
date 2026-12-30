@@ -3049,6 +3049,8 @@ share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  messages_error: "他の項目を読み込めませんでした。"
+  messages_loading: "読み込み中…"
   access_overview: "アクセスの管理"
   access_people: "ユーザー"
   access_groups: "グループ"

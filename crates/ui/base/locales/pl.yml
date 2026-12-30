@@ -3442,6 +3442,8 @@ share_bar:
   keep_visible: "Zostaw pasek widoczny"
   unpin: "Odepnij pasek"
 shared_tab:
+  messages_error: "Nie udało się załadować kolejnych elementów."
+  messages_loading: "Ładowanie…"
   access_overview: "Zarządzaj dostępem"
   access_people: "Osoby"
   access_groups: "Grupy"

@@ -3442,6 +3442,8 @@ share_bar:
   keep_visible: "Ponechať panel viditeľný"
   unpin: "Odopnúť panel"
 shared_tab:
+  messages_error: "Ďalšie položky sa nepodarilo načítať."
+  messages_loading: "Načítava sa…"
   access_overview: "Spravovať prístup"
   access_people: "Ľudia"
   access_groups: "Skupiny"

@@ -1376,6 +1376,9 @@ impl ConversationView {
             let this = cx.weak_entity();
             cx.defer(move |cx| {
                 this.update(cx, |this, cx| {
+                    if this.shared_active() || this.recap_active() || this.channel_details_open {
+                        this.refresh_shared_items(cx);
+                    }
                     this.mark_read(ReadTrigger::Open, cx);
                     cx.notify();
                 })
@@ -1485,6 +1488,7 @@ impl ConversationView {
             AppEvent::Jump => self.apply_pending_jump(cx),
             AppEvent::Status => {
                 self.cancel_bulk_delete_if_session_changed(cx);
+                self.refresh_shared_after_visibility_change(cx);
                 self.load_after_connect(cx);
                 if let Some(current) = self.current.as_mut()
                     && current.sync.failed
@@ -1493,7 +1497,10 @@ impl ConversationView {
                 }
                 self.start_fetch(cx);
             }
-            AppEvent::EngineReady => self.cancel_bulk_delete_if_session_changed(cx),
+            AppEvent::EngineReady => {
+                self.cancel_bulk_delete_if_session_changed(cx);
+                self.refresh_shared_after_visibility_change(cx);
+            }
             AppEvent::Directory => {
                 self.refresh_reactor_names(cx);
                 cx.notify();

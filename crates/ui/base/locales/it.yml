@@ -3442,6 +3442,8 @@ share_bar:
   keep_visible: Mantieni visibile la barra
   unpin: Non fissare più la barra
 shared_tab:
+  messages_error: "Impossibile caricare altri elementi."
+  messages_loading: "Caricamento…"
   access_overview: "Gestisci accesso"
   access_people: "Persone"
   access_groups: "Gruppi"

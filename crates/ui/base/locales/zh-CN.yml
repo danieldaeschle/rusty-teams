@@ -3442,6 +3442,8 @@ share_bar:
   keep_visible: "保持控制栏可见"
   unpin: "取消固定控制栏"
 shared_tab:
+  messages_error: "无法加载更多项目。"
+  messages_loading: "正在加载…"
   access_overview: "管理访问权限"
   access_people: "人员"
   access_groups: "组"

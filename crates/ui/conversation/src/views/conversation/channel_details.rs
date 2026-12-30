@@ -350,7 +350,7 @@ impl ConversationView {
                 .child(self.channel_options_section(&channel_id, cx))
                 .children(self.channel_updates_section(&channel_id, cx));
         }
-        let (shared_rows, more_shared) = shared_file_rows(&self.shared.items);
+        let (shared_rows, more_shared) = shared_file_rows(self.initial_shared_items(cx));
         if !expanded && !shared_rows.is_empty() {
             let mut section = v_flex()
                 .w_full()
@@ -599,6 +599,7 @@ impl ConversationView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let (channel_id, message_id) = (channel_id.to_owned(), row.message_id.clone());
+        let generation = self.initial_shared_generation();
         h_flex()
             .id(SharedString::from(format!(
                 "shared-file-{}-{}",
@@ -635,7 +636,13 @@ impl ConversationView {
                     }),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.jump_to_message(&channel_id, &message_id, cx);
+                if this.channel_details_open
+                    && this.initial_message_cache_current(cx)
+                    && this.initial_shared_generation() == generation
+                    && this.details_conversation_id().as_deref() == Some(channel_id.as_str())
+                {
+                    this.jump_to_message(&channel_id, &message_id, cx);
+                }
             }))
             .into_any_element()
     }

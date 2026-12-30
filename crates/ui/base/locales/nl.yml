@@ -1014,6 +1014,8 @@ regional:
     tw: Taiwan
     us: Verenigde Staten
 shared_tab:
+  messages_error: "Er konden geen extra items worden geladen."
+  messages_loading: "Laden…"
   empty_chat: "Geen inhoud gedeeld in deze chat"
   empty_chat_hint: "Deel bestanden of koppelingen in deze chat en deze worden hier weergegeven"
   empty_chat_files: "Geen bestanden gedeeld in deze chat"

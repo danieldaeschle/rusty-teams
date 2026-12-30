@@ -3442,6 +3442,8 @@ share_bar:
   keep_visible: "Giữ thanh luôn hiển thị"
   unpin: "Bỏ ghim thanh"
 shared_tab:
+  messages_error: "Không thể tải thêm mục."
+  messages_loading: "Đang tải…"
   access_overview: "Quản lý quyền truy nhập"
   access_people: "Mọi người"
   access_groups: "Nhóm"

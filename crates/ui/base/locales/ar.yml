@@ -3442,6 +3442,8 @@ share_bar:
   keep_visible: "إبقاء الشريط ظاهرًا"
   unpin: "إلغاء تثبيت الشريط"
 shared_tab:
+  messages_error: "تعذّر تحميل المزيد من العناصر."
+  messages_loading: "جارٍ التحميل…"
   access_overview: "إدارة الوصول"
   access_people: "الأشخاص"
   access_groups: "المجموعات"

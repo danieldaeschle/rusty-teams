@@ -3442,6 +3442,8 @@ share_bar:
   keep_visible: "도구 모음 고정"
   unpin: "도구 모음을 고정 해제"
 shared_tab:
+  messages_error: "항목을 더 불러올 수 없습니다."
+  messages_loading: "로드 중…"
   access_overview: "액세스 관리"
   access_people: "사용자"
   access_groups: "그룹"

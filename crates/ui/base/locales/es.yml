@@ -1025,6 +1025,8 @@ regional:
     tw: Taiwán
     us: Estados Unidos
 shared_tab:
+  messages_error: "No se han podido cargar más elementos."
+  messages_loading: "Cargando…"
   empty_chat: "No hay contenido compartido en este chat"
   empty_chat_hint: "Empieza a compartir archivos o vínculos en este chat y aparecerán aquí"
   empty_chat_files: "No hay archivos compartidos en este chat"

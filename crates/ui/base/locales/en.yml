@@ -3442,6 +3442,8 @@ share_bar:
   keep_visible: "Keep the bar visible"
   unpin: "Unpin the bar"
 shared_tab:
+  messages_error: "Could not load more items."
+  messages_loading: "Loading…"
   access_overview: "Manage access"
   access_people: "People"
   access_groups: "Groups"

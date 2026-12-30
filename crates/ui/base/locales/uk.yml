@@ -3442,6 +3442,8 @@ share_bar:
   keep_visible: "Завжди показувати панель"
   unpin: "Відкріпити панель"
 shared_tab:
+  messages_error: "Не вдалося завантажити інші елементи."
+  messages_loading: "Завантаження…"
   access_overview: "Керувати доступом"
   access_people: "Люди"
   access_groups: "Групи"

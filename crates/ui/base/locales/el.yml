@@ -3442,6 +3442,8 @@ share_bar:
   keep_visible: "Διατήρηση της γραμμής ορατής"
   unpin: "Ξεκαρφίτσωμα γραμμής"
 shared_tab:
+  messages_error: "Δεν ήταν δυνατή η φόρτωση περισσότερων στοιχείων."
+  messages_loading: "Φόρτωση…"
   access_overview: "Διαχείριση πρόσβασης"
   access_people: "Άτομα"
   access_groups: "Ομάδες"
