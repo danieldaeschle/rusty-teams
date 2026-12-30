@@ -269,6 +269,7 @@ mod tests {
                     BackendEvent::Synced {
                         at: chrono::Utc::now(),
                         full: true,
+                        closes_gap: true,
                     },
                     cx,
                 )

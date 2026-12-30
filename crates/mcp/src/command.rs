@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -18,6 +19,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use store::Store;
 
+use crate::events::{cursor_from_seq, parse_cursor};
 use crate::hub::{
     AbsenceChange, AgentHub, AppRequest, CallParticipantAction, CallParticipantRole, ChosenMeeting,
     EventKind, EventName, ForwardedFrom, MeetingAnswer, MeetingEdit, MeetingForward,
@@ -80,6 +82,8 @@ const NO_FOLDER: &str = "none";
 const ORGANIZE_DISABLED: &str =
     "organizing the chat list is turned off (enable it in Rusty Teams Settings > MCP and CLI)";
 const MAX_WAIT_SECONDS: u64 = 50;
+/// How long a list loads the newer messages of more and more conversations.
+const LOADING_LIMIT: Duration = Duration::from_secs(60);
 /// Teams takes a message within a second or two. After this the command ends without its id.
 const DELIVERY_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -998,8 +1002,8 @@ struct TranscriptAsked {
 
 #[derive(Debug, Deserialize)]
 struct EventsAsked {
-    /// Where the last answer ended. Without it, everything from now on.
-    since: Option<u64>,
+    /// A cursor of an event or of the last answer. Without it, everything from now on.
+    since: Option<String>,
     #[serde(default)]
     conversations: Vec<String>,
     #[serde(default)]
@@ -1013,6 +1017,9 @@ struct WaitAsked {
     since: u64,
     timeout_seconds: Option<u64>,
 }
+
+/// Stands where events are gone, because the app was restarted or too much happened.
+const EVENTS_MISSING: &str = "events_missing";
 
 fn is_own_folder(kind: &str) -> bool {
     let kind = kind.to_ascii_lowercase();
@@ -2221,6 +2228,13 @@ impl Commands {
                 "--unread only works without a conversation",
             ));
         }
+        let mut incomplete = false;
+        if let Some(since) = asked.since
+            && asked.page.cursor.is_none()
+        {
+            let refresh = self.tools.refresh_conversation(&conversation, since);
+            incomplete = !refresh.await.map_err(Failure::from_tool)?;
+        }
         let page = self
             .tools
             .read_messages(Parameters(ReadMessagesParams {
@@ -2254,7 +2268,11 @@ impl Commands {
             })
             .map(renamed)
             .collect();
-        Ok(json!({"items": items, "next_cursor": next}))
+        let mut list = json!({"items": items, "next_cursor": next});
+        if incomplete {
+            list["incomplete"] = json!(true);
+        }
+        Ok(list)
     }
 
     async fn saved(&self, asked: MessagesAsked) -> Answer {
@@ -2379,18 +2397,21 @@ impl Commands {
         if asked.thread.is_some() {
             return Err(Failure::argument("--thread needs a conversation"));
         }
-        let page = self
-            .tools
-            .recent_messages(Parameters(RecentMessagesParams {
+        let deadline = tokio::time::Instant::now() + LOADING_LIMIT;
+        let (mut page, refreshed) = loop {
+            let params = RecentMessagesParams {
                 since: asked.since,
                 limit: Some(asked.page.limit()),
                 unread_only: Some(asked.unread),
                 kinds: None,
                 cursor: asked.page.cursor.clone(),
-            }))
-            .await
-            .map_err(Failure::from_tool)?;
-        let mut page: Value = serde_json::from_str(&page).map_err(Failure::internal)?;
+            };
+            let page = self.tools.recent_page(params).await;
+            let (page, refreshed) = page.map_err(Failure::from_tool)?;
+            if !refreshed.more || tokio::time::Instant::now() >= deadline {
+                break (page, refreshed);
+            }
+        };
         let items: Vec<Value> = match page["messages"].take() {
             Value::Array(messages) => messages
                 .into_iter()
@@ -2401,7 +2422,11 @@ impl Commands {
                 .collect(),
             _ => Vec::new(),
         };
-        Ok(json!({"items": items, "next_cursor": page["next_cursor"].take()}))
+        let mut list = json!({"items": items, "next_cursor": page["next_cursor"].take()});
+        if refreshed.incomplete() {
+            list["incomplete"] = json!(true);
+        }
+        Ok(list)
     }
 
     async fn message_with_link(&self, asked: MessageAsked) -> Answer {
@@ -3745,6 +3770,7 @@ impl Commands {
     }
 
     /// What happens in the allowed conversations. No `items` when nothing did until the timeout.
+    /// When events after `since` are gone, the first item says so and the answer comes at once.
     async fn events(&self, asked: EventsAsked) -> Answer {
         if !asked.conversations.is_empty() {
             let store = self.store()?;
@@ -3753,15 +3779,28 @@ impl Commands {
             }
         }
         let types = EventName::parse_all(&asked.types).map_err(Failure::argument)?;
-        let seconds = asked.timeout_seconds.unwrap_or(MAX_WAIT_SECONDS);
+        let epoch = self.hub.events_epoch();
+        let (mut since, gone) = match &asked.since {
+            None => (self.hub.last_seq(), false),
+            Some(cursor) => match parse_cursor(epoch, cursor) {
+                Ok(Some(seq)) => (seq, self.hub.events_gone(seq)),
+                // From before the app started: all that happened since then is new.
+                Ok(None) => (0, true),
+                Err(()) => return Err(Failure::argument("this is no cursor of event watch")),
+            },
+        };
+        let seconds = match gone {
+            true => 0,
+            false => asked.timeout_seconds.unwrap_or(MAX_WAIT_SECONDS),
+        };
         let deadline = tokio::time::Instant::now()
             + std::time::Duration::from_secs(seconds.min(MAX_WAIT_SECONDS));
-        let mut since = asked.since.unwrap_or_else(|| self.hub.last_seq());
         loop {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
             let (events, next) = (self.hub).wait_events_of(Some(since), left, &types).await;
             since = next;
-            let items: Vec<Value> = events
+            let mut first = None;
+            let mut items: Vec<Value> = events
                 .iter()
                 .filter(|event| {
                     asked.conversations.is_empty()
@@ -3774,12 +3813,24 @@ impl Commands {
                 .filter_map(|event| {
                     let mut item = serde_json::to_value(event).ok()?;
                     item["time"] = json!(timestamp(event.at));
+                    item["cursor"] = json!(cursor_from_seq(epoch, event.seq));
                     item.as_object_mut()?.remove("seq");
+                    first.get_or_insert(event.seq);
                     Some(item)
                 })
                 .collect();
+            if gone {
+                // Going on from here must not find the same events missing again.
+                let known = first.map_or(next, |seq| seq - 1);
+                let missing = json!({
+                    "type": EVENTS_MISSING,
+                    "time": timestamp(Utc::now()),
+                    "cursor": cursor_from_seq(epoch, known),
+                });
+                items.insert(0, missing);
+            }
             if !items.is_empty() || tokio::time::Instant::now() >= deadline {
-                return Ok(json!({"items": items, "since": since}));
+                return Ok(json!({"items": items, "since": cursor_from_seq(epoch, since)}));
             }
         }
     }
