@@ -2493,6 +2493,8 @@ composer:
     copy: "Kopyala"
     paste: "Yapıştır"
     select_all: "Tümünü seç"
+    edit_link: "Bağlantıyı düzenle"
+    remove_link: "Bağlantıyı kaldır"
   attach:
     attach_failed: "%{name} eklenemedi."
     button: Dosya ekle
@@ -2591,6 +2593,8 @@ composer:
     more: Diğer seçenekler
     link_apply: Uygula
     link_invalid: Yalnızca http, https ve mailto bağlantıları
+    link_text: "Görüntülenecek metin"
+    link_address: "Adres"
     style_paragraph: Paragraf
     style_heading_1: Başlık 1
     style_heading_2: Başlık 2

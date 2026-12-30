@@ -419,6 +419,7 @@ pub enum Mode<'a> {
         overlay: &'a mut dyn FnMut(FormatButton) -> Option<AnyElement>,
     },
     Link {
+        text: Option<&'a Entity<InputState>>,
         field: &'a Entity<InputState>,
         refused: bool,
         on_apply: ApplyHandler,
@@ -684,24 +685,44 @@ fn menu_row(
         .children(overlay.map(overlay_beside))
 }
 
-fn link_editor(field: &Entity<InputState>, refused: bool, on_apply: ApplyHandler) -> Div {
+fn link_field(field: &Entity<InputState>, label: &str, refused: bool) -> Div {
+    div()
+        .h(px(BUTTON))
+        .rounded(px(6.))
+        .border_1()
+        .border_color(if refused {
+            theme::red()
+        } else {
+            theme::accent()
+        })
+        .bg(theme::popup_hover())
+        .child(
+            Input::new(field)
+                .appearance(false)
+                .bordered(false)
+                .aria_label(tr(label)),
+        )
+}
+
+fn link_label(label: &str) -> Div {
+    div()
+        .pb(px(4.))
+        .px(px(2.))
+        .text_size(theme::text_caption())
+        .text_color(theme::text_soft())
+        .child(tr(label))
+}
+
+fn link_editor(
+    text: Option<&Entity<InputState>>,
+    field: &Entity<InputState>,
+    refused: bool,
+    on_apply: ApplyHandler,
+) -> Div {
     let row = h_flex()
         .gap(px(BUTTON_GAP * 2.))
         .items_center()
-        .child(
-            div()
-                .w(px(LINK_FIELD_WIDTH))
-                .h(px(BUTTON))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(if refused {
-                    theme::red()
-                } else {
-                    theme::accent()
-                })
-                .bg(theme::popup_hover())
-                .child(Input::new(field).appearance(false).bordered(false)),
-        )
+        .child(link_field(field, "composer.format.link_address", refused).w(px(LINK_FIELD_WIDTH)))
         .child(
             div()
                 .id("format-link-apply")
@@ -725,7 +746,15 @@ fn link_editor(field: &Entity<InputState>, refused: bool, on_apply: ApplyHandler
                 })
                 .on_click(move |_, window, cx| on_apply(window, cx)),
         );
-    v_flex().child(row).when(refused, |editor| {
+    let editor = v_flex()
+        .when_some(text, |editor, text| {
+            editor
+                .child(link_label("composer.format.link_text"))
+                .child(link_field(text, "composer.format.link_text", false).mb(px(PADDING)))
+        })
+        .child(link_label("composer.format.link_address"))
+        .child(row);
+    editor.when(refused, |editor| {
         editor.child(
             div()
                 .pt(px(4.))
@@ -770,10 +799,11 @@ pub fn render(placement: Placement, mode: Mode<'_>) -> AnyElement {
             overlay,
         } => bar(state, on_press, overlay),
         Mode::Link {
+            text,
             field,
             refused,
             on_apply,
-        } => link_editor(field, refused, on_apply),
+        } => link_editor(text, field, refused, on_apply),
     };
     deferred(
         anchored()

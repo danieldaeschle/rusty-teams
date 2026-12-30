@@ -16,11 +16,27 @@ use crate::theme::{self};
 use gpui_kit::component::{
     h_flex,
     input::{InputEvent, InputState},
+    native_menu::NativeMenu,
     v_flex,
 };
+use serde::Deserialize;
 use std::ops::Range;
 use std::rc::Rc;
-use teams_core::{Draft, FormatState, LineKind, MarkKind, SizeStep, TypingStyle, link_url};
+use teams_core::{
+    CUSTOM_EMOJI_MARK, Draft, FormatState, LineKind, MarkKind, OBJECT_MARK, RULE_MARK, SizeStep,
+    TABLE_MARK, TypingStyle, changed_span, link_url, map_offset,
+};
+
+/// Line breaks and the characters that stand for pictures, tables and rules in a draft.
+const NOT_IN_LINK_TEXT: [char; 5] = ['\n', OBJECT_MARK, TABLE_MARK, CUSTOM_EMOJI_MARK, RULE_MARK];
+
+#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
+#[action(namespace = composer, no_json)]
+pub struct OpenDraftLink {
+    pub url: String,
+}
+
+actions!(composer, [EditDraftLink, RemoveDraftLink]);
 
 impl Composer {
     pub(super) fn toggle_mark(&mut self, kind: MarkKind, window: &Window, cx: &mut Context<Self>) {
@@ -364,7 +380,10 @@ impl Composer {
         self.open_link_editor(window, cx);
     }
     pub(super) fn open_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let range = self.selection(cx);
+        // IME text can sit in the field before the draft has it, and the selection counts it.
+        self.on_change(window, cx);
+        let selection = self.selection(cx);
+        let range = self.link_range(&selection);
         if self.mention_touches(&range, cx) {
             return;
         }
@@ -378,6 +397,11 @@ impl Composer {
                     .filter(|text| super::render::looks_like_url(text))
             })
             .unwrap_or_default();
+        let shown = &self.draft.text()[range.clone()];
+        let text = (!shown.contains(NOT_IN_LINK_TEXT)).then(|| {
+            let shown = shown.to_owned();
+            cx.new(|cx| InputState::new(window, cx).default_value(shown))
+        });
         let field = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(tr("composer.toolbar.link_placeholder"))
@@ -397,54 +421,180 @@ impl Composer {
         });
         self.link_editor = Some(LinkEditor {
             range,
+            draft_text: self.draft.text().to_owned(),
+            selection,
+            text,
             field,
             refused: false,
             _edits: edits,
         });
         cx.notify();
     }
+    /// The whole link around the selection, or the selection without the marker of its list item.
+    fn link_range(&self, selection: &Range<usize>) -> Range<usize> {
+        if let Some((range, _)) = self.draft.link_around(selection) {
+            return range;
+        }
+        let content = self
+            .draft
+            .content_range(self.draft.line_at(selection.start));
+        let start = selection.start.max(content.start);
+        start..selection.end.max(start)
+    }
+    /// Tab and Shift+Tab between the two fields. Returns whether the focus moved.
+    pub(super) fn step_link_field(
+        &self,
+        back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(LinkEditor {
+            text: Some(text),
+            field,
+            ..
+        }) = &self.link_editor
+        else {
+            return false;
+        };
+        let (from, to) = if back { (field, text) } else { (text, field) };
+        if !from.focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        to.update(cx, |state, cx| {
+            state.focus(window, cx);
+            state.select_all(window, cx);
+        });
+        true
+    }
     pub(super) fn apply_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = self.link_editor.take() else {
+        let Some(mut editor) = self.link_editor.take() else {
             return;
         };
-        let typed = editor.field.read(cx).value().trim().to_owned();
-        let url = if typed.is_empty() {
-            String::new()
-        } else if let Some(url) = link_url(&typed) {
-            url
-        } else {
-            self.link_editor = Some(LinkEditor {
-                refused: true,
-                ..editor
-            });
+        let shown = editor.draft_text[editor.range.clone()].to_owned();
+        if !self.follow_draft(&mut editor) {
+            self.focus(window, cx);
             cx.notify();
             return;
+        }
+        let typed = editor.field.read(cx).value().trim().to_owned();
+        let text = editor.text.as_ref().map(|text| {
+            let text = text.read(cx).value();
+            text.replace(NOT_IN_LINK_TEXT, "")
+        });
+        let text = text.filter(|text| !text.trim().is_empty());
+        // A new text for what is no link yet needs an address.
+        let needs_address = self.draft.link_in(editor.range.clone()).is_none()
+            && text.as_deref().is_some_and(|text| text != shown);
+        let url = match link_url(&typed) {
+            Some(url) => url,
+            None if typed.is_empty() && !needs_address => String::new(),
+            None => {
+                self.link_editor = Some(LinkEditor {
+                    refused: true,
+                    ..editor
+                });
+                cx.notify();
+                return;
+            }
         };
         self.focus(window, cx);
+        // A text field left empty shows the address, as for a link without a text.
+        let text = match (&editor.text, text) {
+            (Some(_), None) if !url.is_empty() => Some(url.clone()),
+            (_, text) => text,
+        };
         if editor.range.is_empty() {
             if !url.is_empty() {
-                let end = self.draft.insert_link(editor.range.start, &url, &url);
+                let text = text.as_deref().unwrap_or(&url);
+                let end = self.draft.insert_link(editor.range.start, text, &url);
                 self.commit(Some(end), window, cx);
             }
+        } else if let Some(text) = text.filter(|text| *text != shown) {
+            let end = self.draft.replace_link(editor.range, &text, &url);
+            self.commit(Some(end), window, cx);
         } else {
-            self.draft.set_link(editor.range.clone(), &url);
-            self.draft.take_edits();
-            self.refresh_style(cx);
-            self.input.update(cx, |state, cx| {
-                state.set_selected_range(editor.range.clone(), cx)
-            });
-            self.record(StepKind::Other, cx);
-            self.toolbar_dismissed = Some(editor.range);
+            self.relink(editor.range, &url, editor.selection, window, cx);
         }
         cx.notify();
     }
+    /// Moves the ranges of `editor` along with what changed in the draft since it opened. Returns
+    /// false when the text to be replaced is no longer there.
+    fn follow_draft(&self, editor: &mut LinkEditor) -> bool {
+        let text = self.draft.text();
+        if editor.draft_text == text {
+            return true;
+        }
+        let (start, old_end, new_end) = changed_span(&editor.draft_text, text);
+        let edits = [(start..old_end, text[start..new_end].to_owned())];
+        let follow = |range: &Range<usize>| {
+            if !range.is_empty() && range.end <= start {
+                range.clone()
+            } else {
+                map_offset(&edits, range.start)..map_offset(&edits, range.end)
+            }
+        };
+        let range = follow(&editor.range);
+        if editor.text.is_some() && text[range.clone()] != editor.draft_text[editor.range.clone()] {
+            return false;
+        }
+        editor.selection = follow(&editor.selection);
+        editor.range = range;
+        editor.draft_text = text.to_owned();
+        true
+    }
+    /// Links `range` to `url` or takes its link away, the text stays.
+    fn relink(
+        &mut self,
+        range: Range<usize>,
+        url: &str,
+        selection: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.draft.set_link(range, url);
+        self.input.update(cx, |state, cx| {
+            state.set_selected_range(selection.clone(), cx)
+        });
+        self.commit(None, window, cx);
+        self.toolbar_dismissed = Some(selection);
+    }
+    /// Open, edit and remove for the link the context menu opened on.
+    pub(super) fn link_menu(
+        &self,
+        menu: NativeMenu,
+        target: &Range<usize>,
+        editable: bool,
+    ) -> NativeMenu {
+        let Some((_, url)) = self.draft.link_around(target) else {
+            return menu;
+        };
+        let url = url.to_owned();
+        menu.menu(tr("common.open_link"), Box::new(OpenDraftLink { url }))
+            .menu_with_disabled(
+                tr("composer.menu.edit_link"),
+                !editable,
+                Box::new(EditDraftLink),
+            )
+            .menu(tr("composer.menu.remove_link"), Box::new(RemoveDraftLink))
+            .separator()
+    }
+    pub(super) fn remove_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = self.selection(cx);
+        if let Some((range, _)) = self.draft.link_around(&selection) {
+            self.relink(range, "", selection, window, cx);
+            cx.notify();
+        }
+    }
     pub(super) fn close_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = self.link_editor.take() else {
+        let Some(mut editor) = self.link_editor.take() else {
             return;
         };
         self.focus(window, cx);
-        self.input
-            .update(cx, |state, cx| state.set_selected_range(editor.range, cx));
+        if self.follow_draft(&mut editor) {
+            self.input.update(cx, |state, cx| {
+                state.set_selected_range(editor.selection, cx)
+            });
+        }
         cx.notify();
     }
     pub(super) fn toolbar_requested(&self, cx: &App) -> bool {
@@ -495,6 +645,7 @@ impl Composer {
             Some(editor) => format_toolbar::render(
                 placement,
                 format_toolbar::Mode::Link {
+                    text: editor.text.as_ref(),
                     field: &editor.field,
                     refused: editor.refused,
                     on_apply: Rc::new(move |window, cx| {
