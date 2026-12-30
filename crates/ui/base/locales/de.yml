@@ -1416,6 +1416,8 @@ calls:
     make_attendee: "Zu Teilnehmer machen"
     make_presenter: "Zu Referent machen"
     more: "Mehr"
+    mute_notifications: "Benachrichtigungen stummschalten"
+    allow_notifications: "Benachrichtigungen zulassen"
     mute: "Stummschalten"
     pin_for_me: "Für mich anheften"
     remove_detail: "Die Person verlässt den Anruf und kann nur zurückkehren, indem sie erneut beitritt."

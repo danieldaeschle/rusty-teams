@@ -1330,6 +1330,7 @@ impl AppState {
         // A drag that was still going when the call ended never saw its
         // mouse-up.
         self.save_call_side_panel_width();
+        let notifications_muted = (self.call.as_ref()).and_then(|call| call.notifications_muted);
         self.call = None;
         self.transcript_panel = None;
         self.breakout_panel = None;
@@ -1339,7 +1340,12 @@ impl AppState {
         self.stop_system_mic();
         self.sync_call_presence();
         match (next_move, end_screen) {
-            (Some(next_move), _) => self.join_moved_call(next_move, cx),
+            (Some(next_move), _) => {
+                self.join_moved_call(next_move, cx);
+                if let Some(call) = self.call.as_mut() {
+                    call.notifications_muted = notifications_muted;
+                }
+            }
             (None, Some(end_screen)) => self.call_end = Some(end_screen),
             (None, None) => match reason {
                 EndReason::Failed(message) if message == sign_in_needed() => {

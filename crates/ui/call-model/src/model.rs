@@ -100,6 +100,8 @@ pub struct ActiveCall {
     pub speaker: SpeakerLevel,
     pub report: Option<SharedRecorder>,
     pub lobby_tone_at: Option<Instant>,
+    /// Chosen in the menu of this meeting; `None` follows the setting.
+    pub notifications_muted: Option<bool>,
     pub timer_draft_ms: u64,
     /// The time and its popover show while somebody sets the timer.
     pub timer_setup_open: bool,
@@ -194,6 +196,7 @@ impl ActiveCall {
             sent_wants: Vec::new(),
             share_stage: ShareStage::default(),
             lobby_tone_at: None,
+            notifications_muted: None,
             bubbles: Vec::new(),
             share_menu_open: false,
             lobby_list_open: false,

@@ -1194,6 +1194,9 @@ impl NotificationCenter {
         };
         let call = self.calls.read(cx).call.as_ref();
         let in_call = in_call(server_in_call, call.map(|call| &call.model));
+        let muted_for_meeting = call
+            .filter(|call| call.model.is_active())
+            .and_then(|call| call.notifications_muted);
         let paused = state.notifications_paused(chrono::Utc::now());
         Environment {
             chat_in_foreground: selected && self.main_window_active(cx),
@@ -1202,6 +1205,7 @@ impl NotificationCenter {
             paused,
             own_busy,
             in_call,
+            muted_for_meeting,
         }
     }
 

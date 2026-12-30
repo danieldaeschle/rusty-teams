@@ -730,6 +730,23 @@ fn meeting_items(
             captions_app.update(cx, |state, cx| state.toggle_call_captions(cx))
         }),
     );
+    let muted = app.read(cx).call_notifications_muted();
+    let notifications_app = app.clone();
+    let popup = popup.item(
+        PopupMenuItem::new(if muted {
+            tr("calls.organizer.allow_notifications")
+        } else {
+            tr("calls.organizer.mute_notifications")
+        })
+        .icon(if muted {
+            IconName::Bell
+        } else {
+            IconName::BellOff
+        })
+        .on_click(move |_, _, cx| {
+            notifications_app.update(cx, |state, cx| state.toggle_call_notifications(cx))
+        }),
+    );
     transcript_and_settings_items(popup, app)
 }
 

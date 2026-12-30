@@ -431,6 +431,23 @@ impl AppState {
         }
     }
 
+    /// Whether new messages show no notification during this call: the choice in the menu of the
+    /// meeting, or else the setting for all calls.
+    pub fn call_notifications_muted(&self) -> bool {
+        (self.call.as_ref())
+            .and_then(|call| call.notifications_muted)
+            .unwrap_or_else(|| crate::notify::settings::load(&self.store).mute_in_calls)
+    }
+
+    /// Only for as long as this meeting runs.
+    pub fn toggle_call_notifications(&mut self, cx: &mut Context<Self>) {
+        let muted = !self.call_notifications_muted();
+        if let Some(call) = self.call.as_mut() {
+            call.notifications_muted = Some(muted);
+            cx.notify();
+        }
+    }
+
     pub fn close_meeting_end_alert(&mut self, cx: &mut Context<Self>) {
         if let Some(call) = self.call.as_mut() {
             call.model.end_alert.close();
@@ -734,6 +751,44 @@ mod tests {
                 main_title: "Main".into(),
             });
             assert!(super::room_closed_move(call, &ROOM_CLOSED).is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_choice_for_notifications_stays_across_breakout_rooms(cx: &mut TestAppContext) {
+        let app = connected_meeting_app(cx);
+        app.update(cx, |state, cx| {
+            state.call.as_mut().unwrap().meeting_target = Some(target("19:main@thread.v2"));
+            state.toggle_call_notifications(cx);
+            for returning in [false, true] {
+                let moved = calling::BreakoutMove {
+                    returning,
+                    ..to_room()
+                };
+                state.begin_breakout_move(moved, cx);
+                state.next_demo_call = Some(calling::call_channel().0);
+                let call = state.call.as_ref().unwrap();
+                let (before, reason) = (call.id, calling::EndReason::LocalHangup);
+                let ended = CallUpdate::State(CallState::Ended { reason });
+                state.apply_call_update(before, ended, cx);
+                let call = state.call.as_ref().unwrap();
+                assert_ne!(call.id, before);
+                assert!(state.call_notifications_muted());
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn notifications_are_muted_for_one_meeting_only(cx: &mut TestAppContext) {
+        let app = connected_meeting_app(cx);
+        app.update(cx, |state, cx| {
+            assert!(!state.call_notifications_muted());
+            state.toggle_call_notifications(cx);
+            assert!(state.call_notifications_muted());
+            assert!(!crate::notify::settings::load(&state.store).mute_in_calls);
+            let (handle, _control) = calling::call_channel();
+            state.begin_call(handle, CallModel::meeting("Next", true), None, cx);
+            assert!(!state.call_notifications_muted());
         });
     }
 
