@@ -25,12 +25,12 @@ Rules for every change, by people and by agents. If a rule here and a habit else
 | Performance | Faster, less memory, offline reading from the cache. |
 | Platform | OS-native toasts, tray, title bar and sounds. |
 | Call windows | A call or meeting opens in its own window like Teams, the main window stays free for chats; a window share minimizes the call window. Layout and gallery behaviour match Teams. Only the share bar and the share border stay out of captures; call, mini and gallery windows show up in screenshots like in Teams. |
-| Own features | MCP, agents, session inbox: allowed when nobody else can tell. Nothing sent automatically unless the user turned review off (Settings > MCP) or granted a time window; no own message formats. |
-| Own settings | Settings Teams does not know stay in the local DB, never in Teams account properties. |
+| Own features | MCP, agents, the `teams` command, session inbox: allowed when nobody else can tell. Nothing sent automatically unless the user turned review off (Settings > MCP and CLI) or granted a time window; no own message formats. |
+| Own settings | Settings Teams does not know stay on the device, in the local DB or `settings.toml`, never in Teams account properties. |
 
 ## Never
 
-- UI for a Teams feature we do not build (see Out of scope in `ROADMAP.md`): no button, no placeholder, no dead click.
+- UI for a Teams feature that is not built yet: no button, no placeholder, no dead click.
 - Own properties or message formats on the server.
 
 ## Internal endpoints

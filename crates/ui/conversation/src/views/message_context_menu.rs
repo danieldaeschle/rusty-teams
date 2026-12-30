@@ -125,7 +125,7 @@ pub fn message_context_menu(
         .iter()
         .enumerate()
         .map(|(index, glyph)| {
-            animated_reaction(reaction_button(&menu, glyph, index), index, serial)
+            animated_reaction(reaction_button(&menu, glyph, index, cx), index, serial)
         })
         .collect();
     reactions.push(animated_reaction(

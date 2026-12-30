@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::diagnostics;
 use crate::os_version;
+use crate::repository::{REPOSITORY, repository_url};
 use crate::version;
 
 pub const SUPPORT_BUNDLES_DIR: &str = "support-bundles";
@@ -10,7 +11,6 @@ pub const CALL_DUMPS_DIR: &str = "call-dumps";
 pub const CRASH_LOG_FILE: &str = "crash.log";
 
 /// Upstream tracker — fork mirror has Issues disabled.
-pub const GITHUB_ISSUES_NEW: &str = "https://github.com/danieldaeschle/rusty-teams/issues/new";
 
 /// Runtime facts for Help, `client.md`, clipboard, and issue drafts. English keys only.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +36,7 @@ pub struct ClientInfo {
 
 impl ClientInfo {
     pub fn capture(
+        session: &diagnostics::SessionDiagnostics,
         package_version: &str,
         ui_locale: &str,
         signed_in: bool,
@@ -44,10 +45,12 @@ impl ClientInfo {
         audio_output: impl Into<String>,
         camera: impl Into<String>,
     ) -> Self {
-        let logs_root = local_data_dir()
+        let logs_root = session
+            .folder()
             .map(|path| home_relative(&path))
             .unwrap_or_else(|| "unknown".to_owned());
-        let support_bundles_root = support_bundles_dir()
+        let support_bundles_root = session
+            .support_bundles_dir()
             .map(|path| home_relative(&path))
             .unwrap_or_else(|| "unknown".to_owned());
         ClientInfo {
@@ -196,23 +199,11 @@ pub fn local_data_dir() -> Option<PathBuf> {
 }
 
 pub fn diagnostics_log_path() -> Option<PathBuf> {
-    local_data_dir().map(|root| root.join(diagnostics::DIAGNOSTICS_FILE))
+    local_data_dir().map(|root| root.join(diagnostics::PROCESS_FILE))
 }
 
 pub fn crash_log_path() -> Option<PathBuf> {
     local_data_dir().map(|root| root.join(CRASH_LOG_FILE))
-}
-
-pub fn call_dumps_dir() -> Option<PathBuf> {
-    local_data_dir().map(|root| root.join(CALL_DUMPS_DIR))
-}
-
-pub fn call_reports_dir() -> Option<PathBuf> {
-    local_data_dir().map(|root| root.join(CALL_REPORTS_DIR))
-}
-
-pub fn support_bundles_dir() -> Option<PathBuf> {
-    local_data_dir().map(|root| root.join(SUPPORT_BUNDLES_DIR))
 }
 
 pub fn support_bundles_directory(data_dir: &Path) -> PathBuf {
@@ -353,7 +344,8 @@ pub struct SupportBundlePaths {
 
 pub fn issue_url(client: &ClientInfo, bundle: &SupportBundlePaths) -> String {
     format!(
-        "{GITHUB_ISSUES_NEW}?title={}&body={}",
+        "{}?title={}&body={}",
+        repository_url("issues/new"),
         encode_query(issue_title()),
         encode_query(&issue_body(client, bundle))
     )
@@ -384,6 +376,7 @@ pub fn record_startup_client_line(
         return;
     }
     let info = ClientInfo::capture(
+        &diagnostics::SessionDiagnostics::default(),
         package_version,
         ui_locale,
         signed_in,
@@ -422,9 +415,12 @@ pub fn install_panic_diagnostics_hook() {
     }));
 }
 
-pub fn readme_text() -> &'static str {
-    "Attach the files in this folder to a GitHub issue on danieldaeschle/rusty-teams.\n\
-     The app store, cookies, and tokens are not included.\n"
+pub fn readme_text() -> String {
+    format!(
+        "Attach the files in this folder to a GitHub issue on {REPOSITORY}.\n\
+         The app store, cookies, and tokens are not included. Names, addresses and links are\n\
+         replaced, but look through the files first: a name can still be in them.\n"
+    )
 }
 
 #[cfg(test)]
@@ -525,7 +521,7 @@ mod tests {
             folder_name: "support-20260101T000000Z".into(),
         };
         let url = issue_url(&info, &bundle);
-        assert!(url.starts_with(GITHUB_ISSUES_NEW));
+        assert!(url.starts_with(&repository_url("issues/new")));
         assert!(url.contains("title=Bug%20report"));
         assert!(url.contains("body="));
         assert!(url.contains("support-20260101T000000Z"));

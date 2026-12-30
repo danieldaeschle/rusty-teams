@@ -1,10 +1,11 @@
 use app_ui_kit::layout::ISLAND_GAP;
-use gpui_kit::component::{TitleBar, elevation, h_flex, v_flex};
+use gpui_kit::component::{TitleBar, elevation, h_flex, input::InputState, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::actions::ToggleCallMute;
 use super::call_end_view::render_call_end;
+use super::call_people::PeopleSearch;
 use super::call_pop_out::on_share_view_keys;
 use super::call_stage::{StageMode, render_stage_overlay, share_stage_size_changed};
 use super::call_view::render_call_view;
@@ -13,7 +14,7 @@ use super::image_viewer_host::ImageViewerHost;
 use super::prejoin_view::PrejoinView;
 use super::shortcuts::{
     HangUpCall, OpenLobbyList, PushToTalk, ToggleCallCamera, ToggleCallFullscreen, ToggleCallHand,
-    ToggleCallShare, push_to_talk_modifier_held,
+    ToggleCallShare, ToggleCallSpeaker, ends_push_to_talk, push_to_talk_modifier_held,
 };
 use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
 use crate::app_state::AppState;
@@ -29,9 +30,7 @@ const APP_ICON_SIZE: f32 = 18.;
 
 pub fn call_window_title(state: &AppState) -> String {
     state
-        .call
-        .as_ref()
-        .map(|call| call.model.title.clone())
+        .call_title()
         .or_else(|| {
             state
                 .prejoin
@@ -49,6 +48,7 @@ pub struct CallWindowView {
     call_chat: Option<(CallChat, Entity<ConversationView>)>,
     image_viewer: Entity<ImageViewerHost>,
     prejoin: Option<Entity<PrejoinView>>,
+    people_search: Option<(Entity<InputState>, Subscription)>,
     fullscreen: bool,
     was_fullscreen: bool,
     last_stage_mode: Option<StageMode>,
@@ -97,6 +97,7 @@ impl CallWindowView {
             call_chat: None,
             image_viewer,
             prejoin: None,
+            people_search: None,
             fullscreen: false,
             was_fullscreen: false,
             last_stage_mode: None,
@@ -143,6 +144,18 @@ impl CallWindowView {
                 self.prejoin = Some(cx.new(|cx| PrejoinView::new(app, &pending, window, cx)));
             }
             (None, _) => self.prejoin = None,
+        }
+    }
+
+    fn sync_people_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = (self.app.read(cx).call.as_ref()).is_some_and(|call| call.people_open);
+        if !open {
+            self.people_search = None;
+        } else if self.people_search.is_none() {
+            let input = cx
+                .new(|cx| InputState::new(window, cx).placeholder(tr("calls.people.type_a_name")));
+            let subscription = cx.observe(&input, |_, _, cx| cx.notify());
+            self.people_search = Some((input, subscription));
         }
     }
 
@@ -232,7 +245,7 @@ impl Render for MeetingPreviewWindow {
             .bg(theme::background())
             .window_corners(window, cx)
             .text_color(theme::text())
-            .text_size(px(14.))
+            .text_size(theme::text_body())
             .child(title_bar(
                 self.app.clone(),
                 Some(id),
@@ -284,7 +297,7 @@ fn title_bar(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .child(title),
@@ -303,7 +316,7 @@ fn call_action<A: Action>(
 fn leave_or_dismiss(app: &Entity<AppState>, pending_id: Option<u64>, cx: &mut App) -> bool {
     app.update(cx, |state, cx| {
         if let Some(id) = pending_id {
-            return state.cancel_pending_join(id, cx);
+            return state.cancel_prejoin(id, cx);
         }
         if state
             .prejoin
@@ -314,11 +327,8 @@ fn leave_or_dismiss(app: &Entity<AppState>, pending_id: Option<u64>, cx: &mut Ap
         }
         if state.call.is_some() {
             state.leave_call(cx);
-            // Keep the stage for the remaining meeting's Resume screen.
-            return !state
-                .held_call
-                .as_ref()
-                .is_some_and(|held| held.model.kind == crate::call::CallKind::Meeting);
+            // Keep the stage for the remaining held call's Resume screen.
+            return state.held_call.is_none();
         }
         state.dismiss_call_end(cx);
         true
@@ -336,6 +346,7 @@ impl Render for CallWindowView {
         self.refit_share_stage_for_layout(window, cx);
         self.sync_call_chat(window, cx);
         self.sync_prejoin(window, cx);
+        self.sync_people_search(window, cx);
         let state = self.app.read(cx);
         let fullscreen = state.call_fullscreen();
         let open_dialogs = [
@@ -344,10 +355,11 @@ impl Render for CallWindowView {
                 .call
                 .as_ref()
                 .is_some_and(|call| call.options_dialog.is_some()),
+            state.call.as_ref().is_some_and(super::share_panel::is_open),
             state
                 .call
                 .as_ref()
-                .is_some_and(|call| call.model.consent_required),
+                .is_some_and(|call| call.model.consent_required || call.alone_minutes.is_some()),
         ]
         .into_iter()
         .filter(|open| *open)
@@ -368,13 +380,24 @@ impl Render for CallWindowView {
             .call_chat
             .as_ref()
             .map(|(_, view)| hosted_conversation(view.clone(), cx).into_any_element());
-        let stage = render_call_view(&self.app, state, chat_panel, fullscreen, call_width)
-            .or_else(|| render_call_end(&self.app, state))
-            .or_else(|| {
-                self.prejoin
-                    .clone()
-                    .map(|prejoin| prejoin.into_any_element())
-            });
+        let people_search = self.people_search.as_ref().map(|(input, _)| PeopleSearch {
+            input: input.clone(),
+            query: input.read(cx).value().to_string(),
+        });
+        let stage = render_call_view(
+            &self.app,
+            state,
+            chat_panel,
+            fullscreen,
+            call_width,
+            people_search.as_ref(),
+        )
+        .or_else(|| render_call_end(&self.app, state))
+        .or_else(|| {
+            self.prejoin
+                .clone()
+                .map(|prejoin| prejoin.into_any_element())
+        });
         let stage_overlay = render_stage_overlay(
             &self.app,
             state,
@@ -397,7 +420,7 @@ impl Render for CallWindowView {
             .bg(theme::background())
             .window_corners(window, cx)
             .text_color(theme::text())
-            .text_size(px(14.));
+            .text_size(theme::text_body());
         on_share_view_keys(root, &self.app)
             .on_action(call_action::<ToggleCallMute>(
                 &self.app,
@@ -420,6 +443,10 @@ impl Render for CallWindowView {
                 &self.app,
                 AppState::toggle_call_hand,
             ))
+            .on_action(call_action::<ToggleCallSpeaker>(
+                &self.app,
+                AppState::toggle_call_speaker,
+            ))
             .on_action(call_action::<OpenLobbyList>(
                 &self.app,
                 AppState::open_call_lobby_list,
@@ -434,7 +461,7 @@ impl Render for CallWindowView {
                 }
             })
             .on_key_up(move |event: &KeyUpEvent, _, cx| {
-                if event.keystroke.key == "space" {
+                if ends_push_to_talk(&event.keystroke.key) {
                     release_app.update(cx, |state, cx| state.release_push_to_talk(cx));
                 }
             })

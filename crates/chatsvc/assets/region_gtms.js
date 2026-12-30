@@ -39,7 +39,13 @@ for (const origin of authzOrigins) {
 if (!response) return {error: lastError, status: lastStatus, commercialOrigin};
 try {
   const answer = await response.json();
-  return {regionGtms: answer.regionGtms || {}, commercialOrigin, origin: location.origin, status: 0};
+  return {
+    regionGtms: answer.regionGtms || {},
+    licenseDetails: answer.licenseDetails || {},
+    commercialOrigin,
+    origin: location.origin,
+    status: 0,
+  };
 } catch (error) {
   return {error: 'authz_shape', status: 0, commercialOrigin};
 }

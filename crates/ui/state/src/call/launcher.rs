@@ -1,3 +1,4 @@
+use app_base::diagnostics::SessionDiagnostics;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,14 +15,69 @@ use calling::{
 };
 use session::{Session, SessionConfig, Transport};
 
-use super::schedule::{Invitee, MeetingDraft, attendee_for, without_required};
+use super::schedule::{Invitee, MeetingDraft, attendee_for, invite_once};
 
 const START_RETRY_STEPS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(5),
 ];
+const NEW_MEETING_WAITS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+const NEW_MEETING_LIMIT: Duration = Duration::from_secs(20);
 const START_RETRY_STEADY: Duration = Duration::from_secs(10);
+
+#[derive(Debug, PartialEq)]
+enum NewMeetingLink {
+    Named(MeetingTarget),
+    /// A short link (`/meet/<code>?p=<passcode>`): Teams has to say which meeting it is.
+    Code(serde_json::Value),
+}
+
+fn new_meeting_link(join_url: &str) -> Result<NewMeetingLink, &'static str> {
+    if let Some(target) = calling::breakout::target_from_join_url(join_url) {
+        return Ok(NewMeetingLink::Named(target));
+    }
+    match teams_core::parse_meeting_link(join_url) {
+        Some(teams_core::MeetingLink::Code(code)) => Ok(NewMeetingLink::Code(code.meeting_data())),
+        _ => Err("the join link does not name the meeting"),
+    }
+}
+
+async fn new_meeting_options(
+    engine: &CallEngine,
+    event_id: Option<&str>,
+    join_url: Option<&str>,
+) -> Result<(calling::MeetingTarget, calling::MeetingOptions), String> {
+    let session = &engine.session();
+    let join_url = match (join_url, event_id) {
+        (Some(join_url), _) => join_url.to_owned(),
+        (None, Some(event_id)) => {
+            let event = chatsvc::Calendar::new(session)
+                .event_details(event_id, None)
+                .await
+                .map_err(|error| error.to_string())?;
+            let join_url = event["onlineMeeting"]["joinUrl"].as_str();
+            join_url.ok_or("no join link yet")?.to_owned()
+        }
+        (None, None) => return Err("no join link".to_owned()),
+    };
+    let target = match new_meeting_link(&join_url)? {
+        NewMeetingLink::Named(target) => target,
+        NewMeetingLink::Code(meeting_data) => engine
+            .resolve_meeting(&meeting_data)
+            .await
+            .map_err(|error| error.to_string())?,
+    };
+    let current = calling::meeting_options::fetch(session, &target)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok((target, current))
+}
+
 pub(super) fn not_ready() -> String {
     app_base::ui_locale::tr("calls.notice.service_unreachable")
 }
@@ -80,6 +136,7 @@ struct Starts {
     /// Signals `true` once the currently running attempt future has finished unwinding
     /// (including after abort), so `shutdown` drains cleanup only after drops register.
     attempt_done: Mutex<Option<watch::Receiver<bool>>>,
+    log: SessionDiagnostics,
 }
 
 impl Starts {
@@ -116,6 +173,7 @@ pub struct CallLauncher {
     /// Signals `true` once any predecessor launcher's teardown has finished, shared with
     /// `shutdown()` so aborting a waiting launcher never drops the predecessor chain.
     predecessor_done: watch::Receiver<bool>,
+    home_tenant_id: OnceCell<String>,
 }
 
 impl CallLauncher {
@@ -187,24 +245,29 @@ impl CallLauncher {
     pub fn start(
         transport: Arc<dyn Transport>,
         ringable: bool,
+        log: SessionDiagnostics,
         on_event: impl Fn(EngineEvent) + Send + 'static,
         on_consumer_refusal: impl Future<Output = ()> + Send + 'static,
     ) -> Arc<CallLauncher> {
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
             rejected_engine: Arc::new(Mutex::new(None)),
-            starts: Arc::default(),
+            starts: Arc::new(Starts {
+                log: log.clone(),
+                ..Starts::default()
+            }),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
             task: Mutex::new(None),
             predecessor_done: watch::channel(true).1,
+            home_tenant_id: OnceCell::new(),
         });
         let running = launcher.clone();
         // Kept across retries: a fresh session would forget the token cooldown and reload the tabs each try.
         let sessions = Arc::new(OnceCell::new());
         let handle = crate::runtime::handle().spawn(async move {
             let Some((engine, mut events)) = start_with_retry(
-                || start_engine(transport.clone(), sessions.clone(), ringable),
+                || start_engine(transport.clone(), sessions.clone(), ringable, log.clone()),
                 &running.starts,
                 start_refused,
                 &START_RETRY_STEPS,
@@ -220,7 +283,7 @@ impl CallLauncher {
                 return;
             }
             let endpoints = chatsvc::endpoints::resolve(&engine.session()).await;
-            crate::diagnostics::record(format!(
+            log.record(format!(
                 "calls: engine ready, registered with the registrar (host {}, registrar {})",
                 endpoints
                     .trouter_host
@@ -246,9 +309,10 @@ impl CallLauncher {
         session: Session,
         ringable: bool,
         identity: calling::signaling::SelfIdentity,
+        log: SessionDiagnostics,
         on_event: impl Fn(EngineEvent) + Send + 'static,
     ) -> Arc<CallLauncher> {
-        Self::start_personal_from_session_after(session, ringable, identity, None, on_event)
+        Self::start_personal_from_session_after(session, ringable, identity, None, log, on_event)
     }
 
     /// Like `start_personal_from_session`, but waits for `after` (a previous launcher's
@@ -258,6 +322,7 @@ impl CallLauncher {
         ringable: bool,
         identity: calling::signaling::SelfIdentity,
         after: Option<tokio::task::JoinHandle<()>>,
+        log: SessionDiagnostics,
         on_event: impl Fn(EngineEvent) + Send + 'static,
     ) -> Arc<CallLauncher> {
         let (after_tx, after_rx) = watch::channel(after.is_none());
@@ -270,11 +335,15 @@ impl CallLauncher {
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
             rejected_engine: Arc::new(Mutex::new(None)),
-            starts: Arc::default(),
+            starts: Arc::new(Starts {
+                log: log.clone(),
+                ..Starts::default()
+            }),
             default_camera: Mutex::new(DeviceChoice::SystemDefault),
             default_mic: Mutex::new(MicSettings::default()),
             task: Mutex::new(None),
             predecessor_done: after_rx.clone(),
+            home_tenant_id: OnceCell::new(),
         });
         let running = launcher.clone();
         let poll_session = session.with_independent_page_queue();
@@ -290,12 +359,14 @@ impl CallLauncher {
                     let poll_session = poll_session.clone();
                     let identity = identity.clone();
                     let running_for_attempt = running.clone();
+                    let log = log.clone();
                     async move {
                         let (engine, events) = start_personal_engine_with_sessions(
                             session,
                             poll_session,
                             ringable,
                             identity,
+                            log,
                         )
                         .await?;
                         if !running_for_attempt.publish_started_engine(&engine) {
@@ -318,7 +389,7 @@ impl CallLauncher {
             if running.starts.cancelled.load(Ordering::SeqCst) {
                 return;
             }
-            crate::diagnostics::record("calls: personal engine ready (personal trouter / cpconv)");
+            log.record("calls: personal engine ready (personal trouter / cpconv)");
             while let Some(event) = events.recv().await {
                 on_event(event);
             }
@@ -411,11 +482,16 @@ impl CallLauncher {
         self.start_when_ready(spec, true, CameraStart::Off)
     }
 
-    pub async fn accept_ring(&self, ring_id: u64, mode: AcceptMode) -> Option<CallHandle> {
+    pub async fn accept_ring(
+        &self,
+        ring_id: u64,
+        mode: AcceptMode,
+        concurrent: bool,
+    ) -> Option<CallHandle> {
         self.ready_engine()
             .await
             .ok()?
-            .accept_ring(ring_id, mode)
+            .accept_ring(ring_id, mode, concurrent)
             .await
     }
 
@@ -464,6 +540,37 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub(super) async fn watch_attendance(
+        &self,
+        target: MeetingTarget,
+        source: calling::call::prejoin::RosterSource,
+        updates: watch::Sender<Arc<calling::call::prejoin::Attendance>>,
+    ) {
+        use calling::call::prejoin::RosterSource;
+        let (view, live) = match &source {
+            RosterSource::Banner(..) => ("banner", true),
+            RosterSource::Prejoin(url) => ("prejoin", url.is_some()),
+        };
+        let started = std::time::Instant::now();
+        let report = |status: &str| {
+            self.starts.log.record(format!(
+                "calls: {view} roster live_url={live} {status} after {} ms",
+                started.elapsed().as_millis()
+            ));
+        };
+        let engine = tokio::select! {
+            _ = updates.closed() => return,
+            engine = self.ready_engine() => engine,
+        };
+        if let Ok(engine) = engine {
+            engine
+                .watch_attendance(&target, source, updates, report)
+                .await;
+        } else {
+            report("engine unavailable");
+        }
+    }
+
     pub async fn create_meet_now(&self, subject: &str) -> Result<String, String> {
         let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
@@ -486,8 +593,8 @@ impl CallLauncher {
             };
             attendees.push(attendee_for(invitee, looked_up)?);
         }
-        let optional_attendees = attendees.split_off(draft.people.len());
-        let optional_attendees = without_required(optional_attendees, &attendees);
+        let mut optional_attendees = attendees.split_off(draft.people.len());
+        invite_once(&mut attendees, &mut optional_attendees);
         Ok(chatsvc::NewEvent {
             subject: draft.subject,
             start: draft.start,
@@ -549,6 +656,14 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    pub async fn room_user_id(&self, address: &str) -> Result<Option<String>, String> {
+        let session = self.ready_engine().await?.session();
+        graph::Graph::new(session)
+            .room_user_id(address)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn schedules(
         &self,
         addresses: &[String],
@@ -560,6 +675,18 @@ impl CallLauncher {
             .schedules(addresses, start, end)
             .await
             .map_err(|error| error.to_string())
+    }
+
+    pub async fn mail_of(&self, invitee: &Invitee) -> Option<String> {
+        if invitee.mail.is_some() {
+            return invitee.mail.clone();
+        }
+        let session = self.engine()?.session();
+        graph::Graph::new(session)
+            .user_mail(&invitee.user_id)
+            .await
+            .ok()
+            .flatten()
     }
 
     pub async fn time_zone_name(&self, mail: &str) -> Option<String> {
@@ -609,6 +736,48 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    /// Saves `changes`, or only reads when there are none.
+    pub async fn meeting_options(
+        &self,
+        target: &calling::MeetingTarget,
+        changes: &[calling::OptionWrite],
+    ) -> Result<calling::MeetingOptions, String> {
+        let session = self.ready_engine().await?.session();
+        calling::meeting_options::save(&session, target, changes)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// Sets the picked options of a meeting that was just created. Teams may not know a new
+    /// meeting for a moment, and Outlook may add its link later, so reading is tried again.
+    pub async fn set_new_meeting_options(
+        &self,
+        event_id: Option<&str>,
+        join_url: Option<&str>,
+        picks: &calling::OptionPicks,
+    ) -> Result<(), String> {
+        let work = async {
+            let engine = self.ready_engine().await?;
+            let mut waits = NEW_MEETING_WAITS.into_iter();
+            let (target, current) = loop {
+                match new_meeting_options(&engine, event_id, join_url).await {
+                    Ok(found) => break found,
+                    Err(error) => match waits.next() {
+                        Some(wait) => tokio::time::sleep(wait).await,
+                        None => return Err(error),
+                    },
+                }
+            };
+            calling::meeting_options::save_picks(&engine.session(), &target, &current, picks)
+                .await
+                .map_err(|error| error.to_string())
+        };
+        // The form waits for this, and the meeting exists already.
+        tokio::time::timeout(NEW_MEETING_LIMIT, work)
+            .await
+            .unwrap_or_else(|_| Err("setting the options took too long".to_owned()))
+    }
+
     pub async fn change_calendar_event(
         &self,
         event_id: &str,
@@ -618,6 +787,62 @@ impl CallLauncher {
         let session = self.ready_engine().await?.session();
         chatsvc::Calendar::new(&session)
             .change_event(event_id, ical_uid, change)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn home_call_identity(&self) -> Result<(Session, String, String), String> {
+        let engine = self.ready_engine().await?;
+        let session = engine.session();
+        let user_id = engine.user_id().to_owned();
+        let tenant_id = self
+            .home_tenant_id
+            .get_or_try_init(|| async {
+                let tenants = chatsvc::list_tenants(&session)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                chatsvc::settle_home(tenants, Some(&user_id))
+                    .into_iter()
+                    .find(|tenant| tenant.home)
+                    .map(|tenant| tenant.id)
+                    .ok_or_else(|| "home tenant not found".to_owned())
+            })
+            .await?
+            .clone();
+        Ok((session, tenant_id, user_id))
+    }
+
+    /// Reads both the tenant speaker-attribution policy and the user's transcript setting from
+    /// the home account used for calls (including when browsing a guest org). Both reads must
+    /// succeed so an unreadable policy never falls back to an unconfirmed default.
+    pub async fn caption_attribution(
+        &self,
+    ) -> Result<(chatsvc::RecordingPolicy, chatsvc::TranscriptMeetingSettings), String> {
+        let (session, tenant_id, user_id) = self.home_call_identity().await?;
+        let policy_client = chatsvc::LanguageSettingsClient::new(&session);
+        let settings_client = chatsvc::TranscriptSettingsClient::new(&session);
+        let (policy, settings) = tokio::try_join!(
+            async {
+                policy_client
+                    .read_recording_policy()
+                    .await
+                    .map_err(|error| error.to_string())
+            },
+            async {
+                settings_client
+                    .read(&tenant_id, &user_id)
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+        )?;
+        Ok((policy, settings))
+    }
+
+    /// Saves the user's speaker-attribution preference to the home account used for calls.
+    pub async fn save_caption_attribution(&self, identify_me: bool) -> Result<(), String> {
+        let (session, tenant_id, user_id) = self.home_call_identity().await?;
+        chatsvc::TranscriptSettingsClient::new(&session)
+            .write(&tenant_id, &user_id, identify_me)
             .await
             .map_err(|error| error.to_string())
     }
@@ -675,16 +900,40 @@ impl CallLauncher {
             .map_err(|error| error.to_string())
     }
 
+    /// The master is read first: its own start and zone say where the new time of day goes.
+    pub async fn move_series(
+        &self,
+        master_id: &str,
+        from: chrono::DateTime<chrono::Utc>,
+        to: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), String> {
+        let session = self.ready_engine().await?.session();
+        let calendar = chatsvc::Calendar::new(&session);
+        let (graph_id, master) = calendar
+            .event_for_update(master_id, None)
+            .await
+            .map_err(|error| error.to_string())?;
+        let patch = chatsvc::series_move_body(&master, from, to)
+            .ok_or_else(|| app_base::ui_locale::tr("calendar.actions.err_failed"))?;
+        calendar
+            .update_event(&graph_id, patch)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     pub async fn delete_calendar_event(
         &self,
         event_id: &str,
         ical_uid: Option<&str>,
+        cancel_note: Option<&str>,
     ) -> Result<(), String> {
         let session = self.ready_engine().await?.session();
-        chatsvc::Calendar::new(&session)
-            .delete_event(event_id, ical_uid)
-            .await
-            .map_err(|error| error.to_string())
+        let calendar = chatsvc::Calendar::new(&session);
+        match cancel_note {
+            Some(note) => calendar.cancel_event(event_id, ical_uid, note).await,
+            None => calendar.delete_event(event_id, ical_uid).await,
+        }
+        .map_err(|error| error.to_string())
     }
 
     pub async fn calendar_view(
@@ -807,13 +1056,15 @@ where
         }
         starts.failed(refusal);
         if session::is_consumer_token_refused(&failure) {
-            crate::diagnostics::record("calls: engine not started: personal account");
+            starts
+                .log
+                .record("calls: engine not started: personal account");
             return None;
         }
         let delay = steps.get(failures).copied().unwrap_or(steady);
         failures += 1;
         if failure != last_failure {
-            crate::diagnostics::record(format!(
+            starts.log.record(format!(
                 "calls: engine start failed, retrying in {}s: {failure}",
                 delay.as_secs()
             ));
@@ -830,6 +1081,7 @@ async fn start_engine(
     transport: Arc<dyn Transport>,
     sessions: Arc<OnceCell<(Session, Session)>>,
     ringable: bool,
+    log: SessionDiagnostics,
 ) -> calling::Result<(
     CallEngine,
     tokio::sync::mpsc::UnboundedReceiver<EngineEvent>,
@@ -843,7 +1095,7 @@ async fn start_engine(
         })
         .await?
         .clone();
-    let dump_dir = crate::support::call_dumps_dir();
+    let dump_dir = log.call_dumps_dir();
     let config = EngineConfig {
         ringable,
         wait_for_background: true,
@@ -852,24 +1104,23 @@ async fn start_engine(
     };
     let (engine, events) = CallEngine::start(session, poll_session, config).await?;
     let mut recovery = engine.subscribe_recovery();
+    let recovery_log = log.clone();
     tokio::spawn(async move {
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match recovery.recv().await {
-                Ok(detail) => {
-                    crate::diagnostics::record(format!("calls: trouter recovery: {detail}"))
-                }
+                Ok(detail) => recovery_log.record(format!("calls: trouter recovery: {detail}")),
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             }
         }
     });
-    probe_after_wakes(engine.clone());
+    probe_after_wakes(engine.clone(), log);
     Ok((engine, events))
 }
 
 /// Checks the call socket each time the computer wakes up, until the engine stops.
-fn probe_after_wakes(wake_engine: CallEngine) {
+fn probe_after_wakes(wake_engine: CallEngine, log: SessionDiagnostics) {
     let mut wake_rx = crate::wake::subscribe();
     let mut stopped_rx = wake_engine.stopped();
     tokio::spawn(async move {
@@ -883,15 +1134,16 @@ fn probe_after_wakes(wake_engine: CallEngine) {
                 },
             };
             if probe_task.as_ref().is_some_and(|task| !task.is_finished()) {
-                crate::diagnostics::record("wake: calling probe skipped (already in flight)");
+                log.record("wake: calling probe skipped (already in flight)");
                 continue;
             }
             let engine = wake_engine.clone();
+            let log = log.clone();
             probe_task = Some(crate::wake::AbortOnDrop(tokio::spawn(async move {
                 let active = engine.has_active_call();
                 let started = Instant::now();
                 let outcome = engine.probe_after_wake(crate::wake::CONFIRM_WAIT).await;
-                crate::diagnostics::record(format!(
+                log.record(format!(
                     "wake: calling probe {outcome:?} in {}ms (source={}, active_call={active})",
                     started.elapsed().as_millis(),
                     event.source
@@ -907,11 +1159,12 @@ async fn start_personal_engine_with_sessions(
     poll_session: Session,
     ringable: bool,
     identity: calling::signaling::SelfIdentity,
+    log: SessionDiagnostics,
 ) -> calling::Result<(
     CallEngine,
     tokio::sync::mpsc::UnboundedReceiver<EngineEvent>,
 )> {
-    let dump_dir = crate::support::call_dumps_dir();
+    let dump_dir = log.call_dumps_dir();
     let config = EngineConfig {
         ringable,
         personal: true,
@@ -922,19 +1175,20 @@ async fn start_personal_engine_with_sessions(
     let (engine, events) =
         CallEngine::start_personal(session, poll_session, config, identity).await?;
     let mut recovery = engine.subscribe_recovery();
+    let recovery_log = log.clone();
     tokio::spawn(async move {
         use tokio::sync::broadcast::error::RecvError;
         loop {
             match recovery.recv().await {
-                Ok(detail) => crate::diagnostics::record(format!(
-                    "calls: personal trouter recovery: {detail}"
-                )),
+                Ok(detail) => {
+                    recovery_log.record(format!("calls: personal trouter recovery: {detail}"))
+                }
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             }
         }
     });
-    probe_after_wakes(engine.clone());
+    probe_after_wakes(engine.clone(), log);
     Ok((engine, events))
 }
 
@@ -997,6 +1251,22 @@ mod tests {
     use calling::CallCommand;
 
     use super::*;
+
+    #[test]
+    fn a_new_meeting_is_found_by_its_long_and_its_short_link() {
+        let long = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_x%40thread.v2/0?context=%7b%22Tid%22%3a%22t%22%2c%22Oid%22%3a%22o%22%7d";
+        let NewMeetingLink::Named(target) = new_meeting_link(long).unwrap() else {
+            panic!("the long link names the meeting");
+        };
+        assert_eq!(target.thread_id, "19:meeting_x@thread.v2");
+        let short = "https://teams.microsoft.com/meet/234567890123?p=pw";
+        let NewMeetingLink::Code(data) = new_meeting_link(short).unwrap() else {
+            panic!("the short link has only a code");
+        };
+        assert_eq!(data["meetingCode"], "234567890123");
+        assert_eq!(data["passcode"], "pw");
+        assert!(new_meeting_link("https://example.com/call").is_err());
+    }
 
     #[test]
     fn engine_start_survives_errors_and_panics() {
@@ -1086,9 +1356,15 @@ mod tests {
     #[tokio::test]
     async fn the_launcher_hands_a_personal_account_refusal_on() {
         let (refused, heard) = tokio::sync::oneshot::channel();
-        let launcher = CallLauncher::start(Arc::new(PersonalAccount), false, |_| {}, async move {
-            let _ = refused.send(());
-        });
+        let launcher = CallLauncher::start(
+            Arc::new(PersonalAccount),
+            false,
+            SessionDiagnostics::default(),
+            |_| {},
+            async move {
+                let _ = refused.send(());
+            },
+        );
         tokio::time::timeout(Duration::from_secs(5), heard)
             .await
             .expect("the refusal reaches the backend")

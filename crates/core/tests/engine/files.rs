@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use graph::{HostedImage, Message, MessageExtras, UploadedFile};
-use teams_core::{CoreEvent, Error};
+use teams_core::{CoreEvent, Error, ShareRole};
 
 use super::channels::channel_engine;
 use super::common::*;
@@ -81,6 +81,32 @@ async fn a_file_in_the_home_drive_is_shared_by_email() {
     assert!(
         fake.calls()
             .contains(&"share item-1 ada@example.com".to_owned())
+    );
+}
+#[tokio::test]
+async fn the_people_of_a_chat_get_access_to_a_pasted_link() {
+    const LINK: &str = "https://contoso.sharepoint.com/:w:/s/team/x";
+    let fake = Arc::new(Fake::default());
+    *fake.cloud_file.lock().unwrap() = Some(uploaded());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let access = engine.link_access(CHAT, LINK).await.unwrap().unwrap();
+    let group = fake.calls().contains(&format!("check {LINK} 2"));
+    assert!(access.someone_lacks);
+    assert_eq!(access.later_people_lack, group);
+    engine
+        .grant_link_access(CHAT, LINK, ShareRole::Write)
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.starts_with("share item-1 ") && call.ends_with(" to edit"))
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.starts_with(&format!("grant {LINK} ")))
     );
 }
 #[tokio::test]
@@ -264,7 +290,7 @@ async fn an_edit_keeps_the_images_and_files_of_the_original() {
         .into_iter()
         .find(|call| call.starts_with("edit"))
         .unwrap();
-    assert!(call.contains("new<p><img src=\"https://graph.microsoft.com/"));
+    assert!(call.contains("<p>new</p><p><img src=\"https://graph.microsoft.com/"));
     let extras = fake.extras_sent.lock().unwrap();
     assert_eq!(extras[0].files[0].attachment_id, "G1");
     assert_eq!(extras[0].files[0].content_url, "https://x/a.pdf");
@@ -314,6 +340,7 @@ async fn library_download_uses_the_listing_url_and_refetches_the_item_without_on
         name: "big.bin".into(),
         size: 2 * graph::DOWNLOAD_CHUNK_BYTES + 3,
         cached_url: cached_url.map(str::to_owned),
+        version_id: None,
     };
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
@@ -342,6 +369,21 @@ async fn library_download_uses_the_listing_url_and_refetches_the_item_without_on
         calls
             .iter()
             .any(|call| call.starts_with("range https://dl.example/fresh "))
+    );
+    let earlier = teams_core::LibraryFile {
+        version_id: Some("1.0".into()),
+        ..library_file(None)
+    };
+    engine
+        .download_library_file(&earlier, |_| Ok(()), |_| {})
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    assert!(calls.contains(&"resolve version drive/item 1.0".to_owned()));
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.starts_with("range https://dl.example/version "))
     );
 }
 #[tokio::test]
@@ -380,6 +422,21 @@ async fn download_rejects_a_short_chunk() {
     assert!(result.is_err());
 }
 #[tokio::test]
+async fn a_file_over_the_limit_is_refused_before_it_is_fetched() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let size = 2 * graph::DOWNLOAD_CHUNK_BYTES + 3;
+    let url = "https://files.example/doc";
+    let refused = engine.download_file_up_to(url, size - 1, |_| Ok(())).await;
+    assert!(matches!(
+        refused,
+        Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::FileTooLarge
+    ));
+    assert!(!fake.calls().iter().any(|call| call.starts_with("range")));
+    let shared = engine.download_file_up_to(url, size, |_| Ok(())).await;
+    assert_eq!(shared.unwrap().size, size);
+}
+#[tokio::test]
 async fn download_stops_when_the_writer_fails() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
@@ -414,6 +471,7 @@ async fn send_with_extras_hands_images_and_files_to_the_remote() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;
     let extras = MessageExtras {
+        new_file_count: 0,
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),
@@ -422,6 +480,8 @@ async fn send_with_extras_hands_images_and_files_to_the_remote() {
         files: Vec::new(),
         importance: None,
         links_json: None,
+        share_in_main: false,
+        client_message_id: None,
     };
 
     engine
@@ -437,7 +497,7 @@ async fn send_with_extras_hands_images_and_files_to_the_remote() {
     );
     let posts = fake.chatsvc_posts.lock().unwrap();
     assert!(posts[0].1.contains("0-ams"));
-    assert_eq!(posts[1].1, "plain");
+    assert_eq!(posts[1].1, "<p>plain</p>");
 }
 #[tokio::test]
 async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {
@@ -449,6 +509,7 @@ async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {
         .unwrap();
     engine.refresh_sidebar().await.unwrap();
     let extras = MessageExtras {
+        new_file_count: 0,
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),
@@ -457,6 +518,8 @@ async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {
         files: Vec::new(),
         importance: None,
         links_json: None,
+        share_in_main: false,
+        client_message_id: None,
     };
     let mut events = engine.subscribe();
 
@@ -473,6 +536,49 @@ async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {
     }
     assert!(seeded);
 }
+
+#[tokio::test]
+async fn engines_on_one_picture_folder_see_each_others_downloads() {
+    let directory = tempfile::tempdir().unwrap();
+    let fake = Arc::new(Fake::default());
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 5, 5, ME, false)];
+    let home = engine_with(&fake, small_pages())
+        .with_image_dir(directory.path(), 1024 * 1024)
+        .unwrap();
+    // A guest org of the same account, started before the picture arrives.
+    let guest = engine_with(&Arc::new(Fake::default()), small_pages())
+        .with_image_dir(directory.path(), 1024 * 1024)
+        .unwrap();
+    home.refresh_sidebar().await.unwrap();
+    let extras = MessageExtras {
+        new_file_count: 0,
+        kept: Vec::new(),
+        images: vec![HostedImage {
+            content_type: "image/png".into(),
+            bytes: Arc::new(vec![9, 8, 7]),
+        }],
+        files: Vec::new(),
+        importance: None,
+        links_json: None,
+        share_in_main: false,
+        client_message_id: None,
+    };
+
+    home.send_message_with_extras(CHAT, "look", None, &[], &extras)
+        .await
+        .unwrap();
+
+    let image = teams_core::ImageRef {
+        id: SENT_AMS_IMAGE.into(),
+        url: SENT_AMS_IMAGE.into(),
+        width: None,
+        height: None,
+        alt: None,
+    };
+    assert_eq!(guest.image_path(&image), home.image_path(&image));
+    assert!(guest.image_path(&image).is_some());
+}
+
 const SENT_AMS_IMAGE: &str =
     "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-ams/views/imgpsh_fullsize";
 const HOSTED: &str =

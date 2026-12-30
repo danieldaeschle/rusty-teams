@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use gpui_kit::{KeyContext, Keystroke, Modifiers, TestAppContext};
 
 use super::shortcuts::{
-    Group, MAC_TEXT_FIELD_KEYS, SHORTCUTS, Scope, Shortcut, display_keys, label_text,
+    Group, MAC_TEXT_FIELD_KEYS, SHORTCUTS, Scope, Shortcut, display_keys, label_text, number_tabs,
     push_to_talk_modifier_held, shortcuts_in,
 };
 use crate::views::shell::bind_keys;
@@ -97,7 +97,9 @@ fn every_listed_shortcut_resolves_to_its_action(cx: &mut TestAppContext) {
             Scope::GlobalOverTextFields
             | Scope::OutsideTextFields
             | Scope::OutsideMacTextFields => &["AppShell"],
+            Scope::Calendar => &["AppShell", "Calendar"],
             Scope::Composer => &["AppShell", "Composer"],
+            Scope::MeetingForm => &["MeetingForm", "Input"],
         };
         assert_eq!(
             bound_action(cx, shortcut.keys, contexts),
@@ -187,7 +189,12 @@ fn share_zoom_keys_resolve_as_linux_sends_them(cx: &mut TestAppContext) {
 fn no_two_shortcuts_share_keys_in_the_same_scope() {
     let mut seen = HashSet::new();
     for shortcut in SHORTCUTS {
-        let scope = matches!(shortcut.scope, Scope::Composer);
+        let scope = match shortcut.scope {
+            Scope::Composer => 1,
+            Scope::Calendar => 2,
+            Scope::MeetingForm => 3,
+            _ => 0,
+        };
         for keys in std::iter::once(shortcut.keys).chain(shortcut.mac_keys) {
             assert!(seen.insert((keys, scope)), "{keys}");
         }
@@ -339,4 +346,72 @@ fn composer_format_and_table_keys_match_teams(cx: &mut TestAppContext) {
             "{keys}"
         );
     }
+}
+
+#[gpui_kit::test]
+fn calendar_shortcuts_apply_only_while_calendar_is_focused_and_outside_inputs(
+    cx: &mut TestAppContext,
+) {
+    registered(cx);
+    let calendar = ["AppShell", "Calendar"];
+    let calendar_input = ["AppShell", "Calendar", "Input"];
+    let shell = ["AppShell"];
+
+    for (keys, label) in [
+        ("alt-shift-y", "Go to today"),
+        ("ctrl-alt-left", "Go to previous time period"),
+        ("ctrl-alt-right", "Go to next time period"),
+        ("alt-up", "Go to the previous week"),
+        ("alt-down", "Go to the next week"),
+        ("alt-pageup", "Go to the previous month"),
+        ("alt-pagedown", "Go to the next month"),
+        ("alt-shift-1", "Open Day view"),
+        ("alt-shift-2", "Open Work week view"),
+        ("alt-shift-3", "Open Week view"),
+        ("alt-shift-4", "Open Month view"),
+        ("alt-n", "Create a new event"),
+    ] {
+        let expected = Some(action_for(label));
+        assert_eq!(bound_action(cx, keys, &calendar), expected, "{keys}");
+        assert_ne!(
+            bound_action(cx, keys, &calendar_input),
+            expected,
+            "{keys} in Input"
+        );
+        assert_ne!(
+            bound_action(cx, keys, &shell),
+            expected,
+            "{keys} outside Calendar"
+        );
+    }
+
+    // Global shortcuts overridden inside Calendar still work outside Calendar.
+    assert_eq!(
+        bound_action(cx, "alt-shift-y", &shell),
+        Some(action_for("Set presence status to Busy"))
+    );
+    assert_eq!(
+        bound_action(cx, "alt-up", &shell),
+        Some(action_for("Previous chat or channel"))
+    );
+    assert_eq!(
+        bound_action(cx, "alt-down", &shell),
+        Some(action_for("Next chat or channel"))
+    );
+}
+
+#[gpui_kit::test]
+fn the_number_keys_follow_the_places_in_the_bar(cx: &mut TestAppContext) {
+    registered(cx);
+    let action = |cx: &mut TestAppContext, keys| bound_action(cx, keys, &["AppShell"]);
+    assert_eq!(action(cx, "ctrl-4").as_deref(), Some("teams::OpenCalendar"));
+    cx.update(|cx| number_tabs(&["Show Calls", "Open Activity", "Show Chats"], cx));
+    cx.run_until_parked();
+    assert_eq!(action(cx, "ctrl-1").as_deref(), Some("teams::OpenCallsTab"));
+    assert_eq!(action(cx, "ctrl-2").as_deref(), Some("teams::OpenActivity"));
+    assert_eq!(
+        action(cx, "ctrl-4").as_deref(),
+        Some("teams::OpenChannelsTab")
+    );
+    cx.update(|cx| number_tabs(&[], cx));
 }

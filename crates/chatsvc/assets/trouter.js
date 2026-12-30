@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = 10;
+  const VERSION = 11;
   const GLOBAL_NAME = '__chatsvcTrouter';
   const BINDING_NAME = '__chatsvcRealtime';
   const EPID_KEY = '__chatsvcEpid';
@@ -118,6 +118,7 @@
     }
     if (resourceType === 'MessageUpdate') return 'message_update';
     if (resourceType === 'ThreadUpdate') return 'thread_update';
+    if (/^(New|Update|Delete)Draft$/.test(resourceType)) return 'drafts_changed';
     return 'other';
   };
   const typingDetails = (resource) => {
@@ -390,6 +391,8 @@
       flush();
       return state.ready ? 'ready' : state.socket ? 'connecting' : 'waiting';
     },
+    // Whether events arrive: the socket is open and the endpoint registered.
+    ready: () => state.ready && !!state.socket && state.socket.readyState === 1,
     shutdown,
     setActivity,
     resendActivity: () => transmitActivity(false),

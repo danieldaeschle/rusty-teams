@@ -43,6 +43,7 @@ pub struct ParsedEvent {
     pub all_day: bool,
     pub cancelled: bool,
     pub transparent: bool,
+    pub private: bool,
     pub description: Option<String>,
     pub location: Option<String>,
     pub join_url: Option<String>,
@@ -123,6 +124,7 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
     let mut all_day = false;
     let mut cancelled = false;
     let mut transparent = false;
+    let mut private = false;
     let mut organizer = None;
     let mut attendees = Vec::new();
     let mut reminders = Vec::new();
@@ -186,6 +188,7 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
                 }
             }
             "TRANSP" => transparent = value.eq_ignore_ascii_case("TRANSPARENT"),
+            "CLASS" => private = value.eq_ignore_ascii_case("PRIVATE"),
             "RRULE" => rrule = Some(value),
             "RDATE" => rdates.extend(parse_multi_dates(&params, &value)),
             "EXDATE" => exdates.extend(parse_multi_dates(&params, &value)),
@@ -240,6 +243,7 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
         all_day,
         cancelled,
         transparent,
+        private,
         description,
         location: location.filter(|value| {
             !value.contains("teams.microsoft.com") && !value.contains("teams.live.com")

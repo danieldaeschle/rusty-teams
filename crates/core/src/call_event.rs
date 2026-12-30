@@ -1,12 +1,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use store::MessageRecord;
+use store::{MessageRecord, UNRESOLVED_NAME_PREFIX};
 
 const STARTED_TYPE: &str = "#microsoft.graph.callStartedEventMessageDetail";
 const ENDED_TYPE: &str = "#microsoft.graph.callEndedEventMessageDetail";
 const RECORDING_TYPE: &str = "#microsoft.graph.callRecordingEventMessageDetail";
 const TRANSCRIPT_TYPE: &str = "#microsoft.graph.callTranscriptEventMessageDetail";
-const UNRESOLVED_NAME_PREFIX: &str = "orgid:";
 const RECORDING_SUFFIX: &str = "-Meeting Recording";
 const GRAPH_SHARES: &str = "https://graph.microsoft.com/v1.0/shares/";
 const THUMBNAIL_PATH: &str = "/driveItem/thumbnails/0/large/content";
@@ -50,6 +49,9 @@ pub struct CallEvent {
     pub participant_names: Vec<String>,
     #[serde(default)]
     pub recording: Option<Recording>,
+    /// The audio meeting of a group chat, which people drop into without a ring.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub huddle: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +159,7 @@ impl CallEvent {
                 .collect(),
             participant_ids: participants.into_iter().map(|(id, _)| id).collect(),
             recording,
+            huddle: detail["huddle"].as_bool() == Some(true),
         })
     }
 

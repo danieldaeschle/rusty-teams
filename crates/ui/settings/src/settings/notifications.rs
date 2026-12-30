@@ -2,6 +2,7 @@ use crate::notify::pause::WeeklyPause;
 use app_base::format::{WeekdayWidth, clock_label, weekday_name};
 use chrono::NaiveTime;
 use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use teams_core::ChatSettingChange;
@@ -20,7 +21,7 @@ use crate::presence_follow::{
 };
 use crate::theme;
 use crate::views::settings_rows::{
-    Choice, caption, control_row, select, stacked_field, text_button, toggle_row,
+    Choice, caption, control_group, control_row, select, stacked_field, text_button, toggle_row,
 };
 use app_calendar_state::CalendarState;
 
@@ -48,6 +49,20 @@ const IN_APP_ONLY: Toggle = Toggle {
     field: |settings| &mut settings.in_app_only,
 };
 
+const SYSTEM_NOTIFICATIONS: Toggle = Toggle {
+    id: "settings-system-notifications",
+    title_key: "settings.notifications.system_notifications",
+    detail_key: Some("settings.notifications.system_notifications_detail"),
+    field: |settings| &mut settings.system_notifications,
+};
+
+const UNREAD_BADGE: Toggle = Toggle {
+    id: "settings-unread-badge",
+    title_key: "settings.notifications.unread_badge",
+    detail_key: None,
+    field: |settings| &mut settings.unread_badge,
+};
+
 const FLASH: Toggle = Toggle {
     id: "settings-flash",
     title_key: "settings.notifications.flash_taskbar",
@@ -60,6 +75,13 @@ const NOTIFICATION_SOUND: Toggle = Toggle {
     title_key: "settings.notifications.play_sounds",
     detail_key: None,
     field: |settings| &mut settings.sounds.notification_sound,
+};
+
+const USE_TEAMS_SOUND: Toggle = Toggle {
+    id: "settings-use-teams-sound",
+    title_key: "settings.notifications.use_teams_sound",
+    detail_key: Some("settings.notifications.use_teams_sound_detail"),
+    field: |settings| &mut settings.use_teams_sound,
 };
 
 const URGENT_SOUND: Toggle = Toggle {
@@ -101,6 +123,10 @@ pub fn render(
     let mut current = center.read(cx).settings().clone();
     let corner = current.corner;
     let sounds = current.sounds.clone();
+    let offer_system = cfg!(any(windows, target_os = "macos")) && !current.in_app_only;
+    let desktop_sound = center.read(cx).desktop_sound_available();
+    let offer_teams_sound = cfg!(target_os = "linux") && !current.in_app_only && desktop_sound;
+    let uses_teams_sound = current.plays_teams_notification_sound() || !desktop_sound;
     let mut toggle = |toggle: &Toggle| {
         let on = *(toggle.field)(&mut current);
         toggle_element(center, toggle, on)
@@ -109,15 +135,31 @@ pub fn render(
     let in_app_only = toggle(&IN_APP_ONLY);
     let flash = toggle(&FLASH);
     let notification_sound = toggle(&NOTIFICATION_SOUND);
+    let use_teams_sound = offer_teams_sound.then(|| toggle(&USE_TEAMS_SOUND));
     let urgent_sound = toggle(&URGENT_SOUND);
     let call_sounds: Vec<Stateful<Div>> = CALL_SOUNDS.iter().map(&mut toggle).collect();
     let hide_in_calls = toggle(&HIDE_IN_CALLS);
+    let badge_center = center.clone();
     let test_center = center.clone();
     v_flex()
         .w_full()
         .child(all_off)
         .child(in_app_only)
         .child(caption(tr("settings.caption.appearance_and_sound")))
+        .when(offer_system, |page| {
+            page.child(toggle(&SYSTEM_NOTIFICATIONS))
+        })
+        .children(if offer_system {
+            Some(
+                h_flex().justify_end().px_4().child(
+                    text_button("system-notification-settings", tr("common.settings"))
+                        .on_click(|_, _, cx| app_base::open_link::open_notification_settings(cx)),
+                ),
+            )
+        } else {
+            None
+        })
+        .child(toggle(&UNREAD_BADGE))
         .child(preview_toggle(app, account.show_preview))
         .child(flash)
         .child(control_row(
@@ -132,7 +174,7 @@ pub fn render(
         ))
         .child(control_row(
             tr("settings.notifications.test"),
-            tr("settings.notifications.test_detail"),
+            center.read(cx).delivery_status(),
             text_button(
                 "settings-test-notification",
                 tr("settings.notifications.send_test"),
@@ -141,8 +183,22 @@ pub fn render(
                 test_center.update(cx, |center, cx| center.send_test_notification(cx))
             }),
         ))
+        .when(!app.read(cx).mode.demo || cfg!(windows), |page| {
+            page.child(control_row(
+                tr("notify.badge_test"),
+                tr(if center.read(cx).testing_badge() {
+                    "notify.badge_running"
+                } else {
+                    "notify.badge_detail"
+                }),
+                text_button("settings-test-badge", tr("notify.badge_button")).on_click(
+                    move |_, _, cx| badge_center.update(cx, |center, cx| center.test_badge(cx)),
+                ),
+            ))
+        })
         .child(caption(tr("settings.caption.sound")))
         .child(notification_sound)
+        .children(use_teams_sound)
         .child(sound_row(
             center,
             (
@@ -152,8 +208,9 @@ pub fn render(
             tr("settings.notifications.notification_sound"),
             &AlertSound::NORMAL,
             sounds.notification_sound_type,
-            sounds.notification_sound,
+            sounds.notification_sound && uses_teams_sound,
             |settings| &mut settings.sounds.notification_sound_type,
+            cx,
         ))
         .child(urgent_sound)
         .child(sound_row(
@@ -165,8 +222,9 @@ pub fn render(
             tr("settings.notifications.urgent_sound"),
             &AlertSound::URGENT,
             sounds.urgent_sound_type,
-            sounds.urgent_sound,
+            sounds.urgent_sound && uses_teams_sound,
             |settings| &mut settings.sounds.urgent_sound_type,
+            cx,
         ))
         .children(call_sounds)
         .child(caption(tr("settings.caption.teams_and_channels")))
@@ -260,6 +318,28 @@ pub fn render(
             account.meeting_chats,
             ChatSettingChange::MeetingChats,
         ))
+        .child(account_select(
+            app,
+            (
+                "settings-event-invites",
+                tr("settings.notifications.event_invites"),
+                "",
+            ),
+            &ACTIVITY_OR_OFF,
+            account.event_invites,
+            ChatSettingChange::EventInvites,
+        ))
+        .child(account_select(
+            app,
+            (
+                "settings-event-forwards",
+                tr("settings.notifications.event_forwards"),
+                "",
+            ),
+            &ACTIVITY_OR_OFF,
+            account.event_forwards,
+            ChatSettingChange::EventForwards,
+        ))
         .child(hide_in_calls)
         .child(caption(tr("settings.caption.people")))
         .child(control_row(
@@ -312,7 +392,7 @@ fn weekly_pause(app: &Entity<AppState>, calendar: &Entity<CalendarState>, cx: &A
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .font_weight(FontWeight::SEMIBOLD)
             .child(weekday_name(day, WeekdayWidth::Short));
         let chip = if on {
@@ -466,6 +546,7 @@ fn sound_row(
     current: AlertSound,
     enabled: bool,
     field: SoundAccessor,
+    cx: &App,
 ) -> Div {
     let choices = options
         .iter()
@@ -474,27 +555,43 @@ fn sound_row(
             Choice::new(alert_sound_label(sound), sound == current, move |cx| {
                 center.update(cx, |center, cx| {
                     center.update_settings(cx, |settings| *field(settings) = sound);
-                    center.preview_sound(sound.file_name(), cx);
+                    center.preview_sound(preview_id, sound.file_name(), cx);
                 })
             })
         })
         .collect();
-    let preview_center = center.clone();
     control_row(
         title,
         "",
-        h_flex()
-            .gap(px(8.))
-            .items_center()
+        control_group()
             .child(select(id, alert_sound_label(current), !enabled, choices))
-            .child(
-                text_button(preview_id, tr("common.preview")).on_click(move |_, _, cx| {
-                    preview_center.update(cx, |center, cx| {
-                        center.preview_sound(current.file_name(), cx)
-                    })
-                }),
-            ),
+            .child(preview_button(center, preview_id, current.file_name(), cx)),
     )
+}
+
+/// Plays the sound of a row, or stops it while it plays, as in Teams.
+pub(super) fn preview_button(
+    center: &Entity<NotificationCenter>,
+    id: &'static str,
+    file_name: &'static str,
+    cx: &App,
+) -> Stateful<Div> {
+    let playing = center.read(cx).is_previewing(id);
+    let label = if playing {
+        tr("common.stop_preview")
+    } else {
+        tr("common.preview")
+    };
+    let center = center.clone();
+    text_button(id, label).on_click(move |_, _, cx| {
+        center.update(cx, |center, cx| {
+            if playing {
+                center.stop_preview(cx)
+            } else {
+                center.preview_sound(id, file_name, cx)
+            }
+        })
+    })
 }
 
 fn alert_sound_label(sound: AlertSound) -> String {

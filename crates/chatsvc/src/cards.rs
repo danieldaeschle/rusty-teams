@@ -95,8 +95,8 @@ pub enum TaskResponse {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskContinue {
     pub title: Option<String>,
-    pub width: Option<u32>,
-    pub height: Option<u32>,
+    pub width: Option<DialogLength>,
+    pub height: Option<DialogLength>,
     pub content: TaskContent,
 }
 
@@ -115,7 +115,8 @@ pub struct ChatApp {
     pub name: String,
     pub short_description: Option<String>,
     pub bot_ids: Vec<String>,
-    pub small_image_url: Option<String>,
+    /// The coloured icon, as Teams shows it for a bot. The small one is only an outline.
+    pub icon_url: Option<String>,
     pub accent_color: Option<String>,
     pub web_application_resource: Option<String>,
     pub valid_domains: Vec<String>,
@@ -229,11 +230,52 @@ impl<T: CardTransport> CardActions<T> {
         parse_chat_apps(&body)
     }
 
+    /// Removes a bot's app from the chat, the way Teams web does when an agent is removed from
+    /// the members list: a capture shows `DELETE .../apps/entitlements/{id}` with no body, where
+    /// the id is the app's entry in the chat's entitlements. An agent without an app entitlement
+    /// in this chat (such as a newer agent with an account of its own) is an error, not a guess
+    /// at the person-removal request.
+    pub async fn remove_bot_app(&self, chat_id: &str, bot_id: &str) -> Result<()> {
+        let body = self
+            .read_apps(
+                Request::get(self.entitlements_url(chat_id)),
+                "chatentitlements",
+            )
+            .await?;
+        let entitlement = bot_entitlement_id(&body, bot_id).ok_or(Error::NoAgentEntitlement)?;
+        let url = format!(
+            "{}/chats/{}/apps/entitlements/{}",
+            self.mt_base,
+            encode(chat_id),
+            encode(&entitlement)
+        );
+        let answer = self
+            .transport
+            .send(Request::delete(url), spaces_scope())
+            .await?;
+        if !answer.is_success() {
+            return Err(Error::Session(session::Error::api(
+                answer.status,
+                "entitlements",
+                answer.body,
+            )));
+        }
+        Ok(())
+    }
+
     /// Apps installed for the user, such as a bot an admin installed in personal scope: the chat's own list leaves those out.
     pub async fn user_apps(&self) -> Result<Vec<ChatApp>> {
         let request = Request::with_body(Method::Post, self.user_apps_url(), json!([]));
         let body = self.read_apps(request, "aggregatedEntitlements").await?;
         parse_user_apps(&body)
+    }
+
+    /// Apps added to a team. Teams reads the bots for the `@` picker of its channels from here.
+    pub async fn team_apps(&self, team_thread_id: &str) -> Result<Vec<ChatApp>> {
+        let url = format!("{}/teams/apps/aggregatedEntitlements", self.mt_base);
+        let request = Request::with_body(Method::Post, url, json!([team_thread_id]));
+        let body = self.read_apps(request, "aggregatedEntitlements").await?;
+        parse_team_apps(&body, team_thread_id)
     }
 
     async fn read_apps(&self, request: Request, endpoint: &str) -> Result<Value> {
@@ -357,9 +399,52 @@ fn parse_task(task: &Value) -> InvokeResponse {
     }
 }
 
-fn dimension(value: Option<&Value>) -> Option<u32> {
-    let pixels = value?.as_u64()?;
-    u32::try_from(pixels).ok().filter(|pixels| *pixels > 0)
+/// A dialog's width or height as the app asked: pixels, or a share of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogLength {
+    Pixels(u32),
+    Small,
+    Medium,
+    Large,
+}
+
+impl DialogLength {
+    /// Teams: small, medium and large take 20, 50 and 60 percent of the window's width.
+    pub fn width_in(self, window: f32) -> f32 {
+        self.resolve(window, [0.2, 0.5, 0.6])
+    }
+
+    /// Teams: small, medium and large take 20, 50 and 66 percent of the window's height.
+    pub fn height_in(self, window: f32) -> f32 {
+        self.resolve(window, [0.2, 0.5, 0.66])
+    }
+
+    fn resolve(self, window: f32, shares: [f32; 3]) -> f32 {
+        match self {
+            DialogLength::Pixels(pixels) => pixels as f32,
+            DialogLength::Small => (window * shares[0]).round(),
+            DialogLength::Medium => (window * shares[1]).round(),
+            DialogLength::Large => (window * shares[2]).round(),
+        }
+    }
+}
+
+fn dimension(value: Option<&Value>) -> Option<DialogLength> {
+    match value? {
+        Value::String(size) => match size.to_ascii_lowercase().as_str() {
+            "small" => Some(DialogLength::Small),
+            "medium" => Some(DialogLength::Medium),
+            "large" => Some(DialogLength::Large),
+            _ => None,
+        },
+        value => {
+            let pixels = value.as_u64()?;
+            u32::try_from(pixels)
+                .ok()
+                .filter(|pixels| *pixels > 0)
+                .map(DialogLength::Pixels)
+        }
+    }
 }
 
 fn card_content(card: &Value) -> Value {
@@ -405,6 +490,45 @@ fn domain_allows(domain: &str, host: &str) -> bool {
     }
 }
 
+/// The states an app entitlement in a chat can be in while the app is there to remove.
+/// A capture of Teams web removing a bot deleted an `InstalledAndHidden` entitlement, among
+/// dozens in other states (`InstalledAndPermanent`, `PreConsented`, `HiddenFromAppStore`, ...).
+const INSTALLED_IN_CHAT: [&str; 5] = [
+    "Installed",
+    "InstalledAndHidden",
+    "AdminPreInstalled",
+    "InstalledAndFavorited",
+    "InstalledAndDeprecated",
+];
+
+/// The entitlement to delete to remove `bot_id`'s app from a chat. Several definitions can
+/// name the same bot; the one to delete is an entitlement of such an app in an installed
+/// state, not merely the first definition that names the bot.
+pub fn bot_entitlement_id(body: &Value, bot_id: &str) -> Option<String> {
+    let definitions = body.pointer("/value/definitions")?.as_array()?;
+    let app_ids: Vec<&str> = definitions
+        .iter()
+        .filter(|definition| {
+            definition
+                .get("bots")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|bot| bot.get("id")?.as_str())
+                .any(|known| bot_guid(known).eq_ignore_ascii_case(bot_guid(bot_id)))
+        })
+        .filter_map(|definition| definition.get("id")?.as_str())
+        .collect();
+    let entitlements = body.pointer("/value/entitlements")?.as_array()?;
+    entitlements.iter().find_map(|entry| {
+        let id = entry.get("id")?.as_str()?;
+        let state = entry.get("state")?.as_str()?;
+        (INSTALLED_IN_CHAT.contains(&state)
+            && app_ids.iter().any(|app| app.eq_ignore_ascii_case(id)))
+        .then(|| id.to_owned())
+    })
+}
+
 pub fn parse_chat_apps(body: &Value) -> Result<Vec<ChatApp>> {
     let definitions = body
         .pointer("/value/definitions")
@@ -420,6 +544,42 @@ pub fn parse_user_apps(body: &Value) -> Result<Vec<ChatApp>> {
         .and_then(Value::as_object)
         .ok_or_else(|| Error::UnexpectedAnswer("no app definitions".into()))?;
     Ok(definitions.values().filter_map(parse_app).collect())
+}
+
+/// The states Teams counts as installed in a team.
+const INSTALLED_IN_TEAM: [&str; 3] = ["Installed", "AdminPreInstalled", "InstalledAndFavorited"];
+
+/// Like the user's apps, with one entry per team that says whether each app is still installed.
+fn parse_team_apps(body: &Value, team_thread_id: &str) -> Result<Vec<ChatApp>> {
+    let removed: Vec<&str> = body["value"]["teamsEntitlements"][team_thread_id]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| {
+            entry["state"]
+                .as_str()
+                .is_some_and(|state| !INSTALLED_IN_TEAM.contains(&state))
+        })
+        .filter_map(|entry| entry["id"].as_str().or(entry["appId"].as_str()))
+        .collect();
+    let mut apps = parse_user_apps(body)?;
+    apps.retain(|app| !removed.contains(&app.app_id.as_str()));
+    for app in &mut apps {
+        let bots = &body["value"]["definitions"][&app.app_id]["bots"];
+        app.bot_ids.retain(|bot_id| works_in_team(bots, bot_id));
+    }
+    Ok(apps)
+}
+
+fn works_in_team(bots: &Value, bot_id: &str) -> bool {
+    let mut listed = bots.as_array().into_iter().flatten();
+    listed.any(|bot| {
+        bot["id"] == bot_id
+            && bot["scopes"].as_array().is_none_or(|scopes| {
+                let mut scopes = scopes.iter().filter_map(Value::as_str);
+                scopes.any(|scope| scope.eq_ignore_ascii_case("team"))
+            })
+    })
 }
 
 fn parse_app(definition: &Value) -> Option<ChatApp> {
@@ -441,7 +601,7 @@ fn parse_app(definition: &Value) -> Option<ChatApp> {
             .flatten()
             .filter_map(|bot| bot.get("id")?.as_str().map(str::to_owned))
             .collect(),
-        small_image_url: text("smallImageUrl"),
+        icon_url: text("largeImageUrl").or_else(|| text("smallImageUrl")),
         accent_color: text("accentColor"),
         web_application_resource: definition
             .pointer("/webApplicationInfo/resource")
@@ -468,7 +628,7 @@ mod tests {
             app_id: "a".into(),
             name: "Bot".into(),
             bot_ids: vec!["28:11111111-2222-3333-4444-555555555555".into()],
-            small_image_url: None,
+            icon_url: None,
             accent_color: None,
             web_application_resource: Some(resource.into()),
             valid_domains: vec!["*.bot.example".into()],
@@ -551,7 +711,10 @@ mod tests {
     }
 
     fn entitlements() -> Value {
-        json!({"value": {"definitions": [
+        json!({"value": {"entitlements": [
+            {"id": "app-1", "state": "InstalledAndHidden"},
+            {"id": "app-2", "state": "Installed"}
+        ], "definitions": [
             {
                 "id": "app-1",
                 "name": "Wiki Bot",
@@ -663,7 +826,7 @@ mod tests {
             name: "A".into(),
             short_description: None,
             bot_ids: Vec::new(),
-            small_image_url: None,
+            icon_url: None,
             accent_color: None,
             web_application_resource: None,
             valid_domains: domains.iter().map(|domain| (*domain).to_owned()).collect(),
@@ -699,8 +862,8 @@ mod tests {
             response,
             InvokeResponse::Task(TaskResponse::Continue(TaskContinue {
                 title: Some("Settings".into()),
-                width: Some(620),
-                height: Some(380),
+                width: Some(DialogLength::Pixels(620)),
+                height: Some(DialogLength::Pixels(380)),
                 content: TaskContent::Url {
                     url: "https://bot.example/task".into(),
                     fallback_url: Some("https://bot.example/fallback".into()),
@@ -725,6 +888,31 @@ mod tests {
             TaskContent::Card(json!({"type": "AdaptiveCard"}))
         );
         assert_eq!(task.width, None);
+    }
+
+    #[test]
+    fn a_task_may_ask_for_a_preset_size() {
+        let response = parse_invoke_response(&json!({
+            "task": {"type": "continue", "value": {
+                "width": "medium", "height": "Large", "url": "https://bot.example/task"
+            }}
+        }));
+        let InvokeResponse::Task(TaskResponse::Continue(task)) = response else {
+            panic!("expected a continue task");
+        };
+        assert_eq!(task.width, Some(DialogLength::Medium));
+        assert_eq!(task.height, Some(DialogLength::Large));
+    }
+
+    #[test]
+    fn preset_sizes_take_the_teams_share_of_the_window() {
+        assert_eq!(DialogLength::Small.width_in(1000.), 200.);
+        assert_eq!(DialogLength::Medium.width_in(1000.), 500.);
+        assert_eq!(DialogLength::Large.width_in(1000.), 600.);
+        assert_eq!(DialogLength::Small.height_in(1000.), 200.);
+        assert_eq!(DialogLength::Medium.height_in(1000.), 500.);
+        assert_eq!(DialogLength::Large.height_in(1000.), 660.);
+        assert_eq!(DialogLength::Pixels(420).width_in(1000.), 420.);
     }
 
     #[test]
@@ -787,8 +975,8 @@ mod tests {
         assert_eq!(wiki.name, "Wiki Bot");
         assert_eq!(wiki.short_description.as_deref(), Some("Finds wiki pages"));
         assert_eq!(
-            wiki.small_image_url.as_deref(),
-            Some("https://cdn.example/small.png")
+            wiki.icon_url.as_deref(),
+            Some("https://cdn.example/large.png")
         );
         assert_eq!(wiki.accent_color.as_deref(), Some("#0052CC"));
         assert_eq!(
@@ -835,6 +1023,112 @@ mod tests {
         );
         assert_eq!(request.body, Some(json!([])));
         assert_eq!(*scope, spaces_scope());
+    }
+
+    #[tokio::test]
+    async fn team_apps_are_the_installed_ones_with_the_bots_that_work_in_a_team() {
+        const TEAM: &str = "19:team@thread.tacv2";
+        let app = |id: &str, scope: &str| json!({"id": id, "name": id, "bots": [{"id": format!("bot-{id}"), "scopes": [scope]}]});
+        let actions = canned(vec![(
+            200,
+            json!({"value": {
+                "definitions": {
+                    "helper": app("helper", "Team"),
+                    "notes": app("notes", "Personal"),
+                    "old": app("old", "Team"),
+                },
+                "teamsEntitlements": {TEAM: [
+                    {"id": "helper", "state": "Installed"},
+                    {"id": "notes", "state": "InstalledAndFavorited"},
+                    {"id": "old", "state": "Uninstalled"},
+                ]},
+            }}),
+        )]);
+        let apps = actions.team_apps(TEAM).await.unwrap();
+        let bots: Vec<_> = apps
+            .iter()
+            .map(|app| (app.app_id.as_str(), app.bot_ids.clone()))
+            .collect();
+        assert_eq!(
+            bots,
+            [("helper", vec!["bot-helper".to_owned()]), ("notes", vec![])]
+        );
+        let sent = actions.transport.sent.lock().unwrap();
+        assert_eq!(
+            sent[0].0.url,
+            "https://teams.cloud.microsoft/api/mt/emea/beta/teams/apps/aggregatedEntitlements"
+        );
+        assert_eq!(sent[0].0.body, Some(json!([TEAM])));
+    }
+
+    #[tokio::test]
+    async fn removing_a_bot_deletes_its_app_entitlement() {
+        let actions = canned(vec![(200, entitlements()), (200, Value::Null)]);
+        actions
+            .remove_bot_app(
+                "19:group@thread.v2",
+                "28:0000AAAA-0000-0000-0000-000000000001",
+            )
+            .await
+            .unwrap();
+        let sent = actions.transport.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1].0.method, Method::Delete);
+        assert_eq!(
+            sent[1].0.url,
+            "https://teams.cloud.microsoft/api/mt/emea/beta/chats/19%3Agroup%40thread.v2/apps/entitlements/app-1"
+        );
+        assert_eq!(sent[1].0.body, None);
+        assert_eq!(sent[1].1, spaces_scope());
+    }
+
+    #[tokio::test]
+    async fn a_bot_without_an_entitlement_is_not_removed_by_guessing() {
+        let actions = canned(vec![(200, entitlements())]);
+        let error = actions
+            .remove_bot_app(
+                "19:group@thread.v2",
+                "28:99999999-0000-0000-0000-000000000001",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::NoAgentEntitlement));
+        // Only the entitlements read went out; no delete followed it.
+        assert_eq!(actions.transport.sent.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn removing_a_bot_skips_definitions_without_an_installed_entitlement() {
+        // The same bot named by two definitions: the first app has no entitlement in the
+        // chat, the second is installed; the delete must name the second.
+        let body = json!({"value": {"entitlements": [
+            {"id": "app-2", "state": "InstalledAndHidden"}
+        ], "definitions": [
+            {"id": "app-1", "name": "Same Bot, Other App",
+             "bots": [{"id": "28:0000AAAA-0000-0000-0000-000000000001"}]},
+            {"id": "app-2", "name": "Wiki Bot",
+             "bots": [{"id": "0000aaaa-0000-0000-0000-000000000001"}]}
+        ]}});
+        let actions = canned(vec![(200, body), (200, Value::Null)]);
+        actions
+            .remove_bot_app(
+                "19:group@thread.v2",
+                "28:0000aaaa-0000-0000-0000-000000000001",
+            )
+            .await
+            .unwrap();
+        let sent = actions.transport.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[1].0.url.ends_with("/apps/entitlements/app-2"));
+    }
+
+    #[test]
+    fn an_app_that_is_only_offered_in_the_chat_is_not_the_one_to_remove() {
+        let mut body = entitlements();
+        let bot = "28:0000AAAA-0000-0000-0000-000000000001";
+        assert_eq!(bot_entitlement_id(&body, bot).as_deref(), Some("app-1"));
+        body["value"]["entitlements"][0]["state"] = json!("PreConsented");
+        assert_eq!(bot_entitlement_id(&body, bot), None);
     }
 
     #[test]

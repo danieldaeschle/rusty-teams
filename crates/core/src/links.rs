@@ -128,12 +128,25 @@ pub fn link_preview_with_attachments(
         return None;
     }
     let first_link = first_link(&record.body_html)?;
-    select_preview(&record.links_json).filter(|preview| same_link(&preview.url, &first_link))
+    select_preview_where(&record.links_json, |preview| {
+        same_link(&preview.url, &first_link)
+    })
 }
 
-pub fn select_preview(links_json: &str) -> Option<LinkPreview> {
+#[cfg(test)]
+fn select_preview(links_json: &str) -> Option<LinkPreview> {
+    select_preview_where(links_json, |_| true)
+}
+
+fn select_preview_where(
+    links_json: &str,
+    predicate: impl Fn(&LinkPreview) -> bool,
+) -> Option<LinkPreview> {
     let entries: Vec<Value> = serde_json::from_str(links_json).ok()?;
-    entries.iter().find_map(entry_preview)
+    entries
+        .iter()
+        .filter_map(entry_preview)
+        .find(|preview| predicate(preview))
 }
 
 fn first_link(html: &str) -> Option<String> {
@@ -192,13 +205,53 @@ fn entry_preview(entry: &Value) -> Option<LinkPreview> {
     candidate.is_showable().then_some(candidate)
 }
 
-pub fn first_public_link(html: &str) -> Option<String> {
-    let selector = Selector::parse("a[href]").ok()?;
-    Html::parse_fragment(html)
+/// The link a message being written gets a preview for: a set link, else a typed address. Code is
+/// left out.
+pub fn first_draft_link(html: &str) -> Option<String> {
+    links_where(html, is_public_link).into_iter().next()
+}
+
+pub fn sharepoint_links(html: &str) -> Vec<String> {
+    links_where(html, |link| graph::sharepoint_origin(link).is_some())
+}
+
+/// Set links come before typed addresses. The text of a set link is none.
+fn links_where(html: &str, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+    let document = Html::parse_fragment(html);
+    let outside = |node: scraper::ElementRef<'_>, names: &[&str]| {
+        !std::iter::once(node)
+            .chain(node.ancestors().filter_map(scraper::ElementRef::wrap))
+            .any(|element| names.contains(&element.value().name()))
+    };
+    let Ok(selector) = Selector::parse("a[href]") else {
+        return Vec::new();
+    };
+    let set_links = document
         .select(&selector)
-        .filter_map(|anchor| anchor.value().attr("href"))
-        .find(|href| is_public_link(href))
-        .map(str::to_owned)
+        .filter(|anchor| outside(*anchor, &["pre", "code"]))
+        .filter_map(|anchor| anchor.value().attr("href"));
+    let typed = document
+        .tree
+        .nodes()
+        .filter(|node| {
+            node.parent()
+                .and_then(scraper::ElementRef::wrap)
+                .is_none_or(|parent| outside(parent, &["pre", "code", "a"]))
+        })
+        .filter_map(|node| node.value().as_text())
+        .flat_map(|text| text.split_whitespace())
+        .map(|word| word.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']))
+        .filter(|word| {
+            let lower = word.to_ascii_lowercase();
+            lower.starts_with("http://") || lower.starts_with("https://")
+        });
+    let mut links: Vec<String> = Vec::new();
+    for link in set_links.chain(typed).filter(|link| wanted(link)) {
+        if !links.iter().any(|known| known == link) {
+            links.push(link.to_owned());
+        }
+    }
+    links
 }
 
 pub fn public_links(record: &MessageRecord) -> Vec<String> {
@@ -222,6 +275,17 @@ pub fn public_links(record: &MessageRecord) -> Vec<String> {
         }
     }
     links
+}
+
+/// A file in SharePoint or OneDrive, over https.
+pub fn is_cloud_file_link(url: &str) -> bool {
+    const FILE_HOSTS: [&str; 3] = ["sharepoint.com", "onedrive.com", "1drv.ms"];
+    url.to_ascii_lowercase().starts_with("https://")
+        && link_host(url).is_some_and(|host| {
+            FILE_HOSTS
+                .iter()
+                .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+        })
 }
 
 pub fn is_public_link(url: &str) -> bool {
@@ -272,6 +336,26 @@ mod tests {
     }
 
     #[test]
+    fn a_sharepoint_link_is_found_behind_other_links_but_not_in_code() {
+        const LINK: &str = "https://contoso.sharepoint.com/:w:/s/team/plan";
+        for (html, found) in [
+            (format!("<p>https://example.com and {LINK}.</p>"), true),
+            (format!("<p><a href=\"{LINK}\">Plan</a></p>"), true),
+            (format!("<pre><code>{LINK}</code></pre>"), false),
+            ("<p>https://example.com</p>".to_owned(), false),
+        ] {
+            assert_eq!(
+                super::sharepoint_links(&html),
+                Vec::from_iter(found.then_some(LINK)),
+                "{html}"
+            );
+        }
+        let other = format!("{LINK}-2");
+        let html = format!("<p>{other} <a href=\"{LINK}\">{LINK}</a> {other}</p>");
+        assert_eq!(super::sharepoint_links(&html), [LINK, &other]);
+    }
+
+    #[test]
     fn public_links_lists_each_external_link_once() {
         let record = MessageRecord {
             body_html: "<p><a href=\"https://a.example/x\">x</a> <a href=\"https://contoso.sharepoint.com/f\">f</a> <a href=\"https://a.example/x\">again</a> <a href=\"https://b.example\">b</a></p>".to_owned(),
@@ -302,6 +386,7 @@ mod tests {
             subject: None,
             call_event_json: None,
             importance: Default::default(),
+            shared_in_main: false,
         }
     }
 
@@ -438,6 +523,44 @@ mod tests {
     }
 
     #[test]
+    fn preview_matching_skips_entries_for_other_urls() {
+        let preview = |url: &str, title: &str| {
+            json!({
+                "url": url,
+                "preview": {"title": title, "description": "Preview"},
+                "previewenabled": true,
+            })
+        };
+        let body = "<p><a href=\"https://a.example/Reports/Q1\">report</a></p>";
+        let multiple = linked_record(
+            body,
+            json!([
+                preview("https://other.example/Unrelated", "Wrong"),
+                preview("https://a.example/Reports/Q1", "Right"),
+            ]),
+            json!([]),
+        );
+        assert_eq!(
+            link_preview(&multiple).unwrap().title.as_deref(),
+            Some("Right")
+        );
+
+        let mismatched = linked_record(
+            body,
+            json!([preview("https://other.example/Unrelated", "Wrong")]),
+            json!([]),
+        );
+        assert_eq!(link_preview(&mismatched), None);
+
+        let matching = linked_record(
+            body,
+            json!([preview("https://a.example/Reports/Q1", "Right")]),
+            json!([]),
+        );
+        assert!(link_preview(&matching).is_some());
+    }
+
+    #[test]
     fn only_the_first_link_of_the_message_gets_a_preview() {
         let body = "<p><a href=\"https://other.example/\">other</a> <a href=\"https://www.youtube.com/watch?v=video_id_01\">video</a></p>";
         let record = linked_record(body, video_link_entry(json!(true)), json!([]));
@@ -530,10 +653,21 @@ mod tests {
         let html = "<p><a href=\"https://contoso.sharepoint.com/x\">f</a> \
                     <a href=\"https://a.example/?q=1&amp;r=2\">a</a> <a href=\"https://b.example\">b</a></p>";
         assert_eq!(
-            first_public_link(html).as_deref(),
+            first_draft_link(html).as_deref(),
             Some("https://a.example/?q=1&r=2")
         );
-        assert_eq!(first_public_link("<p>no link</p>"), None);
+        assert_eq!(first_draft_link("<p>no link</p>"), None);
+        assert_eq!(
+            first_draft_link(
+                "<pre><code>curl https://a.example</code></pre><p><code>https://b.example</code></p>"
+            ),
+            None
+        );
+        assert_eq!(
+            first_draft_link("<p><code>https://a.example</code> see https://b.example.</p>")
+                .as_deref(),
+            Some("https://b.example")
+        );
     }
 
     #[test]

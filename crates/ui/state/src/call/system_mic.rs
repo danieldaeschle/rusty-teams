@@ -148,6 +148,11 @@ impl AppState {
         }
         #[cfg(windows)]
         {
+            if !self.headset_buttons {
+                // Dropping the watch also turns the lights of the headset off.
+                self.system_mic.headset = None;
+                return;
+            }
             let Some((call_id, muted)) = self.call.as_ref().map(|call| (call.id, call.model.muted))
             else {
                 return;
@@ -173,7 +178,9 @@ impl AppState {
                         if watched.is_some_and(|(_, headset)| headset.id() == id)
                             && state.call.as_ref().is_some_and(|call| call.id == call_id)
                         {
-                            crate::diagnostics::record("calls: headset mute button".to_owned());
+                            state
+                                .diagnostics
+                                .record("calls: headset mute button".to_owned());
                             state.toggle_call_mute(cx);
                         }
                     });
@@ -222,7 +229,8 @@ impl AppState {
 
     fn send_system_mic_command(&self, command: Option<MuteCommand>) {
         if let Some(command) = command {
-            crate::diagnostics::record(format!("calls: system microphone switch -> {command:?}"));
+            self.diagnostics
+                .record(format!("calls: system microphone switch -> {command:?}"));
             self.send_call_command(calling::CallCommand::Mute(command));
         }
     }

@@ -113,6 +113,14 @@ fn the_tooltip_hides_on_click_and_stays_hidden_while_its_popup_is_open(cx: &mut 
     settle(cx);
     assert!(cx.debug_bounds(POPUP_TAG).is_none());
     assert!(
+        cx.debug_bounds(TOOLTIP_TAG).is_none(),
+        "the tooltip stays away until the mouse has left the button"
+    );
+    cx.simulate_mouse_move(point(px(300.), px(300.)), None, Modifiers::default());
+    settle(cx);
+    cx.simulate_mouse_move(point(px(11.), px(11.)), None, Modifiers::default());
+    settle(cx);
+    assert!(
         cx.debug_bounds(TOOLTIP_TAG).is_some(),
         "after the popup closes the tooltip works again"
     );

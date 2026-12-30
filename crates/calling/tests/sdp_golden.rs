@@ -107,11 +107,43 @@ fn is_teams_codec_policy(line: &str) -> bool {
     line.starts_with("a=fmtp:102 ")
 }
 
+/// Outgoing `applicationsharing-video` lines advertise 1080p15 receive capability (Level >= 4.0 and
+/// `max-fs=8160;max-mbps=135000;max-fps=1500`) on every H.264 payload so 1:1 shares negotiate full HD.
+/// The captured Teams web offer only added those limits to payload 102.
+fn with_share_h264_receive_quality(mut expected: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    let share = expected
+        .iter_mut()
+        .find(|section| {
+            section
+                .iter()
+                .any(|line| line == "a=label:applicationsharing-video")
+        })
+        .expect("captured screen share section");
+    for line in share.iter_mut() {
+        if line.starts_with("a=fmtp:") && line.contains("profile-level-id=") {
+            if let Some(pos) = line.find("profile-level-id=") {
+                let level = pos + "profile-level-id=".len() + 4;
+                if line.get(level..level + 2) == Some("1f") {
+                    line.replace_range(level..level + 2, "28");
+                }
+            }
+            for param in ["max-fs=8160", "max-mbps=135000", "max-fps=1500"] {
+                let key = param.split('=').next().unwrap();
+                if !line.contains(&format!("{key}=")) {
+                    line.push(';');
+                    line.push_str(param);
+                }
+            }
+        }
+    }
+    expected
+}
+
 #[test]
 fn captured_browser_offer_translates_to_the_captured_teams_offer() {
     let offer = to_teams_offer(BROWSER_OFFER, &captured_plan(), &mut counter()).unwrap();
     let actual = sections(&sdp::parse(&offer.sdp).unwrap());
-    let expected = sections(&sdp::parse(TEAMS_OFFER).unwrap());
+    let expected = with_share_h264_receive_quality(sections(&sdp::parse(TEAMS_OFFER).unwrap()));
     assert_same(actual, expected, |_, line| is_teams_codec_policy(line));
     assert_eq!(offer.lines.len(), 13);
     assert_eq!(offer.lines[10].browser_mids.len(), 8);
@@ -200,7 +232,7 @@ fn a_teams_offer_survives_the_trip_through_libwebrtc_form_and_back() {
     let remote = from_teams_offer(TEAMS_OFFER).unwrap();
     let back = to_teams_offer(&remote.browser_sdp, &remote.plan(), &mut counter()).unwrap();
     let actual = sections(&sdp::parse(&back.sdp).unwrap());
-    let expected = sections(&sdp::parse(TEAMS_OFFER).unwrap());
+    let expected = with_share_h264_receive_quality(sections(&sdp::parse(TEAMS_OFFER).unwrap()));
     // libwebrtc keeps the send quality of the remote offer to itself, unlike this direct trip.
     let per_run_ssrcs = |_: usize, line: &str| {
         is_teams_codec_policy(line)

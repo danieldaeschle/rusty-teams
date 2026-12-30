@@ -1,12 +1,14 @@
+use std::cmp::Reverse;
+
 use chatsvc::{CalendarEvent, ResponseType, ShowAs};
 
 pub use crate::calendar_prefs::WeekendWorkWeek;
+pub use app_base::month_grid::{MONTH_GRID_DAYS, first_of_month, month_grid_start, week_start};
 use chrono::{
     DateTime, Datelike, Duration, Months, NaiveDate, NaiveTime, Offset, TimeZone, Utc, Weekday,
 };
 
 pub const MINUTES_PER_DAY: i64 = 24 * 60;
-pub const MONTH_GRID_DAYS: i64 = 42;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WeekBlock {
@@ -73,10 +75,8 @@ impl WeekLayout {
     }
 }
 
-pub fn week_start(date: NaiveDate, first_day: Weekday) -> NaiveDate {
-    let back = (7 + date.weekday().num_days_from_monday() - first_day.num_days_from_monday()) % 7;
-    date - Duration::days(i64::from(back))
-}
+/// The days the agenda loads at a time.
+pub const AGENDA_DAYS: i64 = 28;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -86,14 +86,17 @@ pub enum CalendarSpan {
     WorkWeek,
     Week,
     Month,
+    /// The events from a day on as one list.
+    Agenda,
 }
 
 impl CalendarSpan {
-    pub const ALL: [CalendarSpan; 4] = [
+    pub const ALL: [CalendarSpan; 5] = [
         CalendarSpan::Day,
         CalendarSpan::WorkWeek,
         CalendarSpan::Week,
         CalendarSpan::Month,
+        CalendarSpan::Agenda,
     ];
 
     /// Locale key of the span's name (`calendar.view.span_*`).
@@ -103,6 +106,7 @@ impl CalendarSpan {
             CalendarSpan::WorkWeek => "calendar.view.span_work_week",
             CalendarSpan::Week => "calendar.view.span_week",
             CalendarSpan::Month => "calendar.view.span_month",
+            CalendarSpan::Agenda => "calendar.view.span_agenda",
         }
     }
 
@@ -113,17 +117,46 @@ impl CalendarSpan {
     /// First date of the range that contains `date`.
     pub fn start_for(self, date: NaiveDate, layout: &WeekLayout) -> NaiveDate {
         match self {
-            CalendarSpan::Day => date,
+            CalendarSpan::Day | CalendarSpan::Agenda => date,
             CalendarSpan::WorkWeek => work_week_for(date, layout),
             CalendarSpan::Week => week_start(date, layout.first_day),
             CalendarSpan::Month => month_grid_start(date, layout.first_day),
         }
     }
 
+    /// Start of the range that keeps today, or most of the `shown` dates, once `layout` has changed.
+    pub fn realigned(
+        self,
+        start: NaiveDate,
+        shown: &[NaiveDate],
+        today: NaiveDate,
+        layout: &WeekLayout,
+    ) -> NaiveDate {
+        match self {
+            CalendarSpan::Day | CalendarSpan::Agenda => start,
+            CalendarSpan::WorkWeek | CalendarSpan::Week => {
+                let drawn_from = |start| visible_dates(self, start, layout);
+                if shown.contains(&today) && drawn_from(start).contains(&today) {
+                    return self.start_for(today, layout);
+                }
+                let kept_dates = |week: &NaiveDate| {
+                    let dates = drawn_from(*week);
+                    let shown_dates = dates.iter().filter(|date| shown.contains(date)).count();
+                    let days_apart = (*week - start).num_days().abs();
+                    (shown_dates, Reverse(days_apart))
+                };
+                let week = week_start(start, layout.first_day);
+                let weeks = [week, week + Duration::weeks(1)];
+                weeks.into_iter().max_by_key(kept_dates).unwrap_or(week)
+            }
+            CalendarSpan::Month => month_grid_start(month_shown(start), layout.first_day),
+        }
+    }
+
     pub fn shifted(self, start: NaiveDate, steps: i32, layout: &WeekLayout) -> NaiveDate {
         match self {
             CalendarSpan::Day => start + Duration::days(i64::from(steps)),
-            CalendarSpan::WorkWeek | CalendarSpan::Week => {
+            CalendarSpan::WorkWeek | CalendarSpan::Week | CalendarSpan::Agenda => {
                 start + Duration::weeks(i64::from(steps))
             }
             CalendarSpan::Month => {
@@ -141,6 +174,7 @@ impl CalendarSpan {
     pub fn title(self, start: NaiveDate, layout: &WeekLayout) -> String {
         match self {
             CalendarSpan::Month => app_base::format::month_year_label(month_shown(start)),
+            CalendarSpan::Agenda => app_base::format::month_year_label(start),
             _ => {
                 let dates = visible_dates(self, start, layout);
                 let first = dates.first().copied().unwrap_or(start);
@@ -158,6 +192,7 @@ pub fn visible_dates(span: CalendarSpan, start: NaiveDate, layout: &WeekLayout) 
         CalendarSpan::Day => vec![start],
         CalendarSpan::Week => run(7),
         CalendarSpan::Month => run(MONTH_GRID_DAYS),
+        CalendarSpan::Agenda => run(AGENDA_DAYS),
         CalendarSpan::WorkWeek => {
             let work_days = layout.effective_work_days();
             (0..7)
@@ -166,14 +201,6 @@ pub fn visible_dates(span: CalendarSpan, start: NaiveDate, layout: &WeekLayout) 
                 .collect()
         }
     }
-}
-
-pub fn first_of_month(date: NaiveDate) -> NaiveDate {
-    date.with_day(1).unwrap_or(date)
-}
-
-pub fn month_grid_start(date: NaiveDate, first_day: Weekday) -> NaiveDate {
-    week_start(first_of_month(date), first_day)
 }
 
 /// The grid starts up to six days before the 1st, so a week in is always inside the shown month.
@@ -410,8 +437,8 @@ pub fn all_day_dates<Tz: TimeZone + Copy>(
     zone: Tz,
 ) -> (NaiveDate, NaiveDate) {
     let (start, end) = if event.all_day {
-        let nearest_midnight = |time: DateTime<Utc>| (time + Duration::hours(12)).date_naive();
-        (nearest_midnight(event.start), nearest_midnight(event.end))
+        let date = |midnight| chatsvc::all_day_date(event, midnight, &zone);
+        (date(event.start), date(event.end))
     } else {
         let end = event.end.with_timezone(&zone);
         let end_day = end.date_naive();
@@ -427,6 +454,38 @@ pub fn all_day_dates<Tz: TimeZone + Copy>(
     (start, end.max(start + Duration::days(1)))
 }
 
+/// The minutes from `start` to `end` on the wall clock of `date`, which lasts from `day_start` to
+/// `day_end` in `zone`. `None` when they are on other dates.
+pub fn wall_span<Tz: TimeZone + Copy>(
+    (start, end): (DateTime<Utc>, DateTime<Utc>),
+    date: NaiveDate,
+    (day_start, day_end): (DateTime<Utc>, DateTime<Utc>),
+    zone: Tz,
+) -> Option<(i64, i64)> {
+    if end <= day_start || start >= day_end {
+        return None;
+    }
+    // Strictly before: where a switch skips midnight, the day starts at 01:00, and a
+    // meeting at that instant sits in the 01:00 row.
+    let start_minute = if start < day_start {
+        0
+    } else {
+        wall_minute(start, date, zone)
+    };
+    let end_minute = if end >= day_end {
+        MINUTES_PER_DAY
+    } else {
+        wall_minute(end, date, zone)
+    };
+    // On the day the clock goes back, a meeting across the repeated hour can end
+    // at an earlier wall-clock time than it starts: it keeps its real length.
+    if end_minute > start_minute {
+        return Some((start_minute, end_minute));
+    }
+    let length = (end.min(day_end) - start.max(day_start)).num_minutes();
+    Some((start_minute, (start_minute + length).min(MINUTES_PER_DAY)))
+}
+
 /// The shown days with their all-day events and timed blocks. A block sits at its own time
 /// on the wall clock of `zone`, also on a date on the other side of a daylight saving switch
 /// and on the day of the switch, so it lines up with the hour labels.
@@ -438,7 +497,7 @@ pub fn week_days<Tz: TimeZone + Copy>(
     dates
         .iter()
         .map(|&date| {
-            let (day_start, day_end) = week_range(date, 1, zone);
+            let day = week_range(date, 1, zone);
             let mut all_day = Vec::new();
             let mut spans = Vec::new();
             for (index, event) in events.iter().enumerate() {
@@ -452,34 +511,15 @@ pub fn week_days<Tz: TimeZone + Copy>(
                     }
                     continue;
                 }
-                if event.end <= day_start || event.start >= day_end {
+                let Some((start_minute, end_minute)) =
+                    wall_span((event.start, event.end), date, day, zone)
+                else {
                     continue;
-                }
+                };
                 if is_effective_all_day(event, zone) || lasts_a_day_or_longer(event) {
                     all_day.push(index);
                     continue;
                 }
-                // Strictly before: where a switch skips midnight, the day starts at 01:00, and a
-                // meeting at that instant sits in the 01:00 row.
-                let start_minute = if event.start < day_start {
-                    0
-                } else {
-                    wall_minute(event.start, date, zone)
-                };
-                let end_minute = if event.end >= day_end {
-                    MINUTES_PER_DAY
-                } else {
-                    wall_minute(event.end, date, zone)
-                };
-                // On the day the clock goes back, a meeting across the repeated hour can end
-                // at an earlier wall-clock time than it starts: it keeps its real length.
-                let end_minute = if end_minute > start_minute {
-                    end_minute
-                } else {
-                    let length =
-                        (event.end.min(day_end) - event.start.max(day_start)).num_minutes();
-                    (start_minute + length).min(MINUTES_PER_DAY)
-                };
                 spans.push((index, start_minute, end_minute.max(start_minute + 1)));
             }
             WeekDay {
@@ -564,6 +604,36 @@ pub fn hour_label(hour: u32, twelve_hour: bool) -> String {
     }
 }
 
+/// The label of an hour row in another time zone, which can be some minutes past the hour.
+pub fn secondary_hour_label(hour: u32, minute: u32, twelve_hour: bool) -> String {
+    if minute == 0 {
+        return hour_label(hour, twelve_hour);
+    }
+    let time = NaiveTime::from_hms_opt(hour, minute, 0).unwrap_or_default();
+    app_base::format::clock_label(&time)
+}
+
+/// What the clock in `zone` shows at each full hour of `date` in `local`.
+pub fn hours_in_zone<Zone: TimeZone>(
+    local: impl TimeZone + Copy,
+    zone: &Zone,
+    date: NaiveDate,
+) -> Vec<DateTime<Zone>> {
+    let moment = |hour: u32| {
+        let wall = date.and_hms_opt(hour, 0, 0)?;
+        let moment = local.from_local_datetime(&wall).earliest()?;
+        Some(moment.with_timezone(&Utc))
+    };
+    let mut before = local_midnight(date, local) - Duration::hours(1);
+    (0..24)
+        .map(|hour| {
+            // The hour that is skipped when the clocks go forward.
+            before = moment(hour).unwrap_or(before + Duration::hours(1));
+            before.with_timezone(zone)
+        })
+        .collect()
+}
+
 /// One all-day event, or timed event of a day or longer, drawn as a single bar across the days
 /// of a row, as Outlook does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -620,6 +690,21 @@ pub fn all_day_bars(days: &[WeekDay]) -> Vec<AllDayBar> {
     bars
 }
 
+/// The lowest line on which nothing covers the columns `first..=last`. `moving` is the event that
+/// is dragged there and leaves its own line.
+pub fn free_all_day_lane(bars: &[AllDayBar], first: usize, last: usize, moving: usize) -> usize {
+    (0..)
+        .find(|lane| {
+            !bars.iter().any(|bar| {
+                bar.lane == *lane
+                    && bar.event_index != moving
+                    && bar.first <= last
+                    && bar.last >= first
+            })
+        })
+        .unwrap_or(0)
+}
+
 /// How many lines the bars of a row use.
 pub fn all_day_lanes(bars: &[AllDayBar]) -> usize {
     bars.iter().map(|bar| bar.lane + 1).max().unwrap_or(0)
@@ -630,6 +715,25 @@ mod tests {
     use chrono::{FixedOffset, TimeZone};
 
     use super::*;
+
+    #[test]
+    fn a_dragged_bar_takes_a_line_that_is_free_on_its_new_days() {
+        let bar = |event_index, first, last, lane| AllDayBar {
+            event_index,
+            first,
+            last,
+            lane,
+        };
+        let bars = [
+            bar(0, 0, 1, 0),
+            bar(1, 2, 2, 0),
+            bar(2, 3, 4, 0),
+            bar(3, 4, 4, 1),
+        ];
+        assert_eq!(free_all_day_lane(&bars, 2, 3, 2), 1);
+        assert_eq!(free_all_day_lane(&bars, 3, 4, 2), 0);
+        assert_eq!(free_all_day_lane(&bars, 1, 4, 9), 2);
+    }
 
     fn event(start_hour: u32, start_minute: u32, minutes: i64) -> CalendarEvent {
         let start = Utc
@@ -667,6 +771,9 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 11, day).unwrap()
     }
 
+    /// A today that no test shows.
+    const LONG_AGO: NaiveDate = NaiveDate::MIN;
+
     fn layout() -> WeekLayout {
         WeekLayout::default()
     }
@@ -675,6 +782,117 @@ mod tests {
         WeekLayout {
             first_day: Weekday::Sun,
             ..WeekLayout::default()
+        }
+    }
+
+    #[test]
+    fn a_new_first_day_of_week_keeps_the_shown_range() {
+        let starting = |first_day| WeekLayout {
+            first_day,
+            weekend: WeekendWorkWeek::ThisWeek,
+            ..WeekLayout::default()
+        };
+        let layouts = [Weekday::Mon, Weekday::Sat, Weekday::Sun].map(starting);
+        let days = run(nov(1), 60);
+        for before in &layouts {
+            for after in &layouts {
+                for day in &days {
+                    assert_range_stays(*day, before, after);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn new_work_days_and_first_day_keep_most_of_the_shown_work_days() {
+        use Weekday::{Fri, Mon, Sat, Sun, Thu, Tue, Wed};
+        let work_weeks = [
+            vec![Mon, Tue, Wed, Thu, Fri],
+            vec![Sun, Mon, Tue, Wed, Thu],
+            vec![Wed, Sat, Sun],
+            vec![Sat, Sun],
+            vec![Wed],
+        ];
+        let layouts: Vec<_> = work_weeks
+            .iter()
+            .flat_map(|work_days| {
+                [Mon, Sat, Sun].map(|first_day| WeekLayout {
+                    first_day,
+                    work_days: work_days.clone(),
+                    ..WeekLayout::default()
+                })
+            })
+            .collect();
+        for before in &layouts {
+            for after in &layouts {
+                assert_work_days_stay(nov(10), before, after);
+            }
+        }
+    }
+
+    /// No week around the shown one would keep more of its work days.
+    fn assert_work_days_stay(day: NaiveDate, before: &WeekLayout, after: &WeekLayout) {
+        let span = CalendarSpan::WorkWeek;
+        let start = week_start(day, before.first_day);
+        let shown = visible_dates(span, start, before);
+        let kept_from = |start: NaiveDate| {
+            let dates = visible_dates(span, start, after);
+            dates.iter().filter(|date| shown.contains(date)).count()
+        };
+        let moved = span.realigned(start, &shown, LONG_AGO, after);
+        let most = (-1..=2)
+            .map(|weeks| kept_from(week_start(start, after.first_day) + Duration::weeks(weeks)))
+            .max();
+        assert_eq!(Some(kept_from(moved)), most, "{shown:?} moved to {moved}");
+    }
+
+    #[test]
+    fn a_new_work_week_moves_only_to_keep_a_shown_day() {
+        use Weekday::{Fri, Mon, Sat, Sun, Thu, Tue, Wed};
+        let week = |first_day, work_days: &[Weekday]| WeekLayout {
+            first_day,
+            work_days: work_days.to_vec(),
+            ..WeekLayout::default()
+        };
+        let office = [Mon, Tue, Wed, Thu, Fri];
+        let with_sunday = [Mon, Tue, Wed, Thu, Fri, Sun];
+        for (before, after, today, expected) in [
+            // No shown day is left, so the week stays.
+            (
+                week(Mon, &[Wed]),
+                week(Mon, &[Mon, Tue, Thu, Fri]),
+                LONG_AGO,
+                nov(9),
+            ),
+            // Today was not on the screen, so it does not count.
+            (week(Mon, &office), week(Sat, &with_sunday), nov(15), nov(7)),
+            // Today was on the screen, and alone it counts more than the other days.
+            (
+                week(Mon, &[Fri, Sat, Sun]),
+                week(Sat, &[Fri, Sat, Sun]),
+                nov(13),
+                nov(7),
+            ),
+        ] {
+            let span = CalendarSpan::WorkWeek;
+            let shown = visible_dates(span, nov(9), &before);
+            let moved = span.realigned(nov(9), &shown, today, &after);
+            assert_eq!(moved, expected, "{before:?} to {after:?}");
+        }
+    }
+
+    fn assert_range_stays(day: NaiveDate, before: &WeekLayout, after: &WeekLayout) {
+        let month = CalendarSpan::Month.start_for(day, before);
+        assert_eq!(
+            CalendarSpan::Month.realigned(month, &[], day, after),
+            CalendarSpan::Month.start_for(day, after)
+        );
+        for span in [CalendarSpan::Week, CalendarSpan::WorkWeek] {
+            let start = span.start_for(day, before);
+            let shown = visible_dates(span, start, before);
+            let moved = span.realigned(start, &shown, LONG_AGO, after);
+            assert_eq!(moved.weekday(), after.first_day);
+            assert!((moved - start).num_days().abs() <= 3, "{span:?} {day}");
         }
     }
 
@@ -1080,6 +1298,19 @@ mod tests {
     }
 
     #[test]
+    fn a_new_zealand_all_day_event_keeps_its_day() {
+        let auckland = chrono_tz::Pacific::Auckland;
+        let berlin = chrono_tz::Europe::Berlin;
+        let mut holiday = event(0, 0, 24 * 60);
+        holiday.start -= Duration::hours(13);
+        holiday.end -= Duration::hours(13);
+        holiday.all_day = true;
+        assert_eq!(all_day_dates(&holiday, auckland), (nov(9), nov(10)));
+        holiday.time_zone = Some("New Zealand Standard Time".into());
+        assert_eq!(all_day_dates(&holiday, berlin), (nov(9), nov(10)));
+    }
+
+    #[test]
     fn a_multi_day_all_day_event_covers_each_of_its_days_once() {
         let mut trip = event(0, 0, 3 * 24 * 60);
         trip.all_day = true;
@@ -1329,5 +1560,26 @@ mod tests {
         let jump = Utc.with_ymd_and_hms(2011, 12, 30, 10, 0, 0).unwrap();
         assert_eq!(local_midnight(date(2011, 12, 30), apia), jump);
         assert_eq!(local_midnight(date(2011, 12, 31), apia), jump);
+    }
+
+    #[test]
+    fn the_hours_of_another_zone_follow_the_clock_of_the_day() {
+        use chrono::Timelike as _;
+        use chrono_tz::{Asia, Europe, UTC};
+        let labels = |zone: chrono_tz::Tz, date: NaiveDate| -> Vec<String> {
+            (hours_in_zone(Europe::Rome, &zone, date).iter())
+                .map(|time| secondary_hour_label(time.hour(), time.minute(), false))
+                .collect()
+        };
+        let winter = labels(UTC, date(2027, 1, 15));
+        assert_eq!((&*winter[0], &*winter[10]), ("23:00", "09:00"));
+        // The clocks go forward at 2:00: 10:00 in Rome is 8:00 UTC from then on.
+        let change = labels(UTC, date(2027, 3, 28));
+        assert_eq!((&*change[1], &*change[3]), ("00:00", "01:00"));
+        assert_eq!(change[10], "08:00");
+        assert_eq!(change.len(), 24);
+        let back = labels(UTC, date(2027, 10, 31));
+        assert_eq!((&*back[2], &*back[10]), ("00:00", "09:00"));
+        assert_eq!(labels(Asia::Kolkata, date(2027, 1, 15))[9], "13:30");
     }
 }

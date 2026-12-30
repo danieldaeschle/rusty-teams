@@ -1469,6 +1469,32 @@ impl PlatformWindow for MacWindow {
             .detach();
     }
 
+    fn move_to(&mut self, origin: Point<Pixels>) {
+        let this = self.0.lock();
+        let window = this.native_window;
+        let closed = this.closed.clone();
+        this.foreground_executor
+            .spawn(async move {
+                if_window_not_closed(closed, || unsafe {
+                    let mut screen = NSWindow::screen(window);
+                    if screen == nil {
+                        screen = NSScreen::mainScreen(nil);
+                    }
+                    if screen == nil {
+                        return;
+                    }
+                    let screen_frame = NSScreen::frame(screen);
+                    let top_left = NSPoint::new(
+                        screen_frame.origin.x + origin.x.as_f32() as f64,
+                        screen_frame.origin.y + screen_frame.size.height
+                            - origin.y.as_f32() as f64,
+                    );
+                    window.setFrameTopLeftPoint_(top_left);
+                })
+            })
+            .detach();
+    }
+
     fn merge_all_windows(&self) {
         let native_window = self.0.lock().native_window;
         extern "C" fn merge_windows_async(context: *mut std::ffi::c_void) {

@@ -5,7 +5,7 @@ use chrono::Utc;
 use gpui_kit::Context;
 use store::{
     CalendarAccounts, CalendarRef, GoogleAccount, GoogleCalendarInfo, GoogleTokenSet,
-    load_calendar_accounts, save_calendar_accounts,
+    load_calendar_accounts,
 };
 use uuid::Uuid;
 
@@ -61,13 +61,20 @@ impl CalendarState {
         accounts
     }
 
-    /// The stored accounts for a change of a tick, and whether the own calendars were hidden.
+    fn change_accounts(&self, change: impl FnOnce(&mut CalendarAccounts)) -> store::Result<()> {
+        store::update_calendar_accounts(&self.store, |mut accounts| {
+            change(&mut accounts);
+            Some(accounts)
+        })
+    }
+
+    /// Before the change of a tick: whether the own calendars were hidden.
     /// The change shows them again with the ticks they had, so none drops out of the agenda and
     /// the reminders unasked. A hidden calendar looks unticked: a click on it means on.
-    fn accounts_to_tick(&mut self) -> (CalendarAccounts, bool) {
+    fn show_own_to_tick(&mut self) -> bool {
         let hidden = self.calendar_prefs.own_hidden;
         self.set_own_hidden(false);
-        (load_calendar_accounts(&self.store), hidden)
+        hidden
     }
 
     fn set_own_hidden(&mut self, hidden: bool) {
@@ -84,9 +91,8 @@ impl CalendarState {
     }
 
     pub fn disconnect_google_account(&mut self, account_id: &str, cx: &mut Context<Self>) {
-        let mut accounts = load_calendar_accounts(&self.store);
-        accounts.disconnect_google(account_id);
-        if let Err(error) = save_calendar_accounts(&self.store, &accounts) {
+        let removed = self.change_accounts(|accounts| accounts.disconnect_google(account_id));
+        if let Err(error) = removed {
             self.raise_notice(describe_store(&error), cx);
             return;
         }
@@ -105,11 +111,12 @@ impl CalendarState {
     ) {
         let store = self.store.clone();
         let connecting = runtime::spawn(async move {
-            let mut accounts = load_calendar_accounts(&store);
-            let id = crate::caldav_sync::connect_caldav(&mut accounts, &url, &username, &password)
-                .await?;
-            save_calendar_accounts(&store, &accounts).map_err(|error| describe_store(&error))?;
-            Ok::<_, String>(id)
+            let account = crate::caldav_sync::connect_caldav(&url, &username, &password).await?;
+            store::update_calendar_accounts(&store, |mut accounts| {
+                accounts.caldav_accounts.push(account);
+                Some(accounts)
+            })
+            .map_err(|error| describe_store(&error))
         });
         cx.spawn(async move |this, cx| match connecting.await {
             Ok(Ok(_)) => {
@@ -140,12 +147,11 @@ impl CalendarState {
     }
 
     pub fn disconnect_caldav_account(&mut self, account_id: &str, cx: &mut Context<Self>) {
-        let mut accounts = load_calendar_accounts(&self.store);
-        if let Err(error) = crate::caldav_sync::disconnect_caldav(&mut accounts, account_id) {
+        if let Err(error) = crate::caldav_credentials::delete_password(account_id) {
             self.raise_notice(error, cx);
             return;
         }
-        let _ = save_calendar_accounts(&self.store, &accounts);
+        let _ = self.change_accounts(|accounts| accounts.disconnect_caldav(account_id));
         self.refresh_calendar(cx);
         self.forget_calendar_cache();
         self.load_calendar_week(cx);
@@ -158,16 +164,17 @@ impl CalendarState {
         calendar_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let (mut accounts, hidden) = self.accounts_to_tick();
-        if let Some(calendar) = accounts.caldav_account_mut(account_id).and_then(|account| {
-            account
-                .calendars
-                .iter_mut()
-                .find(|calendar| calendar.id == calendar_id)
-        }) {
-            calendar.selected = hidden || !calendar.selected;
-        }
-        let _ = save_calendar_accounts(&self.store, &accounts);
+        let hidden = self.show_own_to_tick();
+        let _ = self.change_accounts(|accounts| {
+            if let Some(calendar) = accounts.caldav_account_mut(account_id).and_then(|account| {
+                account
+                    .calendars
+                    .iter_mut()
+                    .find(|calendar| calendar.id == calendar_id)
+            }) {
+                calendar.selected = hidden || !calendar.selected;
+            }
+        });
         self.refresh_calendar(cx);
         self.forget_calendar_cache();
         self.load_calendar_week(cx);
@@ -182,10 +189,12 @@ impl CalendarState {
     ) {
         let store = self.store.clone();
         let connecting = runtime::spawn(async move {
-            let mut accounts = load_calendar_accounts(&store);
-            let id = crate::ics_sync::add_ics_subscription(&mut accounts, &url, &summary).await?;
-            save_calendar_accounts(&store, &accounts).map_err(|error| describe_store(&error))?;
-            Ok::<_, String>(id)
+            let subscription = crate::ics_sync::new_ics_subscription(&url, &summary).await?;
+            store::update_calendar_accounts(&store, |mut accounts| {
+                accounts.ics_subscriptions.push(subscription);
+                Some(accounts)
+            })
+            .map_err(|error| describe_store(&error))
         });
         cx.spawn(async move |this, cx| match connecting.await {
             Ok(Ok(_)) => {
@@ -214,9 +223,7 @@ impl CalendarState {
     }
 
     pub fn disconnect_ics_subscription(&mut self, subscription_id: &str, cx: &mut Context<Self>) {
-        let mut accounts = load_calendar_accounts(&self.store);
-        accounts.disconnect_ics(subscription_id);
-        let _ = save_calendar_accounts(&self.store, &accounts);
+        let _ = self.change_accounts(|accounts| accounts.disconnect_ics(subscription_id));
         self.refresh_calendar(cx);
         self.forget_calendar_cache();
         self.load_calendar_week(cx);
@@ -228,15 +235,16 @@ impl CalendarState {
         subscription_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let (mut accounts, hidden) = self.accounts_to_tick();
-        if let Some(subscription) = accounts
-            .ics_subscriptions
-            .iter_mut()
-            .find(|subscription| subscription.id == subscription_id)
-        {
-            subscription.selected = hidden || !subscription.selected;
-        }
-        let _ = save_calendar_accounts(&self.store, &accounts);
+        let hidden = self.show_own_to_tick();
+        let _ = self.change_accounts(|accounts| {
+            if let Some(subscription) = accounts
+                .ics_subscriptions
+                .iter_mut()
+                .find(|subscription| subscription.id == subscription_id)
+            {
+                subscription.selected = hidden || !subscription.selected;
+            }
+        });
         self.refresh_calendar(cx);
         self.forget_calendar_cache();
         self.load_calendar_week(cx);
@@ -244,24 +252,22 @@ impl CalendarState {
     }
 
     pub fn set_home_calendar(&mut self, home: CalendarRef, cx: &mut Context<Self>) {
-        let mut accounts = load_calendar_accounts(&self.store);
-        accounts.home = home;
-        let _ = save_calendar_accounts(&self.store, &accounts);
+        let _ = self.change_accounts(|accounts| accounts.home = home);
         cx.notify();
     }
 
     pub fn toggle_write_target(&mut self, target: CalendarRef, cx: &mut Context<Self>) {
-        let mut accounts = load_calendar_accounts(&self.store);
-        if let Some(index) = accounts
-            .write_targets
-            .iter()
-            .position(|existing| existing.key() == target.key())
-        {
-            accounts.write_targets.remove(index);
-        } else if accounts.home.key() != target.key() {
-            accounts.write_targets.push(target);
-        }
-        let _ = save_calendar_accounts(&self.store, &accounts);
+        let _ = self.change_accounts(|accounts| {
+            if let Some(index) = accounts
+                .write_targets
+                .iter()
+                .position(|existing| existing.key() == target.key())
+            {
+                accounts.write_targets.remove(index);
+            } else if accounts.home.key() != target.key() {
+                accounts.write_targets.push(target);
+            }
+        });
         cx.notify();
     }
 
@@ -271,16 +277,17 @@ impl CalendarState {
         calendar_id: &str,
         cx: &mut Context<Self>,
     ) {
-        let (mut accounts, hidden) = self.accounts_to_tick();
-        if let Some(calendar) = accounts.google_account_mut(account_id).and_then(|account| {
-            account
-                .calendars
-                .iter_mut()
-                .find(|calendar| calendar.id == calendar_id)
-        }) {
-            calendar.selected = hidden || !calendar.selected;
-        }
-        let _ = save_calendar_accounts(&self.store, &accounts);
+        let hidden = self.show_own_to_tick();
+        let _ = self.change_accounts(|accounts| {
+            if let Some(calendar) = accounts.google_account_mut(account_id).and_then(|account| {
+                account
+                    .calendars
+                    .iter_mut()
+                    .find(|calendar| calendar.id == calendar_id)
+            }) {
+                calendar.selected = hidden || !calendar.selected;
+            }
+        });
         self.refresh_calendar(cx);
         self.forget_calendar_cache();
         self.load_calendar_week(cx);
@@ -294,21 +301,23 @@ impl CalendarState {
         on: bool,
         cx: &mut Context<Self>,
     ) {
-        let (mut accounts, _) = self.accounts_to_tick();
-        if let Some(account) = accounts.google_account_mut(account_id) {
-            for calendar in &mut account.calendars {
-                calendar.selected = on;
+        self.show_own_to_tick();
+        let _ = self.change_accounts(|accounts| {
+            if let Some(account) = accounts.google_account_mut(account_id) {
+                for calendar in &mut account.calendars {
+                    calendar.selected = on;
+                }
             }
-        }
-        let _ = save_calendar_accounts(&self.store, &accounts);
+        });
         self.refresh_calendar(cx);
         cx.notify();
     }
 
     pub fn toggle_outlook_calendar_selected(&mut self, cx: &mut Context<Self>) {
-        let (mut accounts, hidden) = self.accounts_to_tick();
-        accounts.outlook_selected = hidden || !accounts.outlook_selected;
-        let _ = save_calendar_accounts(&self.store, &accounts);
+        let hidden = self.show_own_to_tick();
+        let _ = self.change_accounts(|accounts| {
+            accounts.outlook_selected = hidden || !accounts.outlook_selected;
+        });
         self.refresh_calendar(cx);
         self.forget_calendar_cache();
         self.load_calendar_week(cx);
@@ -322,18 +331,52 @@ impl CalendarState {
         group: bool,
         cx: &mut Context<Self>,
     ) {
-        let (mut accounts, hidden) = self.accounts_to_tick();
-        if let Some(calendar) = accounts
-            .outlook_calendars
-            .iter_mut()
-            .find(|calendar| calendar.id == calendar_id && calendar.group == group)
-        {
-            calendar.selected = hidden || !calendar.selected;
-        }
-        self.save_outlook_selection(&accounts, cx);
+        let hidden = self.show_own_to_tick();
+        self.change_outlook_selection(
+            |accounts| {
+                if let Some(calendar) = accounts
+                    .outlook_calendars
+                    .iter_mut()
+                    .find(|calendar| calendar.id == calendar_id && calendar.group == group)
+                {
+                    calendar.selected = hidden || !calendar.selected;
+                }
+            },
+            cx,
+        );
     }
 
-    /// Group check box: "My calendars" turns the default calendar and the mailbox's other
+    pub(crate) fn show_other_outlook_calendar(
+        &mut self,
+        calendar_id: &str,
+        shown: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let accounts = self.calendar_accounts();
+        let mut calendars = accounts.outlook_calendars.iter();
+        if let Some(calendar) = calendars.find(|calendar| calendar.id == calendar_id)
+            && calendar.selected != shown
+        {
+            self.toggle_other_outlook_calendar(calendar_id, calendar.group, cx);
+        }
+    }
+
+    /// The calendars shared into the mailbox, which stand under "People's calendars".
+    pub fn set_shared_calendars_selected(&mut self, selected: bool, cx: &mut Context<Self>) {
+        self.show_own_to_tick();
+        self.change_outlook_selection(
+            |accounts| {
+                for calendar in &mut accounts.outlook_calendars {
+                    if calendar.shared {
+                        calendar.selected = selected;
+                    }
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Group check box: "My calendars" turns the default calendar and the mailbox's own other
     /// calendars on or off; "Groups" turns every group calendar on or off.
     pub fn set_outlook_calendars_selected(
         &mut self,
@@ -341,16 +384,20 @@ impl CalendarState {
         selected: bool,
         cx: &mut Context<Self>,
     ) {
-        let (mut accounts, _) = self.accounts_to_tick();
-        if !group {
-            accounts.outlook_selected = selected;
-        }
-        for calendar in &mut accounts.outlook_calendars {
-            if calendar.group == group {
-                calendar.selected = selected;
-            }
-        }
-        self.save_outlook_selection(&accounts, cx);
+        self.show_own_to_tick();
+        self.change_outlook_selection(
+            |accounts| {
+                if !group {
+                    accounts.outlook_selected = selected;
+                }
+                for calendar in &mut accounts.outlook_calendars {
+                    if calendar.group == group && !calendar.shared {
+                        calendar.selected = selected;
+                    }
+                }
+            },
+            cx,
+        );
     }
 
     /// Whether any calendar besides the people's calendars is on.
@@ -372,8 +419,12 @@ impl CalendarState {
         cx.notify();
     }
 
-    fn save_outlook_selection(&mut self, accounts: &CalendarAccounts, cx: &mut Context<Self>) {
-        let _ = save_calendar_accounts(&self.store, accounts);
+    fn change_outlook_selection(
+        &mut self,
+        change: impl FnOnce(&mut CalendarAccounts),
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self.change_accounts(change);
         self.refresh_calendar(cx);
         self.forget_calendar_cache();
         self.load_calendar_week(cx);
@@ -553,9 +604,11 @@ async fn finish_google_connect(
             expires_at: Utc::now().timestamp() + bundle.expires_in.max(60),
         },
     };
-    let mut accounts = load_calendar_accounts(&store);
-    accounts.connect_google(account);
-    save_calendar_accounts(&store, &accounts).map_err(|error| describe_store(&error))?;
+    store::update_calendar_accounts(&store, |mut accounts| {
+        accounts.connect_google(account);
+        Some(accounts)
+    })
+    .map_err(|error| describe_store(&error))?;
     Ok(email)
 }
 
@@ -580,5 +633,73 @@ mod own_calendar_tests {
         assert!(own_calendars_shown(&accounts));
         turn_own_calendars_off(&mut accounts);
         assert!(!own_calendars_shown(&accounts));
+    }
+
+    #[gpui_kit::test]
+    fn my_calendars_leaves_the_shared_ones_alone(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let mut accounts = store::load_calendar_accounts(&store);
+        let mut shared = store::OutlookCalendarInfo::new("support", "Support", false);
+        shared.shared = true;
+        shared.selected = false;
+        accounts.outlook_calendars = vec![
+            store::OutlookCalendarInfo::new("holidays", "Holidays", false),
+            shared,
+        ];
+        store::save_calendar_accounts(&store, &accounts).unwrap();
+        let mode = crate::app_state::Mode::default();
+        let (_app, calendar) = crate::test_support::calendar_with(store, mode, cx);
+        let ticked = |cx: &mut gpui_kit::TestAppContext| -> Vec<bool> {
+            calendar.read_with(cx, |state, _| {
+                let calendars = state.calendar_accounts().outlook_calendars;
+                calendars.iter().map(|it| it.selected).collect()
+            })
+        };
+        calendar.update(cx, |state, cx| {
+            state.set_outlook_calendars_selected(false, true, cx)
+        });
+        assert_eq!(ticked(cx), [true, false]);
+        calendar.update(cx, |state, cx| {
+            state.set_shared_calendars_selected(true, cx)
+        });
+        assert_eq!(ticked(cx), [true, true]);
+        calendar.update(cx, |state, cx| {
+            state.set_outlook_calendars_selected(false, false, cx)
+        });
+        assert_eq!(ticked(cx), [false, true]);
+    }
+
+    #[gpui_kit::test]
+    fn the_command_ticks_a_calendar_only_when_it_is_not(cx: &mut gpui_kit::TestAppContext) {
+        use crate::app_state::{AppEvent, Mode};
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let mut accounts = store::load_calendar_accounts(&store);
+        accounts.outlook_calendars = vec![store::OutlookCalendarInfo {
+            id: "team".into(),
+            name: "Team".into(),
+            group: true,
+            selected: false,
+            shared: false,
+            no_access: false,
+        }];
+        store::save_calendar_accounts(&store, &accounts).unwrap();
+        let (app, calendar) =
+            crate::test_support::calendar_with(store.clone(), Mode::default(), cx);
+        let ticked = |cx: &mut gpui_kit::TestAppContext, shown: bool| {
+            app.update(cx, |_, cx| {
+                let calendar_id = "team".to_owned();
+                cx.emit(AppEvent::ShowCalendar { calendar_id, shown })
+            });
+            calendar.read_with(cx, |state, _| {
+                let accounts = state.calendar_accounts();
+                let mut calendars = accounts.outlook_calendars.into_iter();
+                calendars.find(|it| it.id == "team").unwrap().selected
+            })
+        };
+        for shown in [true, true, false, false, true] {
+            assert_eq!(ticked(cx, shown), shown);
+        }
     }
 }

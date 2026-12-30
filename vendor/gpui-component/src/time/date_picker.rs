@@ -149,13 +149,19 @@ impl DateRangePreset {
     }
 }
 
+enum DateFormat {
+    Default,
+    Pattern(SharedString),
+    Custom(Box<dyn Fn(DateTime) -> SharedString>),
+}
+
 /// Use to store the state of the date picker.
 pub struct DatePickerState {
     focus_handle: FocusHandle,
     date: Date,
     open: bool,
     calendar: Entity<CalendarState>,
-    date_format: Option<SharedString>,
+    date_format: DateFormat,
     number_of_months: usize,
     disabled_matcher: Option<Rc<Matcher>>,
     /// `None` edits dates only.
@@ -169,6 +175,8 @@ pub struct DatePickerState {
     time_field: Entity<TimeFieldState>,
     time_field_pushed: bool,
     _subscriptions: Vec<Subscription>,
+    /// Closes a calendar that was opened without a mouse when the focus goes elsewhere.
+    _close_on_leave: Option<Subscription>,
     /// The first day of the week. Defaults to Sunday.
     first_day_of_week: Weekday,
     bounds: Bounds<Pixels>,
@@ -233,7 +241,7 @@ impl DatePickerState {
             date,
             calendar,
             open: false,
-            date_format: None,
+            date_format: DateFormat::Default,
             number_of_months: 1,
             disabled_matcher: None,
             time_precision: None,
@@ -244,6 +252,7 @@ impl DatePickerState {
             time_field,
             time_field_pushed: false,
             _subscriptions,
+            _close_on_leave: None,
             first_day_of_week: Weekday::Sun,
             bounds: Bounds::default(),
         }
@@ -254,7 +263,20 @@ impl DatePickerState {
     /// Default: `%Y/%m/%d`, followed by the time in the configured precision
     /// and hour cycle when the picker edits times, e.g. `%H:%M` or `%I:%M %p`.
     pub fn date_format(mut self, format: impl Into<SharedString>) -> Self {
-        self.date_format = Some(format.into());
+        self.date_format = DateFormat::Pattern(format.into());
+        self
+    }
+
+    /// Set the field text and accessibility value from a complete date or range, including its times.
+    ///
+    /// Empty or incomplete selections show the placeholder. By default the picker
+    /// uses the pattern described in [`Self::date_format`]. If both builders are
+    /// called, the last one wins.
+    pub fn date_formatter<S>(mut self, format: impl Fn(DateTime) -> S + 'static) -> Self
+    where
+        S: Into<SharedString> + 'static,
+    {
+        self.date_format = DateFormat::Custom(Box::new(move |value| format(value).into()));
         self
     }
 
@@ -446,7 +468,27 @@ impl DatePickerState {
             self.focus_back_if_need(window, cx);
         }
         self.open = open;
+        // A notify of this state does not redraw a cached view around the picker.
+        window.refresh();
         cx.notify();
+    }
+
+    /// Opens or closes without a mouse: no click elsewhere will close the calendar.
+    fn set_open_by_request(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_open(open, window, cx);
+        let state = cx.entity().downgrade();
+        self._close_on_leave = open.then(|| {
+            window.on_focus_out(&self.focus_handle, cx, move |_, window, cx| {
+                if !window.is_window_active() {
+                    return;
+                }
+                // The focus moves while a frame is drawn, too early to ask for another one.
+                let state = state.clone();
+                window.defer(cx, move |window, cx| {
+                    _ = state.update(cx, |state, cx| state.set_open(false, window, cx));
+                });
+            })
+        });
     }
 
     fn on_escape(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
@@ -526,13 +568,21 @@ impl DatePickerState {
         self.focus_handle.focus(window, cx);
     }
 
-    fn display_format(&self) -> SharedString {
-        if let Some(format) = &self.date_format {
-            return format.clone();
+    fn display_value(&self) -> Option<SharedString> {
+        if !self.date.is_complete() {
+            return None;
         }
-        match self.edited_time_precision() {
-            Some(precision) => format!("%Y/%m/%d {}", precision.format(self.hour_cycle)).into(),
-            None => "%Y/%m/%d".into(),
+
+        let value = self.date_time();
+        match &self.date_format {
+            DateFormat::Default => match self.edited_time_precision() {
+                Some(precision) => {
+                    value.format(&format!("%Y/%m/%d {}", precision.format(self.hour_cycle)))
+                }
+                None => value.format("%Y/%m/%d"),
+            },
+            DateFormat::Pattern(pattern) => value.format(pattern),
+            DateFormat::Custom(format) => Some(format(value)),
         }
     }
 }
@@ -545,6 +595,7 @@ pub struct DatePicker {
     state: Entity<DatePickerState>,
     cleanable: bool,
     placeholder: Option<SharedString>,
+    accessibility_label: Option<SharedString>,
     size: Size,
     number_of_months: usize,
     presets: Option<Vec<DateRangePreset>>,
@@ -603,6 +654,7 @@ impl DatePicker {
             state: state.clone(),
             cleanable: false,
             placeholder: None,
+            accessibility_label: None,
             size: Size::default(),
             style: StyleRefinement::default(),
             number_of_months: 1,
@@ -616,6 +668,12 @@ impl DatePicker {
     /// Set the placeholder of the date picker, default: "".
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// Set the name that assistive technology announces, beside the chosen date.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
         self
     }
 
@@ -681,14 +739,10 @@ impl RenderOnce for DatePicker {
         let is_focused = self.focus_handle(cx).contains_focused(window, cx);
         let state = self.state.read(cx);
         let show_clean = self.cleanable && state.date.is_some();
-        let placeholder = self
-            .placeholder
-            .clone()
-            .unwrap_or_else(|| t!("DatePicker.placeholder").into());
         let display_title = state
-            .date_time()
-            .format(&state.display_format())
-            .unwrap_or(placeholder.clone());
+            .display_value()
+            .or(self.placeholder)
+            .unwrap_or_else(|| t!("DatePicker.placeholder").into());
 
         let (bg, fg) = input_style(self.disabled, cx);
 
@@ -699,9 +753,12 @@ impl RenderOnce for DatePicker {
             .when(state.date.is_some(), |this| {
                 this.aria_value(display_title.clone())
             })
+            .when_some(self.accessibility_label, |this, label| {
+                this.aria_label(label)
+            })
             .disabled(self.disabled)
             .on_open_change(move |open, window, cx| {
-                picker_state.update(cx, |state, cx| state.set_open(open, window, cx));
+                picker_state.update(cx, |state, cx| state.set_open_by_request(open, window, cx));
             })
             .key_context(CONTEXT)
             .on_action(window.listener_for(&self.state, DatePickerState::on_delete))

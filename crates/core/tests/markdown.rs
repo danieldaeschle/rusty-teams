@@ -62,6 +62,19 @@ fn list_lines_inside_a_fence_stay_code() {
 }
 
 #[test]
+fn a_fence_that_nothing_closes_runs_to_the_end() {
+    assert_eq!(
+        card_markdown_to_html("log:\n```\n  *a*\n\n- b\n"),
+        "log:<br><pre>  *a*\n\n- b</pre>"
+    );
+    assert_eq!(
+        card_markdown_to_html("```\na\n```\nb\n```py\nc"),
+        "<pre>a</pre><br>b<br><pre>c</pre>"
+    );
+    assert_eq!(markdown_to_html("see ``` here\nnow"), "see ``` here<br>now");
+}
+
+#[test]
 fn card_markdown_adds_italic_and_mentions_to_the_message_dialect() {
     assert_eq!(
         card_markdown_to_html("_soft_ and *slanted* and **bold**"),

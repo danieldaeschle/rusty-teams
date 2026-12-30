@@ -4,13 +4,18 @@ use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use chatsvc::settings::{
     parse_chat_sections, parse_default_reactions, parse_skin_tone, parse_teams_order,
 };
 use chatsvc::{
     ChannelEdit, ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelTarget,
-    ChannelVisibility, ChatSection, ChatSectionSettings, ExistingChannel, Mailbox, NewChannel,
-    Pins, TeamAdmin, UserSettings, pins::SessionTransport,
+    ChannelVisibility, ChatListing, ChatSection, ChatSectionSettings, CreateTeamOutcome,
+    DeletedChannel, ExistingChannel, JoinCodeRequest, JoinRefusal, JoinRequest, JoinableTeam,
+    JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, Pins, TeamAdmin,
+    TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamSettingChange, TeamSettings,
+    UserSettings, pins::SessionTransport,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -41,7 +46,9 @@ pub struct ChatFolder {
     pub expanded: bool,
     /// Raw `sortType` from the server; [`FolderSort::of`] reads it.
     pub sort_type: Option<String>,
+    pub unread_only: bool,
     pub conversation_ids: Vec<String>,
+    pub emoji: Option<String>,
 }
 
 /// The sorts Teams offers for Favorites and custom sections (section menu > Sort).
@@ -73,10 +80,14 @@ impl FolderSort {
 pub enum FolderChange {
     Create {
         name: String,
+        emoji: Option<String>,
     },
     Rename {
         folder_id: String,
-        name: String,
+        /// `None` keeps the current name.
+        name: Option<String>,
+        /// `None` keeps the current icon; `Some(None)` clears it.
+        emoji: Option<Option<String>>,
     },
     Delete {
         folder_id: String,
@@ -89,12 +100,20 @@ pub enum FolderChange {
         folder_id: String,
         sort: FolderSort,
     },
+    /// Section menu > View.
+    View {
+        folder_id: String,
+        unread_only: bool,
+    },
 }
+
+/// The teams, and of the chats in the same answer whether Teams forbids copying out of them.
+pub type TeamLayoutAnswer = (Vec<TeamLayoutRecord>, Vec<(String, bool)>);
 
 pub trait FolderSource: Send + Sync {
     fn folders(&self) -> BoxFuture<'_, Result<Vec<ChatFolder>>>;
     fn pinned_channels(&self) -> BoxFuture<'_, Result<Vec<String>>>;
-    fn team_layout(&self) -> BoxFuture<'_, Result<Vec<TeamLayoutRecord>>>;
+    fn team_layout(&self) -> BoxFuture<'_, Result<TeamLayoutAnswer>>;
     /// Teams and channels as Teams lists them, for when Graph refuses `/me/joinedTeams`.
     fn team_listing(&self) -> BoxFuture<'_, Result<Vec<chatsvc::ListedTeam>>> {
         Box::pin(async { Err(Error::Unsupported("team listing")) })
@@ -167,6 +186,13 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(Error::Unsupported("channel creation without chatsvc")) })
     }
+    fn set_channel_layout<'a>(
+        &'a self,
+        _channel: ExistingChannel<'a>,
+        _threaded: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("channel layout without chatsvc")) })
+    }
     fn update_channel<'a>(
         &'a self,
         _channel: ExistingChannel<'a>,
@@ -182,11 +208,143 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(Error::Unsupported("channel deletion without chatsvc")) })
     }
+    fn leave_channel<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _channel_id: &'a str,
+        _my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
+        Box::pin(async { Err(Error::Unsupported("leaving a channel without chatsvc")) })
+    }
+    fn leave_team<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _group_id: &'a str,
+        _my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
+        Box::pin(async { Err(Error::Unsupported("leaving a team without chatsvc")) })
+    }
+    fn change_team<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _group_id: &'a str,
+        _change: &'a TeamChange,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("team changes without chatsvc")) })
+    }
+    fn change_team_member<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _group_id: &'a str,
+        _user_id: &'a str,
+        _change: TeamMemberChange,
+    ) -> BoxFuture<'a, Result<TeamMemberOutcome>> {
+        Box::pin(async { Err(Error::Unsupported("team members without chatsvc")) })
+    }
+    fn linked_folders<'a>(
+        &'a self,
+        _channel_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<LinkedFolder>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn joinable_teams<'a>(
+        &'a self,
+        _query: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<JoinableTeam>>> {
+        Box::pin(async { Err(Error::Unsupported("joining teams without chatsvc")) })
+    }
+    fn team_creation<'a>(
+        &'a self,
+        _my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<TeamCreation>>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn create_team<'a>(&'a self, _team: NewTeam<'a>) -> BoxFuture<'a, Result<CreateTeamOutcome>> {
+        Box::pin(async { Err(Error::Unsupported("creating teams without chatsvc")) })
+    }
+    fn join_requests<'a>(&'a self, _group_id: &'a str) -> BoxFuture<'a, Result<Vec<JoinRequest>>> {
+        Box::pin(async { Err(Error::Unsupported("join requests without chatsvc")) })
+    }
+    fn answer_join_request<'a>(
+        &'a self,
+        _group_id: &'a str,
+        _user_mri: &'a str,
+        _accept: bool,
+    ) -> BoxFuture<'a, Result<Option<JoinRefusal>>> {
+        Box::pin(async { Err(Error::Unsupported("join requests without chatsvc")) })
+    }
+    fn answer_join_requests<'a>(
+        &'a self,
+        _group_id: &'a str,
+        _user_mris: &'a [String],
+        _accept: bool,
+    ) -> BoxFuture<'a, Result<HashMap<String, JoinRefusal>>> {
+        Box::pin(async { Err(Error::Unsupported("join requests without chatsvc")) })
+    }
+    fn join_team<'a>(&'a self, _group_id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("joining teams without chatsvc")) })
+    }
+    fn join_team_by_code<'a>(
+        &'a self,
+        _code: &'a str,
+    ) -> BoxFuture<'a, Result<Option<JoinedByCode>>> {
+        Box::pin(async { Err(Error::Unsupported("joining teams without chatsvc")) })
+    }
+    fn add_team_members<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _group_id: &'a str,
+        _user_ids: &'a [String],
+    ) -> BoxFuture<'a, Result<usize>> {
+        Box::pin(async { Err(Error::Unsupported("team members without chatsvc")) })
+    }
+    fn set_team_picture<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _group_id: &'a str,
+        _jpeg: &'a [u8],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("team pictures without chatsvc")) })
+    }
+    fn deleted_channels<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<DeletedChannel>>> {
+        Box::pin(async { Err(Error::Unsupported("deleted channels without chatsvc")) })
+    }
+    fn restore_channel<'a>(
+        &'a self,
+        _channel: ExistingChannel<'a>,
+        _mailbox: Mailbox<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("deleted channels without chatsvc")) })
+    }
+    fn team_settings<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<TeamSettings>> {
+        Box::pin(async { Err(Error::Unsupported("team settings without chatsvc")) })
+    }
+    fn change_team_setting<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _change: TeamSettingChange,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("team settings without chatsvc")) })
+    }
+    fn team_join_code<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _request: JoinCodeRequest,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        Box::pin(async { Err(Error::Unsupported("team codes without chatsvc")) })
+    }
 }
 
 pub struct ChatsvcFolderSource {
     pins: Pins<SessionTransport>,
     team_admin: TeamAdmin,
+    threads: ChatListing,
     visibility: ChannelVisibility,
     settings: UserSettings,
     channel_settings: ChannelSettings,
@@ -201,6 +359,7 @@ impl ChatsvcFolderSource {
         ChatsvcFolderSource {
             pins: Pins::new(session),
             team_admin: TeamAdmin::new(session),
+            threads: ChatListing::new(session),
             visibility: ChannelVisibility::new(session),
             settings: UserSettings::new(session),
             channel_settings: ChannelSettings::new(session),
@@ -272,6 +431,35 @@ impl FolderSource for ChatsvcFolderSource {
         Box::pin(async move { Ok(self.team_admin.create_channel(&channel, mailbox).await?) })
     }
 
+    fn set_channel_layout<'a>(
+        &'a self,
+        channel: ExistingChannel<'a>,
+        threaded: bool,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let start = std::time::Instant::now();
+            self.team_admin
+                .set_channel_layout(channel, threaded)
+                .await?;
+            let written = std::time::Instant::now();
+            let saved = self
+                .pins
+                .confirmed_channel_layout(channel.team_thread_id, channel.channel_id)
+                .await?;
+            log::debug!(
+                "channel layout: write {:?}, confirmation {:?}",
+                written.duration_since(start),
+                written.elapsed()
+            );
+            if saved != Some(threaded) {
+                return Err(Error::Unsupported(
+                    "Teams did not confirm the requested layout",
+                ));
+            }
+            Ok(())
+        })
+    }
+
     fn update_channel<'a>(
         &'a self,
         channel: ExistingChannel<'a>,
@@ -294,13 +482,215 @@ impl FolderSource for ChatsvcFolderSource {
         Box::pin(async move { Ok(self.team_admin.delete_channel(channel, mailbox).await?) })
     }
 
+    fn leave_channel<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        channel_id: &'a str,
+        my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .leave_channel(team_thread_id, channel_id, my_user_id)
+                .await?)
+        })
+    }
+
+    fn leave_team<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<LeaveTeamOutcome>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .leave_team(team_thread_id, group_id, my_user_id)
+                .await?)
+        })
+    }
+
+    fn change_team<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        change: &'a TeamChange,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .change_team(team_thread_id, group_id, change)
+                .await?)
+        })
+    }
+
+    fn change_team_member<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        user_id: &'a str,
+        change: TeamMemberChange,
+    ) -> BoxFuture<'a, Result<TeamMemberOutcome>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .change_team_member(team_thread_id, group_id, user_id, change)
+                .await?)
+        })
+    }
+
+    fn linked_folders<'a>(
+        &'a self,
+        channel_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<LinkedFolder>>> {
+        Box::pin(async move { Ok(self.team_admin.linked_folders(channel_id).await?) })
+    }
+
+    fn joinable_teams<'a>(
+        &'a self,
+        query: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<JoinableTeam>>> {
+        Box::pin(async move { Ok(self.team_admin.joinable_teams(query).await?) })
+    }
+
+    fn team_creation<'a>(
+        &'a self,
+        my_user_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<TeamCreation>>> {
+        Box::pin(async move { Ok(self.team_admin.team_creation(my_user_id).await?) })
+    }
+
+    fn create_team<'a>(&'a self, team: NewTeam<'a>) -> BoxFuture<'a, Result<CreateTeamOutcome>> {
+        Box::pin(async move { Ok(self.team_admin.create_team(&team).await?) })
+    }
+
+    fn join_requests<'a>(&'a self, group_id: &'a str) -> BoxFuture<'a, Result<Vec<JoinRequest>>> {
+        Box::pin(async move { Ok(self.team_admin.join_requests(group_id).await?) })
+    }
+
+    fn answer_join_request<'a>(
+        &'a self,
+        group_id: &'a str,
+        user_mri: &'a str,
+        accept: bool,
+    ) -> BoxFuture<'a, Result<Option<JoinRefusal>>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .answer_join_request(group_id, user_mri, accept)
+                .await?)
+        })
+    }
+
+    fn answer_join_requests<'a>(
+        &'a self,
+        group_id: &'a str,
+        user_mris: &'a [String],
+        accept: bool,
+    ) -> BoxFuture<'a, Result<HashMap<String, JoinRefusal>>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .answer_join_requests(group_id, user_mris, accept)
+                .await?)
+        })
+    }
+
+    fn set_team_picture<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        jpeg: &'a [u8],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let picture = STANDARD.encode(jpeg);
+            Ok(self
+                .team_admin
+                .set_team_picture(team_thread_id, group_id, &picture)
+                .await?)
+        })
+    }
+
+    fn deleted_channels<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<DeletedChannel>>> {
+        Box::pin(async move { Ok(self.team_admin.deleted_channels(team_thread_id).await?) })
+    }
+
+    fn restore_channel<'a>(
+        &'a self,
+        channel: ExistingChannel<'a>,
+        mailbox: Mailbox<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { Ok(self.team_admin.restore_channel(channel, mailbox).await?) })
+    }
+
+    fn team_settings<'a>(&'a self, team_thread_id: &'a str) -> BoxFuture<'a, Result<TeamSettings>> {
+        Box::pin(async move {
+            let thread = self.threads.thread(team_thread_id).await?;
+            TeamSettings::of_thread(&thread).ok_or(Error::Unsupported("a team without settings"))
+        })
+    }
+
+    fn change_team_setting<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        change: TeamSettingChange,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .change_team_setting(team_thread_id, change)
+                .await?)
+        })
+    }
+
+    fn team_join_code<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        request: JoinCodeRequest,
+    ) -> BoxFuture<'a, Result<Option<String>>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .team_join_code(team_thread_id, request)
+                .await?)
+        })
+    }
+
+    fn join_team<'a>(&'a self, group_id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { Ok(self.team_admin.join_team(group_id).await?) })
+    }
+
+    fn join_team_by_code<'a>(
+        &'a self,
+        code: &'a str,
+    ) -> BoxFuture<'a, Result<Option<JoinedByCode>>> {
+        Box::pin(async move { Ok(self.team_admin.join_team_by_code(code).await?) })
+    }
+
+    fn add_team_members<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        user_ids: &'a [String],
+    ) -> BoxFuture<'a, Result<usize>> {
+        Box::pin(async move {
+            Ok(self
+                .team_admin
+                .add_team_members(team_thread_id, group_id, user_ids)
+                .await?)
+        })
+    }
+
     fn team_listing(&self) -> BoxFuture<'_, Result<Vec<chatsvc::ListedTeam>>> {
         Box::pin(async { Ok(self.pins.team_listing().await?) })
     }
 
-    fn team_layout(&self) -> BoxFuture<'_, Result<Vec<TeamLayoutRecord>>> {
+    fn team_layout(&self) -> BoxFuture<'_, Result<TeamLayoutAnswer>> {
         Box::pin(async {
-            let layout = self.pins.team_layout().await?;
+            let (layout, copy_blocks) = self.pins.teams_and_copy_blocks().await?;
             *self.group_ids.lock().unwrap() = group_ids_by_thread(&layout);
             let unknown: Vec<String> = layout
                 .iter()
@@ -316,10 +706,11 @@ impl FolderSource for ChatsvcFolderSource {
                     .await
                     .unwrap_or_default()
             };
-            Ok(layout
+            let teams = layout
                 .into_iter()
                 .map(|team| layout_record(team, &fallback))
-                .collect())
+                .collect();
+            Ok((teams, copy_blocks))
         })
     }
 
@@ -421,9 +812,21 @@ impl FolderSource for ChatsvcFolderSource {
     fn change_folders(&self, change: FolderChange) -> BoxFuture<'_, Result<Vec<ChatFolder>>> {
         Box::pin(async move {
             let folders = match &change {
-                FolderChange::Create { name } => self.pins.create_folder(name).await?,
-                FolderChange::Rename { folder_id, name } => {
-                    self.pins.rename_folder(folder_id, name).await?
+                FolderChange::Create { name, emoji } => {
+                    self.pins.create_folder(name, emoji.as_deref()).await?
+                }
+                FolderChange::Rename {
+                    folder_id,
+                    name,
+                    emoji,
+                } => {
+                    self.pins
+                        .rename_folder(
+                            folder_id,
+                            name.as_deref(),
+                            emoji.as_ref().map(|emoji| emoji.as_deref()),
+                        )
+                        .await?
                 }
                 FolderChange::Delete { folder_id } => self.pins.delete_folder(folder_id).await?,
                 FolderChange::Move {
@@ -433,6 +836,14 @@ impl FolderSource for ChatsvcFolderSource {
                 FolderChange::Sort { folder_id, sort } => {
                     self.pins
                         .set_folder_sort(folder_id, sort.server_value())
+                        .await?
+                }
+                FolderChange::View {
+                    folder_id,
+                    unread_only,
+                } => {
+                    self.pins
+                        .set_folder_unread_only(folder_id, *unread_only)
                         .await?
                 }
             };
@@ -457,7 +868,9 @@ fn convert(folders: chatsvc::Folders) -> Vec<ChatFolder> {
             },
             expanded: folder.expanded,
             sort_type: folder.sort_type,
+            unread_only: folder.unread_only,
             conversation_ids: folder.conversation_ids,
+            emoji: folder.emoji,
         })
         .collect()
 }
@@ -546,6 +959,7 @@ fn layout_record(
     fallback: &HashMap<String, ChannelNotifications>,
 ) -> TeamLayoutRecord {
     TeamLayoutRecord {
+        copy_blocked: team.copy_blocked,
         team_id: team.group_id.unwrap_or(team.team_id),
         hidden: team.hidden,
         rights: store::TeamRights {
@@ -554,6 +968,8 @@ fn layout_record(
             add_private_channel: team.rights.add_private_channel,
             edit_channel: team.rights.edit_channel,
             delete_channel: team.rights.delete_channel,
+            leave: team.rights.leave,
+            add_workflow: team.rights.add_workflow,
         },
         channels: team
             .channels
@@ -565,18 +981,34 @@ fn layout_record(
                 hidden: channel.hidden,
                 substrate_group_id: channel.substrate_group_id,
                 threaded: channel.threaded,
-                tabs: channel
-                    .tabs
-                    .into_iter()
-                    .map(|tab| ChannelTabRecord {
-                        tab_id: tab.id,
-                        name: tab.name,
-                        definition_id: tab.definition_id,
-                        open_url: tab.open_url,
-                    })
-                    .collect(),
+                external_members: channel.external_members,
+                access: access_record(channel.access),
+                tabs: channel.tabs.into_iter().map(tab_record).collect(),
             })
             .collect(),
+    }
+}
+
+fn access_record(access: chatsvc::ChannelAccess) -> store::ChannelAccess {
+    let lock = |lock| match lock {
+        chatsvc::ChannelLock::TeamArchived => store::ChannelLock::TeamArchived,
+        chatsvc::ChannelLock::ChannelArchived => store::ChannelLock::ChannelArchived,
+        chatsvc::ChannelLock::Muted => store::ChannelLock::Muted,
+        chatsvc::ChannelLock::Moderated => store::ChannelLock::Moderated,
+    };
+    store::ChannelAccess {
+        can_leave: access.can_leave,
+        post_lock: access.post_lock.map(lock),
+        reply_lock: access.reply_lock.map(lock),
+    }
+}
+
+pub(crate) fn tab_record(tab: chatsvc::ChannelTab) -> ChannelTabRecord {
+    ChannelTabRecord {
+        tab_id: tab.id,
+        name: tab.name,
+        definition_id: tab.definition_id,
+        open_url: tab.open_url,
     }
 }
 
@@ -608,7 +1040,9 @@ fn to_record(folder: &ChatFolder) -> FolderRecord {
         .to_owned(),
         expanded: folder.expanded,
         sort_type: folder.sort_type.clone(),
+        unread_only: folder.unread_only,
         conversation_ids: folder.conversation_ids.clone(),
+        emoji: folder.emoji.clone(),
     }
 }
 
@@ -625,7 +1059,9 @@ fn from_record(record: FolderRecord) -> ChatFolder {
         },
         expanded: record.expanded,
         sort_type: record.sort_type,
+        unread_only: record.unread_only,
         conversation_ids: record.conversation_ids,
+        emoji: record.emoji,
     }
 }
 
@@ -879,7 +1315,7 @@ impl<R: Remote> SyncEngine<R> {
     /// that change, so it is dropped, and the next refresh reads again.
     async fn store_team_layout(&self, source: &Arc<dyn FolderSource>) -> Result<bool> {
         let mark = self.layout_writes.mark();
-        let mut layout = source.team_layout().await?;
+        let (mut layout, copy_blocks) = source.team_layout().await?;
         let before = self.store.sidebar()?.teams;
         let order = match source.teams_order().await {
             Ok(order) => order,
@@ -894,6 +1330,8 @@ impl<R: Remote> SyncEngine<R> {
             return Ok(false);
         }
         self.store.replace_team_layout(&layout)?;
+        crate::copy_restriction::save_blocked_channels(&self.store, &layout)?;
+        crate::copy_restriction::save_blocked_chats(&self.store, &copy_blocks)?;
         self.store.set_meta_time(META_TEAM_LAYOUT_AT, Utc::now())?;
         if self.store.sidebar()?.teams != before {
             let _ = self.events.send(CoreEvent::SidebarChanged);
@@ -929,11 +1367,25 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     pub async fn change_folders(&self, change: FolderChange) -> Result<()> {
-        let _write = self.folder_writes.begin();
+        let write = self.folder_writes.begin();
         let toggles = self.folder_toggle_seq.load(Ordering::SeqCst);
-        let folders = self.folder_source()?.change_folders(change).await?;
+        let folders = match self.folder_source()?.change_folders(change).await {
+            Ok(folders) => folders,
+            Err(error) => {
+                // End this write before the recovery read, so a refresh that started earlier
+                // cannot store its older answer over the reconciliation.
+                drop(write);
+                // A write can fail after Teams applied part of the change (for example a renamed
+                // section whose icon was rejected). Reconcile the store with what Teams actually
+                // has before telling the UI the write failed.
+                let _ = self.refresh_folders().await;
+                return Err(error);
+            }
+        };
         let _guard = self.folder_write_lock.lock().await;
-        self.store_folder_answer(folders, toggles)
+        let stored = self.store_folder_answer(folders, toggles);
+        drop(write);
+        stored
     }
 
     /// Marks an expand or collapse of `folder_id` starting or finishing; returns its number. The
@@ -1013,6 +1465,8 @@ mod tests {
             notifications,
             followed,
             threaded: false,
+            external_members: false,
+            access: Default::default(),
         }
     }
 
@@ -1021,6 +1475,7 @@ mod tests {
         let mut threads = channel(None, false);
         threads.threaded = true;
         let team = chatsvc::TeamLayout {
+            copy_blocked: false,
             team_id: "t".into(),
             group_id: None,
             hidden: false,
@@ -1041,6 +1496,7 @@ mod tests {
 
     fn team(team_id: &str) -> TeamLayoutRecord {
         TeamLayoutRecord {
+            copy_blocked: false,
             rights: Default::default(),
             team_id: team_id.into(),
             hidden: false,

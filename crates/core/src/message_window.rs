@@ -50,7 +50,7 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<WindowPage> {
         let MessageWindow {
             message_ids,
-            older_cursor,
+            mut older_cursor,
             newer_cursor,
         } = self
             .remote
@@ -70,9 +70,18 @@ impl<R: Remote> SyncEngine<R> {
             }
         }
         let mut records = sorted(records);
+        // The service still lists the messages of a removed history.
+        if let Some(until) = self.store.history_cleared_until(chat_id)? {
+            let found = records.len();
+            records.retain(|record| record.created_at.timestamp_millis() > until);
+            if records.len() < found {
+                older_cursor = None;
+            }
+        }
         self.apply_chat_emotions(chat_id, &mut records).await;
         self.ingest(chat_id, records.clone())?;
         self.announce(chat_id, !records.is_empty());
+        self.name_records(chat_id, &mut records).await?;
         Ok(WindowPage {
             oldest: records.first().map(|record| record.created_at),
             newest: records.last().map(|record| record.created_at),

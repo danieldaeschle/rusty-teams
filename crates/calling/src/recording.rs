@@ -1,6 +1,9 @@
+use std::time::{Duration, Instant};
+
 use serde_json::{Value, json};
 
 use crate::captions::recorder_features;
+use crate::roster::CaptionBot;
 use crate::trouter_events::find_key;
 
 const CLOUD_RECORDING: &str = "cloudRecording";
@@ -17,7 +20,7 @@ const STORAGE_LOCATION: &str = "Recordings";
 const VIDEO_MODE: &str = "Normal";
 const AUDIO_ONLY_MODE: &str = "AudioOnly";
 const FILE_SUFFIX: &str = "Meeting Recording";
-const CONSENT_STATE: &str = "consentToRecording";
+pub(crate) const CONSENT_STATE: &str = "consentToRecording";
 const DENY_STATE: &str = "denyConsentToRecording";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -38,6 +41,9 @@ pub struct RecordingStatus {
     active: bool,
     transcribing: bool,
     consent_required: bool,
+    consent_asked: bool,
+    consent_given: bool,
+    consent_in_roster: bool,
     sequence: u64,
     transcription_sequence: u64,
 }
@@ -53,6 +59,28 @@ impl RecordingStatus {
 
     pub fn consent_required(&self) -> bool {
         self.consent_required
+    }
+
+    /// Covers the running recording until the roster shows the consent.
+    pub fn give_consent(&mut self) {
+        self.consent_given = self.consent_asked && !self.consent_in_roster;
+        self.consent_required = false;
+    }
+
+    /// Once the roster showed the consent, only the roster decides, as in Teams. Returns a changed
+    /// requirement.
+    pub fn follow_roster_consent(&mut self, consented: bool) -> Option<bool> {
+        self.consent_in_roster = consented;
+        self.consent_given &= !consented;
+        self.changed_requirement()
+    }
+
+    fn changed_requirement(&mut self) -> Option<bool> {
+        let required = self.consent_asked && !self.consent_given && !self.consent_in_roster;
+        (required != self.consent_required).then(|| {
+            self.consent_required = required;
+            required
+        })
     }
 
     fn newer_state(body: &Value, key: &str, last_sequence: &mut u64) -> Option<bool> {
@@ -82,14 +110,62 @@ impl RecordingStatus {
             self.transcribing = current;
             change.transcription = Some(current);
         }
-        if let Some(required) = find_key(body, CONSENT_DETAILS)
+        if let Some(asked) = find_key(body, CONSENT_DETAILS)
             .and_then(|details| details["consentActivelyRequired"].as_bool())
-            && required != self.consent_required
         {
-            self.consent_required = required;
-            change.consent_required = Some(required);
+            self.consent_asked = asked;
+            self.consent_given &= asked;
+            change.consent_required = self.changed_requirement();
         }
         change
+    }
+}
+
+/// `by` is the MRI of the starter, when the recorder names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureStart {
+    pub recording: bool,
+    pub transcription: bool,
+    pub by: Option<String>,
+}
+
+/// Recording and transcript start with one press but arrive one after the other, and the starter
+/// comes with the roster.
+const CAPTURE_SETTLES: Duration = Duration::from_secs(1);
+const STARTER_COMES_WITHIN: Duration = Duration::from_secs(4);
+
+#[derive(Debug, Default)]
+pub struct CaptureNotice {
+    since: Option<Instant>,
+}
+
+impl CaptureNotice {
+    pub fn observe(&mut self, change: StateChange, now: Instant) {
+        if change.recording == Some(true) || change.transcription == Some(true) {
+            self.since.get_or_insert(now);
+        }
+    }
+
+    pub fn due(
+        &mut self,
+        status: &RecordingStatus,
+        bot: Option<&CaptionBot>,
+        now: Instant,
+    ) -> Option<CaptureStart> {
+        let waited = now.saturating_duration_since(self.since?);
+        let by = bot.and_then(|bot| match status.active() {
+            true => bot.recording_by.clone(),
+            false => bot.transcript_by.clone(),
+        });
+        if waited < CAPTURE_SETTLES || (by.is_none() && waited < STARTER_COMES_WITHIN) {
+            return None;
+        }
+        self.since = None;
+        (status.active() || status.transcribing()).then(|| CaptureStart {
+            recording: status.active(),
+            transcription: status.transcribing(),
+            by,
+        })
     }
 }
 
@@ -120,6 +196,7 @@ pub struct RecordingPlan {
     pub title: String,
     pub kind: RecordingKind,
     pub scope: StopScope,
+    pub language: String,
 }
 
 impl RecordingPlan {
@@ -141,6 +218,7 @@ pub struct StartDetails<'a> {
     pub meeting_title: &'a str,
     pub organizer_name: &'a str,
     pub correlation_id: &'a str,
+    pub spoken_language: &'a str,
 }
 
 /// The skype token is added inside the page, so the body travels without it.
@@ -156,7 +234,7 @@ pub fn start_body(kind: RecordingKind, details: StartDetails<'_>) -> Value {
         "meetingTitle": details.meeting_title,
         "exchangeId": null,
         "meetingOrganizer": details.organizer_name,
-        "spokenLanguage": "",
+        "spokenLanguage": details.spoken_language.to_ascii_lowercase(),
         "type": "start",
     });
     let mut body = json!({
@@ -261,6 +339,37 @@ pub fn consent_body(from: Value, sequence_number: u32, consent: Consent) -> Valu
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_start_is_told_once_with_its_starter() {
+        let state = |name: &str| json!({"meetingStates": {name: {"value": {"State": "Active"}, "sequenceNumber": 1}}});
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let bot = CaptionBot {
+            mri: "28:bot".into(),
+            command_url: None,
+            active: false,
+            recording: true,
+            audio_only: false,
+            spoken_language: None,
+            recording_by: Some("8:orgid:ann".into()),
+            transcript_by: None,
+        };
+        let (mut status, mut notice) = (RecordingStatus::default(), CaptureNotice::default());
+        notice.observe(status.apply(&state(CLOUD_RECORDING)), start);
+        assert_eq!(notice.due(&status, Some(&bot), start), None);
+        notice.observe(status.apply(&state(TRANSCRIPTION)), start);
+        assert_eq!(notice.due(&status, None, after(2)), None);
+        let told = notice.due(&status, Some(&bot), after(2)).unwrap();
+        assert!(told.recording && told.transcription);
+        assert_eq!(told.by.as_deref(), Some("8:orgid:ann"));
+        assert_eq!(notice.due(&status, Some(&bot), after(9)), None);
+
+        let (mut status, mut notice) = (RecordingStatus::default(), CaptureNotice::default());
+        notice.observe(status.apply(&state(TRANSCRIPTION)), start);
+        let told = notice.due(&status, None, after(4)).unwrap();
+        assert!(!told.recording && told.transcription && told.by.is_none());
+    }
+
     fn update(state: &str, sequence: u64) -> Value {
         json!({"meetingStates": {"cloudRecording": {"value": {"State": state}, "sequenceNumber": sequence}, "transcription": {"value": {"State": state}, "sequenceNumber": sequence}}})
     }
@@ -336,6 +445,59 @@ mod tests {
     }
 
     #[test]
+    fn a_second_recording_does_not_ask_again_after_the_consent() {
+        let mut status = RecordingStatus::default();
+        assert_eq!(status.apply(&consent(true)).consent_required, Some(true));
+        status.give_consent();
+        assert!(!status.consent_required());
+        assert!(status.apply(&consent(true)).is_empty());
+        status.follow_roster_consent(true);
+        assert!(status.apply(&consent(false)).is_empty());
+        assert!(status.apply(&consent(true)).is_empty());
+    }
+
+    #[test]
+    fn a_consent_that_teams_dropped_is_asked_for_again() {
+        let mut status = RecordingStatus::default();
+        status.apply(&consent(true));
+        status.give_consent();
+        assert_eq!(status.follow_roster_consent(false), None);
+        assert_eq!(status.follow_roster_consent(true), None);
+        assert_eq!(status.follow_roster_consent(false), Some(true));
+        assert!(status.apply(&consent(true)).is_empty());
+        assert_eq!(status.apply(&consent(false)).consent_required, Some(false));
+        assert_eq!(status.apply(&consent(true)).consent_required, Some(true));
+    }
+
+    #[test]
+    fn an_answer_that_lands_after_the_request_ended_does_not_cover_the_next_one() {
+        let mut status = RecordingStatus::default();
+        status.apply(&consent(true));
+        status.apply(&consent(false));
+        status.give_consent();
+        assert_eq!(status.apply(&consent(true)).consent_required, Some(true));
+    }
+
+    #[test]
+    fn a_consent_in_the_roster_before_the_answer_can_be_dropped_too() {
+        let mut status = RecordingStatus::default();
+        status.apply(&consent(true));
+        assert_eq!(status.follow_roster_consent(true), Some(false));
+        status.give_consent();
+        assert_eq!(status.follow_roster_consent(false), Some(true));
+    }
+
+    #[test]
+    fn a_consent_dropped_after_the_request_is_asked_for_at_once() {
+        let mut status = RecordingStatus::default();
+        assert_eq!(status.follow_roster_consent(true), None);
+        assert!(status.apply(&consent(true)).is_empty());
+        assert_eq!(status.follow_roster_consent(false), Some(true));
+        assert_eq!(status.follow_roster_consent(false), None);
+        assert_eq!(status.follow_roster_consent(true), Some(false));
+    }
+
+    #[test]
     fn one_update_can_carry_both_states() {
         let mut both = update("Active", 1);
         both["meetingDetails"] = consent(true)["meetingDetails"].clone();
@@ -359,6 +521,7 @@ mod tests {
             meeting_title: "Standup",
             organizer_name: "Me",
             correlation_id: "corr-1",
+            spoken_language: "pt-BR",
         }
     }
 
@@ -375,6 +538,7 @@ mod tests {
         let parameters = &body["actionParameters"];
         assert_eq!(parameters["type"], "start");
         assert_eq!(parameters["recordingMode"], "Normal");
+        assert_eq!(parameters["spokenLanguage"], "pt-br");
         assert_eq!(parameters["meetingTitle"], "Standup");
         assert_eq!(
             parameters["recordingStorageSettings"][0]["StorageType"],
@@ -441,6 +605,7 @@ mod tests {
             title: "Standup".into(),
             kind: RecordingKind::AudioOnly,
             scope: StopScope::RecordingOnly,
+            language: "de-DE".into(),
         };
         assert_eq!(
             plan.start(),

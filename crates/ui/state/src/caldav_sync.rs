@@ -8,14 +8,14 @@ use chatsvc::{
     new_event_uid, partstat_for_reply,
 };
 
-use crate::caldav_credentials::{delete_password, load_password_async, store_password_async};
+use crate::caldav_credentials::{load_password_async, store_password_async};
 
+/// Signs in and keeps the password. The caller stores the account.
 pub async fn connect_caldav(
-    accounts: &mut CalendarAccounts,
     url: &str,
     username: &str,
     password: &str,
-) -> Result<String, String> {
+) -> Result<CalDavAccount, String> {
     let url = normalize_url(url)?;
     let client = CalDavClient::new(username, password).map_err(|e| e.to_string())?;
     let discovered = discover_caldav(&client, &url)
@@ -32,8 +32,8 @@ pub async fn connect_caldav(
     }
     let id = Uuid::new_v4().to_string();
     store_password_async(id.clone(), password.to_owned()).await?;
-    accounts.caldav_accounts.push(CalDavAccount {
-        id: id.clone(),
+    Ok(CalDavAccount {
+        id,
         url,
         username: username.to_owned(),
         display_name: username.to_owned(),
@@ -49,14 +49,7 @@ pub async fn connect_caldav(
             .collect(),
         user_addresses: discovered.user_addresses,
         schedule_outbox: discovered.schedule_outbox,
-    });
-    Ok(id)
-}
-
-pub fn disconnect_caldav(accounts: &mut CalendarAccounts, account_id: &str) -> Result<(), String> {
-    delete_password(account_id)?;
-    accounts.disconnect_caldav(account_id);
-    Ok(())
+    })
 }
 
 /// Events plus per-calendar failure messages. One bad calendar does not drop the rest.
@@ -208,6 +201,15 @@ pub fn draft_from_meeting(
     }
 }
 
+fn is_this_computer(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
+}
+
 fn normalize_url(url: &str) -> Result<String, String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
@@ -222,5 +224,34 @@ fn normalize_url(url: &str) -> Result<String, String> {
     if parsed.username() != "" || parsed.password().is_some() {
         return Err(app_base::ui_locale::tr("state.calendar.url_credentials"));
     }
+    if parsed.scheme() != "https" && !is_this_computer(&parsed) {
+        return Err(app_base::ui_locale::tr("state.calendar.url_not_encrypted"));
+    }
     Ok(parsed.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_password_goes_only_to_an_encrypted_address_or_this_computer() {
+        for (typed, url) in [
+            ("cal.example.com/dav", "https://cal.example.com/dav"),
+            ("https://cal.example.com/", "https://cal.example.com/"),
+            ("http://localhost:5232/", "http://localhost:5232/"),
+            ("http://127.0.0.1:5232/", "http://127.0.0.1:5232/"),
+            ("http://[::1]:5232/", "http://[::1]:5232/"),
+        ] {
+            assert_eq!(normalize_url(typed).as_deref(), Ok(url));
+        }
+        for typed in [
+            "http://cal.example.com/dav",
+            "HTTP://192.168.1.4/",
+            "http://localhost.example.com/",
+            "ftp://cal.example.com/",
+        ] {
+            assert!(normalize_url(typed).is_err(), "{typed}");
+        }
+    }
 }

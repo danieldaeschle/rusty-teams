@@ -13,7 +13,8 @@ use crate::widgets::menu_icon;
 
 const WINDOW_MARGIN: f32 = 8.;
 
-fn fill_link_menu(
+/// The entries for a link: where to open it, and Copy link.
+pub fn fill_link_menu(
     popup: PopupMenu,
     url: String,
     window: &mut Window,
@@ -37,10 +38,17 @@ fn fill_link_menu(
     )
 }
 
-/// Teams has "Open in" for these links on Windows only.
+/// Teams has "Open in" for these links on Windows and macOS.
 fn document_app_url(url: &str) -> Option<String> {
-    app_base::open_link::office_app_url(url).filter(|_| cfg!(any(windows, test)))
+    app_base::open_link::office_app_url(url)
+        .filter(|_| app_base::open_link::desktop_app_opens_links() || cfg!(test))
 }
+
+/// Opens a document link inside the app. Installed where the app can show documents.
+#[derive(Clone, Copy)]
+pub struct DocumentOpener(pub fn(&str, &mut App));
+
+impl Global for DocumentOpener {}
 
 /// What each row of "Open in" opens.
 fn open_in_choices(url: &str, app_url: &str) -> [(String, String); 2] {
@@ -50,8 +58,7 @@ fn open_in_choices(url: &str, app_url: &str) -> [(String, String); 2] {
     ]
 }
 
-/// "Open in" on a document link, as in Teams. Its first choice, "Teams", is not there: this app
-/// has no viewer for Office documents.
+/// "Open in" on a document link, as in Teams.
 fn open_in_submenu(
     popup: PopupMenu,
     url: String,
@@ -64,7 +71,17 @@ fn open_in_submenu(
         tr("common.open_in"),
         window,
         cx,
-        move |submenu, _, _| {
+        move |submenu, _, cx| {
+            let submenu = match cx.try_global::<DocumentOpener>().copied() {
+                Some(DocumentOpener(open)) => {
+                    let url = url.clone();
+                    submenu.item(
+                        PopupMenuItem::new(tr("common.open_in_this_app"))
+                            .on_click(move |_, _, cx| open(&url, cx)),
+                    )
+                }
+                None => submenu,
+            };
             let choices = open_in_choices(&url, &app_url);
             choices
                 .into_iter()
@@ -487,12 +504,17 @@ mod tests {
             [tr("common.open_in"), tr("common.copy_link")]
         );
         let app_url = super::document_app_url(DOCUMENT).unwrap();
+        let sep = if cfg!(target_os = "macos") {
+            "%7C"
+        } else {
+            "|"
+        };
         assert_eq!(
             super::open_in_choices(DOCUMENT, &app_url),
             [
                 (
                     tr("common.open_in_app"),
-                    format!("ms-word:ofe|u|{DOCUMENT}")
+                    format!("ms-word:ofe{sep}u{sep}{DOCUMENT}")
                 ),
                 (tr("common.open_in_browser"), DOCUMENT.to_owned()),
             ]

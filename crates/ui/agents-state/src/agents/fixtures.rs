@@ -1,6 +1,8 @@
 use std::time::Duration;
 
+use agents::{AgentBackend, AgentProfile};
 use chrono::{TimeZone, Utc};
+use gpui_kit::App;
 
 use super::runs::{AgentRun, RunState};
 
@@ -32,4 +34,24 @@ pub fn finished_run(id: u64) -> AgentRun {
         launch_session_id: None,
         launched: true,
     }
+}
+
+/// Chooses the user's own chat agent for "Write with", or Copilot again.
+pub fn write_with_test_agent(own: bool, cx: &mut App) {
+    let mut agent = AgentProfile::ollama();
+    agent.backend = AgentBackend::OpenAi {
+        base_url: "http://127.0.0.1:11434/v1".to_owned(),
+        model: "demo".to_owned(),
+        api_key: String::new(),
+    };
+    super::runs_handle(cx).unwrap().update(cx, |runs, cx| {
+        runs.update_settings(
+            |settings| {
+                settings.write_with = if own { agent.id.clone() } else { String::new() };
+                settings.agents.retain(|known| known.id != agent.id);
+                settings.agents.push(agent);
+            },
+            cx,
+        )
+    });
 }

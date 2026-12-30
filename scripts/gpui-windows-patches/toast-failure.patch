@@ -1,0 +1,85 @@
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -898,16 +898,18 @@
+ 
+     fn show_system_notification(&self, notification: gpui::SystemNotification) {
+         let app_identity = self.app_identity.borrow().clone();
+-        self.system_notifications
+-            .borrow_mut()
+-            .show(
++        let tag = notification.tag.clone();
++        let mut system_notifications = self.system_notifications.borrow_mut();
++        let shown = system_notifications.show(
+                 self.has_package_identity,
+                 app_identity
+                     .as_ref()
+                     .map(|(identifier, name)| (identifier.as_str(), name.as_str())),
+                 notification,
+-            )
+-            .log_err();
++            );
++        if shown.log_err().is_none() {
++            system_notifications.report_failure(tag);
++        }
+     }
+ 
+     fn dismiss_system_notification(&self, tag: &str) {
+--- a/src/system_notifications.rs
++++ b/src/system_notifications.rs
+@@ -13,12 +13,19 @@
+ use windows::Data::Xml::Dom::XmlDocument;
+ use windows::Foundation::TypedEventHandler;
+ use windows::UI::Notifications::{
+-    ToastActivatedEventArgs, ToastNotification, ToastNotificationManager, ToastNotifier,
++    ToastActivatedEventArgs, ToastFailedEventArgs, ToastNotification, ToastNotificationManager, ToastNotifier,
+ };
+ use windows::core::{IInspectable, Interface as _, h};
+ 
+ type ResponseCallback = Rc<RefCell<Option<Box<dyn FnMut(SystemNotificationResponse)>>>>;
+ 
++fn failure(tag: SharedString) -> SystemNotificationResponse {
++    SystemNotificationResponse {
++        tag,
++        action_id: Some("rusty:error".into()),
++    }
++}
++
+ pub(crate) struct SystemNotificationState {
+     notifier: Option<ToastNotifier>,
+     active_toasts: HashMap<SharedString, ToastNotification>,
+@@ -48,6 +55,7 @@
+         notification: SystemNotification,
+     ) -> windows::core::Result<()> {
+         let Some(notifier) = self.notifier(has_package_identity, app_identity)? else {
++            self.report_failure(notification.tag);
+             return Ok(());
+         };
+ 
+@@ -82,6 +90,15 @@
+             },
+         ))?;
+ 
++        let sender = self.response_sender.clone();
++        let failed_tag = notification.tag.clone();
++        toast.Failed(&TypedEventHandler::<ToastNotification, ToastFailedEventArgs>::new(
++            move |_sender, _arguments| {
++                sender.unbounded_send(failure(failed_tag.clone())).ok();
++                Ok(())
++            },
++        ))?;
++
+         if let Some(previous) = self.active_toasts.remove(&notification.tag) {
+             notifier.Hide(&previous)?;
+         }
+@@ -90,6 +107,11 @@
+         Ok(())
+     }
+ 
++    /// Tells the app that a notification did not reach Windows, so it can show its own.
++    pub(crate) fn report_failure(&self, tag: SharedString) {
++        self.response_sender.unbounded_send(failure(tag)).ok();
++    }
++
+     pub(crate) fn dismiss(&mut self, tag: &str) {
+         let Some(toast) = self.active_toasts.remove(tag) else {
+             return;

@@ -21,6 +21,22 @@ impl<R: Remote> SyncEngine<R> {
         &self,
         team_id: &str,
         channel_id: &str,
+        first_page: usize,
+    ) -> Result<Delta> {
+        let delta = self
+            .fetch_newer_channel_graph(team_id, channel_id, first_page)
+            .await?;
+        self.read_channel_feed(team_id, channel_id, &delta).await;
+        self.read_thread_states(channel_id, crate::rc_sync::SYNC_MIN_AGE)
+            .await;
+        Ok(delta)
+    }
+
+    async fn fetch_newer_channel_graph(
+        &self,
+        team_id: &str,
+        channel_id: &str,
+        first_page: usize,
     ) -> Result<Delta> {
         let previous = self.store.sync_state(channel_id)?.unwrap_or_default();
         if let Some(link) = previous.delta_link.clone() {
@@ -42,14 +58,27 @@ impl<R: Remote> SyncEngine<R> {
                 Err(_) => {}
             }
         }
-        self.refresh_channel_first_page(team_id, channel_id).await
+        // With posts cached this page stands in for the delta: a small one would leave a larger gap
+        // below it while the delta keeps failing.
+        let page_size = if previous.newest_seen.is_none() {
+            first_page
+        } else {
+            self.config.page_size
+        };
+        self.refresh_channel_first_page(team_id, channel_id, page_size)
+            .await
     }
 
-    async fn refresh_channel_first_page(&self, team_id: &str, channel_id: &str) -> Result<Delta> {
+    async fn refresh_channel_first_page(
+        &self,
+        team_id: &str,
+        channel_id: &str,
+        page_size: usize,
+    ) -> Result<Delta> {
         let started_at = Utc::now();
         let page = self
             .remote
-            .channel_messages(team_id, channel_id, self.config.page_size)
+            .channel_messages(team_id, channel_id, page_size)
             .await?;
         let next_link = page.next_link.clone();
         let mut records = thread_records(channel_id, &page.items);
@@ -225,8 +254,25 @@ impl<R: Remote> SyncEngine<R> {
         let page = self.remote.channel_messages_at(cursor).await?;
         let mut records = thread_records(channel_id, &page.items);
         self.apply_chat_emotions(channel_id, &mut records).await;
-        self.ingest(channel_id, records.clone())?;
+        self.ingest_with(channel_id, records.clone(), true, false)?;
         let page_oldest = records.iter().map(|record| record.created_at).min();
+        // Posts past the retention policy were not stored: they are no progress for the reader.
+        if let Some(until) = self.store.retention_until(channel_id)? {
+            let ids: Vec<String> = (records.iter())
+                .map(|record| record.message_id.clone())
+                .collect();
+            let stored = self.store.messages_by_id(channel_id, &ids)?;
+            records.retain_mut(|record| {
+                if record.created_at.timestamp_millis() > until {
+                    return true;
+                }
+                match stored.get(&record.message_id) {
+                    Some(left) => record.clone_from(left),
+                    None => return false,
+                }
+                true
+            });
+        }
         // A link back to the same page would be asked for again and again.
         let next_link = page.next_link.filter(|link| link != cursor);
         // A sync that ran meanwhile may have written newer fields; it wins if it moved the cursor.

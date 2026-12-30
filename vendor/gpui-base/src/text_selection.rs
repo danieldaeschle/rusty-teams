@@ -223,6 +223,8 @@ pub struct TextSelectionRegistration {
     self_scroll: bool,
     selection_edges: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
     rendered: Option<WeakEntity<RenderedMarker>>,
+    /// The visible part of the scroll area around the participant, set when it registers.
+    scroll_viewport: Option<Bounds<Pixels>>,
 }
 
 impl TextSelectionRegistration {
@@ -238,6 +240,7 @@ impl TextSelectionRegistration {
             self_scroll: false,
             selection_edges: None,
             rendered: None,
+            scroll_viewport: None,
         }
     }
 
@@ -676,10 +679,61 @@ pub enum TextSelectionEvent {
     TouchSelectionChanged,
 }
 
+/// The selected text with its formatting, for other programs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RichCopy {
+    pub text: String,
+    pub html: String,
+}
+
+/// Set by the app: writes a [`RichCopy`] to the clipboard. Without it the plain text is copied.
+#[derive(Clone, Copy)]
+pub struct RichCopyWriter(pub fn(RichCopy, &mut App));
+
+impl gpui::Global for RichCopyWriter {}
+
+type RichCopyCallback = Rc<dyn Fn(&mut App) -> RichCopy>;
+
 struct CopyItem {
     document_order: u64,
     callback: Option<CopyCallback>,
+    rich: Option<RichCopyCallback>,
     fallback: String,
+}
+
+fn escaped_html(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\n', "<br>")
+}
+
+fn resolve_rich_items(mut items: Vec<CopyItem>, cx: &mut App) -> Option<RichCopy> {
+    if items.iter().all(|item| item.rich.is_none()) {
+        return None;
+    }
+    items.sort_by_key(|item| item.document_order);
+    let mut copy = RichCopy::default();
+    for item in items {
+        let part = match (item.rich, item.callback) {
+            (Some(rich), _) => rich(cx),
+            (None, callback) => {
+                let text = callback.map_or(item.fallback, |callback| callback(cx));
+                let html = escaped_html(&text);
+                RichCopy { text, html }
+            }
+        };
+        if part.text.trim().is_empty() {
+            continue;
+        }
+        if !copy.text.is_empty() {
+            copy.text.push('\n');
+        }
+        copy.text.push_str(&part.text);
+        copy.html.push_str(&format!("<div>{}</div>", part.html));
+    }
+    copy.text = copy.text.trim().to_owned();
+    (!copy.text.is_empty()).then_some(copy)
 }
 
 fn resolve_copy_items(mut items: Vec<CopyItem>, cx: &mut App) -> String {
@@ -719,6 +773,7 @@ struct SelectableTextState {
     on_focus: Option<FocusCallback>,
     clear: Option<ClearHandler>,
     copy: Option<CopyCallback>,
+    rich_copy: Option<RichCopyCallback>,
     content_key_resolver: Option<ContentKeyResolver>,
 }
 
@@ -735,6 +790,7 @@ impl SelectableTextState {
             on_focus: None,
             clear: None,
             copy: None,
+            rich_copy: None,
             content_key_resolver: None,
         }
     }
@@ -804,6 +860,10 @@ impl SelectableTextState {
         self.copy = Some(Rc::new(callback));
     }
 
+    fn copy_rich_with(&mut self, callback: impl Fn(&mut App) -> RichCopy + 'static) {
+        self.rich_copy = Some(Rc::new(callback));
+    }
+
     /// Installs a participant-specific lookup for stable virtualized content keys.
     fn resolve_content_key_with(
         &mut self,
@@ -844,6 +904,7 @@ impl SelectableTextState {
         (self.snapshot.is_some() || self.local_selection).then(|| CopyItem {
             document_order,
             callback: self.copy.clone(),
+            rich: self.rich_copy.clone(),
             fallback: self
                 .projected_copy_text
                 .clone()
@@ -921,6 +982,7 @@ impl TextSelectionHandle {
         if let Some(scope) = current_text_selection_scope(window.window_handle().window_id(), cx) {
             registration.scope = scope;
         }
+        registration.scroll_viewport = window.scroll_viewport();
         let Some(state) = WindowSelectionState::existing(window, cx) else {
             return;
         };
@@ -978,6 +1040,12 @@ impl TextSelectionHandle {
     /// Sets a participant-specific copy projection.
     pub fn copy_with(&self, callback: impl Fn(&mut App) -> String + 'static, cx: &mut App) {
         self.0.update(cx, |state, _| state.copy_with(callback));
+    }
+
+    /// Installs a copy projection that keeps the formatting, beside [`Self::copy_with`].
+    pub fn copy_rich_with(&self, callback: impl Fn(&mut App) -> RichCopy + 'static, cx: &mut App) {
+        self.0
+            .update(cx, |state, _| state.copy_rich_with(callback));
     }
 
     /// Lays out the touch handles at the ends of this participant's
@@ -2349,11 +2417,14 @@ impl WindowSelectionState {
             self.update_participant_auto_scroll(position, cx);
             return;
         }
-        // The content mask is the nearest clipping viewport established by a
-        // scrollable ancestor. It remains stable as the participant itself
-        // moves, so selection keeps scrolling the same related region even
-        // after the anchor text has moved out of view.
-        let visible_bounds = registration.hitbox.content_mask.bounds;
+        // The viewport of the scrollable ancestor remains stable as the
+        // participant itself moves, so selection keeps scrolling the same
+        // related region even after the anchor text has moved out of view.
+        // The content mask can be a box that only clips, as small as one line
+        // of text: every point in it would be at an edge.
+        let visible_bounds = registration
+            .scroll_viewport
+            .unwrap_or(registration.hitbox.content_mask.bounds);
         // Keeps the synthesized wheel event hit-testing inside the mask.
         const HIT_TEST_INSET: Pixels = px(1.);
         // A collapsed mask leaves an empty clamp range below — stop.
@@ -2544,6 +2615,13 @@ impl TextSelection {
         };
         let items = state.read(cx).copy_items(cx);
         resolve_copy_items(items, cx)
+    }
+
+    /// The selection with its formatting; `None` when nothing selected has any to offer.
+    pub fn selected_rich(window: &mut Window, cx: &mut App) -> Option<RichCopy> {
+        let state = live_text_selection_state(window, cx)?;
+        let items = state.read(cx).copy_items(cx);
+        resolve_rich_items(items, cx)
     }
 
     /// Returns the selected text when the pointer is over a selected character.

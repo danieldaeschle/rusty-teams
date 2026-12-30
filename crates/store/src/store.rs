@@ -33,9 +33,10 @@ fn report_slow_lock(message: String) {
     }
 }
 
+/// Where the app keeps the home org's data. On Windows the local folder, not the roaming one.
 pub fn default_database_path(account: &crate::account::Account) -> Result<PathBuf> {
-    let directories = account.dirs().ok_or(Error::NoDataDirectory)?;
-    Ok(directories.data_dir().join(DATABASE_FILE))
+    let folder = account.data_local_dir().ok_or(Error::NoDataDirectory)?;
+    Ok(folder.join(DATABASE_FILE))
 }
 
 pub struct Store {
@@ -83,10 +84,25 @@ impl ReaderPool {
 
 impl Store {
     pub fn open_default(account: &crate::account::Account) -> Result<Self> {
-        Self::open(&default_database_path(account)?)
+        Self::open_in_account(&default_database_path(account)?, account)
     }
 
+    /// Opens a cache of `account`: its data folder is made private also when it already existed.
+    pub fn open_in_account(path: &Path, account: &crate::account::Account) -> Result<Self> {
+        let folder = default_database_path(account)
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_owned));
+        Self::open_with_private_folder(path, folder.as_deref())
+    }
+
+    /// Opens a cache; only a folder it creates is made private.
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_private_folder(path, None)
+    }
+
+    fn open_with_private_folder(path: &Path, private_folder: Option<&Path>) -> Result<Self> {
+        #[cfg(not(unix))]
+        let _ = private_folder;
         if let Some(parent) = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -109,10 +125,7 @@ impl Store {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let default_parent = default_database_path(crate::account::process())
-                    .ok()
-                    .and_then(|path| path.parent().map(Path::to_owned));
-                if created || default_parent.as_deref() == Some(parent) {
+                if created || private_folder == Some(parent) {
                     std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
                         .map_err(|source| Error::DataDirectory {
                             path: parent.display().to_string(),
@@ -155,6 +168,19 @@ impl Store {
         Ok(store)
     }
 
+    /// For a look from outside while the app may be closed: changes nothing, not even the schema.
+    /// `None` when an older version wrote it and only the app can bring it up to date.
+    pub fn open_read_only(path: &Path) -> Result<Option<Self>> {
+        let connection = open_reader(path)?;
+        let found: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let supported = migrations::latest_version();
+        match found.cmp(&supported) {
+            std::cmp::Ordering::Less => Ok(None),
+            std::cmp::Ordering::Equal => Ok(Some(Self::with_connection(connection))),
+            std::cmp::Ordering::Greater => Err(Error::SchemaTooNew { found, supported }),
+        }
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         Self::from_connection(Connection::open_in_memory()?)
     }
@@ -167,14 +193,18 @@ impl Store {
         connection.pragma_update(None, "cache_size", WRITER_CACHE_SIZE_KIB)?;
         connection.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES)?;
         migrations::migrate(&mut connection)?;
-        Ok(Store {
+        Ok(Self::with_connection(connection))
+    }
+
+    fn with_connection(connection: Connection) -> Self {
+        Store {
             connection: Mutex::new(connection),
             readers: None,
             google_tokens: Mutex::new(HashMap::new()),
             google_token_read_failures: Mutex::new(HashMap::new()),
             calendar_accounts_write: Mutex::new(()),
             app_settings: std::sync::OnceLock::new(),
-        })
+        }
     }
 
     pub fn schema_version(&self) -> Result<i64> {
@@ -227,7 +257,7 @@ fn tighten_sidecars(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn open_reader(path: &Path) -> Result<Connection> {
+pub(crate) fn open_reader(path: &Path) -> Result<Connection> {
     let connection = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -373,6 +403,23 @@ mod tests {
             drop(reopened);
             std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_account_folder_is_made_private_and_another_folder_is_not() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let (own, other) = (directory.path().join("own"), directory.path().join("other"));
+        for folder in [&own, &other] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Store::open_with_private_folder(&folder.join("cache.sqlite3"), Some(&own)).unwrap();
+        }
+        let mode = |folder: &std::path::Path| {
+            std::fs::metadata(folder).unwrap().permissions().mode() & 0o777
+        };
+        assert_eq!((mode(&own), mode(&other)), (0o700, 0o755));
     }
 
     #[cfg(unix)]

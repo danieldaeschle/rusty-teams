@@ -158,6 +158,11 @@ impl RoomField {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub fn checked_window(&self) -> Option<MeetingWindow> {
+        self.window
+    }
+
     /// The time the rooms are checked for; `None` while the form has no valid one.
     pub fn set_window(&mut self, window: Option<MeetingWindow>, cx: &mut Context<Self>) {
         if self.window != window {
@@ -488,7 +493,7 @@ impl RoomField {
                 div()
                     .max_w(px(CHIP_NAME_MAX_WIDTH))
                     .truncate()
-                    .text_size(px(13.))
+                    .text_size(theme::text_label())
                     .text_color(theme::text())
                     .child(room.name.clone()),
             )
@@ -546,7 +551,7 @@ impl RoomField {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text())
                             .child(name),
                     )
@@ -609,7 +614,7 @@ impl RoomField {
                     div()
                         .px(px(6.))
                         .pb(px(4.))
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text_muted())
                         .child(label)
@@ -617,7 +622,7 @@ impl RoomField {
                 .children(note.map(|note| {
                     div()
                         .p(px(6.))
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(note)
                 }))
@@ -649,7 +654,7 @@ impl RoomField {
                             .cursor_pointer()
                             .when(browse_highlighted, |row| row.bg(theme::popup_hover()))
                             .hover(|row| row.bg(theme::popup_hover()))
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text())
                             .child(icon(IconName::Building2, 15., theme::text_muted()))
                             .child(tr("calls.meeting.rooms_browse"))

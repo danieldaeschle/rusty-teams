@@ -16,7 +16,9 @@ impl AppState {
         if call.people_open {
             call.chat_open = false;
             call.transcript_open = false;
+            call.meeting_info_open = false;
             self.transcript_panel = None;
+            self.breakout_panel = None;
         }
         cx.emit(AppEvent::Call);
         cx.notify();
@@ -88,6 +90,7 @@ impl AppState {
             return;
         };
         call.options_dialog = Some(OptionsDialog::loading());
+        self.load_sensitivity_labels(cx);
         self.send_call_command(CallCommand::LoadMeetingOptions);
         cx.notify();
     }
@@ -118,6 +121,21 @@ impl AppState {
         };
         edit(draft);
         cx.notify();
+    }
+
+    /// The organization wants to know why the running meeting gets a less sensitive label.
+    pub fn label_reason_missing(&self) -> bool {
+        self.sensitivity_labels.policy.lowering_needs_reason
+            && (self.call.as_ref())
+                .and_then(|call| call.options_dialog.as_ref())
+                .is_some_and(OptionsDialog::label_reason_missing)
+    }
+
+    pub fn save_with_label_reason(&mut self, reason: String, cx: &mut Context<Self>) {
+        if let Some(dialog) = (self.call.as_mut()).and_then(|call| call.options_dialog.as_mut()) {
+            dialog.set_label_reason(reason);
+        }
+        self.save_meeting_options(cx);
     }
 
     pub fn save_meeting_options(&mut self, cx: &mut Context<Self>) {
@@ -171,7 +189,10 @@ impl AppState {
 
     pub fn invite_call_person(&mut self, target: TransferCandidate, cx: &mut Context<Self>) {
         self.close_transfer_picker(cx);
-        let Some(call) = self.call.as_mut().filter(|call| call.model.can_invite()) else {
+        let free = |call: &&mut super::model::ActiveCall| {
+            call.model.can_invite() && call.merging.is_none()
+        };
+        let Some(call) = self.call.as_mut().filter(free) else {
             return;
         };
         let callee = Callee {
@@ -394,6 +415,32 @@ mod tests {
             })
         });
         assert!(cx.update(|cx| app.read(cx).call.as_ref().unwrap().model.capability.locked));
+    }
+
+    #[gpui_kit::test]
+    fn the_title_of_a_meeting_names_its_sensitivity_label(cx: &mut TestAppContext) {
+        let (app, _control) = app_with_meeting(cx, true);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.mode.demo = true;
+                let title = state.call_title().unwrap();
+                for (label, suffix) in [
+                    (
+                        Some(crate::call::demo::DEMO_SENSITIVITY_LABEL),
+                        " (Internal \\ Staff only)",
+                    ),
+                    (Some(uuid::Uuid::from_u128(2)), ""),
+                    (None, ""),
+                ] {
+                    let update = CallUpdate::Capability(MeetingCapability {
+                        sensitivity_label: label,
+                        ..MeetingCapability::default()
+                    });
+                    state.apply_call_update(7, update, cx);
+                    assert_eq!(state.call_title(), Some(format!("{title}{suffix}")));
+                }
+            })
+        });
     }
 
     #[gpui_kit::test]

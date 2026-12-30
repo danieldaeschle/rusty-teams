@@ -73,7 +73,7 @@ async fn main() {
         let admin = chatsvc::TeamAdmin::new(&session);
         let outcome = if *action == "lib-edit" {
             let edit = chatsvc::ChannelEdit {
-                name,
+                name: Some(name),
                 description: None,
             };
             admin.update_channel(channel, edit, mailbox).await

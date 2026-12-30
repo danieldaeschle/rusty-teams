@@ -18,6 +18,8 @@ use crate::runtime;
 use crate::theme;
 use crate::views::widgets::icon;
 use app_agents_state::agents::errors::localize_agent_message;
+use app_agents_state::agents::provider_keys::with_api_key;
+use app_agents_state::agents::raise_notice;
 
 const DEFAULT_DISTRO: &str = "Ubuntu";
 const PROMPT_MIN_ROWS: usize = 4;
@@ -345,7 +347,10 @@ impl AgentsSettings {
         let ticket = self.models_request;
         self.probe = Probe::Running;
         cx.notify();
-        let receiver = runtime::spawn(async move { agents::list_models(&profile).await });
+        let receiver = runtime::spawn(async move {
+            let profile = with_api_key(profile).await?;
+            agents::list_models(&profile).await
+        });
         cx.spawn(async move |this, cx| {
             let result = receiver
                 .await
@@ -522,12 +527,16 @@ impl AgentsSettings {
             return;
         };
         self.go_back(cx);
+        let mut heir = None;
         self.runs.update(cx, |runs, cx| {
-            runs.update_settings(
-                |settings| settings.agents.retain(|agent| agent.id != id),
-                cx,
-            )
+            runs.update_settings(|settings| heir = settings.remove_agent(&id), cx)
         });
+        if let Some(name) = heir {
+            raise_notice(
+                tr_with("agents.settings.actions_moved", &[("name", name.as_str())]),
+                cx,
+            );
+        }
     }
 
     fn open_folder(
@@ -741,6 +750,7 @@ fn agent_presets() -> Vec<Preset> {
             ("Claude Code (WSL)", AgentProfile::claude_wsl),
             ("Claude Code (Windows)", AgentProfile::claude_host),
             ("Copilot CLI (WSL)", AgentProfile::copilot_wsl),
+            ("OpenCode", AgentProfile::opencode_host),
         ]
     } else {
         vec![
@@ -749,6 +759,7 @@ fn agent_presets() -> Vec<Preset> {
             ("Codex CLI", AgentProfile::codex_host),
             ("DeepSeek Harness", AgentProfile::dsh_host),
             ("Hermes Agent", AgentProfile::hermes_host),
+            ("OpenCode", AgentProfile::opencode_host),
         ]
     };
     presets.extend([
@@ -838,21 +849,21 @@ fn list_row(
                 .gap(px(2.))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(theme::text_body())
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title),
                 )
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(detail),
                 )
                 .children(mono.map(|command| {
                     div()
                         .truncate()
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .text_color(theme::text_faint())
                         .child(command)
                 })),
@@ -1069,7 +1080,7 @@ impl AgentsSettings {
                         div()
                             .px(px(12.))
                             .py(px(8.))
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(theme::text_muted())
                             .child(tr("agents.settings.no_cli_found")),
                     )
@@ -1097,7 +1108,7 @@ impl AgentsSettings {
                     div()
                         .px(px(12.))
                         .py(px(8.))
-                        .text_size(px(12.))
+                        .text_size(theme::text_small())
                         .text_color(theme::text_muted())
                         .child(tr("agents.settings.session_folders_hint")),
                 ),
@@ -1110,13 +1121,13 @@ impl AgentsSettings {
                     .gap(px(6.))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(theme::text_body())
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(tr("agents.settings.write_with")),
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(theme::text_small())
                             .text_color(theme::text_muted())
                             .child(tr("agents.settings.rewrite_hint")),
                     )
@@ -1129,7 +1140,7 @@ impl AgentsSettings {
                     .px(px(PAGE_PADDING))
                     .pt(px(16.))
                     .pb(px(16.))
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .line_height(relative(1.5))
                     .text_color(theme::text_faint())
                     .child(tr("agents.settings.note")),

@@ -1,5 +1,6 @@
 use chatsvc::substrate_search::{
-    QueryRequest, QueryResults, SearchIdentity, SearchPerson, SearchSession, Suggestions,
+    BestMatch, PEOPLE_GROUP, QueryRequest, QueryResults, SearchIdentity, SearchPerson,
+    SearchSession, Suggestions,
 };
 
 use crate::engine::SyncEngine;
@@ -45,18 +46,23 @@ impl<R: Remote> SyncEngine<R> {
             .remote
             .server_suggestions(&identity, search_session, text)
             .await?;
-        if resolve_email
-            && crate::native::is_email_address(text)
-            && !has_person_with_email(&suggestions, text)
-        {
-            let external = self.search_people(text).await.unwrap_or_default();
-            suggestions.people.extend(
-                external
-                    .into_iter()
-                    .filter_map(|user| search_person(user, text)),
-            );
+        if resolve_email && needs_email_lookup(&suggestions.people, text) {
+            let found = self.people_with_email(text).await;
+            put_first(&mut suggestions, found);
         }
         Ok(suggestions)
+    }
+
+    /// The directory's answer for a complete email, see [`needs_email_lookup`].
+    pub async fn people_with_email(&self, email: &str) -> Vec<SearchPerson> {
+        let external = self.search_people(email).await.unwrap_or_default();
+        external
+            .into_iter()
+            .filter_map(|user| {
+                let company_name = self.known_organization(&user.id);
+                search_person(user, email, company_name)
+            })
+            .collect()
     }
 
     pub async fn server_query(
@@ -78,9 +84,35 @@ impl<R: Remote> SyncEngine<R> {
     }
 }
 
-fn has_person_with_email(suggestions: &Suggestions, email: &str) -> bool {
+fn put_first(suggestions: &mut Suggestions, mut found: Vec<SearchPerson>) {
+    for person in &mut found {
+        let reference_id = format!(
+            "directory:{}",
+            person.user_id.as_deref().unwrap_or_default()
+        );
+        person.reference_id = Some(reference_id.clone());
+        // Lists sort Teams' best matches to the top, and nothing matches better than an address.
+        suggestions.best_matches.insert(
+            0,
+            BestMatch {
+                group: PEOPLE_GROUP.to_owned(),
+                reference_id,
+            },
+        );
+    }
+    suggestions.people.splice(0..0, found);
+}
+
+/// Whether `text` is a complete email that none of `people` has, so the directory must be asked.
+pub fn needs_email_lookup(people: &[SearchPerson], text: &str) -> bool {
+    crate::native::is_email_address(text) && !has_person_with_email(people, text)
+}
+
+/// Contacts without a user id don't count: nothing can be opened for them, so no list shows them.
+fn has_person_with_email(people: &[SearchPerson], email: &str) -> bool {
     let email = email.trim();
-    suggestions.people.iter().any(|person| {
+    let mut users = people.iter().filter(|person| person.user_id.is_some());
+    users.any(|person| {
         person
             .email_addresses
             .iter()
@@ -92,7 +124,11 @@ fn has_person_with_email(suggestions: &Suggestions, email: &str) -> bool {
     })
 }
 
-fn search_person(user: graph::User, query: &str) -> Option<SearchPerson> {
+fn search_person(
+    user: graph::User,
+    query: &str,
+    company_name: Option<String>,
+) -> Option<SearchPerson> {
     if !crate::native::user_has_address(
         user.mail.as_deref(),
         user.user_principal_name.as_deref(),
@@ -105,8 +141,7 @@ fn search_person(user: graph::User, query: &str) -> Option<SearchPerson> {
         .clone()
         .or_else(|| user.user_principal_name.clone());
     Some(SearchPerson {
-        company_name: crate::native::known_profile(&user.id)
-            .and_then(|profile| profile.tenant_name),
+        company_name,
         mri: Some(chatsvc::members::user_mri(&user.id)),
         email_addresses: email.into_iter().collect(),
         display_name: user.display_name.unwrap_or_default(),
@@ -121,6 +156,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_person_with_the_typed_address_stays_above_the_best_matches() {
+        let person = |id: &str| SearchPerson {
+            user_id: Some(id.into()),
+            reference_id: Some(id.into()),
+            ..SearchPerson::default()
+        };
+        let mut suggestions = Suggestions {
+            people: ["a", "b", "c", "d"].map(person).to_vec(),
+            best_matches: ["d", "c", "b", "a"]
+                .map(|id| BestMatch {
+                    group: PEOPLE_GROUP.to_owned(),
+                    reference_id: id.into(),
+                })
+                .to_vec(),
+            ..Suggestions::default()
+        };
+        put_first(&mut suggestions, vec![person("typed")]);
+        suggestions.put_best_matches_first();
+        let ids = suggestions
+            .people
+            .iter()
+            .filter_map(|it| it.user_id.as_deref());
+        assert_eq!(ids.collect::<Vec<_>>(), ["typed", "d", "c", "b", "a"]);
+    }
+
+    #[test]
     fn a_principal_name_still_becomes_a_person_row() {
         let user = graph::User {
             id: "ada".into(),
@@ -130,7 +191,7 @@ mod tests {
             job_title: None,
             department: None,
         };
-        let person = search_person(user, "Ada@Other.Example").unwrap();
+        let person = search_person(user, "Ada@Other.Example", None).unwrap();
         assert_eq!(person.user_id.as_deref(), Some("ada"));
         assert_eq!(person.email_addresses, ["ada@other.example"]);
     }

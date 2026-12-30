@@ -41,18 +41,16 @@ teams-core.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
-keyring = { version = "3", features = [
-    "apple-native",
-    "windows-native",
-    "async-secret-service",
-    "tokio",
-    "crypto-rust",
-] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 spellbook = "0.4"
 encoding_rs = "0.8"
 sha2 = "0.10"
 url = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSSpellChecker"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSRange", "NSString"] }
+rusqlite.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 webview.workspace = true

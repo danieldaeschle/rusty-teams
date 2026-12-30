@@ -77,6 +77,13 @@ impl ImageViewerHost {
         cx.notify();
     }
 
+    /// Takes an open viewer away, so what is under it shows.
+    pub fn close_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lightbox.is_some() {
+            self.close(window, cx);
+        }
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.lightbox = None;
         let before = self.focus_before.take();

@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -6,21 +7,26 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use super::adaptive_card::cards_view;
+use super::adaptive_card::{cards_text, cards_view};
+use super::announcement_banner::announcement_banner;
 use super::attachments::{
-    FileActions, ImageActions, attachments_view, message_body_with_trailing_room, table_image_width,
+    FileActions, ImageActions, attachments_view, message_body_with_table_layouts, table_image_width,
 };
 use super::avatar::{bot_avatar, person_avatar, with_presence};
+use super::bot_feedback::{feedback_buttons, feedback_form};
 use super::call_card::{CallActions, call_card_row};
 use super::jumbo_emoji::jumbo_row;
+use super::jump_highlight::{JumpHighlight, jump_tint};
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
-use super::message_appear::{AppearKind, appear};
+use super::message_appear::{Appear, appear};
+use super::policy_dialog::open_policy_dialog;
 use super::profile_card::{opens_profile, opens_profile_on_avatar};
 use super::reaction_picker::PickHandler;
 use super::reaction_pills::{ReactionControls, reaction_pills};
 use super::reaction_proposal_pill::{ReactionPill, reaction_pill};
 use super::scheduled_toolbar::{ScheduledMenu, scheduled_toolbar};
+use super::spoken::{SpokenMarks, message_label};
 use super::toolbar_placement::{HoverChange, TimelineBounds, ToolbarOverflow, placed_toolbar};
 use super::translation_line::{TranslationActions, translation_line};
 use super::widgets::{icon, symbol};
@@ -31,12 +37,12 @@ use crate::chat_settings_actions::StatusIcons;
 use crate::data::Directory;
 use crate::i18n::tr;
 use crate::importance::importance_label;
-use crate::render::{Block, table_preferred_width};
+use crate::render::{Block, TableLayout, measure_table};
 use crate::rows::{
     Corners, Delivery, MessageRow, Receipt, ScheduledState, Series, Skeleton, bubble_corners,
 };
 use crate::sidebar_model::deleted_preview;
-use crate::theme;
+use crate::theme::{self, ElevatedSurface as _};
 use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, ROW_PADDING};
 
 pub type RowAction = Option<Box<dyn Fn(&mut App)>>;
@@ -70,7 +76,14 @@ pub const BUBBLE_TAGS: [&str; 12] = [
     "message-bubble/10",
     "message-bubble/11",
 ];
+pub const BOT_NOTES_TAG: &str = "message-bot-notes";
+pub const POLICY_LINE_TAG: &str = "message-policy-line";
+pub const POLICY_LINK_TAG: &str = "message-policy-link";
 pub const IMPORTANCE_LABEL_TAG: &str = "message-importance-label";
+pub const SUBJECT_TAG: &str = "message-subject";
+/// Teams draws the title of a post in a bubble larger than its text.
+const BUBBLE_SUBJECT_SIZE: f32 = 18.;
+pub const MENTION_MARK_TAG: &str = "message-mention-mark";
 pub(super) const AVATAR_SIZE: f32 = 28.;
 pub(super) const AVATAR_GAP: f32 = 8.;
 const SERIES_START_GAP: f32 = 8.;
@@ -89,7 +102,12 @@ const META_RIGHT_INSET: f32 = 8.;
 const META_SIZE: f32 = 11.;
 const META_CHECK_SIZE: f32 = 15.;
 const SAVED_MARK_SIZE: f32 = 12.;
+pub const REMINDER_MARK_TAG: &str = "message-reminder-mark";
 const FORWARDED_SIZE: f32 = 11.;
+const MENTION_MARK_SIZE: f32 = 16.;
+const MENTION_MARK_GAP: f32 = 6.;
+/// Centres the mark on the first line of text, below the bubble's border and padding.
+const MENTION_MARK_DROP: f32 = 2.8;
 const IMPORTANCE_LABEL_SIZE: f32 = 12.;
 const IMPORTANCE_LINE_HEIGHT: f32 = 16.;
 const COMPACT_IMPORTANCE_LINE_HEIGHT: f32 = 14.;
@@ -98,10 +116,6 @@ pub(super) const BUBBLE_PADDING_X: f32 = 12.;
 const TIME_ROOM_WIDTH: f32 = 3.3;
 const PULSE_PERIOD: Duration = Duration::from_millis(1600);
 const RECEIPT_FADE_PERIOD: Duration = Duration::from_millis(600);
-pub const JUMP_HIGHLIGHT_PERIOD: Duration = Duration::from_millis(2400);
-const HIGHLIGHT_FADE_IN: f32 = 0.1;
-const HIGHLIGHT_FADE_OUT: f32 = 0.4;
-const HIGHLIGHT_TINT: f32 = 0.3;
 const SKELETON_LINE_HEIGHT: f32 = 20.;
 pub const SELECT_BOX_SIZE: f32 = 16.;
 pub const SELECT_GAP: f32 = 12.;
@@ -130,7 +144,7 @@ pub struct RowActions {
     pub bot: Option<BotIdentity>,
     pub delivery: DeliveryActions,
     pub reply: RowAction,
-    pub open_context: Option<OpenMessageContext>,
+    pub open_context: Option<RightClickMenu>,
     pub right_press: RightPress,
     pub context_menu: Option<AnyElement>,
     pub hovered: Option<HoverChange>,
@@ -141,9 +155,16 @@ pub struct RowActions {
     pub add_reaction: Option<ReactionAdder>,
     pub files: Option<FileActions>,
     pub open_image: Option<ImageActions>,
-    pub highlighted: bool,
+    pub voice: Vec<AnyElement>,
+    pub highlight: Option<JumpHighlight>,
     pub saved: bool,
+    /// When a local reminder is set: the tooltip of its clock mark.
+    pub reminder: Option<SharedString>,
     pub pinned: bool,
+    /// Only for a post of a channel, which shows this itself.
+    pub new_post: bool,
+    /// A screen reader is running.
+    pub read_aloud: bool,
     pub translation: Option<TranslationActions>,
     pub timeline: TimelineBounds,
     pub agent_run: Option<AgentRun>,
@@ -152,7 +173,15 @@ pub struct RowActions {
     pub undo_delete: SharedRowAction,
     pub compact: bool,
     pub status_icons: StatusIcons,
-    pub appear: Option<AppearKind>,
+    pub appear: Option<Appear>,
+    /// A line under the name of the author, above the bubble: "Replied in thread".
+    pub under_author: Option<AnyElement>,
+}
+
+/// The menu of a right click. Without `always` it opens only on selected text, to copy it.
+pub struct RightClickMenu {
+    pub always: bool,
+    pub open: OpenMessageContext,
 }
 
 /// The message a right press landed on. Where right-click acts on the release (see `on_right_click`),
@@ -196,11 +225,23 @@ pub fn on_right_click<E: InteractiveElement>(
     element: E,
     key: &str,
     press: RightPress,
-    open_context: Option<OpenMessageContext>,
+    open_context: Option<RightClickMenu>,
     reply: RowAction,
 ) -> E {
     let (menu, act): (bool, OpenMessageContext) = match (open_context, reply) {
-        (Some(open_context), _) => (true, open_context),
+        (Some(menu), _) if menu.always => (true, menu.open),
+        (Some(menu), reply) => (
+            false,
+            Rc::new(move |position, window, cx| {
+                let selected =
+                    gpui_kit::base::TextSelection::selected_text_at(position, window, cx);
+                if selected.is_some_and(|text| !text.trim().is_empty()) {
+                    (menu.open)(position, window, cx);
+                } else if let Some(reply) = &reply {
+                    reply(cx);
+                }
+            }),
+        ),
         (None, Some(reply)) => (false, Rc::new(move |_, _, cx| reply(cx))),
         (None, None) => return element,
     };
@@ -286,7 +327,7 @@ fn separator_pill(label: &str, fill: Hsla, text_color: Hsla) -> Div {
                 .items_center()
                 .rounded(px(12.))
                 .bg(fill)
-                .text_size(px(11.))
+                .text_size(theme::text_caption())
                 .text_color(text_color)
                 .child(label.to_owned()),
         )
@@ -304,29 +345,39 @@ pub(super) fn new_marker() -> Div {
     )
 }
 
-pub(super) fn deleted_tombstone(index: usize, undo_delete: SharedRowAction) -> Div {
+/// What stands in place of a message that is gone.
+pub(super) fn deleted_text(row: &MessageRow) -> String {
+    if row.expired {
+        tr("conversation.deleted_by_retention")
+    } else {
+        deleted_preview()
+    }
+}
+
+pub(super) fn deleted_tombstone(row: &MessageRow, undo_delete: SharedRowAction) -> Div {
     let line =
         h_flex()
             .gap(px(8.))
             .items_baseline()
-            .text_size(px(13.))
+            .text_size(theme::text_label())
             .child(div().italic().text_color(theme::text_muted()).child(
                 if undo_delete.is_some() {
                     tr("conversation.deleted_tombstone")
                 } else {
-                    deleted_preview()
+                    deleted_text(row)
                 },
             ));
     match undo_delete {
         Some(undo) => line.child(
             div()
-                .id(ElementId::Name(format!("undo-delete-{index}").into()))
+                .id(ElementId::Name(format!("undo-delete-{}", row.key).into()))
                 .cursor_pointer()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::accent_text())
                 .hover(|link| link.underline())
                 .child(tr("conversation.undo_delete"))
-                .on_click(move |_, _, cx| undo(cx)),
+                .button_named(tr("conversation.undo_delete"))
+                .on_press(move |_, _, cx| undo(cx)),
         ),
         None => line,
     }
@@ -339,34 +390,45 @@ fn bubble_max_width(
     compact: bool,
     directory: &Directory,
     cx: &App,
-) -> Length {
-    let image_width = |url: &str| {
-        table_image_width(
-            url,
-            &row.images,
-            &row.local_images,
-            &row.sent_previews,
-            directory,
-        )
-    };
-    let table_width = row
+) -> (Length, Vec<Option<TableLayout>>) {
+    let has_table = row
         .blocks
         .iter()
-        .filter_map(|block| match block {
-            Block::Table { header, rows } => {
-                Some(table_preferred_width(*header, rows, cx, &image_width))
-            }
-            _ => None,
-        })
-        .reduce(f32::max);
+        .any(|block| matches!(block, Block::Table { .. }));
     let Some(bounds) = timeline.get() else {
-        let ratio = if table_width.is_some() {
+        let ratio = if has_table {
             TABLE_WIDTH_RATIO
         } else {
             MAX_WIDTH_RATIO
         };
-        return relative(ratio).into();
+        return (relative(ratio).into(), Vec::new());
     };
+    let mut table_layouts = Vec::new();
+    let mut table_width: Option<f32> = None;
+    if has_table {
+        let image_width = |url: &str| {
+            table_image_width(
+                url,
+                &row.images,
+                &row.local_images,
+                &row.sent_previews,
+                directory,
+            )
+        };
+        table_layouts = row
+            .blocks
+            .iter()
+            .map(|block| match block {
+                Block::Table { header, rows } => {
+                    let layout = measure_table(*header, rows, cx, &image_width);
+                    let preferred = layout.preferred_width();
+                    table_width = Some(table_width.map_or(preferred, |max| max.max(preferred)));
+                    Some(layout)
+                }
+                _ => None,
+            })
+            .collect();
+    }
     let runway = runway_width(f32::from(bounds.size.width), compact);
     let row_width = (runway - 2. * ROW_PADDING - reserved).max(0.);
     let mut width = row_width * MAX_WIDTH_RATIO;
@@ -375,7 +437,16 @@ fn bubble_max_width(
         let wanted = table_width + 2. * BUBBLE_PADDING_X + 2.;
         width = width.max(wanted.min(row_width * TABLE_WIDTH_RATIO));
     }
-    px(width.max(row_width.min(NARROW_BUBBLE_WIDTH))).into()
+    let bubble_width = width.max(row_width.min(NARROW_BUBBLE_WIDTH));
+    let mark_width = if row.mentions_me {
+        MENTION_MARK_GAP + MENTION_MARK_SIZE
+    } else {
+        0.
+    };
+    (
+        px((bubble_width + mark_width).min(row_width)).into(),
+        table_layouts,
+    )
 }
 
 pub fn runway_width(timeline_width: f32, compact: bool) -> f32 {
@@ -391,7 +462,8 @@ fn bubble(
     index: usize,
     own: bool,
     directory: &Directory,
-    extras: BubbleExtras,
+    table_layouts: &[Option<TableLayout>],
+    mut extras: BubbleExtras,
     cx: &App,
 ) -> Stateful<Div> {
     let right_aligned = is_right_aligned(own, extras.compact);
@@ -400,7 +472,7 @@ fn bubble(
         !row.deleted && matches!(row.delivery, Delivery::Delivered | Delivery::Sending)
     });
     let mut element = div()
-        .id(ElementId::Name(format!("bubble-{index}").into()))
+        .id(ElementId::Name(format!("bubble-{}", row.key).into()))
         .when_some(extras.hover.clone(), |element, hover| {
             element.on_hover(move |is_hovered, _, cx| hover(*is_hovered, cx))
         })
@@ -410,11 +482,7 @@ fn bubble(
             element.debug_selector(|| tag.into())
         })
         .when(jumbo.is_none(), |element| {
-            element
-                .rounded_tl(px(corners.top_left))
-                .rounded_tr(px(corners.top_right))
-                .rounded_br(px(corners.bottom_right))
-                .rounded_bl(px(corners.bottom_left))
+            rounded(element, corners)
                 .px(px(BUBBLE_PADDING_X))
                 .py(px(bubble_padding_y(extras.compact)))
         })
@@ -425,20 +493,25 @@ fn bubble(
             .border_1()
             .border_color(theme::border_strong())
             .py(px(6.))
-            .child(deleted_tombstone(index, extras.undo_delete));
+            .child(deleted_tombstone(row, extras.undo_delete));
     }
     let failed = matches!(row.delivery, Delivery::Failed(_));
     let scheduled = matches!(row.delivery, Delivery::Scheduled(_));
     element = element
         .when(!scheduled && jumbo.is_none(), |bubble| {
-            bubble.bg(if own && !failed {
-                theme::bubble_own()
-            } else {
-                theme::bubble_other()
-            })
+            bubble
+                .bg(if own && !failed {
+                    theme::bubble_own()
+                } else {
+                    theme::bubble_other()
+                })
+                .contrast_outline()
         })
         .when(failed, |bubble| {
             bubble.border_1().border_color(theme::red())
+        })
+        .when(row.mentions_me, |bubble| {
+            bubble.border_1().border_color(theme::red_soft())
         })
         .when(scheduled, |bubble| {
             bubble.border_1().border_color(
@@ -449,13 +522,32 @@ fn bubble(
                 },
             )
         });
-    element = element.when(extras.highlighted, |bubble| {
-        bubble.child(jump_highlight(index, corners))
+    element = element.when_some(extras.highlight, |bubble, highlight| {
+        bubble.child(jump_tint(rounded(div(), corners), highlight, cx))
     });
     let has_reactions = !row.reactions.is_empty();
     let saved = extras.saved;
+    let reminder = extras.reminder.as_ref();
     let mut content = v_flex().gap(px(6.));
-    content = content.children(importance_header(row, extras.compact));
+    content = content.children(row.policy_mark.map(|mark| policy_line(row, mark)));
+    content = content.children(
+        row.bot_notes
+            .as_ref()
+            .and_then(|notes| bot_notes_line(&row.key, notes)),
+    );
+    content = content.children(importance_header(row.importance, extras.compact));
+    content = content.children(
+        row.banner
+            .as_ref()
+            .filter(|_| !row.deleted)
+            .map(|banner| announcement_banner(banner, directory)),
+    );
+    content = content.children(
+        row.subject
+            .clone()
+            .filter(|_| !row.deleted)
+            .map(|subject| subject_heading(subject, BUBBLE_SUBJECT_SIZE)),
+    );
     if row.forwarded {
         content = content.child(forwarded_header());
     }
@@ -465,7 +557,7 @@ fn bubble(
         &row.local_images,
         &row.sent_previews,
         &row.files,
-        &format!("message-{index}"),
+        &format!("message-{}", row.key),
         directory,
         extras.files.as_ref(),
         extras.open_image.as_ref(),
@@ -481,14 +573,16 @@ fn bubble(
         cx,
     );
     let trailing_content = attachments.is_some()
+        || !extras.voice.is_empty()
         || row.meeting_link.is_some()
         || row.link_preview.is_some()
+        || feedback_form(row).is_some()
         || !cards.is_empty();
     let trailing_room = (!has_reactions
         && !trailing_content
         && jumbo.is_none()
         && row.blocks.last().is_some_and(Block::has_trailing_inline))
-    .then(|| meta_room(row, own, saved));
+    .then(|| meta_room(row, own, saved, reminder.is_some()));
     let meta_inline = has_text(row) && trailing_room.is_some();
     // The trailing room sits at the logical end of the text, which is the visual left of a right-to-left
     // line, so the time goes to the bottom left there instead of over the first letters.
@@ -496,39 +590,42 @@ fn bubble(
     if let Some(jumbo) = jumbo {
         content = content.child(jumbo_row(&row.key, jumbo, right_aligned, directory, cx));
     } else if has_text(row) {
-        content = content.children(message_body_with_trailing_room(
+        content = content.children(message_body_with_table_layouts(
             &row.blocks,
             &row.images,
             &row.local_images,
             &row.sent_previews,
-            &format!("message-{index}"),
+            &format!("message-{}", row.key),
             own,
             trailing_room,
+            table_layouts,
             directory,
             extras.open_image.as_ref(),
             cx,
         ));
     }
     content = content.children(attachments);
+    content = content.children(std::mem::take(&mut extras.voice));
     content = content.children(
         row.meeting_link
             .clone()
-            .map(|url| meeting_join_chip(format!("message-{index}-join"), url)),
+            .map(|url| meeting_join_chip(format!("message-{}-join", row.key), url)),
     );
     content = content.children(row.link_preview.as_ref().map(|preview| {
         link_preview_card(
             preview,
-            format!("message-{index}-link"),
+            format!("message-{}-link", row.key),
             directory,
             false,
             None,
         )
     }));
     content = content.children(cards);
+    let feedback = feedback_buttons(row, cx);
     if has_reactions {
+        content = content.children(feedback);
         let pills = reaction_pills(
             &row.reactions,
-            index,
             own,
             directory,
             extras.react.clone(),
@@ -548,15 +645,37 @@ fn bubble(
                     h_flex()
                         .flex_none()
                         .mb(px(META_BOTTOM_INSET - bubble_padding_y(extras.compact)))
-                        .child(bubble_meta(row, index, own, saved, extras.status_icons)),
+                        .child(bubble_meta(
+                            row,
+                            index,
+                            own,
+                            saved,
+                            reminder,
+                            extras.status_icons,
+                        )),
                     jumbo.is_some(),
                 )),
         );
     } else if !meta_inline {
         content = content.child(shifted_right(
             h_flex()
+                .gap(px(8.))
                 .justify_end()
-                .child(bubble_meta(row, index, own, saved, extras.status_icons)),
+                .children(feedback.map(|feedback| {
+                    div()
+                        .flex_1()
+                        .relative()
+                        .left(px(meta_right_shift(jumbo.is_some()).min(0.)))
+                        .child(feedback)
+                }))
+                .child(bubble_meta(
+                    row,
+                    index,
+                    own,
+                    saved,
+                    reminder,
+                    extras.status_icons,
+                )),
             jumbo.is_some(),
         ));
     }
@@ -568,8 +687,14 @@ fn bubble(
         } else {
             placed.right(px(META_RIGHT_INSET))
         };
-        element =
-            element.child(placed.child(bubble_meta(row, index, own, saved, extras.status_icons)));
+        element = element.child(placed.child(bubble_meta(
+            row,
+            index,
+            own,
+            saved,
+            reminder,
+            extras.status_icons,
+        )));
     }
     let toolbar_overflow = if right_aligned {
         ToolbarOverflow::Left
@@ -604,24 +729,180 @@ struct BubbleExtras {
     controls: Option<ReactionControls>,
     files: Option<FileActions>,
     open_image: Option<ImageActions>,
+    voice: Vec<AnyElement>,
     saved: bool,
+    reminder: Option<SharedString>,
     translation: Option<TranslationActions>,
     timeline: TimelineBounds,
     agent_run: Option<AgentRun>,
     reaction_proposal: Option<ReactionPill>,
     undo_delete: SharedRowAction,
     compact: bool,
-    highlighted: bool,
+    highlight: Option<JumpHighlight>,
     status_icons: StatusIcons,
+    under_author: Option<AnyElement>,
 }
 
 fn agent_chip(run: Option<AgentRun>) -> Option<Div> {
-    run.map(|run| div().py(px(2.)).child(run_chip(&run, theme::row_hover())))
+    run.map(|run| {
+        div()
+            .max_w_full()
+            .py(px(2.))
+            .child(run_chip(&run, theme::row_hover()))
+    })
+}
+
+/// Above the text: only you see it, AI wrote it, how sensitive it is.
+pub(super) fn bot_notes_line(key: &str, notes: &teams_core::BotNotes) -> Option<Div> {
+    if !notes.ai && !notes.only_me && notes.sensitivity.is_none() {
+        return None;
+    }
+    let label = |name: &str, text: String, hint: Option<String>| {
+        div()
+            .id(ElementId::Name(format!("{key}-{name}").into()))
+            .px(px(6.))
+            .rounded(px(4.))
+            .bg(theme::row_hover())
+            .child(text)
+            .when_some(hint, |label, hint| {
+                label.tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+                })
+            })
+    };
+    Some(
+        h_flex()
+            .debug_selector(|| BOT_NOTES_TAG.into())
+            .flex_wrap()
+            .gap(px(6.))
+            .text_size(theme::text_caption())
+            .text_color(theme::text_muted())
+            .when(notes.only_me, |line| line.child(tr("message_row.only_you")))
+            .when(notes.ai, |line| {
+                line.child(label(
+                    "ai",
+                    tr("composer.rewrite.ai_generated"),
+                    Some(tr("composer.rewrite.disclaimer")),
+                ))
+            })
+            .children(notes.sensitivity.as_ref().map(|sensitivity| {
+                label(
+                    "sensitivity",
+                    sensitivity.title.clone(),
+                    sensitivity.description.clone(),
+                )
+            })),
+    )
+}
+
+/// Above the text, or in place of it: which rule stopped the message or warns about it.
+pub(super) fn policy_line(row: &MessageRow, mark: teams_core::PolicyMark) -> Div {
+    let (key, own) = (&row.key, row.own);
+    let asks = own && mark.has_case && !mark.reported;
+    let asks = asks && mark.rule == teams_core::PolicyRule::Organization;
+    let ids = (row.conversation_id.clone(), row.key.clone());
+    let (text, link_text, link) = policy_texts(mark, own);
+    let symbol = if mark.blocked {
+        IconName::Ban
+    } else {
+        IconName::TriangleAlert
+    };
+    let color = if own || mark.rule != teams_core::PolicyRule::Organization {
+        theme::red_soft()
+    } else {
+        theme::text_muted()
+    };
+    h_flex()
+        .debug_selector(|| POLICY_LINE_TAG.into())
+        .items_start()
+        .gap(px(6.))
+        .text_size(theme::text_label())
+        .text_color(color)
+        .child(
+            div()
+                .flex_none()
+                .pt(px(3.))
+                .child(self::icon(symbol, 14., color)),
+        )
+        .child(
+            h_flex()
+                .min_w_0()
+                .flex_wrap()
+                .gap_x(px(6.))
+                .child(tr(text))
+                .children(link_text.map(|link_text| {
+                    let link_text = if asks {
+                        "message_row.policy.what_can_i_do"
+                    } else {
+                        link_text
+                    };
+                    div()
+                        .debug_selector(|| POLICY_LINK_TAG.into())
+                        .id(ElementId::Name(format!("{key}-policy").into()))
+                        .cursor_pointer()
+                        .text_color(theme::accent_text())
+                        .hover(|link| link.underline())
+                        .child(tr(link_text))
+                        .button_named(tr(link_text))
+                        .on_press(move |_, window, cx| {
+                            cx.stop_propagation();
+                            if asks {
+                                let (conversation, message) = ids.clone();
+                                open_policy_dialog(conversation, message, link, window, cx);
+                            } else {
+                                app_ui_kit::render::hooks::open_link(link, cx);
+                            }
+                        })
+                })),
+        )
+}
+
+/// The text, and the words and address of its link.
+pub(super) fn policy_texts(
+    mark: teams_core::PolicyMark,
+    own: bool,
+) -> (&'static str, Option<&'static str>, &'static str) {
+    use teams_core::PolicyRule;
+    const LEARN_MORE: Option<&str> = Some("message_row.policy.learn_more");
+    const FILES_AND_LINKS: &str = "https://go.microsoft.com/fwlink/?linkid=2293545";
+    const DLP: &str = "https://go.microsoft.com/fwlink/?LinkId=2132837";
+    match mark.rule {
+        PolicyRule::HarmfulContent => (
+            "message_row.policy.harmful_content",
+            LEARN_MORE,
+            "https://aka.ms/AAinvpp",
+        ),
+        PolicyRule::FileType => ("message_row.policy.file_type", LEARN_MORE, FILES_AND_LINKS),
+        PolicyRule::HarmfulLink => (
+            "message_row.policy.harmful_link",
+            LEARN_MORE,
+            FILES_AND_LINKS,
+        ),
+        PolicyRule::Phishing => (
+            "message_row.policy.phishing",
+            Some("message_row.policy.phishing_help"),
+            "https://support.microsoft.com/en-us/teams/chat/phishing-content-detection-microsoft-teams",
+        ),
+        PolicyRule::Organization if !own => (
+            "message_row.policy.blocked",
+            Some("message_row.policy.what_is_this"),
+            DLP,
+        ),
+        PolicyRule::Organization => match (mark.blocked, mark.reported) {
+            (true, false) => ("message_row.policy.own_blocked", LEARN_MORE, DLP),
+            (true, true) => ("message_row.policy.own_blocked_reported", None, DLP),
+            (false, false) => ("message_row.policy.own_flagged", LEARN_MORE, DLP),
+            (false, true) => ("message_row.policy.own_flagged_reported", None, DLP),
+        },
+    }
 }
 
 /// Teams: bold "Important!" / "Urgent!" in capitals above the message text.
-pub(super) fn importance_header(row: &MessageRow, compact: bool) -> Option<Div> {
-    let label = importance_label(row.importance)?;
+pub(super) fn importance_header(
+    importance: store::MessageImportance,
+    compact: bool,
+) -> Option<Div> {
+    let label = importance_label(importance)?;
     Some(
         div()
             .debug_selector(|| IMPORTANCE_LABEL_TAG.into())
@@ -635,6 +916,41 @@ pub(super) fn importance_header(row: &MessageRow, compact: bool) -> Option<Div> 
             .text_color(theme::red())
             .child(label),
     )
+}
+
+/// The title of a channel post, bold above its text.
+pub(super) fn subject_heading(subject: String, size: f32) -> Div {
+    div()
+        .debug_selector(|| SUBJECT_TAG.into())
+        .text_size(px(size))
+        .font_weight(FontWeight::BOLD)
+        .text_color(theme::text())
+        .child(subject)
+}
+
+/// Teams: a red @ beside a message that mentions the signed-in user.
+pub(super) fn mention_mark() -> Div {
+    div()
+        .debug_selector(|| MENTION_MARK_TAG.into())
+        .flex_none()
+        .child(symbol(
+            "alternate_email",
+            MENTION_MARK_SIZE,
+            theme::red_soft(),
+        ))
+}
+
+fn with_mention_mark(bubble: Stateful<Div>, row: &MessageRow, compact: bool) -> AnyElement {
+    if !row.mentions_me {
+        return bubble.into_any_element();
+    }
+    h_flex()
+        .max_w_full()
+        .items_start()
+        .gap(px(MENTION_MARK_GAP))
+        .child(div().min_w_0().child(bubble))
+        .child(mention_mark().mt(px(bubble_padding_y(compact) + MENTION_MARK_DROP)))
+        .into_any_element()
 }
 
 pub(super) fn forwarded_header() -> Div {
@@ -667,11 +983,28 @@ fn shifted_right(meta: Div, jumbo: bool) -> Div {
     }
 }
 
+/// Teams: an alarm clock beside the time of a message with a reminder; hovering shows when it is due.
+pub(super) fn reminder_mark(
+    key: &str,
+    label: SharedString,
+    size: f32,
+    color: Hsla,
+) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(format!("{key}-reminder").into()))
+        .debug_selector(|| REMINDER_MARK_TAG.into())
+        .child(symbol("alarm", size, color))
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+        })
+}
+
 fn bubble_meta(
     row: &MessageRow,
     index: usize,
     own: bool,
     saved: bool,
+    reminder: Option<&SharedString>,
     status_icons: StatusIcons,
 ) -> Div {
     let tint = if own {
@@ -697,7 +1030,15 @@ fn bubble_meta(
                 theme::accent_text(),
             ))
         })
-        .child(row.time.clone())
+        .when_some(reminder.cloned(), |meta, label| {
+            meta.child(reminder_mark(
+                &row.key,
+                label,
+                SAVED_MARK_SIZE + 1.,
+                theme::accent_text(),
+            ))
+        })
+        .child(time_with_day(row))
         .when(own && row.delivery == Delivery::Sending, |meta| {
             meta.child(symbol("schedule", META_CHECK_SIZE, tint))
         })
@@ -720,36 +1061,25 @@ fn bubble_meta(
         })
 }
 
+const PULSE_FPS: f32 = 12.;
+
 fn pulse<E: IntoElement + Styled + 'static>(id: &'static str, element: E) -> AnimationElement<E> {
     element.with_animation(
         id,
         Animation::new(PULSE_PERIOD)
             .repeat_synced()
+            .with_max_fps(PULSE_FPS)
             .with_easing(pulsating_between(0.35, 1.)),
         |element, opacity| element.opacity(opacity),
     )
 }
 
-fn jump_highlight(index: usize, corners: Corners) -> AnimationElement<Div> {
-    div()
-        .absolute()
-        .inset_0()
+fn rounded<E: Styled>(element: E, corners: Corners) -> E {
+    element
         .rounded_tl(px(corners.top_left))
         .rounded_tr(px(corners.top_right))
         .rounded_br(px(corners.bottom_right))
         .rounded_bl(px(corners.bottom_left))
-        .bg(theme::accent().opacity(HIGHLIGHT_TINT))
-        .with_animation(
-            SharedString::from(format!("jump-highlight/{index}")),
-            Animation::new(JUMP_HIGHLIGHT_PERIOD),
-            |highlight, delta| highlight.opacity(highlight_opacity(delta)),
-        )
-}
-
-fn highlight_opacity(delta: f32) -> f32 {
-    let fade_in = (delta / HIGHLIGHT_FADE_IN).min(1.);
-    let fade_out = ((1. - delta) / HIGHLIGHT_FADE_OUT).min(1.);
-    ease_in_out(fade_in.min(fade_out))
 }
 
 fn receipt_symbol(receipt: Receipt, status_icons: StatusIcons) -> Option<&'static str> {
@@ -819,10 +1149,16 @@ pub fn render_skeleton_row(skeleton: &Skeleton, index: usize, compact: bool) -> 
         .into_any_element()
 }
 
-fn meta_room(row: &MessageRow, own: bool, saved: bool) -> usize {
-    let mut width = 12. + row.time.chars().count() as f32 * 6.;
+fn meta_room(row: &MessageRow, own: bool, saved: bool, reminder: bool) -> usize {
+    let time_width: f32 = (time_with_day(row).chars())
+        .map(|letter| if letter.is_ascii() { 6. } else { META_SIZE })
+        .sum();
+    let mut width = 12. + time_width;
     if saved {
         width += SAVED_MARK_SIZE + 4.;
+    }
+    if reminder {
+        width += SAVED_MARK_SIZE + 5.;
     }
     if row.edited {
         width += 56.;
@@ -841,23 +1177,20 @@ pub(super) fn has_text(row: &MessageRow) -> bool {
             && row.adaptive_cards.is_empty())
 }
 
-fn delivery_link(index: usize, name: &str, label: String, action: RowAction) -> Stateful<Div> {
+fn delivery_link(key: &str, name: &str, label: String, action: RowAction) -> Stateful<Div> {
     div()
-        .id(ElementId::Name(format!("{name}-{index}").into()))
+        .id(ElementId::Name(format!("{name}-{key}").into()))
         .cursor_pointer()
         .text_color(theme::red_tint())
         .underline()
+        .button_named(label.clone())
         .child(label)
         .when_some(action, |link, action| {
-            link.on_click(move |_, _, cx| action(cx))
+            link.on_press(move |_, _, cx| action(cx))
         })
 }
 
-pub(super) fn delivery_note(
-    row: &MessageRow,
-    delivery: DeliveryActions,
-    index: usize,
-) -> Option<AnyElement> {
+pub(super) fn delivery_note(row: &MessageRow, delivery: DeliveryActions) -> Option<AnyElement> {
     let DeliveryActions {
         retry,
         delete,
@@ -866,7 +1199,7 @@ pub(super) fn delivery_note(
     let note = |text: String| {
         h_flex()
             .gap(px(4.))
-            .text_size(px(11.))
+            .text_size(theme::text_caption())
             .text_color(theme::red_soft())
             .child(text)
     };
@@ -876,24 +1209,34 @@ pub(super) fn delivery_note(
         }
         Delivery::Failed(_) => Some(
             note(tr("message_row.send_failed"))
-                .child(delivery_link(index, "retry", tr("common.retry"), retry))
-                .child(delivery_link(index, "delete", tr("common.delete"), delete))
+                .child(delivery_link(&row.key, "retry", tr("common.retry"), retry))
+                .child(delivery_link(
+                    &row.key,
+                    "delete",
+                    tr("common.delete"),
+                    delete,
+                ))
                 .into_any_element(),
         ),
         Delivery::Scheduled(ScheduledState::DeliveryFailed) => Some(
             note(tr("message_row.scheduled_failed"))
                 .child(delivery_link(
-                    index,
+                    &row.key,
                     "send-now",
                     tr("message_row.send_now"),
                     send_now,
                 ))
-                .child(delivery_link(index, "delete", tr("common.delete"), delete))
+                .child(delivery_link(
+                    &row.key,
+                    "delete",
+                    tr("common.delete"),
+                    delete,
+                ))
                 .into_any_element(),
         ),
         Delivery::Scheduled(ScheduledState::ChangeFailed) => Some(
             note(tr("message_row.scheduled_change_failed"))
-                .child(delivery_link(index, "retry", tr("common.retry"), retry))
+                .child(delivery_link(&row.key, "retry", tr("common.retry"), retry))
                 .into_any_element(),
         ),
     }
@@ -911,6 +1254,50 @@ fn display_author(row: &MessageRow, directory: &Directory) -> String {
     row.author.clone()
 }
 
+/// The time inside the bubble. The first message of a group from a past day names its day too.
+fn time_with_day(row: &MessageRow) -> String {
+    match row.group_day.as_ref().filter(|_| !row.series.has_prev) {
+        Some(day) => format!("{day} {}", row.time),
+        None => row.time.clone(),
+    }
+}
+
+/// Not the position in the list: a new message moves the others, and a screen reader's press goes
+/// to the element with this id.
+pub(super) fn row_id(key: &str) -> ElementId {
+    ElementId::Name(format!("row-{key}").into())
+}
+
+fn spoken_label(
+    row: &MessageRow,
+    actions: &RowActions,
+    directory: &Directory,
+    cx: &App,
+) -> Option<String> {
+    if !actions.read_aloud {
+        return None;
+    }
+    let author = shown_author(row, actions.bot.as_ref(), directory);
+    let marks = SpokenMarks {
+        saved: actions.saved,
+        pinned: actions.pinned,
+        new_post: actions.new_post,
+        reminder: actions.reminder.as_ref().map(ToString::to_string),
+    };
+    Some(message_label(
+        row,
+        &author,
+        time_with_day(row),
+        marks,
+        cards_text(&row.adaptive_cards, &row.conversation_id, &row.key, cx),
+        directory,
+    ))
+}
+
+fn shown_author(row: &MessageRow, bot: Option<&BotIdentity>, directory: &Directory) -> String {
+    bot.map_or_else(|| display_author(row, directory), |bot| bot.name.clone())
+}
+
 fn left_row(
     row: &MessageRow,
     index: usize,
@@ -925,21 +1312,23 @@ fn left_row(
     let translation = extras.translation.take();
     let agent_run = extras.agent_run.take();
     let reaction_proposal = extras.reaction_proposal.take();
+    let under_author = extras.under_author.take();
     let first = !row.series.has_prev;
-    let author = bot.map_or_else(|| display_author(row, directory), |bot| bot.name.clone());
+    let author = shown_author(row, bot, directory);
     let profile_user = row.sender_id.as_deref().filter(|_| bot.is_none());
+    let (max_width, table_layouts) = bubble_max_width(
+        row,
+        &extras.timeline,
+        AVATAR_SIZE + AVATAR_GAP,
+        extras.compact,
+        directory,
+        cx,
+    );
     let mut column = v_flex()
         .gap(px(if extras.compact { 1. } else { 2. }))
         .flex_1()
         .min_w_0()
-        .max_w(bubble_max_width(
-            row,
-            &extras.timeline,
-            AVATAR_SIZE + AVATAR_GAP,
-            extras.compact,
-            directory,
-            cx,
-        ))
+        .max_w(max_width)
         .items_start();
     if first {
         column = column.child(
@@ -948,22 +1337,25 @@ fn left_row(
                     div().id(ElementId::Name(format!("author-{index}").into())),
                     profile_user,
                 )
-                .text_size(px(12.))
+                .text_size(theme::text_small())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text_soft())
                 .child(author.clone()),
             ),
         );
     }
-    column = column.child(bubble(row, index, own, directory, extras, cx));
+    column = column.children(under_author);
+    let compact = extras.compact;
+    let bubble = bubble(row, index, own, directory, &table_layouts, extras, cx);
+    column = column.child(with_mention_mark(bubble, row, compact));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
-    column = column.children(translation_line(row, index, translation.as_ref()));
-    if let Some(note) = delivery_note(row, delivery, index) {
+    column = column.children(translation_line(row, translation.as_ref()));
+    if let Some(note) = delivery_note(row, delivery) {
         column = column.child(note);
     }
     let lead = if let Some(bot) = bot.filter(|bot| first && bot.icon_url.is_some()) {
-        bot_avatar(bot, AVATAR_SIZE)
+        bot_avatar(directory, row.avatar_id().as_deref(), bot, AVATAR_SIZE)
     } else if first {
         let avatar = person_avatar(directory, row.avatar_id().as_deref(), &author, AVATAR_SIZE);
         match row.sender_id.as_deref() {
@@ -1007,26 +1399,26 @@ fn own_row(
     let translation = extras.translation.take();
     let agent_run = extras.agent_run.take();
     let reaction_proposal = extras.reaction_proposal.take();
+    let under_author = extras.under_author.take();
     let mut column = v_flex().w_full().items_end().gap(px(2.));
-    column = column.child(
-        h_flex().w_full().justify_end().child(
-            div()
-                .min_w_0()
-                .max_w(bubble_max_width(
-                    row,
-                    &extras.timeline,
-                    0.,
-                    extras.compact,
-                    directory,
-                    cx,
-                ))
-                .child(bubble(row, index, true, directory, extras, cx)),
-        ),
-    );
+    column = column.children(under_author);
+    let (max_width, table_layouts) =
+        bubble_max_width(row, &extras.timeline, 0., extras.compact, directory, cx);
+    column = column.child(h_flex().w_full().justify_end().child(
+        div().min_w_0().max_w(max_width).child(bubble(
+            row,
+            index,
+            true,
+            directory,
+            &table_layouts,
+            extras,
+            cx,
+        )),
+    ));
     column = column.children(agent_chip(agent_run));
     column = column.children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
-    column = column.children(translation_line(row, index, translation.as_ref()));
-    if let Some(note) = delivery_note(row, delivery, index) {
+    column = column.children(translation_line(row, translation.as_ref()));
+    if let Some(note) = delivery_note(row, delivery) {
         column = column.child(note);
     }
     column
@@ -1042,7 +1434,7 @@ pub fn render_message_row(
     let directory = &app.read(cx).directory;
     if let Some(call) = &row.call {
         let selecting = actions.select.is_some();
-        let card = call_card_row(row, call, index, directory, actions.call);
+        let card = call_card_row(row, call, directory, actions.call);
         return if selecting {
             div()
                 .w_full()
@@ -1053,6 +1445,7 @@ pub fn render_message_row(
             card
         };
     }
+    let spoken = spoken_label(row, &actions, directory, cx);
     let RowActions {
         select,
         bot,
@@ -1069,19 +1462,25 @@ pub fn render_message_row(
         add_reaction: _,
         files,
         open_image,
-        highlighted,
+        voice,
+        highlight,
         saved,
+        reminder,
         translation,
         timeline,
         agent_run,
         call: _,
         pinned: _,
+        new_post: _,
+        read_aloud: _,
         reaction_proposal,
         undo_delete,
         compact,
         status_icons,
-        appear: appear_kind,
+        appear: entering,
+        under_author,
     } = actions;
+    let highlighted = highlight.is_some();
     let extras = BubbleExtras {
         hover: hovered,
         menu,
@@ -1090,15 +1489,18 @@ pub fn render_message_row(
         controls: reaction_controls,
         files,
         open_image,
+        voice,
         saved,
+        reminder,
         translation,
         timeline,
         agent_run,
         reaction_proposal,
         undo_delete,
         compact,
-        highlighted,
+        highlight,
         status_icons,
+        under_author,
     };
     let right_aligned = is_right_aligned(row.own, compact);
     let spacing = px(row_spacing(row.series.has_prev, compact));
@@ -1114,30 +1516,30 @@ pub fn render_message_row(
     } else {
         left_row(row, index, app, bot.as_ref(), delivery, extras, cx)
     };
-    let body = match appear_kind.filter(|_| !cx.reduce_motion()) {
-        Some(kind) => appear(body, &row.key, kind).into_any_element(),
-        None => body.into_any_element(),
-    };
     let checked = select.as_ref().is_some_and(|select| select.checked);
     let body = match select {
         Some(select) => selectable_body(select, index, body).into_any_element(),
-        None => body,
+        None => body.into_any_element(),
     };
-    container
-        .child(
-            div()
-                .id(ElementId::Name(format!("row-{index}").into()))
-                .mx(px(-ROW_PADDING))
-                .px(px(ROW_PADDING))
-                .pt(spacing)
-                .when(checked && !highlighted, |element| {
-                    element.bg(theme::accent().opacity(SELECTED_TINT))
-                })
-                .map(|element| on_right_click(element, &row.key, right_press, open_context, reply))
-                .children(context_menu)
-                .child(body),
-        )
-        .into_any_element()
+    let container = container.child(
+        div()
+            .id(row_id(&row.key))
+            .role(Role::ListItem)
+            .when_some(spoken, |element, spoken| element.aria_label(spoken))
+            .mx(px(-ROW_PADDING))
+            .px(px(ROW_PADDING))
+            .pt(spacing)
+            .when(checked && !highlighted, |element| {
+                element.bg(theme::accent().opacity(SELECTED_TINT))
+            })
+            .map(|element| on_right_click(element, &row.key, right_press, open_context, reply))
+            .children(context_menu)
+            .child(body),
+    );
+    match entering.filter(|_| !cx.reduce_motion()) {
+        Some(entering) => appear(container, &row.key, entering).into_any_element(),
+        None => container.into_any_element(),
+    }
 }
 
 fn selectable_body(select: RowSelect, index: usize, body: impl IntoElement) -> Stateful<Div> {
@@ -1188,19 +1590,6 @@ pub fn select_box(checked: bool, blocked: bool, index: usize) -> Div {
 }
 
 #[cfg(test)]
-mod highlight_tests {
-    use super::highlight_opacity;
-
-    #[test]
-    fn jump_highlight_fades_in_holds_and_fades_out() {
-        assert_eq!(highlight_opacity(0.), 0.);
-        assert_eq!(highlight_opacity(0.5), 1.);
-        assert!(highlight_opacity(0.8) < 1.);
-        assert!(highlight_opacity(0.99) < 0.05);
-    }
-}
-
-#[cfg(test)]
 mod receipt_tests {
     use super::receipt_symbol;
     use crate::chat_settings_actions::StatusIcons;
@@ -1220,13 +1609,65 @@ mod receipt_tests {
     }
 }
 
+/// A message of mine without any content.
+#[cfg(test)]
+pub(super) fn empty_row() -> MessageRow {
+    use crate::rows::{Delivery, Receipt, unknown_author};
+    use chrono::Utc;
+    use store::MessageImportance;
+
+    MessageRow {
+        key: "k1".to_owned(),
+        conversation_id: "c1".to_owned(),
+        author: unknown_author(),
+        sender_id: Some("me".to_owned()),
+        application_id: None,
+        created_at: Utc::now(),
+        series: Series::default(),
+        time: "09:00".to_owned(),
+        day_header: None,
+        group_day: None,
+        blocks: Vec::new(),
+        mentions_me: false,
+        jumbo: None,
+        edited: false,
+        deleted: false,
+        expired: false,
+        reactions: Vec::new(),
+        images: Vec::new(),
+        local_images: Vec::new(),
+        sent_previews: Vec::new(),
+        files: Vec::new(),
+        voice_notes: Vec::new(),
+        thread: None,
+        replied_in: None,
+        link_preview: None,
+        meeting_link: None,
+        adaptive_cards: Vec::new(),
+        subject: None,
+        banner: None,
+        importance: MessageImportance::Normal,
+        new_marker: false,
+        reply_root: None,
+        delivery: Delivery::Delivered,
+        own: true,
+        receipt: Receipt::Hidden,
+        receipt_label: None,
+        forwarded: false,
+        bot_notes: None,
+        policy_mark: None,
+        translation: None,
+        call: None,
+    }
+}
+
 #[cfg(test)]
 mod density_tests {
     use super::{
-        META_BOTTOM_INSET, bubble_padding_y, is_right_aligned, row_bubble_corners, row_spacing,
-        runway_width,
+        META_BOTTOM_INSET, bubble_padding_y, empty_row, is_right_aligned, row_bubble_corners,
+        row_spacing, runway_width,
     };
-    use crate::rows::Series;
+    use crate::rows::{MessageRow, Series};
 
     #[test]
     fn compact_density_tightens_gaps_and_bubble_padding() {
@@ -1266,53 +1707,23 @@ mod density_tests {
     }
 
     #[test]
-    fn compact_own_display_author_resolves_unknown_and_pending_to_me() {
+    fn a_row_names_its_author_and_its_day() {
         use super::display_author;
         use crate::data::{Directory, Person};
-        use crate::rows::{Delivery, MessageRow, Receipt, unknown_author};
-        use chrono::Utc;
-        use store::MessageImportance;
+        use crate::rows::Delivery;
 
         let mut directory = Directory::default();
         directory.me = Some(Person {
             user_id: "me".to_owned(),
             display_name: "Dana Demo".to_owned(),
         });
-        let base = MessageRow {
-            key: "k1".to_owned(),
-            conversation_id: "c1".to_owned(),
-            author: unknown_author(),
-            sender_id: Some("me".to_owned()),
-            application_id: None,
-            created_at: Utc::now(),
-            series: Series::default(),
-            time: "09:00".to_owned(),
-            day_header: None,
-            blocks: Vec::new(),
-            jumbo: None,
-            edited: false,
-            deleted: false,
-            reactions: Vec::new(),
-            images: Vec::new(),
-            local_images: Vec::new(),
-            sent_previews: Vec::new(),
-            files: Vec::new(),
-            link_preview: None,
-            meeting_link: None,
-            adaptive_cards: Vec::new(),
-            subject: None,
-            banner: None,
-            importance: MessageImportance::Normal,
-            new_marker: false,
-            reply_root: None,
-            delivery: Delivery::Delivered,
-            own: true,
-            receipt: Receipt::Hidden,
-            receipt_label: None,
-            forwarded: false,
-            translation: None,
-            call: None,
-        };
+        let base = empty_row();
+
+        let mut past = base.clone();
+        past.group_day = Some("Wed".to_owned());
+        assert_eq!(super::time_with_day(&past), "Wed 09:00");
+        past.series.has_prev = true;
+        assert_eq!(super::time_with_day(&past), "09:00", "once per group");
         assert_eq!(display_author(&base, &directory), "Dana Demo");
 
         let sending = MessageRow {

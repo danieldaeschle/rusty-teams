@@ -23,7 +23,7 @@ pub(super) fn jump_to_newest_tooltip() -> SharedString {
 impl ConversationView {
     pub fn picks_cloud_files(&self, cx: &App) -> bool {
         std::iter::once(&self.composer)
-            .chain(&self.reply_composer)
+            .chain(self.reply_composer())
             .any(|composer| composer.read(cx).picks_cloud_files())
     }
 

@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use app_base::format::Zone;
+use app_base::ui_locale::active_language;
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate, Utc};
 use store::ChatRecord;
 use teams_core::{CallDirection, CallLogEntry};
@@ -62,13 +63,15 @@ impl HistoryFilter {
 pub enum ListEntry {
     Call(CallRow),
     Empty(&'static str),
+    /// The retention policy of the organization took the older calls away.
+    Expired,
 }
 
 impl ListEntry {
     pub fn height(&self) -> f32 {
         match self {
             ListEntry::Call(_) => CALL_ROW_HEIGHT,
-            ListEntry::Empty(_) => EMPTY_HEIGHT,
+            ListEntry::Empty(_) | ListEntry::Expired => EMPTY_HEIGHT,
         }
     }
 }
@@ -84,11 +87,13 @@ pub struct VisibleWindow {
 struct BuiltAt {
     day: NaiveDate,
     time: DateTime<Utc>,
+    language: String,
 }
 
 #[derive(Debug, Default)]
 pub struct CallsList {
     entries: Vec<ListEntry>,
+    ends_early: bool,
     starts: Vec<f32>,
     ends: Vec<f32>,
     built_at: Option<BuiltAt>,
@@ -119,6 +124,13 @@ impl CallsList {
         self.invalidated
             || built_at.day != now.with_timezone(&offset).date_naive()
             || now - built_at.time >= Duration::seconds(MAX_AGE_SECONDS)
+            || built_at.language != active_language()
+    }
+
+    /// Whether the retention policy took older calls away: the list then says so at its end.
+    pub fn set_ends_early(&mut self, ends_early: bool) {
+        self.ends_early = ends_early;
+        self.invalidated = true;
     }
 
     pub fn entries(&self) -> &[ListEntry] {
@@ -141,10 +153,14 @@ impl CallsList {
             entries.push(ListEntry::Empty(self.filter.empty_text()));
         }
         entries.extend(calls.into_iter().map(ListEntry::Call));
+        if self.ends_early {
+            entries.push(ListEntry::Expired);
+        }
         self.set_entries(entries);
         self.built_at = Some(BuiltAt {
             day: zone.at(now).date_naive(),
             time: now,
+            language: active_language(),
         });
         self.invalidated = false;
     }
@@ -226,6 +242,15 @@ mod tests {
     }
 
     #[test]
+    fn a_history_cut_by_the_retention_policy_says_so_at_its_end() {
+        let mut list = CallsList::default();
+        list.set_ends_early(true);
+        list.rebuild(&[call("c1")], &[], now(), zero());
+        assert_eq!(list.entries().len(), 2);
+        assert_eq!(list.entries().last(), Some(&ListEntry::Expired));
+    }
+
+    #[test]
     fn the_history_filter_keeps_only_matching_calls() {
         let missed = CallLogEntry {
             direction: CallDirection::Incoming,
@@ -246,6 +271,7 @@ mod tests {
                 .filter_map(|entry| match entry {
                     ListEntry::Call(row) => Some(row.key.clone()),
                     ListEntry::Empty(text) => Some((*text).to_owned()),
+                    ListEntry::Expired => None,
                 })
                 .collect()
         };
@@ -278,6 +304,16 @@ mod tests {
         list.rebuild(&[], &[], now(), zero());
         assert!(list.needs_rebuild(now() + Duration::seconds(61), zero()));
         assert!(list.needs_rebuild(now() + Duration::hours(17), zero()));
+    }
+
+    #[test]
+    fn a_language_change_forces_a_rebuild() {
+        let _guard = app_base::ui_locale::locale_test_lock();
+        let list = built(1);
+        assert!(!list.needs_rebuild(now(), zero()));
+        app_base::ui_locale::apply_locale("de");
+        assert!(list.needs_rebuild(now(), zero()));
+        app_base::ui_locale::apply_locale("en");
     }
 
     #[test]

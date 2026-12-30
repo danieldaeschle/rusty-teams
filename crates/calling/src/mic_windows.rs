@@ -18,6 +18,7 @@ use windows::Win32::System::Com::{
     CoUninitialize, STGM_READ,
 };
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::core::{BOOL, GUID, HSTRING, Interface};
 
 use crate::audio::SAMPLE_RATE;
@@ -153,15 +154,21 @@ fn friendly_name(device: &IMMDevice) -> String {
         let Ok(mut value) = store.GetValue(&PKEY_Device_FriendlyName) else {
             return String::new();
         };
-        let name = value
-            .Anonymous
-            .Anonymous
-            .Anonymous
-            .pwszVal
-            .to_string()
-            .unwrap_or_default();
+        let name = text_of(&value);
         let _ = PropVariantClear(&mut value as *mut PROPVARIANT);
         name
+    }
+}
+
+/// Empty when a driver answers with something else than text.
+fn text_of(value: &PROPVARIANT) -> String {
+    // SAFETY: the tag names the field of the union that is set, and a text ends with a zero.
+    unsafe {
+        let value = &value.Anonymous.Anonymous;
+        if value.vt != VT_LPWSTR || value.Anonymous.pwszVal.is_null() {
+            return String::new();
+        }
+        value.Anonymous.pwszVal.to_string().unwrap_or_default()
     }
 }
 
@@ -340,4 +347,31 @@ pub fn probe_effects(choice: &DeviceChoice) -> Result<(String, Vec<MicEffect>)> 
     });
     unsafe { CoUninitialize() };
     probed
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::ManuallyDrop;
+
+    use windows::Win32::System::Variant::{VARENUM, VT_I4};
+    use windows::core::PWSTR;
+
+    use super::*;
+
+    #[test]
+    fn a_device_name_is_read_only_when_it_is_text() {
+        let mut wide: Vec<u16> = "Headset\0".encode_utf16().collect();
+        let mut name = |tag: VARENUM| {
+            let mut value = ManuallyDrop::new(PROPVARIANT::default());
+            // SAFETY: only plain fields are written, and `wide` outlives the value.
+            unsafe {
+                let inner = &mut *value.Anonymous.Anonymous;
+                inner.vt = tag;
+                inner.Anonymous.pwszVal = PWSTR(wide.as_mut_ptr());
+            }
+            text_of(&value)
+        };
+        assert_eq!(name(VT_LPWSTR), "Headset");
+        assert_eq!(name(VT_I4), "");
+    }
 }

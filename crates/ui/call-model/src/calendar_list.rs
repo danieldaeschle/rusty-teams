@@ -1,6 +1,4 @@
-//! Calendar list pane logic: group check state, Show all, mini month cells.
-
-use chrono::{Datelike, NaiveDate};
+//! Calendar list pane logic: group check state, Show all.
 
 /// Groups with more calendars than this hide the ones that are off until Show all.
 pub const SHOW_ALL_AFTER: usize = 5;
@@ -36,29 +34,6 @@ pub fn offers_show_all(count: usize) -> bool {
     count > SHOW_ALL_AFTER
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MiniMonthCell {
-    pub date: NaiveDate,
-    pub in_month: bool,
-    /// Inside the range the grid shows.
-    pub shown: bool,
-    pub today: bool,
-}
-
-pub fn mini_month_cell(
-    date: NaiveDate,
-    month: NaiveDate,
-    shown: &[NaiveDate],
-    today: NaiveDate,
-) -> MiniMonthCell {
-    MiniMonthCell {
-        date,
-        in_month: date.month() == month.month() && date.year() == month.year(),
-        shown: shown.contains(&date),
-        today: date == today,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,22 +57,5 @@ mod tests {
         assert!(offers_show_all(8));
         assert!(!offers_show_all(5));
         assert_eq!(listed_calendars(&[false; 4], &[false; 4], false).len(), 4);
-    }
-
-    #[test]
-    fn mini_month_marks_the_shown_range_and_today() {
-        let day = |d| NaiveDate::from_ymd_opt(2026, 11, d).unwrap();
-        let shown: Vec<_> = (16..=20).map(day).collect();
-        let cell = mini_month_cell(day(18), day(1), &shown, day(15));
-        assert!(cell.in_month && cell.shown && !cell.today);
-        let today = mini_month_cell(day(15), day(1), &shown, day(15));
-        assert!(today.today && !today.shown);
-        let outside = mini_month_cell(
-            NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
-            day(1),
-            &shown,
-            day(15),
-        );
-        assert!(!outside.in_month);
     }
 }

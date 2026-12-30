@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,29 @@ static HOOK_CALLS: Mutex<HookCalls> = Mutex::new(HookCalls::new());
 /// Both stages in one value, so the audio thread never sees half of a change.
 static HOOK_WORK: AtomicU8 = AtomicU8::new(0);
 static OVERLOADED: AtomicBool = AtomicBool::new(false);
+static SILENCES: AtomicUsize = AtomicUsize::new(0);
+
+/// Keeps the microphone silent while it lives, without waiting for a libwebrtc thread. Every
+/// call shares the microphone, so a call next to this one is silent for that moment too.
+pub(crate) struct MicrophoneSilence(());
+
+impl MicrophoneSilence {
+    pub(crate) fn start() -> Self {
+        SILENCES.fetch_add(1, Ordering::SeqCst);
+        webrtc_sys::noise_hook::set_capture_hook(Some(capture_hook));
+        MicrophoneSilence(())
+    }
+}
+
+impl Drop for MicrophoneSilence {
+    fn drop(&mut self) {
+        SILENCES.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn microphone_silenced() -> bool {
+    SILENCES.load(Ordering::SeqCst) > 0
+}
 
 fn load_model() -> Option<DfTract> {
     let mut model = DfTract::new(DfParams::default(), &runtime_params(ATTENUATION_LIMIT_DB))
@@ -103,12 +126,9 @@ pub fn is_ready() -> bool {
         .is_some()
 }
 
+/// For the audio threads: `None` also while another one copies the model.
 fn ready_model() -> Option<DfTract> {
-    PROTOTYPE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_ref()
-        .map(DfTract::fork)
+    PROTOTYPE.try_lock().ok()?.as_ref().map(DfTract::fork)
 }
 
 /// What the capture hook does to the platform device track. WebRTC's own gain control and noise
@@ -216,6 +236,10 @@ fn with_pcm(pcm: &mut Vec<i16>, samples: &mut [f32], stage: impl FnOnce(&mut [i1
 }
 
 fn capture_hook(channel_index: usize, samples: &mut [f32]) {
+    if microphone_silenced() {
+        samples.fill(0.0);
+        return;
+    }
     let work = HookWork::armed();
     if work == HookWork::default() {
         return;
@@ -224,6 +248,12 @@ fn capture_hook(channel_index: usize, samples: &mut [f32]) {
         return;
     };
     stage.process(channel_index, samples, work, overloaded());
+    if channel_index == 0 {
+        with_pcm(&mut stage.pcm, samples, |pcm| {
+            crate::voice_meter::SENT.hear(pcm);
+            false
+        });
+    }
 }
 
 /// The calls that share the one capture hook.
@@ -303,6 +333,7 @@ impl HookCall {
             if calls.calls.is_empty() {
                 // The software chain of the last call can have set this after that call left.
                 OVERLOADED.store(false, Ordering::Relaxed);
+                crate::incoming_noise::start_over();
             }
             calls.join(HookWork::wanted(settings))
         });
@@ -336,8 +367,8 @@ fn change_hook<T>(change: impl FnOnce(&mut HookCalls) -> T) -> T {
         && work != HookWork::armed()
     {
         HOOK_WORK.store(work.bits(), Ordering::Relaxed);
-        let armed = work != HookWork::default();
-        webrtc_sys::noise_hook::set_capture_hook(armed.then_some(capture_hook));
+        // Stays installed without work: `MicrophoneSilence` may need it at any moment.
+        webrtc_sys::noise_hook::set_capture_hook(Some(capture_hook));
     }
     if calls.calls.is_empty() {
         // After the hook is off, so later frames do not fill the new stage.
@@ -345,6 +376,7 @@ fn change_hook<T>(change: impl FnOnce(&mut HookCalls) -> T) -> T {
         *HOOK_STAGE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = HookStage::new();
+        crate::incoming_noise::start_over();
     }
     changed
 }
@@ -438,7 +470,11 @@ impl NoiseStage {
 
     /// Runs DeepFilterNet if the frame is 48 kHz (480 samples) and the model is loaded.
     /// Excludes one-time model forking from the returned processing duration.
-    fn process_ml_only(&mut self, channel_index: usize, samples: &mut [f32]) -> Option<Duration> {
+    pub(crate) fn process_ml_only(
+        &mut self,
+        channel_index: usize,
+        samples: &mut [f32],
+    ) -> Option<Duration> {
         if samples.len() != FRAME_SAMPLES {
             return None;
         }
@@ -472,7 +508,7 @@ impl NoiseStage {
 
     /// Single-stage WebRTC NS fallback for non-48 kHz headsets (e.g. 16 kHz Bluetooth/wireless HFP),
     /// while DeepFilterNet is warming up, during transient cooldown, or after CPU budget overload.
-    fn process_fallback_ns(&mut self, channel_index: usize, samples: &mut [f32]) {
+    pub(crate) fn process_fallback_ns(&mut self, channel_index: usize, samples: &mut [f32]) {
         let Some(sample_rate) = frame_sample_rate(samples.len()) else {
             return;
         };
@@ -506,21 +542,43 @@ impl NoiseStage {
         self.budget.tick_cooldown();
     }
 
+    /// Drops the sound that the filters still hold and keeps the count of slow frames. The copies
+    /// are made here, in the silence, and not with the first word after it.
+    pub(crate) fn forget_sound(&mut self) {
+        for model in self.channels.iter_mut().filter(|model| model.is_some()) {
+            *model = ready_model();
+        }
+        for apm in self.fallback_ns.iter_mut().flatten() {
+            *apm = AudioProcessingModule::new(false, false, false, true);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn forget_budget(&mut self) {
+        self.budget = FrameBudget::new();
+    }
+
     pub fn process(&mut self, channel_index: usize, samples: &mut [f32]) {
         let _ = self.process_ml_only(channel_index, samples);
     }
 
-    /// Reports when repeated slow bursts exhaust recovery, and remembers it until the last call is
-    /// gone.
+    /// Reports when repeated slow bursts exhaust recovery, and remembers it for the microphone
+    /// until the last call is gone.
     pub fn over_budget(&mut self, elapsed: Duration) -> bool {
+        let over = self.exhausted(elapsed);
+        if over {
+            OVERLOADED.store(true, Ordering::Relaxed);
+        }
+        over
+    }
+
+    /// Like `over_budget`, for a stage that has nothing to do with the microphone.
+    pub(crate) fn exhausted(&mut self, elapsed: Duration) -> bool {
         let over = self.budget.record(elapsed);
         if over || self.budget.in_cooldown() {
             // Drop paused model state so resuming never mixes pre-cooldown audio
             // (or another call's speech on the shared capture hook) into new frames.
             self.channels.clear();
-        }
-        if over {
-            OVERLOADED.store(true, Ordering::Relaxed);
         }
         over
     }
@@ -583,6 +641,16 @@ pub(crate) mod tests {
             channels: vec![Some(model)],
             ..NoiseStage::new()
         }
+    }
+
+    #[test]
+    fn a_silenced_microphone_stays_silent_until_the_last_one_lets_go() {
+        let mut samples = vec![100.0; FRAME_SAMPLES];
+        let (first, second) = (MicrophoneSilence::start(), MicrophoneSilence::start());
+        drop(first);
+        capture_hook(0, &mut samples);
+        assert!(samples.iter().all(|sample| *sample == 0.0));
+        drop(second);
     }
 
     #[test]

@@ -1,0 +1,746 @@
+//! Our writes against what Teams web sends, see `fixtures/teams_requests.json`. Everything others
+//! see must look the same (GUARDRAILS.md): a refactor that changes a request fails here.
+
+mod contract;
+
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use chatsvc::cards::{CardActions, CardTransport};
+use chatsvc::followed_people::FollowedPeople;
+use chatsvc::messages::{ConversationRef, EditChanges, MessageTransport, Messages};
+use chatsvc::pins::CsaTransport;
+use chatsvc::policy_case::{PolicyCase, PolicyDecision};
+use chatsvc::presence::{
+    ActivityReporting, ForcedAvailability, ForcedKind, PresenceService, StatusNote,
+    WorkLocationKind,
+};
+use chatsvc::recap::RecordingFile;
+use chatsvc::{
+    ActivityFeed, ChatRequests, Conversations, CreateTeamOutcome, HistoryShare, NewTeam, Result,
+    ScheduledDrafts, TeamAdmin, TeamPrivacy, ThreadMembers,
+};
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+use session::{ApiResponse, Method, Request, Scope};
+
+const CHAT: &str = "19:chat@thread.v2";
+const PERSON: &str = "00000000-0000-0000-0000-0000000000aa";
+const SERVICE: &str = "https://teams.cloud.microsoft/api/chatsvc/emea/";
+const PRESENCE_SERVICE: &str = "https://presence.teams.microsoft.com/";
+const MIDDLE_TIER: &str = "https://teams.cloud.microsoft/api/mt/emea/";
+const PERSONAL_PRESENCE_SERVICE: &str = "https://teams.live.com/ups/global/";
+const PERSONAL_SERVICE: &str = "https://teams.live.com/api/chatsvc/consumer/";
+
+#[derive(Default)]
+struct Recorder {
+    requests: Mutex<Vec<Request>>,
+    answers: Mutex<VecDeque<Value>>,
+}
+
+impl MessageTransport for &Recorder {
+    async fn send(&self, request: Request) -> Result<ApiResponse> {
+        Ok(self.record(request))
+    }
+}
+
+impl CardTransport for &Recorder {
+    async fn send(&self, request: Request, _scope: Scope) -> Result<ApiResponse> {
+        Ok(self.record(request))
+    }
+}
+
+impl CsaTransport for &Recorder {
+    async fn send(&self, request: Request) -> Result<ApiResponse> {
+        Ok(self.record(request))
+    }
+}
+
+impl Recorder {
+    /// The one write, after the reads that come before it.
+    fn write(&self) -> Request {
+        let mut requests = self.requests.lock().unwrap();
+        requests.retain(|request| request.method != Method::Get);
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        requests.pop().unwrap()
+    }
+
+    fn answering(answer: Value) -> Recorder {
+        Recorder {
+            answers: Mutex::new(VecDeque::from([answer])),
+            ..Recorder::default()
+        }
+    }
+
+    fn record(&self, request: Request) -> ApiResponse {
+        self.requests.lock().unwrap().push(request);
+        ApiResponse {
+            status: 200,
+            body: self.answers.lock().unwrap().pop_front().unwrap_or_default(),
+            retry_after: None,
+        }
+    }
+
+    fn only(&self) -> Request {
+        let mut requests = self.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        requests.pop().unwrap()
+    }
+}
+
+fn decoded(text: &str) -> String {
+    percent_encoding::percent_decode_str(text)
+        .decode_utf8()
+        .unwrap()
+        .into_owned()
+}
+
+fn check(name: &str, request: &Request) {
+    let fixtures: Value =
+        serde_json::from_str(include_str!("fixtures/teams_requests.json")).unwrap();
+    let expected = &fixtures["requests"][name];
+    assert!(expected.is_object(), "no fixture for {name:?}");
+    assert_eq!(expected["method"], request.method.as_str(), "{name}");
+    let path = expected["path"]
+        .as_str()
+        .unwrap()
+        .replace("{conversation}", CHAT)
+        .replace("{message}", "42")
+        .replace("{draft}", "42")
+        .replace("{app}", "app")
+        .replace("{endpoint}", "device")
+        .replace("{person}", &format!("8:orgid:{PERSON}"));
+    let service = match expected["service"].as_str() {
+        Some("presence") => PRESENCE_SERVICE,
+        Some("personal") => PERSONAL_SERVICE,
+        Some("personal presence") => PERSONAL_PRESENCE_SERVICE,
+        Some("middle tier") => MIDDLE_TIER,
+        Some("chat list service") => "https://teams.cloud.microsoft/api/csa/emea/api/v1/",
+        Some("sharepoint") => "https://contoso-my.sharepoint.com/_api/v2.1/",
+        Some("provisioning") => "https://teams.cloud.microsoft/fabric/emea/templates/api/",
+        _ => SERVICE,
+    };
+    let sent = decoded(request.url.strip_prefix(service).expect("another service"));
+    assert_eq!(sent, path, "{name}");
+    contract::check_body(
+        name,
+        expected,
+        request.body.as_ref().unwrap_or(&Value::Null),
+    );
+}
+
+#[test]
+fn access_to_a_recording_is_requested_as_teams_does() {
+    let file = RecordingFile {
+        drive_id: "b!drive".into(),
+        item_id: "item".into(),
+    };
+    let request = file.access_request(
+        "https://contoso-my.sharepoint.com",
+        "I'd like access, please",
+    );
+    check("request access to a recording", &request);
+}
+
+#[tokio::test]
+async fn activities_are_marked_and_removed_as_teams_does() {
+    let recorder = Recorder::default();
+    let feed = ActivityFeed::with_transport(&recorder, "emea");
+    feed.mark_read("42").await.unwrap();
+    check("mark an activity read", &recorder.only());
+    feed.mark_unread("42").await.unwrap();
+    check("mark an activity unread", &recorder.only());
+    feed.remove("42").await.unwrap();
+    check("remove an activity", &recorder.only());
+}
+
+#[tokio::test]
+async fn messages_are_written_as_teams_does() {
+    let chat = ConversationRef::chat(CHAT);
+    macro_rules! sent {
+        ($recorder:expr, |$messages:ident| $write:expr) => {{
+            let recorder = $recorder;
+            let $messages = Messages::with_transport(&recorder, "emea");
+            $write.await.unwrap();
+            recorder.only()
+        }};
+    }
+    let posted = || Recorder::answering(json!({"OriginalArrivalTime": 42}));
+    let properties = json!({
+        "importance": "", "subject": "Plan", "mentions": "[]", "cards": "[]", "links": "[]",
+        "files": "[]", "qtdMsgs": "[]", "isSharedInMain": true,
+    });
+    let request = sent!(posted(), |messages| messages.post_message(
+        &chat,
+        "<p>hi</p>",
+        "Ada",
+        &properties
+    ));
+    check("send a message", &request);
+    let quiet = Recorder::default;
+    let recorder = quiet();
+    Messages::with_transport(&recorder, "emea")
+        .edit_message_with(
+            &chat,
+            "42",
+            "<p>hi</p>",
+            &EditChanges {
+                mentions: Some("[]"),
+                subject: Some("Plan"),
+                qtd_msgs: Some("[]"),
+                importance: Some("high"),
+                new_files: &[json!({"itemid": "f1"})],
+            },
+        )
+        .await
+        .unwrap();
+    // The first request reads what the message has, so the edit keeps it.
+    let request = recorder.requests.lock().unwrap().pop().unwrap();
+    check("edit a message", &request);
+    let violation = json!({
+        "state": 1, "verdictDetails": 4, "dlpAction": 3, "genericStreamItemId": "7",
+    });
+    let copy = json!({
+        "content": "<p>hi</p>", "properties": {"genericStreamMetadata": {"policyTip": {}}},
+    });
+    let case = PolicyCase::new(violation, &copy).unwrap();
+    let reason = Some("Test data".to_owned());
+    let recorder = quiet();
+    Messages::with_transport(&recorder, "emea")
+        .decide_policy(&chat, "42", &case, &PolicyDecision::Override { reason })
+        .await
+        .unwrap();
+    check("decide about a blocked message", &recorder.write());
+    let request = sent!(quiet(), |messages| messages
+        .soft_delete_message(&chat, "42"));
+    check("delete a message", &request);
+    let request = sent!(quiet(), |messages| messages.undelete_message(&chat, "42"));
+    check("take a deletion back", &request);
+    let request = sent!(quiet(), |messages| messages
+        .set_emotion(&chat, "42", "like"));
+    check("react", &request);
+    let request = sent!(quiet(), |messages| messages
+        .unset_emotion(&chat, "42", "like"));
+    check("take a reaction back", &request);
+    let forwarded = json!([{"statusCode": 201, "threadId": CHAT, "messageId": "43"}]);
+    let request = sent!(Recorder::answering(forwarded), |messages| messages
+        .forward_messages(CHAT, "19:other@thread.v2", &["42".to_owned()], ""));
+    check("forward messages", &request);
+}
+
+#[tokio::test]
+async fn personal_reactions_are_written_as_teams_does() {
+    let recorder = Recorder::default();
+    let messages = Messages::for_personal(&recorder);
+    chatsvc::personal::set_reaction(&messages, CHAT, "42", "\u{1F525}")
+        .await
+        .unwrap();
+    check("react on a personal account", &recorder.only());
+
+    chatsvc::personal::unset_reaction(&messages, CHAT, "42", "\u{1F525}")
+        .await
+        .unwrap();
+    let removals = recorder.requests.lock().unwrap();
+    for request in removals.iter() {
+        check("take a reaction back on a personal account", request);
+    }
+    // The glyph is the key this app stored a reaction under before.
+    let keys: Vec<_> = removals
+        .iter()
+        .map(|request| request.body.as_ref().unwrap()["emotions"]["key"].clone())
+        .collect();
+    assert_eq!(keys, ["fire", "\u{1F525}"]);
+}
+
+#[tokio::test]
+async fn group_chats_are_changed_as_teams_does() {
+    let people = [PERSON.to_owned()];
+    macro_rules! sent {
+        (|$members:ident| $write:expr) => {{
+            let recorder = Recorder::answering(json!({"id": CHAT}));
+            let $members = ThreadMembers::with_transport(&recorder, "emea");
+            $write.await.unwrap();
+            recorder.only()
+        }};
+    }
+    let share = HistoryShare::None;
+    let request = sent!(|members| members.add(CHAT, &people, share, 1_000));
+    check("add people to a chat", &request);
+    let request = sent!(|members| members.remove(CHAT, PERSON));
+    check("remove somebody from a chat", &request);
+    let request = sent!(|members| members.set_topic(CHAT, "Plan"));
+    check("rename a chat", &request);
+    let request = sent!(|members| members.create_group(&people, Some("Plan")));
+    check("create a group chat", &request);
+}
+
+#[tokio::test]
+async fn chats_are_marked_as_teams_does() {
+    let recorder = Recorder::default();
+    let chat = ConversationRef::chat(CHAT);
+    let messages = Messages::with_transport(&recorder, "emea");
+    messages.send_typing(&chat).await.unwrap();
+    check("show that somebody types", &recorder.only());
+    let conversations = Conversations::with_transport(&recorder, "emea");
+    let horizon = "1000;1000;42";
+    conversations.set_read_horizon(CHAT, horizon).await.unwrap();
+    check("mark a chat as read", &recorder.only());
+    conversations
+        .set_read_bookmark(CHAT, horizon)
+        .await
+        .unwrap();
+    check("mark a chat as unread", &recorder.only());
+    conversations.set_alerts(CHAT, false).await.unwrap();
+    check("mute a chat", &recorder.only());
+    conversations
+        .set_hidden_at(CHAT, Some(1_000))
+        .await
+        .unwrap();
+    let hidden = std::mem::take(&mut *recorder.requests.lock().unwrap());
+    let [time, history] = hidden.as_slice() else {
+        panic!("{hidden:?}");
+    };
+    check("hide a chat, time", time);
+    check("hide a chat, history", history);
+}
+
+#[tokio::test]
+async fn drafts_are_written_as_teams_does() {
+    let recorder = Recorder::default();
+    let drafts =
+        ScheduledDrafts::with_transport(&recorder, "emea").with_retry_delay(Duration::ZERO);
+    let properties = json!({"importance": "", "subject": ""});
+    let send_at = DateTime::<Utc>::from_timestamp(1_790_000_000, 0).unwrap();
+    let mut draft = drafts
+        .create(CHAT, "<p>hi</p>", &properties, send_at, "Ada")
+        .await
+        .unwrap();
+    // The new draft is looked up after it was written.
+    let sent = std::mem::take(&mut *recorder.requests.lock().unwrap());
+    check("schedule a message", &sent[0]);
+    draft.id = "42".into();
+    drafts
+        .update(&draft, "<p>hi</p>", &properties, "Ada")
+        .await
+        .unwrap();
+    check("change a scheduled message", &recorder.only());
+    for (name, id) in [("save a draft", None), ("change a draft", Some("42"))] {
+        drafts
+            .save_compose(CHAT, "<p>hi</p>", &properties, "Ada", "7", id)
+            .await
+            .unwrap();
+        check(name, &recorder.only());
+    }
+    drafts.cancel("42").await.unwrap();
+    check("delete a draft", &recorder.only());
+}
+
+#[tokio::test]
+async fn the_status_is_set_as_teams_does() {
+    let recorder = Recorder::default();
+    let presence = PresenceService::with_transport(&recorder);
+    let until = DateTime::<Utc>::from_timestamp(1_790_000_000, 0).unwrap();
+    let forced = |kind, expires_at| ForcedAvailability { kind, expires_at };
+    let busy = forced(ForcedKind::Busy, Some(until));
+    presence.set_availability(Some(&busy)).await.unwrap();
+    check("set the status", &recorder.only());
+    let offline = forced(ForcedKind::Offline, None);
+    presence.set_availability(Some(&offline)).await.unwrap();
+    check("show as offline", &recorder.only());
+    presence.set_availability(None).await.unwrap();
+    check("reset the status", &recorder.only());
+    let note = StatusNote {
+        text: "In a workshop".into(),
+        show_when_messaged: true,
+        expires_at: Some(until),
+    };
+    presence.set_note(Some(&note)).await.unwrap();
+    check("set the status message", &recorder.only());
+    presence
+        .set_work_location(Some((WorkLocationKind::Office, until)))
+        .await
+        .unwrap();
+    check("set the work location", &recorder.only());
+    presence.report_activity("device", true).await.unwrap();
+    check("report activity", &recorder.only());
+    presence
+        .register_endpoint("device", ActivityReporting::Transport)
+        .await
+        .unwrap();
+    check("register this device", &recorder.only());
+    presence.unregister_endpoint("device").await.unwrap();
+    check("remove this device", &recorder.only());
+}
+
+#[tokio::test]
+async fn a_personal_status_is_set_as_teams_does() {
+    let recorder = Recorder::default();
+    let device = Some("device".to_owned());
+    let presence = chatsvc::personal::presence_service_with(&recorder, device);
+    let busy = ForcedAvailability {
+        kind: ForcedKind::Busy,
+        expires_at: None,
+    };
+    presence.set_availability(Some(&busy)).await.unwrap();
+    let request = recorder.only();
+    check("set the status of a personal account", &request);
+    for (name, value) in [
+        ("x-ms-client-consumer-type", "teams4life"),
+        ("x-ms-client-type", "cdlworker"),
+        ("behavioroverride", "redirectAs404"),
+        ("x-ms-endpoint-id", "device"),
+    ] {
+        let sent: Vec<_> = request
+            .headers
+            .iter()
+            .filter(|(sent, _)| sent == name)
+            .collect();
+        assert_eq!(sent.len(), 1, "{name}");
+        assert_eq!(sent[0].1, value);
+    }
+    presence.set_availability(None).await.unwrap();
+    check("reset the status of a personal account", &recorder.only());
+    presence
+        .register_endpoint("device", ActivityReporting::Transport)
+        .await
+        .unwrap();
+    check(
+        "register this device for a personal account",
+        &recorder.only(),
+    );
+    let endpoint = chatsvc::TrouterEndpoint {
+        endpoint_id: "device".to_owned(),
+        trouter_uri: "https://trouter.example.test/unifiedPresenceService".to_owned(),
+    };
+    let me = ["8:live:someone".to_owned()];
+    presence.follow_only(&endpoint, &me).await.unwrap();
+    check("follow the own personal status", &recorder.only());
+}
+
+#[tokio::test]
+async fn an_agent_is_removed_and_a_status_followed_as_teams_does() {
+    let recorder = Recorder::answering(json!({"value": {
+        "definitions": [{"id": "app", "bots": [{"id": "28:helper"}]}],
+        "entitlements": [{"id": "app", "state": "Installed"}],
+    }}));
+    let cards = CardActions::with_transport(&recorder, "emea", "emea");
+    cards.remove_bot_app(CHAT, "28:helper").await.unwrap();
+    check("remove an agent from a chat", &recorder.write());
+
+    let contact = json!({"value": [{
+        "id": "contact", "mri": format!("8:orgid:{PERSON}"), "defaultEmail": "ada@example.com",
+        "systemTags": [{"displayName": "SfbFavorites"}],
+    }]});
+    let recorder = Recorder::answering(contact);
+    let people = FollowedPeople::with_transport(&recorder, "emea");
+    people.follow(PERSON, "tenant").await.unwrap();
+    check("follow the status of a contact", &recorder.write());
+
+    let recorder = Recorder::answering(json!({"value": []}));
+    let people = FollowedPeople::with_transport(&recorder, "emea");
+    people.follow(PERSON, "tenant").await.unwrap();
+    check("follow the status of somebody new", &recorder.write());
+}
+
+#[tokio::test]
+async fn a_chat_request_is_answered_as_teams_does() {
+    macro_rules! sent {
+        ($name:expr, |$requests:ident| $write:expr) => {{
+            let recorder = Recorder::answering(json!({}));
+            let $requests = ChatRequests::with_transports(&recorder, &recorder, "emea");
+            $write.await.unwrap();
+            check($name, &recorder.write());
+        }};
+    }
+    sent!("accept the chat of a person", |requests| requests
+        .accept_person(PERSON));
+    sent!("accept a group chat", |requests| requests
+        .accept_group(CHAT, PERSON));
+    sent!("block a person", |requests| requests.block(PERSON));
+    sent!("unblock a person", |requests| requests.unblock(PERSON));
+    sent!("add a VIP", |requests| requests
+        .set_priority_contact(PERSON, true));
+    sent!("remove a VIP", |requests| requests
+        .set_priority_contact(PERSON, false));
+}
+
+#[tokio::test]
+async fn a_team_is_created_as_teams_does() {
+    let recorder = Recorder::answering(json!({"value": {
+        "displayName": "Planning",
+        "skypeThreadId": "19:team@thread.tacv2",
+        "siteInfo": {"groupId": "group"},
+    }}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let outcome = admin
+        .create_team(&NewTeam {
+            name: "Planning",
+            description: "",
+            privacy: TeamPrivacy::Private,
+            check_name: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        CreateTeamOutcome::Created {
+            team_thread_id: "19:team@thread.tacv2".into(),
+            group_id: Some("group".into()),
+        }
+    );
+    check("create a team", &recorder.only());
+}
+
+#[tokio::test]
+async fn join_requests_are_answered_as_teams_does() {
+    let recorder = Recorder::answering(json!({}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let person = format!("8:orgid:{PERSON}");
+    admin
+        .answer_join_request("group", &person, true)
+        .await
+        .unwrap();
+    check("answer a join request", &recorder.only());
+    admin
+        .answer_join_requests("group", &[person], false)
+        .await
+        .unwrap();
+    check("answer all join requests", &recorder.only());
+}
+
+#[tokio::test]
+async fn a_channel_is_left_as_teams_does() {
+    let recorder = Recorder::answering(json!({}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    admin
+        .leave_channel("19:team@thread.tacv2", CHAT, PERSON)
+        .await
+        .unwrap();
+    check("leave a channel", &recorder.only());
+}
+
+#[tokio::test]
+async fn a_team_is_changed_as_teams_does() {
+    use chatsvc::TeamChange;
+
+    let recorder = Recorder::answering(json!({}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let edit = TeamChange::Edit {
+        name: Some("Platform".into()),
+        description: Some("Builds and releases".into()),
+        privacy: None,
+        check_name: false,
+    };
+    let publish = TeamChange::Edit {
+        name: None,
+        description: None,
+        privacy: Some(chatsvc::TeamPrivacy::Public),
+        check_name: false,
+    };
+    let archive = TeamChange::Archive {
+        read_only_site: true,
+    };
+    for (fixture, change) in [
+        ("edit a team", edit),
+        ("make a team public", publish),
+        ("archive a team", archive),
+        ("restore a team", TeamChange::Restore),
+        ("delete a team", TeamChange::Delete),
+    ] {
+        admin
+            .change_team("19:team@thread.tacv2", "group", &change)
+            .await
+            .unwrap();
+        check(fixture, &recorder.only());
+    }
+}
+
+#[tokio::test]
+async fn a_team_picture_is_sent_as_teams_does() {
+    let recorder = Recorder::default();
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    admin
+        .set_team_picture("19:team@thread.tacv2", "group", "anBlZw==")
+        .await
+        .unwrap();
+    let sent = recorder.only();
+    check("change the picture of a team", &sent);
+    assert_eq!(sent.body_base64.as_deref(), Some("anBlZw=="));
+}
+
+#[tokio::test]
+async fn a_deleted_channel_is_restored_as_teams_does() {
+    use chatsvc::{ExistingChannel, Mailbox};
+
+    let recorder = Recorder::answering(json!([]));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    for (fixture, substrate_group_id) in [
+        ("restore a channel", None),
+        ("restore a shared channel", Some("private")),
+    ] {
+        let channel = ExistingChannel {
+            team_thread_id: "19:team@thread.tacv2",
+            group_id: "group",
+            channel_id: "19:channel@thread.tacv2",
+            substrate_group_id,
+        };
+        let mailbox = Mailbox {
+            object_id: "me",
+            tenant_id: "tenant",
+        };
+        admin.restore_channel(channel, mailbox).await.unwrap();
+        check(fixture, &recorder.only());
+    }
+}
+
+#[tokio::test]
+async fn the_settings_of_a_team_are_written_as_teams_does() {
+    use chatsvc::{GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange};
+
+    let recorder = Recorder::default();
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    for (fixture, change) in [
+        (
+            "let members create channels",
+            TeamSettingChange::Members(TeamPermission::CreateChannels, true),
+        ),
+        (
+            "keep guests from deleting channels",
+            TeamSettingChange::Guests(TeamPermission::DeleteChannels, false),
+        ),
+        (
+            "choose the GIFs of a team",
+            TeamSettingChange::GiphyRating(GiphyRating::Strict),
+        ),
+    ] {
+        admin
+            .change_team_setting("19:team@thread.tacv2", change)
+            .await
+            .unwrap();
+        check(fixture, &recorder.only());
+    }
+    for (fixture, request) in [
+        ("make a team code", JoinCodeRequest::New),
+        ("remove the team code", JoinCodeRequest::Remove),
+    ] {
+        let recorder = Recorder::answering(json!("ab12cd3"));
+        let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+        admin
+            .team_join_code("19:team@thread.tacv2", request)
+            .await
+            .unwrap();
+        check(fixture, &recorder.only());
+    }
+}
+
+#[tokio::test]
+async fn tag_changes_are_written_as_teams_does() {
+    use chatsvc::pins::{Pins, TagChange};
+
+    let (tag_id, people) = ("design".to_owned(), vec![PERSON.to_owned()]);
+    for (fixture, change) in [
+        (
+            "create a tag",
+            TagChange::Create {
+                name: "Design".into(),
+                people: people.clone(),
+            },
+        ),
+        (
+            "rename a tag",
+            TagChange::Rename {
+                tag_id: tag_id.clone(),
+                version: 7,
+                name: "Design".into(),
+            },
+        ),
+        (
+            "delete a tag",
+            TagChange::Delete {
+                tag_id: tag_id.clone(),
+            },
+        ),
+        (
+            "add people to a tag",
+            TagChange::AddPeople {
+                tag_id: tag_id.clone(),
+                tag_name: "Design".into(),
+                people: people.clone(),
+            },
+        ),
+        (
+            "remove people from a tag",
+            TagChange::RemovePeople { tag_id, people },
+        ),
+    ] {
+        let recorder = Recorder::answering(json!({}));
+        let pins = Pins::with_transport(&recorder, "emea");
+        pins.change_tag("19:team@thread.tacv2", &change)
+            .await
+            .unwrap();
+        let request = recorder.only();
+        check(fixture, &request);
+        let version = (fixture == "rename a tag").then(|| ("if-match".to_owned(), "7".to_owned()));
+        assert_eq!(request.headers, Vec::from_iter(version), "{fixture}");
+        if let Some(body) = &request.body
+            && let Some(sent) = body.get("memberIds")
+        {
+            assert_eq!(sent, &json!([format!("8:orgid:{PERSON}")]));
+        }
+    }
+}
+
+#[tokio::test]
+async fn channel_edit_description_only_matches_teams_web() {
+    for (fixture, substrate_group_id, description) in [
+        ("edit channel description", None, "Updated"),
+        ("clear channel description", None, ""),
+        ("edit provisioned description", Some("private"), "Updated"),
+        ("clear provisioned description", Some("private"), ""),
+    ] {
+        let recorder = Recorder::answering(json!({}));
+        let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+        admin
+            .update_channel(
+                chatsvc::ExistingChannel {
+                    team_thread_id: "19:team@thread.tacv2",
+                    group_id: "group",
+                    channel_id: "19:channel@thread.tacv2",
+                    substrate_group_id,
+                },
+                chatsvc::ChannelEdit {
+                    name: None,
+                    description: Some(description),
+                },
+                chatsvc::Mailbox {
+                    object_id: "me",
+                    tenant_id: "tenant",
+                },
+            )
+            .await
+            .unwrap();
+        check(fixture, &recorder.only());
+    }
+}
+
+#[tokio::test]
+async fn channel_layout_writes_only_modality() {
+    for (name, threaded) in [("switch to threads", true), ("switch to posts", false)] {
+        let recorder = Recorder::answering(json!({}));
+        let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+        admin
+            .set_channel_layout(
+                chatsvc::ExistingChannel {
+                    team_thread_id: "19:team@thread.tacv2",
+                    group_id: "group",
+                    channel_id: "19:channel@thread.tacv2",
+                    substrate_group_id: None,
+                },
+                threaded,
+            )
+            .await
+            .unwrap();
+        check(name, &recorder.only());
+    }
+}

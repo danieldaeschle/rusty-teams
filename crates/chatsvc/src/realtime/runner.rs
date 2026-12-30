@@ -15,7 +15,6 @@ pub(super) const DEFAULT_GLOBAL_NAME: &str = "__chatsvcTrouter";
 pub(super) const DEFAULT_BINDING_NAME: &str = "__chatsvcRealtime";
 pub(super) const DEFAULT_EPID_KEY: &str = "__chatsvcEpid";
 const WORKER_TEMPLATE: &str = include_str!("../../assets/trouter.js");
-const PERSONAL_TOKEN_SCRIPT: &str = include_str!("../../assets/personal_cookie_fetch.js");
 const FORWARD_CALLBACKS_OFF: &str = "const FORWARD_CALLBACKS = false;";
 const REGISTRATION_OFF: &str = "const RINGABLE = false;";
 const WORK_REGISTRAR: &str = "location.origin + '/registrar/prod/V2/registrations'";
@@ -97,7 +96,7 @@ impl PageScript {
              if (!cached || !cached.token) return {{error: 'no_personal_skypetoken'}};\n\
              {worker}\n\
              return window.{name}.ensure({{token: cached.token, host: args.host, activity: args.activity}});",
-            script = PERSONAL_TOKEN_SCRIPT,
+            script = *crate::personal::PERSONAL_COOKIE_FETCH,
             worker = self.worker_source,
             name = self.global_name,
         )
@@ -446,7 +445,11 @@ impl Runner {
 
     async fn ensure_and_report(&mut self) {
         match self.ensure().await {
-            Ok(_) => self.last_error = None,
+            Ok(outcome) => match outcome.get("error").and_then(Value::as_str) {
+                // A personal page without a usable token answers instead of failing.
+                Some(error) => self.report_error(format!("ensure_failed: {error}")),
+                None => self.last_error = None,
+            },
             Err(error) => self.report_error(format!("ensure_failed: {error}")),
         }
     }

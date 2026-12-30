@@ -27,12 +27,45 @@ pub fn bounded(source: impl Into<ImageSource>) -> ImageSource {
     }
 }
 
+/// The [`bounded`] image of a file, for code that paints by hand: the same cache entry as `img(bounded(path))`,
+/// so a picture drawn both ways is decoded once (including file-backed inline images in [`paint_inline_image`](crate::render::paint_inline_image)).
+pub fn bounded_path(
+    path: &Path,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    load(Request::Full(&path_resource(path)), window, cx)
+}
+
+/// Like [`bounded_path`], taking an existing [`Resource`] reference to avoid re-allocating an
+/// `Arc<Path>` on each paint.
+pub fn bounded_resource(
+    resource: &Resource,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    load(Request::Full(resource), window, cx)
+}
+
+fn path_resource(path: &Path) -> Resource {
+    Resource::Path(path.into())
+}
+
 /// Like [`bounded`], but a still picture is decoded scaled down to at most [`PREVIEW_EDGE`] pixels, for thumbnails of full-size photos.
 pub fn preview(path: PathBuf) -> ImageSource {
     let path: Arc<Path> = path.into();
     ImageSource::Custom(Arc::new(move |window, cx| {
         load(Request::Preview(&path), window, cx)
     }))
+}
+
+/// The [`preview`] image of a file, for code that looks at the picture before it draws it.
+pub fn preview_path(
+    path: &Path,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    load(Request::Preview(&path.into()), window, cx)
 }
 
 #[derive(Clone, Copy)]
@@ -550,5 +583,31 @@ mod tests {
             .save_with_format(&animation, ImageFormat::Gif)
             .unwrap();
         assert!(decode_preview(&animation).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn a_small_file_with_huge_dimensions_is_refused(cx: &mut TestAppContext) {
+        let (side, header) = (20_000_u32.to_le_bytes(), 54_u32.to_le_bytes());
+        let mut bitmap = b"BM\0\0\0\0\0\0\0\0".to_vec();
+        bitmap.extend(header);
+        bitmap.extend(40_u32.to_le_bytes());
+        bitmap.extend(side);
+        bitmap.extend(side);
+        bitmap.extend([1, 0, 24, 0]);
+        bitmap.extend([0; 24]);
+        let picture = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Bmp, bitmap);
+        let error = cx
+            .update(|cx| picture.to_image_data(cx.svg_renderer()))
+            .unwrap_err();
+        assert!(error.to_string().contains("too large"), "{error:#}");
+    }
+
+    #[test]
+    fn a_bounded_path_shares_the_entry_of_bounded() {
+        let path = std::path::PathBuf::from("/cache/images/ab12.png");
+        let ImageSource::Resource(shown) = ImageSource::from(path.clone()) else {
+            panic!("a path is a resource");
+        };
+        assert_eq!(hash(&path_resource(&path)), hash(&shown));
     }
 }

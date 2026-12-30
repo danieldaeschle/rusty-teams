@@ -2,19 +2,23 @@ use gpui_kit::Context;
 
 use crate::app_state::AppState;
 use crate::emoticons;
+use crate::rows::custom_emoji_image;
 
+/// What the reaction bar shows for each saved id: a glyph, or the key itself for an org emoji.
 pub fn quick_reaction_glyphs(reaction_ids: &[String], skin_tone: u8) -> Vec<String> {
     reaction_ids
         .iter()
-        .filter_map(|reaction_id| chatsvc::reaction_glyph_for_key(reaction_id))
-        .map(|glyph| emoticons::with_tone(&glyph, skin_tone))
+        .filter_map(|reaction_id| {
+            if chatsvc::custom_emoji(reaction_id).is_some() {
+                return Some(reaction_id.clone());
+            }
+            let glyph = chatsvc::reaction_glyph_for_key(reaction_id)?;
+            Some(emoticons::with_tone(&glyph, skin_tone))
+        })
         .collect()
 }
 
 pub fn reaction_id_for_glyph(glyph: &str) -> Option<String> {
-    if chatsvc::custom_emoji(glyph).is_some() {
-        return None;
-    }
     chatsvc::reaction_key(&emoticons::without_tone(glyph))
 }
 
@@ -51,6 +55,19 @@ impl AppState {
             &self.default_reactions(),
             teams_core::skin_tone(&self.store),
         )
+    }
+
+    /// Fetches the pictures of the org emoji among `reactions` that are not in yet.
+    pub fn request_custom_emoji_images(&mut self, reactions: &[String], cx: &mut Context<Self>) {
+        let missing: Vec<_> = reactions
+            .iter()
+            .filter(|reaction| chatsvc::custom_emoji(reaction).is_some())
+            .filter_map(|reaction| custom_emoji_image(reaction))
+            .filter(|image| self.directory.needs_image(&image.url))
+            .collect();
+        if !missing.is_empty() {
+            self.request_images(missing, cx);
+        }
     }
 
     pub fn set_default_reactions(&mut self, reaction_ids: Vec<String>, cx: &mut Context<Self>) {
@@ -117,6 +134,16 @@ mod tests {
             quick_reaction_glyphs(&ids(&["heart", "custom-gone"]), 0),
             ["\u{2764}"]
         );
+    }
+
+    #[test]
+    fn org_emoji_keep_their_key_in_the_bar_and_when_saved() {
+        let custom = "team-party;0-demo-abc";
+        assert_eq!(
+            quick_reaction_glyphs(&ids(&["like", custom]), 2),
+            ["\u{1F44D}\u{1F3FC}", custom]
+        );
+        assert_eq!(reaction_id_for_glyph(custom).as_deref(), Some(custom));
     }
 
     #[test]

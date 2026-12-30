@@ -31,6 +31,11 @@ fn proposal(id: &str, conversation_id: &str, minute: u32) -> AgentProposalRecord
         reply_to_message_id: None,
         subject: None,
         text: format!("text {id}"),
+        send_at: None,
+        forward: None,
+        messages: Vec::new(),
+        importance: Default::default(),
+        gif: None,
         mentions: Vec::new(),
         images: Vec::new(),
         agent: Some("claude".to_owned()),
@@ -123,6 +128,62 @@ fn proposals_persist_and_only_pending_ones_are_listed() {
 }
 
 #[test]
+fn only_interrupted_uploads_are_discarded_after_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("teams.db");
+    let store = Store::open(&path).unwrap();
+    let file = |id: &str| store::DiscardedUpload {
+        drive_id: "drive".into(),
+        item_id: id.into(),
+        etag: "version".into(),
+    };
+    store
+        .insert_agent_proposal(&proposal("p", "chat", 1))
+        .unwrap();
+    let record = store::OutboxRecord {
+        id: "queued".into(),
+        conversation_id: "chat".into(),
+        target: store::OutboxTarget::Flat,
+        thread_root_id: None,
+        payload: "{}".into(),
+        images: Vec::new(),
+        state: store::OutboxState::Sending,
+        last_error: None,
+        created_at: at(2),
+    };
+    let sending = store.stage_agent_upload(&record.id, file("sent")).unwrap();
+    let interrupted = store
+        .stage_agent_upload("other", file("unfinished"))
+        .unwrap();
+    let other = Store::open(&path).unwrap();
+    other.recover_agent_uploads().unwrap();
+    assert!(other.pending_discards().unwrap().is_empty());
+    assert!(!other.discard_pending(&file("unfinished")).unwrap());
+    assert!(store.queue_agent_proposal("p", &record).unwrap());
+    drop((sending, interrupted, other, store));
+
+    let store = Store::open(&path).unwrap();
+    store.recover_agent_uploads().unwrap();
+    assert_eq!(store.pending_discards().unwrap(), [file("unfinished")]);
+    assert!(store.outbox_is_sending(&record.id).unwrap());
+}
+
+#[test]
+fn a_failed_send_does_not_discard_a_file_reclaimed_by_the_picker() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(&directory.path().join("teams.db")).unwrap();
+    let file = store::DiscardedUpload {
+        drive_id: "drive".into(),
+        item_id: "item".into(),
+        etag: "version".into(),
+    };
+    let upload = store.stage_agent_upload("out", file).unwrap();
+    store.finish_discard("drive", "item", "version").unwrap();
+    assert!(store.abandon_agent_upload(upload).unwrap().is_none());
+    assert!(store.pending_discards().unwrap().is_empty());
+}
+
+#[test]
 fn proposal_mentions_and_images_survive_a_restart_and_images_go_when_resolved() {
     let store = Store::open_in_memory().unwrap();
     let image = AttachmentImage {
@@ -139,6 +200,14 @@ fn proposal_mentions_and_images_survive_a_restart_and_images_go_when_resolved() 
         }],
         images: vec![image],
         subject: Some("Release plan".to_owned()),
+        messages: vec!["one".to_owned(), "two".to_owned()],
+        importance: store::MessageImportance::Urgent,
+        gif: Some(store::GifRecord {
+            url: "https://media.giphy.com/a.gif".to_owned(),
+            title: "Party".to_owned(),
+            width: 200,
+            height: 100,
+        }),
         ..proposal("p1", "c1", 1)
     };
     store.insert_agent_proposal(&rich).unwrap();

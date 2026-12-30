@@ -11,6 +11,7 @@ use gpui_kit::*;
 use super::call_view::side_panel;
 use super::scroll_edge::with_top_edge;
 use super::widgets::icon;
+use crate::active_locale::localized_input;
 use crate::app_state::AppState;
 use crate::call::clock_label;
 use crate::i18n::tr;
@@ -56,8 +57,7 @@ impl Follow {
 
 impl TranscriptPanel {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr("calls.transcript.search")));
+        let search = localized_input(|| tr("calls.transcript.search"), window, cx);
         let subscriptions = vec![
             cx.observe(&app, |_, _, cx| cx.notify()),
             cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
@@ -100,7 +100,7 @@ impl TranscriptPanel {
                     .rounded_full()
                     .bg(theme::accent())
                     .text_color(theme::white())
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
                     .child(icon(IconName::ArrowDown, 13., theme::white()))
@@ -136,19 +136,23 @@ impl Render for TranscriptPanel {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(13.))
+                                    .text_size(theme::text_label())
                                     .font_weight(FontWeight::BOLD)
                                     .child(entry.speaker.clone()),
                             )
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(11.))
+                                    .text_size(theme::text_caption())
                                     .text_color(theme::text_muted())
                                     .child(clock_label(entry.offset)),
                             ),
                     )
-                    .child(div().text_size(px(13.)).child(entry.text.clone()))
+                    .child(
+                        div()
+                            .text_size(theme::text_label())
+                            .child(entry.text.clone()),
+                    )
                     .into_any_element()
             })
             .collect();
@@ -194,7 +198,7 @@ impl Render for TranscriptPanel {
                     .children(rows)
                     .children(hint.map(|text| {
                         div()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .text_color(theme::text_muted())
                             .child(text)
                     })),
@@ -221,8 +225,14 @@ impl Render for TranscriptPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::Follow;
-    use gpui_kit::px;
+    use std::sync::Arc;
+
+    use app_base::ui_locale::LocalePreference;
+    use gpui_kit::{AppContext as _, Empty, TestAppContext, px};
+    use store::Store;
+
+    use super::{AppState, Follow, TranscriptPanel};
+    use crate::app_state::Mode;
 
     const REACH: f32 = 400.;
 
@@ -232,6 +242,27 @@ mod tests {
         for distance in distances {
             follow.update(px(distance - REACH), px(REACH));
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_search_box_follows_the_language(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+        let (_, cx) = cx.add_window_view(|_, _| Empty);
+        let panel = cx.update(|window, cx| cx.new(|cx| TranscriptPanel::new(app, window, cx)));
+        let mut shown_in = |language| {
+            cx.update(|_, cx| {
+                crate::active_locale::set_preference(LocalePreference::Fixed(language), &store, cx)
+            });
+            cx.update(|_, cx| {
+                let search = panel.read(cx).search.read(cx);
+                search.presentation().placeholder().to_string()
+            })
+        };
+        assert_eq!(shown_in("de"), "Im Transkript suchen");
+        assert_eq!(shown_in("en"), "Search transcript");
     }
 
     #[test]

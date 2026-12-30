@@ -2,6 +2,7 @@
 //! keeps the other flags of the process but must not repeat these.
 use std::ffi::OsString;
 
+use crate::link_handler::HANDLED_LINK_FLAG;
 use crate::orgs::{OPEN_CONVERSATION_FLAG, OPEN_LINK_FLAG, REFUSED_ORG_FLAG};
 
 pub const JOIN_FLAG: &str = "--join";
@@ -10,13 +11,14 @@ pub const ADMIT_ALL_FLAG: &str = "--admit-all";
 pub const UNMUTE_FLAG: &str = "--unmute";
 pub const CALL_FLAG: &str = "--call";
 
-const ONE_SHOT_WITH_VALUE: [&str; 9] = [
+const ONE_SHOT_WITH_VALUE: [&str; 10] = [
     "--query",
     "--type",
     "--open",
     "--open-channel",
     OPEN_CONVERSATION_FLAG,
     OPEN_LINK_FLAG,
+    HANDLED_LINK_FLAG,
     REFUSED_ORG_FLAG,
     JOIN_FLAG,
     CALL_FLAG,
@@ -69,7 +71,7 @@ pub fn current_restart_arguments() -> Vec<OsString> {
 /// Arguments for a relaunch that reads its Teams context from the persisted account context.
 ///
 /// `--personal` is dropped because it would override that context. One-shot flags and their
-/// values are dropped here. `--endpoint` is kept only when the switch continues an automatic
+/// values are dropped here. `--endpoint` (or `--chrome-approval`) is kept only when the switch continues an automatic
 /// account handoff on the browser the user pointed the app at; an explicit "switch account"
 /// drops it so the cold-start email prompt is not bypassed. `--database` is dropped only when
 /// `drop_database` is set: Work and Personal keep separate caches, but a same-context retry
@@ -104,7 +106,13 @@ pub fn context_switch_arguments(
             }
             continue;
         }
-        if argument == "--endpoint" {
+        if argument == "--chrome-approval" {
+            if keep_endpoint {
+                arguments.push(argument);
+            }
+            continue;
+        }
+        if argument == "--endpoint" || argument == "--chrome-user-data" {
             let value = current.next();
             if keep_endpoint {
                 arguments.push(argument);

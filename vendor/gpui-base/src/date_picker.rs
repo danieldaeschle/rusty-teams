@@ -2,9 +2,9 @@ use crate::TestSupportExt as _;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement, Interactivity, IntoElement,
-    ParentElement, RenderOnce, Role, StatefulInteractiveElement, StyleRefinement, Styled, Window,
-    div,
+    AccessibleAction, AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement,
+    Interactivity, IntoElement, ParentElement, RenderOnce, Role, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::{
@@ -81,9 +81,11 @@ impl RenderOnce for DatePicker {
         let open = self.open;
         let disabled = self.disabled;
         let handler = self.on_open_change;
+        let focus_handle = self.focus_handle.clone();
         self.base
             .role(Role::ComboBox)
             .aria_expanded(open)
+            .aria_disabled(disabled)
             .track_focus(&self.focus_handle.tab_stop(!disabled))
             .on_action({
                 let handler = handler.clone();
@@ -96,6 +98,24 @@ impl RenderOnce for DatePicker {
                         handler(!open, window, cx);
                     }
                 }
+            })
+            .when_some(handler.clone().filter(|_| !disabled), |this, handler| {
+                // Not with a click: an open calendar can cover the trigger.
+                [
+                    (AccessibleAction::Click, !open),
+                    (AccessibleAction::Expand, true),
+                    (AccessibleAction::Collapse, false),
+                ]
+                .into_iter()
+                .fold(this, |this, (request, opened)| {
+                    let (handler, focus_handle) = (handler.clone(), focus_handle.clone());
+                    this.on_a11y_action(request, move |_, window, cx| {
+                        if opened {
+                            focus_handle.focus(window, cx);
+                        }
+                        handler(opened, window, cx);
+                    })
+                })
             })
             .on_action(move |_: &Cancel, window, cx| {
                 if open {

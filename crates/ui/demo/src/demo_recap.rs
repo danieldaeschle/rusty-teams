@@ -1,9 +1,13 @@
-use chatsvc::{Attendance, AttendanceRecord, Occurrence, RecordingDetails, TranscriptTurn};
+use chatsvc::{
+    Attendance, AttendanceRecord, AttendanceReport, AttendanceVisit, Occurrence, RecordingDetails,
+    TranscriptTurn,
+};
 use chrono::{DateTime, Duration, Utc};
 
 pub const DEMO_RECAP_CHAT: &str = "demo-chat-meeting-standup";
 const ORGANIZER_ID: &str = "demo-me";
-const OCCURRENCE_DAYS: [i64; 3] = [0, 1, 2];
+const OCCURRENCE_DAYS: [i64; 4] = [0, 1, 2, 3];
+const DAYS_WITHOUT_ACCESS: &str = "3";
 const DEMO_RECORDING_URL: &str = "https://demo.sharepoint.example/personal/demo/Recordings/standup";
 const SHORT_EXPIRY_DAYS: i64 = 5;
 const LONG_EXPIRY_DAYS: i64 = 58;
@@ -56,13 +60,19 @@ pub fn occurrences(conversation_id: &str, now: DateTime<Utc>) -> Vec<Occurrence>
             duration_seconds: Some(920 + days_ago as u64 * 65),
             organizer_id: Some(ORGANIZER_ID.to_owned()),
             audio_only: false,
+            file: None,
         })
         .collect()
+}
+
+pub fn is_without_access(occurrence: &Occurrence) -> bool {
+    occurrence.message_id.ends_with(DAYS_WITHOUT_ACCESS)
 }
 
 pub fn details(occurrence: &Occurrence, now: DateTime<Utc>) -> RecordingDetails {
     let latest = occurrence.message_id.ends_with('0');
     RecordingDetails {
+        expiry_url: Some("https://contoso.example/expiry".to_owned()),
         item_url: occurrence.recording_url.clone(),
         audio_only: occurrence.message_id.ends_with('2'),
         transcript_only: false,
@@ -92,18 +102,36 @@ pub fn transcript() -> Vec<TranscriptTurn> {
 
 pub fn attendance(now: DateTime<Utc>) -> Attendance {
     let start = now - Duration::hours(1);
-    let record = |name: &str, joined: i64, left: i64| AttendanceRecord {
-        name: name.to_owned(),
-        joined_at: Some(start + Duration::minutes(joined)),
-        left_at: Some(start + Duration::minutes(left)),
-        duration_seconds: ((left - joined) * 60) as u64,
+    let at = |minute: i64| Some(start + Duration::minutes(minute));
+    let record = |name: &str, role: &str, minutes: &[(i64, i64)]| {
+        let visits: Vec<AttendanceVisit> = minutes
+            .iter()
+            .map(|(joined, left)| AttendanceVisit {
+                joined_at: at(*joined),
+                left_at: at(*left),
+                duration_seconds: ((left - joined) * 60) as u64,
+            })
+            .collect();
+        AttendanceRecord {
+            name: name.to_owned(),
+            email: format!("{}@example.com", name.to_lowercase().replace(' ', ".")),
+            role: role.to_owned(),
+            joined_at: visits.first().and_then(|visit| visit.joined_at),
+            left_at: visits.last().and_then(|visit| visit.left_at),
+            duration_seconds: visits.iter().map(|visit| visit.duration_seconds).sum(),
+            visits,
+        }
     };
-    Attendance::Report(vec![
-        record("Jonas Ortega", 0, 16),
-        record("Priya Nair", 1, 16),
-        record("Mara Lindqvist", 2, 15),
-        record("Tobias Klein", 5, 12),
-    ])
+    Attendance::Report(AttendanceReport {
+        started_at: at(0),
+        ended_at: at(16),
+        people: vec![
+            record("Jonas Ortega", "Organizer", &[(0, 16)]),
+            record("Priya Nair", "Presenter", &[(1, 16)]),
+            record("Mara Lindqvist", "Presenter", &[(2, 7), (9, 15)]),
+            record("Tobias Klein", "Attendee", &[(5, 12)]),
+        ],
+    })
 }
 
 pub const DEMO_FILE_BYTES: &[u8] = b"Rusty Teams demo file\n";

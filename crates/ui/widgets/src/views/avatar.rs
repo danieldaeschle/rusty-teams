@@ -161,7 +161,18 @@ fn person_avatar_sized(
     face_circle_sized(directory, &face, size, side, INITIALS_RATIO)
 }
 
-pub fn bot_avatar(identity: &BotIdentity, size: f32) -> AnyElement {
+/// The stored picture of the bot when there is one, else the icon of its app.
+pub fn bot_avatar(
+    directory: &Directory,
+    user_id: Option<&str>,
+    identity: &BotIdentity,
+    size: f32,
+) -> AnyElement {
+    if let Some(AvatarState::Ready(_) | AvatarState::Icon(_)) =
+        user_id.and_then(|user_id| directory.avatar(user_id))
+    {
+        return person_avatar(directory, user_id, &identity.name, size);
+    }
     let initials = {
         let name = identity.name.clone();
         move || initials_circle(&name, &name, size, false, INITIALS_RATIO).into_any_element()
@@ -220,8 +231,11 @@ pub fn presence_size(avatar_size: f32) -> f32 {
 pub fn status_glyph(kind: PresenceKind) -> Option<(&'static str, Hsla)> {
     Some(match kind {
         PresenceKind::Available => ("status_available", theme::green()),
+        PresenceKind::AvailableOutOfOffice => ("status_available_oof", theme::green()),
         PresenceKind::Busy => ("status_dot", theme::red()),
+        PresenceKind::BusyOutOfOffice => ("status_ring", theme::red()),
         PresenceKind::DoNotDisturb => ("status_dnd", theme::red()),
+        PresenceKind::DoNotDisturbOutOfOffice => ("status_dnd_oof", theme::red()),
         PresenceKind::Away => ("status_away", theme::amber()),
         PresenceKind::OutOfOffice => ("status_dot", theme::out_of_office()),
         PresenceKind::Offline => ("status_offline", theme::text_muted()),
@@ -258,11 +272,15 @@ fn presence_badge(kind: PresenceKind, ring: Hsla, outer: f32) -> Option<Div> {
     )
 }
 
+const PRESENCE_SPIN_FPS: f32 = 12.;
+
 fn presence_spinner(ring: Hsla, outer: f32) -> Div {
     let spinner = icon(IconName::Loader, outer - PRESENCE_RING, theme::text_muted())
         .with_animation(
             "presence-spinner",
-            Animation::new(PRESENCE_SPIN_PERIOD).repeat(),
+            Animation::new(PRESENCE_SPIN_PERIOD)
+                .repeat()
+                .with_max_fps(PRESENCE_SPIN_FPS),
             |icon, delta| icon.transform(Transformation::rotate(percentage(delta))),
         );
     corner_badge(Corner::BottomRight, 2.)

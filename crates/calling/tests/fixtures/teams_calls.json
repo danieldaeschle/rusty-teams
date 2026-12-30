@@ -1,0 +1,514 @@
+{
+  "about": "What the public Teams web script (teams.microsoft.com, 2026-12-24) sends to the call service. The addresses come from the service, `link` is their name in its answers. The words in <> are explained in crates/chatsvc/tests/fixtures/teams_requests.json. No data of a real account.",
+  "requests": {
+    "choose co-organizers": {
+      "source": "data-resolvers-meeting-options: `optionPerson` of type PeopleSelection is written as name, type, selectedPeople and maxPeopleSelectionAllowed. Not captured from a real request.",
+      "method": "POST",
+      "link": "meeting options",
+      "body": {
+        "options": [
+          {
+            "name": "CoOrganizers",
+            "type": "PeopleSelection",
+            "isRecommended": null,
+            "maxPeopleSelectionAllowed?": "<number>",
+            "selectedPeople": [
+              {
+                "upn": "<string>",
+                "mri": "<string>",
+                "objectId": "<string>"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "raise the hand": {
+      "source": "calling-pluginless `requestName` PUBLISH_STATE",
+      "method": "POST",
+      "link": "publishState",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "publishedState": {
+          "content": {
+            "skinTone?": "<number>"
+          },
+          "level": "user",
+          "stateType": "raiseHands",
+          "sequenceNumber": "<number>"
+        }
+      }
+    },
+    "spotlight somebody": {
+      "source": "calling-pluginless `requestName` PUBLISH_STATE",
+      "method": "POST",
+      "link": "publishState",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "publishedState": {
+          "content": {},
+          "level": "user",
+          "stateType": "spotlight",
+          "sequenceNumber": "<number>"
+        },
+        "scope": "specified",
+        "to": [
+          {
+            "id": "<string>"
+          }
+        ]
+      }
+    },
+    "spotlight yourself": {
+      "source": "calling-pluginless `requestName` PUBLISH_STATE",
+      "method": "POST",
+      "link": "publishState",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "publishedState": {
+          "content": {},
+          "level": "user",
+          "stateType": "spotlight",
+          "sequenceNumber": "<number>"
+        }
+      }
+    },
+    "lower a hand": {
+      "source": "calling-pluginless `requestName` REMOVE_STATE",
+      "method": "POST",
+      "link": "removeState",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "sequenceNumber": "<number>",
+        "scope": "specified",
+        "stateIds": [
+          "<string>"
+        ]
+      }
+    },
+    "lower all hands": {
+      "source": "calling-pluginless `requestName` REMOVE_STATE",
+      "method": "POST",
+      "link": "removeState",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "sequenceNumber": "<number>",
+        "scope": "all",
+        "stateType": "raiseHands"
+      }
+    },
+    "mute somebody": {
+      "source": "calling-pluginless `requestName` of `muteUnmute`",
+      "method": "POST",
+      "link": "mute",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "scope": "specified",
+        "muteParticipants": [
+          {
+            "id": "<string>"
+          }
+        ],
+        "mediaTypes": [
+          "audio"
+        ]
+      }
+    },
+    "join shared content": {
+      "source": "calling-shell `requestName` JOIN_CONTENT_SHARING",
+      "method": "POST",
+      "link": "contentSharingController",
+      "body": {
+        "contentSharing": {
+          "links": {
+            "sessionUpdate": "<string>",
+            "sessionEnd": "<string>",
+            "brokerPublish?": "<string>"
+          }
+        },
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          }
+        }
+      }
+    },
+    "move shared content to another address": {
+      "source": "calling-shell `requestName` UPDATE_CONTENT_SHARING_NOTIFICATION_LINKS",
+      "method": "POST",
+      "link": "notificationLinks",
+      "body": {
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          }
+        },
+        "links": {
+          "sessionUpdate": "<string>",
+          "sessionEnd": "<string>"
+        }
+      }
+    },
+    "admit somebody": {
+      "source": "calling-pluginless `requestName` ADMIT_PARTICIPANT",
+      "method": "POST",
+      "link": "admit",
+      "body": {
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          },
+          "to": [
+            {
+              "id": "<string>",
+              "displayName": "<string>"
+            }
+          ]
+        },
+        "links": {
+          "admitFailure": "<string>",
+          "admitSuccess": "<string>"
+        },
+        "debugContent": {
+          "causeId": "<string>"
+        }
+      }
+    },
+    "remove somebody": {
+      "source": "calling-pluginless `requestName` REMOVE_PARTICIPANT_NONE",
+      "method": "POST",
+      "link": "removeParticipant",
+      "body": {
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          },
+          "to": [
+            {
+              "id": "<string>",
+              "displayName": "<string>"
+            }
+          ]
+        },
+        "links": {
+          "removeParticipantSuccess": "<string>",
+          "removeParticipantFailure": "<string>"
+        }
+      }
+    },
+    "lock the meeting": {
+      "source": "calling-pluginless `requestName` UPDATE_MEETING_SETTINGS",
+      "method": "PUT",
+      "link": "updateMeetingSettings",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "meetingSettings": {
+          "lockMeeting": "<boolean>"
+        },
+        "sequenceNumber": "<number>"
+      }
+    },
+    "leave": {
+      "source": "calling-pluginless `requestName` LEAVE_CONVERSATION",
+      "method": "POST",
+      "link": "leave",
+      "body": {
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          }
+        },
+        "conversationTransactionEnd": {
+          "reason": "noError",
+          "code": 0,
+          "phrase": "ConversationEndNoModalityConnected"
+        },
+        "callTransactionEnd": {
+          "code": "<number>",
+          "subCode?": "<number>",
+          "phrase": "<string>",
+          "resultCategories?": "<array>"
+        }
+      }
+    },
+    "end for everyone": {
+      "source": "calling-pluginless `requestName` DELETE_CONVERSATION",
+      "method": "DELETE",
+      "link": "conversationController",
+      "body": {
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          }
+        },
+        "conversationTransactionEnd": {
+          "reason": "noError",
+          "code": 0,
+          "phrase": "ConversationEndForAllInitiated"
+        },
+        "callTransactionEnd": {
+          "code": "<number>",
+          "subCode?": "<number>",
+          "phrase": "<string>",
+          "resultCategories?": "<array>"
+        }
+      }
+    },
+    "decline a call": {
+      "source": "calling-pluginless `requestName` REJECT_CALL",
+      "method": "DELETE",
+      "link": "reject",
+      "body": {
+        "callEnd": {
+          "code": "<number>",
+          "subCode?": "<number>",
+          "phrase": "<string>",
+          "resultCategories?": "<array>"
+        }
+      }
+    },
+    "say that it rings": {
+      "source": "calling-pluginless `requestName` SEND_CALL_PROGRESS",
+      "method": "POST",
+      "link": "progress",
+      "body": {
+        "callProgress": {
+          "sender": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          },
+          "status": "ringing",
+          "phrase": "ringing"
+        }
+      }
+    },
+    "change the meeting timer": {
+      "source": "calling-pluginless `requestName` UPDATE_MEETING_STATES",
+      "method": "POST",
+      "link": "updateMeetingStates",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "meetingStates": "<object>",
+        "updateMeetingStatesStatus": "<string>",
+        "operationId": "<string>"
+      }
+    },
+    "merge two calls": {
+      "source": "calling-pluginless `mergeParticipants`, replacement type per participant",
+      "method": "POST",
+      "link": "addParticipantAndModality",
+      "body": {
+        "disableUnmute": false,
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          },
+          "to": [
+            {
+              "id": "<string>",
+              "displayName": "<string>",
+              "participantId": "<string>",
+              "replacementDetails": {
+                "replaces": "<string>",
+                "replacementTargetParticipantId": "<string>"
+              }
+            }
+          ]
+        },
+        "participantInvitationData": {},
+        "groupContext": null,
+        "groupChat": {
+          "threadId": "<string>",
+          "messageId": null
+        },
+        "links": {
+          "addParticipantSuccess": "<string>",
+          "addParticipantFailure": "<string>"
+        }
+      }
+    },
+    "create breakout rooms": {
+      "source": "`createBreakoutRooms` of the breakout room service in 669515",
+      "body": {
+        "breakoutRoomConfigurations": {
+          "roomCount": 1
+        },
+        "preconfiguration": [
+          {
+            "name": "<string>",
+            "participants": [
+              {
+                "mri": "<string>",
+                "upn": "<string>",
+                "objectId": "<string>"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "add a breakout room": {
+      "source": "`addBreakoutRoom` of the breakout room service in 669515",
+      "body": {
+        "name": "<string>",
+        "participants": "<array>"
+      }
+    },
+    "change breakout rooms": {
+      "source": "`updateBreakoutRooms` of the breakout room service in 669515",
+      "body": {
+        "rooms": [
+          {
+            "coordinates": {
+              "tenantId": "<string>",
+              "organizerId": "<string>",
+              "threadId": "<string>",
+              "messageId": "<string>"
+            },
+            "roomName": "<string>",
+            "participants": [
+              {
+                "mri": "<string>",
+                "upn": "<string>",
+                "objectId": "<string>"
+              }
+            ],
+            "settings": {
+              "restrictChatAccess": true
+            }
+          }
+        ]
+      }
+    },
+    "open breakout rooms": {
+      "source": "`openBreakoutRooms` of the breakout room service in 669515",
+      "body": {
+        "rooms": [
+          {
+            "coordinates": {
+              "tenantId": "<string>",
+              "organizerId": "<string>",
+              "threadId": "<string>",
+              "messageId": "<string>"
+            }
+          }
+        ],
+        "useNewTimerFlow": true
+      }
+    },
+    "close breakout rooms": {
+      "source": "`closeBreakoutRooms` of the breakout room service in 669515",
+      "body": {
+        "rooms": [
+          {
+            "coordinates": {
+              "tenantId": "<string>",
+              "organizerId": "<string>",
+              "threadId": "<string>",
+              "messageId": "<string>"
+            }
+          }
+        ]
+      }
+    },
+    "announce to breakout rooms": {
+      "source": "`sendBreakoutRoomAnnouncement` of the breakout room service in 669515",
+      "body": {
+        "roomThreadIds": [
+          "<string>"
+        ],
+        "message": "<string>"
+      }
+    },
+    "save the breakout room settings": {
+      "source": "`updateBreakoutRoomSettings` of the breakout room service in 669515",
+      "body": {
+        "allowUsersToSelectBreakoutRoom": false,
+        "roomDuration": "<string>",
+        "extensionData": {
+          "allowJoinBackToMainMeeting": "<string>",
+          "allowMoveParticipantsAutomatically": "<string>"
+        }
+      }
+    }
+  }
+}

@@ -173,6 +173,166 @@ async fn marking_unread_drops_the_confirmed_read() {
     assert!(stored_unread(&engine));
 }
 
+/// The server has the last message, from `sender` at minute 10, as read.
+async fn read_chat_engine(fake: &Arc<Fake>, sender: &str) -> teams_core::SyncEngine<Handle> {
+    *fake.chats.lock().unwrap() = vec![chat(CHAT, Some("Planning"), 10, 10, sender, false)];
+    let engine = engine_with(fake, SyncConfig::default());
+    engine.refresh_sidebar().await.unwrap();
+    assert!(!stored_unread(&engine));
+    engine
+}
+
+/// "Mark as unread" as the server lists it: the read mark stays, a bookmark says otherwise.
+fn list_marked_unread(fake: &Fake, marked_at: chrono::DateTime<chrono::Utc>) {
+    let mut chats = fake.chats.lock().unwrap();
+    let unread_from = base() + Duration::minutes(10) - Duration::milliseconds(1);
+    chats[0].viewpoint.as_mut().unwrap().bookmark = Some(graph::ReadBookmark {
+        unread_from: Some(unread_from),
+        changed_at: marked_at,
+    });
+}
+
+fn bookmarks_sent(fake: &Fake) -> Vec<String> {
+    let calls = fake.calls();
+    let bookmarks = calls.iter().filter_map(|call| {
+        let bookmark = call.strip_prefix(&format!("read bookmark {CHAT} "))?;
+        bookmark.split(';').next().map(str::to_owned)
+    });
+    bookmarks.collect()
+}
+
+#[tokio::test]
+async fn a_chat_marked_unread_stays_unread_after_the_next_listings() {
+    for sender in ["user-ada", ME] {
+        let fake = Arc::new(Fake::default());
+        let engine = read_chat_engine(&fake, sender).await;
+        engine.mark_unread(CHAT).await.unwrap();
+
+        // The first listing was under way when the mark was sent.
+        engine.refresh_sidebar().await.unwrap();
+        assert!(stored_unread(&engine), "last message from {sender}");
+
+        list_marked_unread(&fake, chrono::Utc::now());
+        for _ in 0..2 {
+            engine.refresh_sidebar().await.unwrap();
+            assert!(stored_unread(&engine), "last message from {sender}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_chat_marked_unread_on_another_device_is_unread_until_it_is_read_here() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+    let mut events = engine.subscribe();
+
+    list_marked_unread(&fake, chrono::Utc::now());
+    for _ in 0..2 {
+        engine.refresh_sidebar().await.unwrap();
+        assert!(stored_unread(&engine));
+    }
+    assert_eq!(told_marks(&mut events), [true]);
+    assert!(engine.is_marked_unread(CHAT));
+
+    engine.mark_read(CHAT).await.unwrap();
+    assert_eq!(bookmarks_sent(&fake), ["0"]);
+    assert!(!stored_unread(&engine));
+    // This listing still has the bookmark.
+    engine.refresh_sidebar().await.unwrap();
+    assert!(!stored_unread(&engine));
+    assert!(!engine.is_marked_unread(CHAT));
+
+    list_marked_unread(&fake, chrono::Utc::now());
+    engine.refresh_sidebar().await.unwrap();
+    assert!(engine.is_marked_unread(CHAT), "marked again after the read");
+}
+
+/// The changes of the chat's mark as unread that the engine told of.
+fn told_marks(events: &mut tokio::sync::broadcast::Receiver<teams_core::CoreEvent>) -> Vec<bool> {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            teams_core::CoreEvent::ChatUnreadMarkChanged { marked_unread, .. } => {
+                Some(marked_unread)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_marked_chat_that_another_device_reads_is_read_here() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+    let read = fake.chats.lock().unwrap().clone();
+    list_marked_unread(&fake, chrono::Utc::now());
+    engine.refresh_sidebar().await.unwrap();
+    let mut events = engine.subscribe();
+
+    *fake.chats.lock().unwrap() = read;
+    engine.refresh_sidebar().await.unwrap();
+    assert!(!stored_unread(&engine));
+    assert_eq!(told_marks(&mut events), [false]);
+}
+
+#[tokio::test]
+async fn a_chat_marked_unread_here_and_read_on_another_device_at_once_is_read() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+    engine.mark_unread(CHAT).await.unwrap();
+    fake.chats.lock().unwrap()[0]
+        .viewpoint
+        .as_mut()
+        .unwrap()
+        .bookmark = Some(graph::ReadBookmark {
+        unread_from: None,
+        changed_at: chrono::Utc::now() + Duration::seconds(1),
+    });
+    engine.refresh_sidebar().await.unwrap();
+    assert!(!stored_unread(&engine));
+}
+
+#[tokio::test]
+async fn a_read_that_is_answered_late_leaves_a_later_mark_as_unread() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+    let answer = Arc::new(tokio::sync::Notify::new());
+    *fake.read_horizon_gate.lock().unwrap() = Some(answer.clone());
+    let answer_late = async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        answer.notify_one();
+    };
+    let (read, marked, ()) = tokio::join!(
+        engine.mark_read(CHAT),
+        engine.mark_unread(CHAT),
+        answer_late
+    );
+    read.unwrap();
+    marked.unwrap();
+    assert_ne!(bookmarks_sent(&fake).last().unwrap(), "0", "on the server");
+    assert!(stored_unread(&engine));
+}
+
+#[tokio::test]
+async fn reading_a_chat_at_once_after_marking_it_unread_clears_the_mark_on_the_server() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+
+    engine.mark_unread(CHAT).await.unwrap();
+    engine.mark_read(CHAT).await.unwrap();
+
+    assert_eq!(bookmarks_sent(&fake).last().unwrap(), "0");
+    assert!(!stored_unread(&engine));
+}
+
+#[tokio::test]
+async fn reading_a_chat_clears_a_mark_that_no_listing_has_shown_yet() {
+    let fake = Arc::new(Fake::default());
+    let engine = read_chat_engine(&fake, "user-ada").await;
+    list_marked_unread(&fake, chrono::Utc::now());
+    engine.mark_read(CHAT).await.unwrap();
+    assert_eq!(bookmarks_sent(&fake), ["0"]);
+}
+
 #[tokio::test]
 async fn a_failed_read_mark_leaves_the_channel_unread() {
     let fake = Arc::new(Fake::default());
@@ -285,4 +445,169 @@ async fn a_newer_post_after_a_channel_read_mark_is_unread() {
     engine.refresh_sidebar().await.unwrap();
 
     assert!(engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+}
+
+fn tag_mention(message_id: &str) -> chatsvc::ActivityItem {
+    chatsvc::ActivityItem {
+        activity_id: message_id.into(),
+        activity_type: "mention".into(),
+        activity_subtype: "tag".into(),
+        source_thread_id: CHANNEL.into(),
+        source_message_id: Some(message_id.into()),
+        timestamp_ms: 20,
+        version_ms: 20,
+        ..chatsvc::ActivityItem::default()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tag_mention_reaches_me_only_when_the_feed_lists_that_message() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    fake.activity_feed.lock().unwrap().items = vec![tag_mention("mine")];
+
+    assert_eq!(
+        engine.tag_mention_reaches_me(CHANNEL, "mine").await,
+        Some(true)
+    );
+    assert_eq!(*fake.activity_feed_calls.lock().unwrap(), 1);
+    // The stored feed answers without another request.
+    assert_eq!(
+        engine.tag_mention_reaches_me(CHANNEL, "mine").await,
+        Some(true)
+    );
+    assert_eq!(*fake.activity_feed_calls.lock().unwrap(), 1);
+
+    assert_eq!(
+        engine.tag_mention_reaches_me(CHANNEL, "other").await,
+        Some(false)
+    );
+    assert_eq!(*fake.activity_feed_calls.lock().unwrap(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn tag_mentions_that_come_together_share_the_feed_fetches() {
+    let fake = Arc::new(Fake::default());
+    let engine = Arc::new(engine_with(&fake, SyncConfig::default()));
+    let lookups: Vec<_> = (0..10)
+        .map(|index| {
+            let engine = engine.clone();
+            tokio::spawn(async move {
+                engine
+                    .tag_mention_reaches_me(CHANNEL, &format!("other-{index}"))
+                    .await
+            })
+        })
+        .collect();
+    for lookup in lookups {
+        assert!(lookup.await.unwrap() == Some(false));
+    }
+    assert!(*fake.activity_feed_calls.lock().unwrap() <= 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tag_mention_the_feed_lists_late_or_as_read_is_told_apart() {
+    let fake = Arc::new(Fake::default());
+    let engine = Arc::new(engine_with(&fake, SyncConfig::default()));
+    let waiting = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.tag_mention_reaches_me(CHANNEL, "late").await }
+    });
+    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+    fake.activity_feed.lock().unwrap().items = vec![tag_mention("late")];
+    assert!(waiting.await.unwrap() == Some(true));
+
+    fake.activity_feed.lock().unwrap().items = vec![chatsvc::ActivityItem {
+        read_flag: true,
+        ..tag_mention("read")
+    }];
+    assert_eq!(
+        engine.tag_mention_reaches_me(CHANNEL, "read").await,
+        Some(false)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_feed_that_does_not_answer_leaves_a_tag_mention_open_in_time() {
+    let fake = Arc::new(Fake::default());
+    let engine = Arc::new(engine_with(&fake, SyncConfig::default()));
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let never = Arc::new(tokio::sync::Notify::new());
+    let stall = || {
+        *fake.pause_activity_feed.lock().unwrap() = Some((entered.clone(), never.clone()));
+    };
+    stall();
+    let started = tokio::time::Instant::now();
+    let waiting = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.tag_mention_reaches_me(CHANNEL, "post").await }
+    });
+    entered.notified().await;
+    stall();
+    assert_eq!(waiting.await.unwrap(), None);
+    assert!(started.elapsed() <= std::time::Duration::from_secs(41));
+
+    // The last fetch decides.
+    stall();
+    assert_eq!(
+        engine.tag_mention_reaches_me(CHANNEL, "post").await,
+        Some(false)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_last_fetch_does_not_rule_a_tag_mention_out() {
+    for listed_by_a_push in [false, true] {
+        let fake = Arc::new(Fake::default());
+        let engine = Arc::new(engine_with(&fake, SyncConfig::default()));
+        let waiting = tokio::spawn({
+            let engine = engine.clone();
+            async move { engine.tag_mention_reaches_me(CHANNEL, "post").await }
+        });
+        // The first fetch found nothing.
+        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        assert_eq!(*fake.activity_feed_calls.lock().unwrap(), 1);
+        if listed_by_a_push {
+            fake.activity_feed.lock().unwrap().items = vec![tag_mention("post")];
+            engine.refresh_activity().await;
+        }
+        let gate = || Arc::new(tokio::sync::Notify::new());
+        *fake.pause_activity_feed.lock().unwrap() = Some((gate(), gate()));
+        assert_eq!(waiting.await.unwrap(), listed_by_a_push.then_some(true));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tag_mention_read_in_the_feed_stays_quiet_when_a_later_fetch_fails() {
+    let fake = Arc::new(Fake::default());
+    let engine = Arc::new(engine_with(&fake, SyncConfig::default()));
+    let waiting = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.tag_mention_reaches_me(CHANNEL, "post").await }
+    });
+    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+    fake.activity_feed.lock().unwrap().items = vec![chatsvc::ActivityItem {
+        read_flag: true,
+        ..tag_mention("post")
+    }];
+    engine.refresh_activity().await;
+    let gate = || Arc::new(tokio::sync::Notify::new());
+    *fake.pause_activity_feed.lock().unwrap() = Some((gate(), gate()));
+    assert_eq!(waiting.await.unwrap(), Some(false));
+}
+
+#[tokio::test]
+async fn a_channel_read_mark_covers_the_posts_before_it_only() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    list_channel(&fake, 31, 20);
+    engine.refresh_sidebar().await.unwrap();
+    let was_read =
+        |minute| engine.channel_message_was_read(CHANNEL, base() + Duration::minutes(minute));
+    assert!(was_read(20) && !was_read(31));
+
+    // Known at once, before a refresh lists it.
+    engine.mark_read(CHANNEL).await.unwrap();
+    assert!(was_read(31));
+    assert!(!was_read(32), "a post that came after the read mark");
 }

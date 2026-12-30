@@ -62,8 +62,15 @@ impl Mask {
     }
 
     pub fn resampled(&self, width: usize, height: usize) -> Vec<f32> {
+        let mut output = Vec::new();
+        self.resampled_into(width, height, &mut output);
+        output
+    }
+
+    pub(crate) fn resampled_into(&self, width: usize, height: usize, output: &mut Vec<f32>) {
         let (across, down) = (axis(width, self.width), axis(height, self.height));
-        let mut output = Vec::with_capacity(width * height);
+        output.clear();
+        output.reserve(width * height);
         for row in 0..height {
             let (top, bottom, vertical) = (
                 down.first[row] * self.width,
@@ -83,7 +90,6 @@ impl Mask {
                 output.push(upper * (1. - vertical) + lower * vertical);
             }
         }
-        output
     }
 
     /// Keep the largest connected person region (plus any large secondary person

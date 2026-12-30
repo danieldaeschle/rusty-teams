@@ -1,6 +1,11 @@
+mod announced_shares;
 mod audio_switch;
 mod bots;
 mod commands;
+mod consent;
+#[cfg(test)]
+#[path = "tests/consent_drive.rs"]
+mod consent_drive;
 mod description_resend;
 mod escalation;
 mod followed_streams;
@@ -10,6 +15,7 @@ mod followed_streams_loopback;
 pub(crate) mod media_ticks;
 mod mic_start;
 mod peer_sdp;
+pub mod prejoin;
 mod prepared;
 mod recovery;
 #[cfg(test)]
@@ -32,6 +38,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
+use self::consent::ConsentGate;
 use self::description_resend::{
     DescriptionOutcome, DescriptionRequests, DescriptionResend, follow_description_link,
     on_description_outcome, resend_refused_descriptions,
@@ -63,14 +70,18 @@ use crate::audio::{SAMPLE_RATE, rms, tone_ratio, write_wav};
 use crate::audio_io::{AudioMode, AudioSetup};
 use crate::background::{BackgroundChoice, BackgroundPicture};
 use crate::breakout::{self, RoomWatcher};
+use crate::breakout_rooms;
 use crate::callee_gate::{CalleeGate, EchoWatch, roster_has_callee};
 use crate::camera::{
     CAMERA_SETTLE, CAMERA_WATCH_PERIOD, CameraDevice, CameraHotplug, list_cameras,
 };
-use crate::candidates::{SdpKind, is_udp_relay, negotiated_setup, with_candidates};
+use crate::candidates::{
+    CandidateKey, SdpKind, candidate_dedup_key, default_route_addresses, is_udp_relay,
+    negotiated_setup, with_candidates,
+};
 use crate::captions::{
     BotAction, CAPTIONS_DATA_ID, CaptionEntry, CaptionFlow, CaptionState, CaptionStep,
-    parse_caption_message,
+    parse_caption_message, parse_language_detections,
 };
 use crate::control::{CallCommand, CallControl, CallUpdate, Progress};
 use crate::data_channel::Depacketizer;
@@ -84,11 +95,12 @@ use crate::health::{
     CallHealth, HealthCounters, HealthSampler, QualityTracker, TransportDetails, health_from_stats,
 };
 use crate::hold::{
-    HoldState, INACTIVE, MediaLine, ShareModality, accepted_modalities, direction_of, is_hold,
-    keep_media_running, offer_modalities, offer_sends_video, reject_line, rewrite_directions,
-    stop_sending_on,
+    HoldState, INACTIVE, MediaLine, ShareModality, accepted_modalities, direction_of,
+    is_audio_inactive, is_hold, keep_audio_running, keep_media_running, offer_modalities,
+    offer_sends_video, reject_line, rewrite_directions, stop_sending_on,
 };
 use crate::meeting_options::{self, OptionWrite};
+use crate::meeting_timer::{self, TimerStatusOutcome};
 use crate::mic_processing::MicSettings;
 use crate::mute::{MuteCommand, MuteEffect, sync_server_mute};
 use crate::notices::{
@@ -100,17 +112,18 @@ use crate::notices::{
     CONSENT_FIRST_NOTICE, DENY_FAILED_NOTICE, ECHO_TEST_FAILED_NOTICE, HOLD_CHANGE_FAILED_NOTICE,
     HOLD_FAILED_NOTICE, INVITE_PERSON_FAILED_NOTICE, LOWER_ALL_HANDS_FAILED_NOTICE,
     LOWER_HAND_FAILED_NOTICE, LOWER_THAT_HAND_FAILED_NOTICE, MEETING_LOCK_FAILED_NOTICE,
-    MIC_SETTING_FAILED_NOTICE, MUTE_ALL_FAILED_NOTICE, MUTE_PARTICIPANT_FAILED_NOTICE,
-    NOT_CONNECTED_FOR_VIDEO, ON_HOLD_NOTICE, RAISE_HAND_FAILED_NOTICE, REACTION_FAILED_NOTICE,
-    RECORDING_JOIN_FAILED_NOTICE, RECORDING_NOT_STARTED_NOTICE, RECORDING_START_FAILED_NOTICE,
-    RECORDING_STOP_FAILED_NOTICE, REMOVE_PARTICIPANT_FAILED_NOTICE, RESUME_FAILED_NOTICE,
-    SHARE_QUEUED_NOTICE, SHARE_REFUSED_NOTICE, SHARE_STOPPED_GROUP_CALL_NOTICE,
-    SHARING_START_NOTICE, SPOTLIGHT_FAILED_NOTICE, STOP_SPOTLIGHT_FAILED_NOTICE,
+    MEETING_TIMER_FAILED_NOTICE, MIC_SETTING_FAILED_NOTICE, MUTE_ALL_FAILED_NOTICE,
+    MUTE_PARTICIPANT_FAILED_NOTICE, MUTED_BY_SOMEONE_NOTICE, NOT_CONNECTED_FOR_VIDEO,
+    ON_HOLD_NOTICE, RAISE_HAND_FAILED_NOTICE, REACTION_FAILED_NOTICE, RECORDING_JOIN_FAILED_NOTICE,
+    RECORDING_NOT_STARTED_NOTICE, RECORDING_START_FAILED_NOTICE, RECORDING_STOP_FAILED_NOTICE,
+    REMOVE_PARTICIPANT_FAILED_NOTICE, RESUME_FAILED_NOTICE, SHARE_QUEUED_NOTICE,
+    SHARE_REFUSED_NOTICE, SHARE_STOPPED_GROUP_CALL_NOTICE, SHARING_START_NOTICE,
+    SPEAKING_WHILE_MUTED_NOTICE, SPOTLIGHT_FAILED_NOTICE, STOP_SPOTLIGHT_FAILED_NOTICE,
     TRANSFER_CALL_FAILED_NOTICE, TRANSFER_FAILED_NOTICE, TRANSFER_NOT_ALLOWED_NOTICE,
     TRANSFERRING_NOTICE, VIDEO_FAILED_NOTICE, WHITEBOARD_OPEN_FAILED_NOTICE,
     WHITEBOARDS_MEETINGS_ONLY_NOTICE, notice_with_detail,
 };
-use crate::organizer::{MeetingCapability, Modality, StateStep, Target, modality_steps};
+use crate::organizer::{Invitee, MeetingCapability, Modality, StateStep, Target, modality_steps};
 use crate::outcome::{embedded_end, failed_participant_count, outcome_summary};
 use crate::push::CallNotification;
 use crate::recording::{Consent, RecordingPlan, RecordingStatus};
@@ -119,17 +132,17 @@ use crate::renegotiation::{MediaAction, MediaNegotiator, MediaPath, RejectedOffe
 use crate::roster::{Roster, RosterReport, direct_roster};
 use crate::screen::{
     ShareKind, SharePicker, ShareSource, current_share_picker, list_share_sources,
-    share_sources_for_menu, share_thumbnail,
+    share_sources_for_menu, share_thumbnails,
 };
 use crate::sdp::{
-    LineRole, OfferPlan, RemoteOffer, SignaledOffer, from_teams_offer, stream_lines,
-    to_browser_answer, to_teams_answer, to_teams_offer,
+    LineRole, OfferPlan, RemoteOffer, SignaledOffer, stream_lines, to_browser_answer,
+    to_teams_answer, to_teams_offer,
 };
 use crate::send_control::{BitrateGovernor, RequestFilter, parse_request};
 use crate::signaling::{
     Answer, Attached, Callee, Conversation, DescriptionsAnswer, Invitation, InviteTarget,
     LeaveReason, MeetingTarget, NegotiationFailure, Participant, Signaling, TenantRouting,
-    chat_thread_id, ensure_echo_bot_thread, escalation_answer_body, one_to_one_thread,
+    chat_group, ensure_echo_bot_thread, escalation_answer_body, one_to_one_thread,
     renegotiation_body,
 };
 use crate::software_audio::{SoftwareAudio, SoftwareAudioPlan};
@@ -142,14 +155,15 @@ use crate::trouter_events::{
 };
 use crate::video_frame::{VideoKey, VideoPicture};
 use crate::video_layout::{
-    CAMERA_MID, MediaDescription, ONE_TO_ONE_SHARE_MID, SCREEN_STREAM, SHARE_MID,
-    SendCapabilityReporter, SlotTable, VideoLines, VideoRouter, add_one_to_one_lines,
-    add_share_line, add_video_lines, offer_plan, one_to_one_plan,
+    CAMERA_MID, MediaDescription, SCREEN_STREAM, SHARE_MID, SendCapabilityReporter, SlotTable,
+    VideoLines, VideoRouter, add_one_to_one_lines, add_share_line, add_video_lines, offer_plan,
+    one_to_one_plan, prefer_h264_share_codecs,
 };
 use crate::video_receive::{
     ReceiveChange, SourceRequester, VideoCounters, VideoReceive, spawn_video_pump,
 };
 use crate::video_send::{LocalVideo, SendSource, VideoMode, line_sends};
+use crate::voice_bitrate::VoiceBitrate;
 use crate::whiteboard;
 
 const END_CALLBACK_WAIT: Duration = Duration::from_secs(4);
@@ -174,6 +188,7 @@ const CAPTION_START_LIMIT: Duration = Duration::from_secs(40);
 const SEND_CAPABILITIES_LABEL: &str = "POST applyChannelParameters";
 const BLUR_TIMING_EVERY_TICKS: u32 = TICKS_PER_SECOND * 2;
 const HEALTH_EVERY_TICKS: u32 = TICKS_PER_SECOND * crate::diagnostics::STATS_SAMPLE_SECONDS;
+const VIDEO_RECEIVE_LOG_SECONDS: u32 = 30;
 const BOT_PREFIX: &str = "28:";
 const RECORDING_START_LIMIT: Duration = Duration::from_secs(40);
 const SAME_PEER_ANSWER_LIMIT: Duration = Duration::from_secs(40);
@@ -449,16 +464,18 @@ impl CallEngine {
     pub(crate) async fn run(
         &self,
         plan: Plan,
-        options: CallOptions,
+        mut options: CallOptions,
         mut control: CallControl,
     ) -> Result<CallReport> {
         let inner = self.inner.as_ref();
+        let _page_stays = inner.hold_page();
         let _one_call_at_a_time = if options.concurrent {
             None
         } else {
             match control.until_hangup(inner.gate.lock()).await {
                 Ok(guard) => Some(guard),
                 Err(_) => {
+                    control.finish();
                     if let Plan::Incoming(incoming) = &plan {
                         inner.unregister_route(incoming.links.call_id());
                         if let Some(call_leg) = incoming.attached.links.get("callLeg") {
@@ -471,6 +488,10 @@ impl CallEngine {
                 }
             }
         };
+        // Not while waiting above: every call shares the microphone, so a mute there would silence
+        // the call that still runs.
+        let starts_muted = matches!(&plan, Plan::Outgoing(spec) if spec.is_meeting());
+        control.watch_urgent(MuteEffect::initial(starts_muted).muted);
         let timeline = Timeline::new(options.trace);
         let stay_awake = crate::awake::StayAwake::new();
         timeline.record(
@@ -486,7 +507,11 @@ impl CallEngine {
         advance(&mut state, CallSignal::Dial, &control);
         let mut live = Live::default();
         let recording = Arc::new(Mutex::new(Recording::default()));
-        let outcome = on_heap(|| {
+        let prepared_meeting = match &plan {
+            Plan::Outgoing(spec) if control.clicked.is_some() => Some(spec.clone()),
+            _ => None,
+        };
+        let mut outcome = on_heap(|| {
             drive(
                 inner,
                 &options,
@@ -498,10 +523,37 @@ impl CallEngine {
                 &mut state,
                 &mut report,
                 #[cfg(test)]
-                |_, _| {},
+                |_, _, _| {},
             )
         })
         .await;
+        if let (Err(error), Some(spec), Some((start_camera, camera))) =
+            (&outcome, prepared_meeting, live.entry_refused.take())
+        {
+            timeline.record("prepared join", format!("refused, joining anew: {error}"));
+            let mut refused = std::mem::take(&mut live);
+            refused.callbacks = None;
+            let mut unused = CallReport::default();
+            tear_down(refused, inner, &timeline, &mut unused, false).await;
+            options.start_camera = start_camera;
+            options.camera = camera;
+            outcome = on_heap(|| {
+                drive(
+                    inner,
+                    &options,
+                    &timeline,
+                    &recording,
+                    Plan::Outgoing(spec),
+                    &mut live,
+                    &mut control,
+                    &mut state,
+                    &mut report,
+                    #[cfg(test)]
+                    |_, _, _| {},
+                )
+            })
+            .await;
+        }
         // Leaving can take seconds, and a call that failed early never used this camera.
         control.running_camera = None;
         control.clicked = None;
@@ -530,6 +582,10 @@ impl CallEngine {
                     reason: crate::state::EndReason::Cancelled
                 }
             );
+        if let Some(audio) = &live.audio {
+            audio.set_track_enabled(false);
+        }
+        control.finish();
         tear_down(live, inner, &timeline, &mut report, cancelled).await;
         let recording = recording.lock().await;
         report.recorded_samples = recording.samples.len();
@@ -616,7 +672,8 @@ async fn drive(
     control: &mut CallControl,
     state: &mut CallState,
     report: &mut CallReport,
-    #[cfg(test)] mut before_tick: impl FnMut(&mut setup::DriveState, &CallState) + Send,
+    #[cfg(test)] mut before_tick: impl FnMut(&mut setup::DriveState, &CallState, &mut CallControl)
+    + Send,
 ) -> Result<()> {
     let mut resolved = options.clone();
     // A cloned watch receiver retains unread changes, including message loss
@@ -641,10 +698,17 @@ async fn drive(
         inner.record_recovery(detail);
     };
     let options = &resolved;
+    let mut working: Option<(&'static str, std::time::Instant)> = None;
     loop {
+        let reconnecting = endpoints.has_changed().unwrap_or(false) || recovery.reconnecting;
+        consent::settle(&mut session, live, control, timeline, reconnecting);
         #[cfg(test)]
-        before_tick(&mut session, state);
+        before_tick(&mut session, state, control);
         mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
+        commands::settle_share_pause(&mut session, control, timeline);
+        commands::settle_direct_hold(&mut session, control);
+        // After the lines above have silenced what the command asked for.
+        control.command_done();
         match on_heap(|| {
             signaling_loop::promote_escalation(
                 &mut session,
@@ -675,6 +739,13 @@ async fn drive(
                 commands::sync_meeting_hold(&mut session, options, live, control, timeline, state)
             })
             .await
+        {
+            break;
+        }
+        if (session.hold_requested.is_some() || session.camera_stop_untold)
+            && let setup::DriveStep::Stop =
+                on_heap(|| commands::sync_direct_hold(&mut session, live, control, timeline, state))
+                    .await
         {
             break;
         }
@@ -728,6 +799,7 @@ async fn drive(
             && session.same_peer.is_none()
             && session.next.is_none()
             && session.glare_resend.is_none();
+        record_slow_step(timeline, working.take());
         let wake = tokio::select! {
             outcome = media_probe.complete() => {
                 record_recovery(match outcome {
@@ -741,11 +813,13 @@ async fn drive(
             Some(callback) = session.callbacks.recv() => DriveWake::Callback(Incoming::Push(callback)),
             Ok(()) = endpoints.changed() => {
                 recovery.reconnect(session.is_meeting);
+                session.consent.forget_microphone();
                 continue;
             }
             result = recovery.next() => {
                 if endpoints.has_changed().unwrap_or(false) {
                     recovery.reconnect(session.is_meeting);
+                    session.consent.forget_microphone();
                     continue;
                 }
                 let Some(mut result) = result else {
@@ -755,7 +829,7 @@ async fn drive(
                     } else {
                         "refreshing links, address changed"
                     });
-                    session.links = links;
+                    announced_shares::move_to(&mut session, links);
                     recovery.start(&session.remote, &session.links, session.keep_alive_link.clone());
                     continue;
                 };
@@ -768,6 +842,7 @@ async fn drive(
                 DriveWake::Callback(Incoming::Snapshot(snapshot))
             }
             Some(result) = session.echo_add_rx.recv(), if echo_add_pending => DriveWake::EchoAdd(result),
+            Some(joined) = session.joined_shares.recv() => DriveWake::JoinedShare(joined),
             Some(outcome) = session.description_outcomes.recv() => DriveWake::DescriptionOutcome(outcome),
             Some(event) = session.current.events.recv() => DriveWake::Peer(event),
             Some(event) = next_peer_event(&mut session.next) => DriveWake::NextPeer(event),
@@ -816,6 +891,7 @@ async fn drive(
                 DriveWake::DescriptionResend
             }
         };
+        working = Some((wake.name(), std::time::Instant::now()));
         let step = match wake {
             DriveWake::Callback(callback) => {
                 on_heap(|| {
@@ -851,6 +927,10 @@ async fn drive(
                     )
                 })
                 .await?
+            }
+            DriveWake::JoinedShare(joined) => {
+                announced_shares::on_joined(&mut session, options, live, control, timeline, joined);
+                setup::DriveStep::Stay
             }
             DriveWake::Peer(event) => {
                 on_heap(|| {
@@ -967,7 +1047,7 @@ async fn drive(
                 let links = inner.refresh_route(session.links.call_id());
                 if links != session.links {
                     record_recovery("address changed before ICE restart");
-                    session.links = links;
+                    announced_shares::move_to(&mut session, links);
                 }
                 on_heap(|| {
                     media_ticks::restart_ice(
@@ -1130,6 +1210,7 @@ async fn drive(
             setup::DriveStep::Stay => {}
         }
     }
+    record_slow_step(timeline, working.take());
     if session.software_audio.is_some() {
         timeline.record("software audio", "stopping before tear down");
         drop(session.software_audio);
@@ -1146,6 +1227,7 @@ enum Incoming {
 enum DriveWake {
     Callback(Incoming),
     EchoAdd(Result<()>),
+    JoinedShare(announced_shares::JoinedShare),
     Peer(PeerEvent),
     NextPeer(PeerEvent),
     Command(Option<CallCommand>),
@@ -1166,6 +1248,49 @@ enum DriveWake {
     ShareCarry,
     DescriptionOutcome(DescriptionOutcome),
     DescriptionResend,
+}
+
+impl DriveWake {
+    fn name(&self) -> &'static str {
+        match self {
+            DriveWake::Callback(_) => "Trouter callback",
+            DriveWake::EchoAdd(_) => "echo bot",
+            DriveWake::JoinedShare(_) => "shared content",
+            DriveWake::Peer(_) => "peer event",
+            DriveWake::NextPeer(_) => "next peer event",
+            DriveWake::Command(_) => "command",
+            DriveWake::MicrophoneOpened(_) => "microphone opened",
+            DriveWake::Stats => "stats",
+            DriveWake::Device(_) | DriveWake::DeviceSettle => "devices",
+            DriveWake::RestartIce | DriveWake::RestartDue => "ICE restart",
+            DriveWake::Reconnect => "reconnect",
+            DriveWake::Leave => "leave",
+            DriveWake::NextPeerTimeout => "next peer timeout",
+            DriveWake::Glare => "glare",
+            DriveWake::SamePeerTimeout | DriveWake::SamePeerGrace => "same peer timeout",
+            DriveWake::OutgoingTimeout => "outgoing timeout",
+            DriveWake::KeepAlive => "keep alive",
+            DriveWake::DescriptionOutcome(_) | DriveWake::DescriptionResend => "media description",
+            DriveWake::ShareCarry => "share on its own line",
+        }
+    }
+}
+
+const SLOW_STEP: Duration = Duration::from_millis(500);
+
+/// Names each step that kept the call loop from its next event, for the call report.
+fn record_slow_step(timeline: &Timeline, step: Option<(&'static str, std::time::Instant)>) {
+    if let Some((name, started)) = step
+        && started.elapsed() >= SLOW_STEP
+    {
+        timeline.record(
+            "call loop busy",
+            format!(
+                "{} ms in {name}, network waits included",
+                started.elapsed().as_millis()
+            ),
+        );
+    }
 }
 
 fn far_future() -> Instant {
@@ -1503,14 +1628,14 @@ mod tests {
             crate::VideoHub::new(presenter_updates.clone()),
             presenter_updates,
         );
-        let presenter_lines =
+        let mut presenter_lines =
             crate::video_layout::add_one_to_one_lines(&presenter, &factory).unwrap();
-        presenter_lines
-            .share
-            .as_ref()
-            .expect("reserved presentation line")
+        assert!(presenter_lines.share.is_none());
+        let presenter_share = crate::video_layout::add_share_line(&presenter, &factory).unwrap();
+        presenter_share
             .set_direction(RtpTransceiverDirection::SendOnly)
             .unwrap();
+        presenter_lines.share = Some(presenter_share);
         presenter_video.set_lines(presenter_lines).unwrap();
         presenter_video
             .start_share(&crate::screen::ShareSource {
@@ -1529,8 +1654,10 @@ mod tests {
         let offered_share_mid = presenter_video
             .share_mid()
             .expect("the presentation MID is assigned by the offer");
-        let plan = crate::video_layout::one_to_one_plan();
-        assert!(plan.screen_share_mids.contains(&offered_share_mid));
+        let plan = crate::sdp::OfferPlan {
+            screen_share_mids: vec![offered_share_mid.clone()],
+            ..Default::default()
+        };
 
         let mut next_number = 1000u32;
         let mut numbers = || {
@@ -1934,7 +2061,8 @@ mod tests {
     #[tokio::test]
     async fn the_opus_send_quality_of_an_incoming_call_stays_out_of_our_answer() {
         let offer =
-            from_teams_offer(include_str!("../../tests/fixtures/teams_p2p_offer.sdp")).unwrap();
+            crate::sdp::from_teams_offer(include_str!("../../tests/fixtures/teams_p2p_offer.sdp"))
+                .unwrap();
         let opus = offer
             .browser_sdp
             .lines()
@@ -2087,6 +2215,7 @@ mod tests {
 
     #[test]
     fn a_one_to_one_offer_has_audio_and_an_inactive_camera_until_the_camera_is_on() {
+        use crate::video_layout::ONE_TO_ONE_SHARE_MID;
         assert_eq!(
             directions(&directions_for(
                 Layout::OneToOne,
@@ -2130,6 +2259,7 @@ mod tests {
 
     #[test]
     fn a_share_offer_keeps_receiving_the_other_camera() {
+        use crate::video_layout::ONE_TO_ONE_SHARE_MID;
         assert_eq!(
             directions(&directions_for(
                 Layout::OneToOne,

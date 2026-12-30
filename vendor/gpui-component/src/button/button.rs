@@ -201,6 +201,8 @@ pub struct Button {
     /// as it is open. Kept apart from `selected` because the two states mean
     /// different things, even though they paint the same today.
     open: bool,
+    /// Whether a popover, menu or dropdown took this button as its trigger.
+    opens_popup: bool,
     toggled: Option<bool>,
     role: RoleOverride,
     variant: ButtonVariant,
@@ -251,6 +253,7 @@ impl Button {
             disabled: false,
             selected: false,
             open: false,
+            opens_popup: false,
             toggled: None,
             role: RoleOverride::default(),
             variant: ButtonVariant::default(),
@@ -551,6 +554,7 @@ impl Selectable for Button {
 
     fn open(mut self, open: bool) -> Self {
         self.open = open;
+        self.opens_popup = true;
         self
     }
 
@@ -734,7 +738,8 @@ impl RenderOnce for Button {
         let accessibility_label = self
             .accessibility_label
             .clone()
-            .or_else(|| self.label.clone());
+            .or_else(|| self.label.clone())
+            .or_else(|| self.tooltip.as_ref().map(|(text, _)| text.clone()));
         let content = h_flex()
             .id("label")
             .size_full()
@@ -809,6 +814,10 @@ impl RenderOnce for Button {
                 gpui::accesskit::Toggled::False
             })
         })
+        .when(self.opens_popup, |this| {
+            this.aria_expands_on_click(self.open)
+        })
+        .aria_disabled(disabled)
         .track_focus(&focus_handle)
         .tab_index(self.tab_index)
         .tab_stop(self.tab_stop)

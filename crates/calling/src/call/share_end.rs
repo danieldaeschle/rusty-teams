@@ -74,11 +74,11 @@ pub(super) fn sync_share_software_audio(
         }
         return;
     }
-    let wanted = share_software_wanted_for(
-        s.audio_disabled,
+    let wanted = software_wanted(
         s.mic_settings,
-        s.share_sound_wanted && s.local_video.share_live(),
-        live.audio.as_ref().is_some_and(AudioSetup::uses_devices),
+        s.share_sound_wanted,
+        &s.local_video,
+        live.audio.as_ref(),
     );
     // `settle_microphone` opens the microphone, after Resume or once the device is ready.
     // Opening it here as well would record during a hold or block on the device.
@@ -92,9 +92,10 @@ pub(super) fn sync_share_software_audio(
         );
         return;
     }
+    let remote_silent = s.remote_audio_inactive || (!s.is_meeting && s.remote_hold);
     let muted = share_software_muted(
         s.muted,
-        s.local_hold,
+        s.local_hold || remote_silent,
         s.hold_asked(),
         control.silence_waits(s.muted),
     );
@@ -107,11 +108,13 @@ pub(super) fn sync_share_software_audio(
             s.software_audio.as_ref(),
         );
     }
+    let on_hold = s.direct_hold(control) || remote_silent;
     sync_software_audio(
         &s.factory,
         options,
         &s.input,
         muted,
+        on_hold,
         s.remote_audio.clone(),
         &s.current.peer,
         &s.track,
@@ -130,17 +133,6 @@ fn share_software_muted(
     silence_waits: bool,
 ) -> bool {
     muted || local_hold || hold_asked || silence_waits
-}
-
-fn share_software_wanted_for(
-    audio_disabled: bool,
-    mic_settings: MicSettings,
-    sharing_sound: bool,
-    uses_devices: bool,
-) -> Option<SoftwareAudioPlan> {
-    (!audio_disabled)
-        .then(|| SoftwareAudioPlan::wanted(mic_settings, sharing_sound, uses_devices))
-        .flatten()
 }
 
 #[cfg(test)]
@@ -167,25 +159,5 @@ mod tests {
             false,
             control.silence_waits(false),
         ));
-    }
-
-    #[test]
-    fn share_software_wanted_stays_none_when_audio_is_disabled() {
-        let music_mode = MicSettings {
-            music_mode: true,
-            ..Default::default()
-        };
-        assert!(
-            share_software_wanted_for(false, music_mode, false, true).is_some(),
-            "music mode with devices normally requests software audio"
-        );
-        assert!(
-            share_software_wanted_for(true, music_mode, false, true).is_none(),
-            "listen-only calls must never restart music-mode microphone capture"
-        );
-        assert!(
-            share_software_wanted_for(true, music_mode, true, true).is_none(),
-            "listen-only calls must keep software audio disabled"
-        );
     }
 }

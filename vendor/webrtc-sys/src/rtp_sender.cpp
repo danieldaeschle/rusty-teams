@@ -18,7 +18,13 @@
 #include "livekit/jsep.h"
 
 #include <memory>
+#include <algorithm>
+#include <cstdint>
+#include <mutex>
 #include <optional>
+#include <string>
+#include <unordered_map>
+#include <utility>
 
 #include "api/video_codecs/sdp_video_format.h"
 #include "api/video_codecs/video_encoder_factory.h"
@@ -137,6 +143,51 @@ class FixedVideoEncoderSelector final
   std::optional<webrtc::SdpVideoFormat> current_encoder_;
 };
 
+// The transaction the last get_parameters of each sender handed out. Every
+// RtpSender here is a short-lived wrapper, so this is keyed by WebRTC's object.
+// Only the newest kMaxSenders are kept: a read without a write leaves an entry,
+// and nothing here learns when a sender goes away.
+class Transactions {
+ public:
+  static Transactions& Instance() {
+    static Transactions* transactions = new Transactions();
+    return *transactions;
+  }
+
+  void Remember(const webrtc::RtpSenderInterface* sender, std::string id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    last_[sender] = Entry{std::move(id), ++reads_};
+    if (last_.size() > kMaxSenders) {
+      last_.erase(std::min_element(
+          last_.begin(), last_.end(), [](const auto& left, const auto& right) {
+            return left.second.read < right.second.read;
+          }));
+    }
+  }
+
+  // True once, and only for the last transaction.
+  bool Take(const webrtc::RtpSenderInterface* sender, const std::string& id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto last = last_.find(sender);
+    if (last == last_.end() || last->second.id != id) {
+      return false;
+    }
+    last_.erase(last);
+    return true;
+  }
+
+ private:
+  struct Entry {
+    std::string id;
+    uint64_t read = 0;
+  };
+  static constexpr size_t kMaxSenders = 256;
+
+  std::mutex mutex_;
+  uint64_t reads_ = 0;
+  std::unordered_map<const webrtc::RtpSenderInterface*, Entry> last_;
+};
+
 }  // namespace
 
 
@@ -198,11 +249,72 @@ rust::Vec<RtpEncodingParameters> RtpSender::init_send_encodings() const {
 }
 
 RtpParameters RtpSender::get_parameters() const {
-  return to_rust_rtp_parameters(sender_->GetParameters());
+  webrtc::RtpParameters native = sender_->GetParameters();
+  Transactions::Instance().Remember(sender_.get(), native.transaction_id);
+  return to_rust_rtp_parameters(native);
 }
 
 void RtpSender::set_parameters(RtpParameters params) const {
-  auto error = sender_->SetParameters(to_native_rtp_parameters(params));
+  // SetParameters holds the signaling thread until the encoder has taken the
+  // parameters, which can last seconds while a hardware encoder starts. Every
+  // other call on that thread waits with it, so only wait for the worker thread
+  // here. It applies the parameters and reports every refusal; what the encoder
+  // says later is logged.
+  struct Outcome {
+    std::mutex mutex;
+    bool returned = false;
+    webrtc::RTCError error = webrtc::RTCError::OK();
+  };
+  // A sender without a media channel drops the update without calling back.
+  struct Reply {
+    std::shared_ptr<Outcome> outcome;
+    explicit Reply(std::shared_ptr<Outcome> to) : outcome(std::move(to)) {}
+    Reply(Reply&&) = default;
+    ~Reply() {
+      if (outcome) {
+        Finish(webrtc::RTCError(webrtc::RTCErrorType::INVALID_STATE,
+                                "the sender has no media channel"));
+      }
+    }
+    void Finish(webrtc::RTCError result) {
+      auto to = std::move(outcome);
+      std::lock_guard<std::mutex> lock(to->mutex);
+      if (!to->returned) {
+        to->error = std::move(result);
+      } else if (!result.ok()) {
+        RTC_LOG(LS_WARNING) << "Sender parameters failed in the encoder: "
+                            << result.message();
+      }
+    }
+  };
+  auto outcome = std::make_shared<Outcome>();
+  webrtc::RtpParameters native = to_native_rtp_parameters(params);
+  webrtc::Thread* signaling = rtc_runtime_->signaling_thread();
+  signaling->BlockingCall([&] {
+    if (!Transactions::Instance().Take(sender_.get(), native.transaction_id)) {
+      Reply(outcome).Finish(webrtc::RTCError(
+          webrtc::RTCErrorType::INVALID_MODIFICATION,
+          "the parameters are not from the last get_parameters"));
+      return;
+    }
+    // An earlier update that completes late ends WebRTC's own transaction, so
+    // take a new one in the same task.
+    native.transaction_id = sender_->GetParameters().transaction_id;
+    sender_->SetParametersAsync(
+        native, [reply = Reply(outcome)](webrtc::RTCError result) mutable {
+          reply.Finish(std::move(result));
+        });
+  });
+  // Both threads run their tasks in order: after these two, a refusal from the
+  // worker thread has arrived.
+  rtc_runtime_->worker_thread()->BlockingCall([] {});
+  signaling->BlockingCall([] {});
+  webrtc::RTCError error = webrtc::RTCError::OK();
+  {
+    std::lock_guard<std::mutex> lock(outcome->mutex);
+    outcome->returned = true;
+    error = std::move(outcome->error);
+  }
   if (!error.ok())
     throw std::runtime_error(serialize_error(to_error(error)));
 }

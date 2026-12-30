@@ -2,21 +2,22 @@
 // Acquires a SkypeToken via consumer authz inside the page (never returned to Rust),
 // then calls chatsvc/CSA with X-Skypetoken (or AMS with skype_token). Cookies alone are not enough.
 try {
-  // Both attempts share the download deadline. The authz request has its own timeout.
-  const signal = args.timeoutMs ? AbortSignal.timeout(args.timeoutMs) : undefined;
+  // Both attempts share the deadline. The authz request has its own timeout. Every request has
+  // an end: the app does not navigate this page while a script runs in it.
+  const signal = AbortSignal.timeout(args.timeoutMs || 180000);
   const cache = (window.__rustyTeamsPersonalSkype = window.__rustyTeamsPersonalSkype || {});
+  const readTokenCache = __TOKEN_CACHE__;
+  const unsealed = (window.__rustyTeamsUnsealed = window.__rustyTeamsUnsealed || new Map());
+  let entries = [];
+  const readEntries = async () => {
+    entries = await readTokenCache(unsealed);
+  };
+  await readEntries();
+
   const activeHomeAccountId = () => {
     let activeHome = null;
     const homes = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i) || "";
-      let entry;
-      try {
-        entry = JSON.parse(localStorage.getItem(key));
-      } catch (error) {
-        continue;
-      }
-      if (!entry || typeof entry !== "object") continue;
+    for (const [key, entry] of entries) {
       if (key.endsWith("active-account-filters") && entry.homeAccountId) {
         activeHome = entry.homeAccountId;
       }
@@ -33,25 +34,18 @@ try {
     return { home: homes.length === 1 ? homes[0] : null, ambiguous: false };
   };
 
-  const findBearer = (pattern, now, identity) => {
+  const findBearer = (pattern, now, identity, rejected) => {
     if (identity && identity.ambiguous) return null;
     const requiredHome = identity ? identity.home : null;
     let bearer = null;
     let bestExpires = 0;
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      let entry;
-      try {
-        entry = JSON.parse(localStorage.getItem(key));
-      } catch (error) {
-        continue;
-      }
+    for (const [, entry] of entries) {
       if (
-        !entry ||
         entry.credentialType !== "AccessToken" ||
         (entry.tokenType && entry.tokenType !== "Bearer") ||
         typeof entry.secret !== "string" ||
-        !entry.secret
+        !entry.secret ||
+        entry.secret === rejected
       ) {
         continue;
       }
@@ -69,6 +63,76 @@ try {
       bestExpires = expires;
     }
     return bearer;
+  };
+
+  const BEARER_SCOPES = {
+    "auth.fl": "https://auth.fl.teams.microsoft.com/teams.auth.readwrite",
+    "mtsvc.fl": "https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite",
+    "personal.files": "https://my.microsoftpersonalcontent.com/v2/files.readwrite.all",
+  };
+
+  const BEARER_PATTERNS = {
+    "personal.files": /https:\/\/my\.microsoftpersonalcontent\.com\/v2\/files\.readwrite\.all/i,
+  };
+
+  // Teams web renews a token only when it asks for something itself, which a hidden page may never
+  // do. Then the page's own refresh token gets one, as MSAL would, kept in this page only.
+  const renewBearer = async (service, identity) => {
+    const now = Date.now();
+    const refreshToken = entries
+      .map(([, entry]) => entry)
+      .filter(
+        (entry) =>
+          entry.credentialType === "RefreshToken" &&
+          entry.homeAccountId === identity.home &&
+          entry.secret &&
+          (!entry.expiresOn || Number(entry.expiresOn) * 1000 > now),
+      )
+      .sort((first, second) => Number(second.lastUpdatedAt || 0) - Number(first.lastUpdatedAt || 0))[0];
+    const tenant = (identity.home || "").split(".")[1];
+    if (!refreshToken || !tenant) return null;
+    const response = await fetch("https://login.microsoftonline.com/" + tenant + "/oauth2/v2.0/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+      body: new URLSearchParams({
+        client_id: refreshToken.clientId,
+        grant_type: "refresh_token",
+        refresh_token: refreshToken.secret,
+        scope: BEARER_SCOPES[service] + " openid profile offline_access",
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!response.ok) return null;
+    const answer = await response.json();
+    return answer.access_token
+      ? { token: answer.access_token, until: now + Number(answer.expires_in || 0) * 1000 }
+      : null;
+  };
+
+  const bearerFor = async (service, identity, forceRefresh = false) => {
+    const renewals = (cache.renewals = cache.renewals || {});
+    const rejectedBearers = (cache.rejectedBearers = cache.rejectedBearers || {});
+    const key = identity && identity.home ? service + "|" + identity.home : null;
+    const rejected = key ? rejectedBearers[key] : null;
+    const pattern =
+      BEARER_PATTERNS[service] ||
+      new RegExp(service.replace(".", "\\.") + "\\.teams\\.microsoft\\.com", "i");
+    const stored = forceRefresh ? null : findBearer(pattern, Date.now(), identity, rejected);
+    if (stored || !BEARER_SCOPES[service] || !identity || identity.ambiguous || !identity.home) {
+      return stored;
+    }
+    const known = renewals[key];
+    if (forceRefresh || !known || (!known.running && known.until <= Date.now() + 60000)) {
+      const renewal = { running: true, token: null, until: 0 };
+      renewals[key] = renewal;
+      renewal.done = renewBearer(service, identity)
+        .catch(() => null)
+        .then((renewed) => {
+          Object.assign(renewal, renewed || { until: Date.now() + 5 * 60000 }, { running: false });
+        });
+    }
+    await renewals[key].done;
+    return renewals[key].token;
   };
 
   // Requests run side by side; those without a token wait for the one that is fetching it.
@@ -107,9 +171,45 @@ try {
     return cache.acquiring;
   };
 
+  // Where the account's own presence service is, such as https://teams.live.com/ups/global. Only on
+  // this origin: the requests to it carry the middle-tier bearer.
+  const presenceBase = (address) => {
+    try {
+      const url = new URL(address, "https://teams.live.com/");
+      const base = url.pathname.match(/^\/ups\/[a-z0-9-]+/i);
+      return url.origin === "https://teams.live.com" && base ? url.origin + base[0] : null;
+    } catch (error) {
+      return null;
+    }
+  };
+
+  const target = () => {
+    const url = args.url || "";
+    return cache.presence
+      ? url.replace(/^https:\/\/teams\.live\.com\/ups\/[a-z0-9-]+(?=\/)/i, cache.presence)
+      : url;
+  };
+
+  // With `BehaviorOverride: redirectAs404` the service names the right place of the account in the
+  // Location of a 404. Teams web goes there and stays with it.
+  const send = async (init) => {
+    let response = await fetch(target(), init);
+    for (let moves = 0; moves < 3 && response.status === 404; moves++) {
+      const moved = /^https:\/\/teams\.live\.com\/ups\//i.test(args.url || "")
+        ? presenceBase(response.headers.get("Location"))
+        : null;
+      if (!moved || moved === cache.presence) break;
+      cache.presence = moved;
+      if (response.body) await response.body.cancel();
+      response = await fetch(target(), init);
+    }
+    return response;
+  };
+
   const fetchSkype = async (identity) => {
     const now = Date.now();
-    const bearer = findBearer(/auth\.fl\.teams\.microsoft\.com/i, now, identity);
+    await readEntries();
+    const bearer = await bearerFor("auth.fl", identity);
     if (!bearer) {
       return { error: { status: 0, body: "no auth.fl.teams access token on the personal page" } };
     }
@@ -144,13 +244,16 @@ try {
       return { error: { status: 0, body: "authz_no_skypetoken" } };
     }
     const amsUrl = answer.regionGtms && answer.regionGtms.ams;
+    const presence = presenceBase(answer.regionGtms && answer.regionGtms.presenceUPS);
     // Only publish into the shared cache if this identity is still active, so a late
     // overlapping acquisition from a previous account cannot clobber the active token.
+    await readEntries();
     const latest = activeHomeAccountId();
     if (!latest.ambiguous && latest.home === identity.home) {
       cache.token = skype;
       cache.homeAccountId = identity.home;
       cache.ams = amsUrl;
+      cache.presence = presence;
       cache.expires = now + Number((answer.skypeToken && answer.skypeToken.expiresIn) || 3600) * 1000;
     }
     return { token: skype, ams: amsUrl, fresh: true };
@@ -161,7 +264,7 @@ try {
     if (!forceRefresh && cache.imageAuthExpires && cache.imageAuthExpires > now + 60000) {
       return { ok: true };
     }
-    const mtBearer = findBearer(/mtsvc\.fl\.teams\.microsoft\.com/i, now, currentIdentity);
+    const mtBearer = await bearerFor("mtsvc.fl", currentIdentity);
     if (!mtBearer) {
       return { error: { status: 0, body: "no mtsvc.fl.teams access token on the personal page" } };
     }
@@ -174,6 +277,7 @@ try {
           "X-Skypetoken": skypeToken,
           "x-ms-client-type": "web",
         },
+        signal,
       });
       if (!res.ok) {
         return { error: { status: res.status, body: "imageauth_http_" + res.status } };
@@ -185,8 +289,7 @@ try {
     }
   };
 
-  const buildInit = (skypeToken) => {
-    const now = Date.now();
+  const buildInit = async (skypeToken) => {
     const headers = { ...(args.headers || {}) };
     if (args.authMode === "cookie") {
       return {
@@ -224,12 +327,13 @@ try {
     ) {
       headers["Content-Type"] = "application/json";
     }
-    // Middle-tier (/api/mt/…) needs the mtsvc MSAL access token from page storage.
+    // Middle-tier (/api/mt/…) and presence writes (/ups/…, #984) need the mtsvc MSAL access
+    // token from page storage.
     // Restrict to the teams.live.com origin so a service-provided calling URL on
     // another host can never receive the middle-tier bearer.
     const sameOrigin = /^https:\/\/teams\.live\.com\//i.test(args.url || "");
-    if (sameOrigin && /^https:\/\/teams\.live\.com\/api\/mt\//i.test(args.url || "")) {
-      const mtBearer = findBearer(/mtsvc\.fl\.teams\.microsoft\.com/i, now, currentIdentity);
+    if (sameOrigin && /^https:\/\/teams\.live\.com\/(?:api\/mt|ups)\//i.test(args.url || "")) {
+      const mtBearer = await bearerFor("mtsvc.fl", currentIdentity);
       if (!mtBearer) {
         return { error: { status: 0, body: "no mtsvc.fl.teams access token on the personal page" } };
       }
@@ -272,16 +376,17 @@ try {
       method: "POST",
       headers: { ...auth, "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
-        type: "pish/image",
+        type: args.upload.object,
         permissions: { [args.upload.conversationId]: ["read"] },
         sharingMode: "Inline",
         filename: args.upload.filename,
       }),
+      signal,
     });
     if (!created.ok) return refused("create", created);
     const id = (await created.json()).id;
     const bytes = Uint8Array.from(atob(args.upload.base64), (character) => character.charCodeAt(0));
-    const stored = await fetch(objects + encodeURIComponent(id) + "/content/imgpsh", {
+    const stored = await fetch(objects + encodeURIComponent(id) + "/content/" + args.upload.content, {
       method: "PUT",
       headers: {
         ...auth,
@@ -289,10 +394,114 @@ try {
         "Content-Range": `bytes 0-${bytes.length - 1}/${bytes.length}`,
       },
       body: bytes,
+      signal,
     });
     if (!stored.ok) return refused("put", stored);
     return { status: stored.status, body: { id, base: ams.origin } };
   };
+
+  const readResponse = async (response) => {
+    if (args.binary && response.ok) {
+      let blob;
+      if (args.maxBytes) {
+        const length = Number(response.headers.get("Content-Length"));
+        if (Number.isFinite(length) && length > args.maxBytes) {
+          if (response.body) await response.body.cancel();
+          return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+        }
+        if (response.body && typeof response.body.getReader === "function") {
+          const reader = response.body.getReader();
+          const chunks = [];
+          let total = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > args.maxBytes) {
+              await reader.cancel();
+              return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+            }
+            chunks.push(value);
+          }
+          blob = new Blob(chunks, { type: response.headers.get("Content-Type") || "" });
+        } else {
+          blob = await response.blob();
+          if (blob.size > args.maxBytes) {
+            return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
+          }
+        }
+      } else {
+        blob = await response.blob();
+      }
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+      return {
+        status: response.status,
+        retryAfter: response.headers.get("Retry-After"),
+        body: { base64, contentType: blob.type || response.headers.get("Content-Type") || "" },
+      };
+    }
+    const text = await response.text();
+    let body = text;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch (error) {}
+    return {
+      status: response.status,
+      retryAfter: response.headers.get("Retry-After"),
+      body,
+    };
+  };
+
+  // Personal OneDrive downloads use their own bearer token (never the Skype token), sent in the
+  // POST form body with redirect: "error" so the token can never be forwarded on a 307/308.
+  if (args.authMode === "personal_content") {
+    let parsed;
+    try {
+      parsed = new URL(args.url || "");
+    } catch (error) {
+      return { status: 0, body: "invalid_personal_content_url" };
+    }
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.port ||
+      parsed.hostname.toLowerCase() !== "my.microsoftpersonalcontent.com" ||
+      !/^\/personal\/[^/]+\/_layouts\/15\/download\.aspx$/i.test(parsed.pathname)
+    ) {
+      return { status: 0, body: "untrusted_personal_content_url" };
+    }
+    const sendContent = async (token) =>
+      fetch(parsed.href, {
+        method: "POST",
+        credentials: "omit",
+        redirect: "error",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ access_token: token }).toString(),
+        signal,
+      });
+    let contentBearer = await bearerFor("personal.files", currentIdentity, false);
+    if (!contentBearer) {
+      return { status: 0, body: "no personal content access token on the personal page" };
+    }
+    let response = await sendContent(contentBearer);
+    if (response.status === 401) {
+      signal.throwIfAborted();
+      if (currentIdentity && currentIdentity.home) {
+        const rejectedBearers = (cache.rejectedBearers = cache.rejectedBearers || {});
+        rejectedBearers["personal.files|" + currentIdentity.home] = contentBearer;
+      }
+      const renewedBearer = await bearerFor("personal.files", currentIdentity, true);
+      if (renewedBearer && renewedBearer !== contentBearer) {
+        if (response.body) await response.body.cancel();
+        response = await sendContent(renewedBearer);
+      }
+    }
+    return await readResponse(response);
+  }
 
   // A token cached by an older script has no AMS host next to it.
   let acquired = await acquireSkype(Boolean(args.upload) && !cache.ams);
@@ -300,6 +509,7 @@ try {
   if (args.upload) {
     const uploaded = await uploadImage(acquired.token, acquired.ams);
     if (uploaded.status !== 401 || acquired.fresh) return uploaded;
+    signal.throwIfAborted();
     acquired = await acquireSkype(true);
     if (acquired.error) return acquired.error;
     return await uploadImage(acquired.token, acquired.ams);
@@ -308,12 +518,12 @@ try {
     const primed = await ensureImageAuthCookie(acquired.token, false);
     if (primed.error) return primed.error;
   }
-  const fetchInit = (init) => (signal ? { ...init, signal } : init);
-  let built = buildInit(acquired.token);
+  const fetchInit = (init) => ({ ...init, signal });
+  let built = await buildInit(acquired.token);
   if (built.error) return built.error;
-  let response = await fetch(args.url, fetchInit(built.init));
+  let response = await send(fetchInit(built.init));
   if (response.status === 401 && (!acquired.fresh || args.authMode === "cookie")) {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     // Another request may have renewed it already.
     const renewed = cache.token && cache.token !== acquired.token;
     if (!renewed) {
@@ -327,64 +537,12 @@ try {
       const primed = await ensureImageAuthCookie(acquired.token, true);
       if (primed.error) return primed.error;
     }
-    built = buildInit(acquired.token);
+    await readEntries();
+    built = await buildInit(acquired.token);
     if (built.error) return built.error;
-    response = await fetch(args.url, fetchInit(built.init));
+    response = await send(fetchInit(built.init));
   }
-  if (args.binary && response.ok) {
-    let blob;
-    if (args.maxBytes) {
-      const length = Number(response.headers.get("Content-Length"));
-      if (Number.isFinite(length) && length > args.maxBytes) {
-        if (response.body) await response.body.cancel();
-        return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
-      }
-      if (response.body && typeof response.body.getReader === "function") {
-        const reader = response.body.getReader();
-        const chunks = [];
-        let total = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          total += value.byteLength;
-          if (total > args.maxBytes) {
-            await reader.cancel();
-            return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
-          }
-          chunks.push(value);
-        }
-        blob = new Blob(chunks, { type: response.headers.get("Content-Type") || "" });
-      } else {
-        blob = await response.blob();
-        if (blob.size > args.maxBytes) {
-          return { status: 413, body: "file exceeds " + args.maxBytes + " byte limit" };
-        }
-      }
-    } else {
-      blob = await response.blob();
-    }
-    const base64 = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
-    return {
-      status: response.status,
-      retryAfter: response.headers.get("Retry-After"),
-      body: { base64, contentType: blob.type || response.headers.get("Content-Type") || "" },
-    };
-  }
-  const text = await response.text();
-  let body = text;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch (error) {}
-  return {
-    status: response.status,
-    retryAfter: response.headers.get("Retry-After"),
-    body,
-  };
+  return await readResponse(response);
 } catch (error) {
   // Let Session::run_page_script retry when the tab document is still settling after navigation.
   if (error && error.name === "SecurityError") throw error;

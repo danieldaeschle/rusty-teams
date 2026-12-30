@@ -1,11 +1,13 @@
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
+    input::{Input, InputState},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-    switch::Switch,
     tooltip::Tooltip,
     v_flex,
 };
@@ -13,21 +15,24 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::call_banner::{banner_text, call_banner};
 use super::call_extras::open_invite_picker;
 use super::call_organizer::{pill, tile_menu};
 use super::call_toolbar::{counted_tool_face, on_tool_click};
-use super::call_view::BANNER_HEIGHT;
 use super::camera_menu::MENU_WIDTH;
+use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
+use super::label_reason_dialog::ask_label_reason;
+use super::meeting_options::{EditOptions, meeting_options_body};
 use super::scroll_edge::with_top_edge;
 use super::widgets::{Corner, corner_badge_at, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{
-    ActiveCall, CallModel, OptionsDialog, PeopleSections, PersonRow, people_count, people_sections,
+    ActiveCall, CallKind, CallModel, PeopleSections, PersonRow, TransferCandidate, people_count,
+    people_sections,
 };
+use crate::fuzzy;
 use crate::i18n::{tr, tr_with};
-use crate::notice::truncated;
 use crate::theme::{self, ElevatedSurface as _};
-use calling::MeetingOptions;
 
 const HEADER_HEIGHT: f32 = 48.;
 const PEOPLE_SCROLL_DIVIDER: &str = "shell/islands/main/call-people/divider-scroll";
@@ -35,12 +40,12 @@ const ROW_HEIGHT: f32 = 44.;
 const AVATAR_SIZE: f32 = 28.;
 const MORE_SIZE: f32 = 24.;
 const SECTION_HEIGHT: f32 = 32.;
+const SEARCH_HEIGHT: f32 = 32.;
+const MAX_OTHERS: usize = 6;
 const NAME_LIMIT: usize = 26;
 const STATE_ICON: f32 = 15.;
 const DIALOG_WIDTH: f32 = 460.;
 const DIALOG_BACKDROP: f32 = 0.55;
-const FIELD_HEIGHT: f32 = 36.;
-const DROPDOWN_WIDTH: f32 = 210.;
 const HANDS_BADGE_RISE: f32 = 9.;
 
 fn dark_text() -> Hsla {
@@ -91,7 +96,7 @@ pub fn lock_chip(model: &CallModel) -> Option<AnyElement> {
             .rounded_full()
             .bg(theme::amber())
             .text_color(dark_text())
-            .text_size(px(12.))
+            .text_size(theme::text_small())
             .font_weight(FontWeight::SEMIBOLD)
             .child(icon(IconName::Lock, 13., dark_text()))
             .child(tr("calls.people.locked"))
@@ -105,20 +110,8 @@ pub fn lock_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEleme
     }
     let app = app.clone();
     Some(
-        h_flex()
-            .id("call-lock-banner")
-            .w_full()
-            .h(px(BANNER_HEIGHT))
-            .flex_none()
-            .px(px(20.))
-            .gap(px(12.))
-            .items_center()
-            .justify_center()
-            .bg(theme::surface_raised())
-            .text_color(theme::text())
-            .text_size(px(13.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(tr("calls.people.locked_detail"))
+        call_banner("call-lock-banner", theme::surface_raised(), theme::text())
+            .child(banner_text(tr("calls.people.locked_detail")))
             .child(
                 pill("call-lock-unlock", tr("calls.people.unlock"), false).on_click(
                     move |_, _, cx| app.update(cx, |state, cx| state.set_call_lock(false, cx)),
@@ -145,7 +138,9 @@ fn people_menu(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
         .item(
             PopupMenuItem::new(tr("calls.people.mute_all"))
                 .icon(IconName::MicOff)
-                .on_click(move |_, _, cx| mute_app.update(cx, |state, cx| state.mute_all_call(cx))),
+                .on_click(move |_, window, cx| {
+                    confirm_meeting_action(&mute_app, MeetingAction::MuteAll, window, cx)
+                }),
         )
         .item(
             PopupMenuItem::new(if capability.locked {
@@ -158,8 +153,11 @@ fn people_menu(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> P
             } else {
                 IconName::Lock
             })
-            .on_click(move |_, _, cx| {
-                lock_app.update(cx, |state, cx| state.set_call_lock(!capability.locked, cx))
+            .on_click(move |_, window, cx| {
+                if !capability.locked {
+                    return confirm_meeting_action(&lock_app, MeetingAction::Lock, window, cx);
+                }
+                lock_app.update(cx, |state, cx| state.set_call_lock(false, cx))
             }),
         )
         .item(
@@ -284,7 +282,7 @@ fn section_header(title: String, action: Option<AnyElement>) -> Div {
         .px(px(20.))
         .items_center()
         .justify_between()
-        .text_size(px(12.))
+        .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
         .child(title)
@@ -301,7 +299,7 @@ fn hand_badge(position: usize) -> Div {
         .rounded_full()
         .bg(theme::amber())
         .text_color(dark_text())
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .font_weight(FontWeight::SEMIBOLD)
         .child(icon(IconName::Hand, 11., dark_text()))
         .child(position.to_string())
@@ -339,6 +337,8 @@ fn person_row(
             .then(|| state.directory.me.as_ref().map(|me| me.user_id.clone()))
             .flatten()
     });
+    let own_name = state.directory.me.as_ref().filter(|_| row.own);
+    let avatar_name = own_name.map_or(row.name.as_str(), |me| me.display_name.as_str());
     let subtitle = if row.ringing {
         Some(tr("calls.people.ringing"))
     } else if row.on_hold {
@@ -363,7 +363,7 @@ fn person_row(
         .child(person_avatar(
             &state.directory,
             user_id.as_deref(),
-            &row.name,
+            avatar_name,
             AVATAR_SIZE,
         ))
         .child(
@@ -373,14 +373,14 @@ fn person_row(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(truncated(&row.name, NAME_LIMIT)),
+                        .child(state.directory.tagged_name(&row.mri, &row.name, NAME_LIMIT)),
                 )
                 .children(subtitle.map(|text| {
                     div()
                         .truncate()
-                        .text_size(px(11.))
+                        .text_size(theme::text_caption())
                         .text_color(theme::text_muted())
                         .child(text)
                 })),
@@ -442,8 +442,8 @@ fn lobby_section(
         .label(tr("calls.people.admit_all"))
         .ghost()
         .xsmall()
-        .on_click(move |_, _, cx| {
-            admit_all_app.update(cx, |state, cx| state.admit_all_call_guests(cx))
+        .on_click(move |_, window, cx| {
+            confirm_meeting_action(&admit_all_app, MeetingAction::AdmitAll, window, cx)
         })
         .into_any_element();
     Some(
@@ -481,9 +481,13 @@ fn lobby_section(
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.))
+                            .text_size(theme::text_label())
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(truncated(&guest.name, NAME_LIMIT)),
+                            .child(state.directory.tagged_name(
+                                &guest.mri,
+                                &guest.name,
+                                NAME_LIMIT,
+                            )),
                     )
                     .child(
                         Button::new(SharedString::from(format!(
@@ -515,21 +519,117 @@ fn lobby_section(
     )
 }
 
+pub struct PeopleSearch {
+    pub input: Entity<InputState>,
+    pub query: String,
+}
+
+fn search_field(search: &Entity<InputState>) -> Div {
+    div().w_full().flex_none().px(px(12.)).pb(px(8.)).child(
+        h_flex()
+            .debug_selector(|| "call-people-search".into())
+            .w_full()
+            .h(px(SEARCH_HEIGHT))
+            .px(px(8.))
+            .gap(px(6.))
+            .items_center()
+            .rounded(px(6.))
+            .bg(theme::surface_raised())
+            .child(icon(IconName::Search, 14., theme::text_muted()))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(search)
+                        .appearance(false)
+                        .bordered(false)
+                        .cleanable(true),
+                ),
+            ),
+    )
+}
+
+fn other_row(
+    app: &Entity<AppState>,
+    state: &AppState,
+    person: TransferCandidate,
+    search: Option<&PeopleSearch>,
+) -> Stateful<Div> {
+    let (app, search) = (app.clone(), search.map(|search| search.input.clone()));
+    let name = person.name.clone();
+    h_flex()
+        .id(SharedString::from(format!(
+            "call-people-other-{}",
+            person.mri
+        )))
+        .w_full()
+        .h(px(ROW_HEIGHT))
+        .flex_none()
+        .px(px(20.))
+        .gap(px(8.))
+        .items_center()
+        .child(person_avatar(
+            &state.directory,
+            person.user_id.as_deref(),
+            &name,
+            AVATAR_SIZE,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(theme::text_label())
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(name),
+        )
+        .child(
+            Button::new(SharedString::from(format!(
+                "call-people-invite-{}",
+                person.mri
+            )))
+            .label(tr("common.invite"))
+            .xsmall()
+            .on_click(move |_, window, cx| {
+                if let Some(search) = &search {
+                    search.update(cx, |search, cx| search.set_value("", window, cx));
+                }
+                app.update(cx, |state, cx| state.invite_call_person(person.clone(), cx))
+            }),
+        )
+}
+
 pub fn people_panel(
     app: &Entity<AppState>,
     state: &AppState,
     call: &ActiveCall,
+    search: Option<&PeopleSearch>,
 ) -> Option<AnyElement> {
     call.people_open.then_some(())?;
     let model = &call.model;
-    let sections = people_sections(model);
+    let query = search.map_or("", |search| search.query.trim());
+    let sections = people_sections(model).found(query);
+    let others = if query.is_empty() || !model.can_invite() {
+        Vec::new()
+    } else {
+        let candidates: Vec<(String, TransferCandidate)> = state
+            .invite_candidates()
+            .into_iter()
+            .map(|candidate| (candidate.name.clone(), candidate))
+            .collect();
+        fuzzy::rank(query, &candidates, MAX_OTHERS)
+    };
+    let nobody = !query.is_empty()
+        && others.is_empty()
+        && sections.groups.is_empty()
+        && (sections.lobby.is_empty() || !model.can_admit());
     let lower_all = model.can_lower_hands().then(|| {
         let app = app.clone();
         Button::new("call-people-lower-all")
             .label(tr("calls.people.lower_all"))
             .ghost()
             .xsmall()
-            .on_click(move |_, _, cx| app.update(cx, |state, cx| state.lower_all_call_hands(cx)))
+            .on_click(move |_, window, cx| {
+                confirm_meeting_action(&app, MeetingAction::LowerHands, window, cx)
+            })
             .into_any_element()
     });
     let body = v_flex()
@@ -574,7 +674,29 @@ pub fn people_panel(
                         .iter()
                         .map(|row| person_row(app, state, "group", row)),
                 )
-        }));
+        }))
+        .when(!others.is_empty(), |list| {
+            let title = if matches!(model.kind, CallKind::Meeting) {
+                tr("calls.people.not_in_meeting")
+            } else {
+                tr("calls.people.not_in_call")
+            };
+            list.child(section_header(title, None)).children(
+                others
+                    .into_iter()
+                    .map(|person| other_row(app, state, person, search)),
+            )
+        })
+        .when(nobody, |list| {
+            list.child(
+                div()
+                    .px(px(20.))
+                    .py(px(12.))
+                    .text_size(theme::text_label())
+                    .text_color(theme::text_muted())
+                    .child(tr("calls.people.no_results")),
+            )
+        });
     Some(
         v_flex()
             .id("call-people-panel")
@@ -586,6 +708,7 @@ pub fn people_panel(
             .overflow_hidden()
             .bg(theme::surface())
             .child(panel_header(app, model, sections.count))
+            .children(search.map(|search| search_field(&search.input)))
             .child(with_top_edge(
                 body,
                 &call.people_scroll,
@@ -595,184 +718,13 @@ pub fn people_panel(
     )
 }
 
-/// The calling crate keeps English choice labels; the label doubles as the lookup key.
-fn choice_text(label: &str) -> String {
-    let slug = label
-        .to_lowercase()
-        .split(|character: char| !character.is_ascii_alphanumeric())
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("_");
-    tr(&format!("calls.options.choice.{slug}"))
-}
-
-fn choice_label(choices: &[(&str, &str)], value: &str) -> String {
-    choices
-        .iter()
-        .find(|(wire, _)| *wire == value)
-        .map_or_else(|| value.to_owned(), |(_, label)| choice_text(label))
-}
-
-fn choice_dropdown(
-    id: &'static str,
-    app: &Entity<AppState>,
-    choices: &'static [(&'static str, &'static str)],
-    current: &str,
-    edit: fn(&mut MeetingOptions, &str),
-) -> AnyElement {
-    let app = app.clone();
-    let current = current.to_owned();
-    Button::new(id)
-        .label(choice_label(choices, &current))
-        .icon(IconName::ChevronDown)
-        .ghost()
-        .h(px(FIELD_HEIGHT))
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
-            let mut popup = popup.min_w(px(DROPDOWN_WIDTH));
-            if !choices.iter().any(|(wire, _)| *wire == current) {
-                popup = popup.item(PopupMenuItem::new(current.clone()).checked(true));
-            }
-            for (wire, label) in choices {
-                let app = app.clone();
-                popup = popup.item(
-                    PopupMenuItem::new(choice_text(label))
-                        .checked(*wire == current)
-                        .on_click(move |_, _, cx| {
-                            app.update(cx, |state, cx| {
-                                state.edit_meeting_options(|options| edit(options, wire), cx)
-                            })
-                        }),
-                );
-            }
-            popup
-        })
-        .into_any_element()
-}
-
-fn switch_field(
-    id: &'static str,
-    app: &Entity<AppState>,
-    on: bool,
-    edit: fn(&mut MeetingOptions, bool),
-) -> AnyElement {
-    let app = app.clone();
-    Switch::new(id)
-        .checked(on)
-        .on_click(move |checked, _, cx| {
-            let checked = *checked;
-            app.update(cx, |state, cx| {
-                state.edit_meeting_options(|options| edit(options, checked), cx)
-            })
-        })
-        .into_any_element()
-}
-
-fn option_row(label: String, control: AnyElement) -> Div {
-    h_flex()
-        .w_full()
-        .min_h(px(FIELD_HEIGHT))
-        .gap(px(12.))
-        .items_center()
-        .justify_between()
-        .child(div().flex_1().min_w_0().text_size(px(14.)).child(label))
-        .child(control)
-}
-
-fn options_fields(app: &Entity<AppState>, options: &MeetingOptions) -> Div {
-    use calling::meeting_options::{BYPASS_CHOICES, CHAT_CHOICES, PRESENTER_CHOICES};
-    v_flex()
-        .w_full()
-        .gap(px(6.))
-        .child(option_row(
-            tr("calls.options.bypass_lobby"),
-            choice_dropdown(
-                "options-bypass",
-                app,
-                &BYPASS_CHOICES,
-                &options.bypass_lobby,
-                |options, value| options.bypass_lobby = value.to_owned(),
-            ),
-        ))
-        .child(option_row(
-            tr("calls.options.presenters"),
-            choice_dropdown(
-                "options-present",
-                app,
-                &PRESENTER_CHOICES,
-                &options.presenters,
-                |options, value| options.presenters = value.to_owned(),
-            ),
-        ))
-        .child(option_row(
-            tr("calls.options.attendee_mic"),
-            switch_field("options-mic", app, options.attendee_mic, |options, on| {
-                options.attendee_mic = on
-            }),
-        ))
-        .child(option_row(
-            tr("calls.options.attendee_camera"),
-            switch_field(
-                "options-camera",
-                app,
-                options.attendee_camera,
-                |options, on| options.attendee_camera = on,
-            ),
-        ))
-        .child(option_row(
-            tr("calls.options.chat"),
-            choice_dropdown(
-                "options-chat",
-                app,
-                &CHAT_CHOICES,
-                &options.meeting_chat,
-                |options, value| options.meeting_chat = value.to_owned(),
-            ),
-        ))
-        .child(option_row(
-            tr("calls.options.reactions"),
-            switch_field(
-                "options-reactions",
-                app,
-                options.reactions,
-                |options, on| options.reactions = on,
-            ),
-        ))
-        .child(option_row(
-            tr("calls.options.record"),
-            switch_field(
-                "options-record",
-                app,
-                options.record_automatically,
-                |options, on| options.record_automatically = on,
-            ),
-        ))
-}
-
-fn dialog_body(app: &Entity<AppState>, dialog: &OptionsDialog) -> Div {
-    let body = v_flex().w_full().gap(px(12.));
-    let body = match &dialog.draft {
-        Some(draft) => body.child(options_fields(app, draft)),
-        None if dialog.is_loading() => body.child(
-            div()
-                .text_size(px(13.))
-                .text_color(theme::text_muted())
-                .child(tr("calls.options.loading")),
-        ),
-        None => body,
-    };
-    body.children(dialog.error.as_ref().map(|error| {
-        div()
-            .id("options-error")
-            .w_full()
-            .text_size(px(13.))
-            .text_color(theme::red())
-            .child(error.clone())
-    }))
-}
-
 pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyElement> {
     let dialog = call.options_dialog.as_ref()?;
     let (close_app, cancel_app, save_app) = (app.clone(), app.clone(), app.clone());
+    let edit_app = app.clone();
+    let edit_options: EditOptions = Rc::new(move |edit, cx| {
+        edit_app.update(cx, |state, cx| state.edit_meeting_options(edit, cx))
+    });
     let can_save = dialog.can_save();
     let save = Button::new("options-save")
         .label(if dialog.saving {
@@ -781,10 +733,18 @@ pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEl
             tr("common.save")
         })
         .when(!can_save, |button| button.opacity(0.4))
-        .on_click(move |_, _, cx| {
-            if can_save {
-                save_app.update(cx, |state, cx| state.save_meeting_options(cx))
+        .on_click(move |_, window, cx| {
+            if !can_save {
+                return;
             }
+            if !save_app.read(cx).label_reason_missing() {
+                save_app.update(cx, |state, cx| state.save_meeting_options(cx));
+                return;
+            }
+            let app = save_app.clone();
+            ask_label_reason(window, cx, move |reason, _, cx| {
+                app.update(cx, |state, cx| state.save_with_label_reason(reason, cx))
+            });
         });
     Some(
         div()
@@ -814,6 +774,7 @@ pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEl
                     .id("options-card")
                     .w(px(DIALOG_WIDTH))
                     .max_w(relative(1.))
+                    .max_h(relative(0.95))
                     .p(px(16.))
                     .gap(px(12.))
                     .rounded(px(12.))
@@ -826,7 +787,14 @@ pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEl
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(tr("calls.options.title")),
                     )
-                    .child(dialog_body(app, dialog))
+                    .child(
+                        div()
+                            .id("options-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(meeting_options_body(&edit_options, dialog)),
+                    )
                     .child(
                         h_flex()
                             .w_full()

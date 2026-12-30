@@ -235,6 +235,7 @@ pub fn filtered_sections(
         .map(|section| Section {
             hidden_count: 0,
             list_expanded: false,
+            unread_only: false,
             show_empty_hint: false,
             ..section
         })
@@ -374,7 +375,9 @@ mod tests {
                 kind: FolderKind::Favorites,
                 expanded: None,
                 sort: FolderSort::Custom,
+                unread_only: false,
                 conversation_ids: vec!["fav".into()],
+                emoji: None,
             },
             FolderInfo {
                 id: "empty".into(),
@@ -382,7 +385,9 @@ mod tests {
                 kind: FolderKind::UserCreated,
                 expanded: None,
                 sort: FolderSort::Custom,
+                unread_only: false,
                 conversation_ids: Vec::new(),
+                emoji: None,
             },
         ];
         directory.section_settings.set(ChatSection::Muted, true);
@@ -394,6 +399,7 @@ mod tests {
             directory: &directory,
             collapsed: &collapsed,
             expanded_lists: &expanded,
+            kept_when_read: &HashSet::new(),
             typing: &NO_TYPING,
             now: Utc.with_ymd_and_hms(2026, 10, 17, 12, 0, 0).unwrap(),
             offset: FixedOffset::east_opt(0).unwrap().into(),

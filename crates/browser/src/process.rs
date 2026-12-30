@@ -631,6 +631,9 @@ mod tests {
         assert!(is_chrome_image(
             "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
         ));
+        assert!(is_chrome_image(
+            "/Applications/Brave Origin.app/Contents/MacOS/Brave Origin"
+        ));
         assert!(is_chrome_image("Vivaldi"));
         assert!(!is_chrome_image("\"wslrelay.exe\""));
         assert!(!is_chrome_image(

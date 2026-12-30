@@ -14,6 +14,7 @@ chrono.workspace = true
 embed-resource = "3"
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 app-call = { workspace = true, features = ["test-support"] }
 app-composer = { workspace = true, features = ["test-support"] }
 app-conversation = { workspace = true, features = ["test-support"] }
@@ -28,6 +29,7 @@ rustc-hash = "2"
 [dependencies]
 app-agents-state.workspace = true
 app-agents.workspace = true
+command-line.workspace = true
 app-base.workspace = true
 app-calendar-state.workspace = true
 app-calendar.workspace = true
@@ -54,6 +56,7 @@ gpui-kit.workspace = true
 regex.workspace = true
 reqwest_client.workspace = true
 log = "0.4"
+serde.workspace = true
 serde_json.workspace = true
 session.workspace = true
 store.workspace = true
@@ -70,7 +73,8 @@ webview.workspace = true
 browser.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 browser.workspace = true
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSDictionary", "NSNotification", "NSObject", "NSOperation", "NSString", "NSUserDefaults", "NSValue"] }

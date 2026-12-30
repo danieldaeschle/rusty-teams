@@ -1,14 +1,19 @@
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::Store;
-use teams_core::{FileKind, FileReference, UploadedFile};
+use teams_core::{FileKind, FileReference, ShareRole, UploadedFile};
 
 use super::file_badge::{file_badge, kind_description};
 use super::widgets::icon;
@@ -44,6 +49,8 @@ const CHIP_HEIGHT: f32 = 52.;
 const CHIP_BADGE_SIZE: f32 = 30.;
 const REMOVE_SIZE: f32 = 18.;
 const CHIP_REMOVE_SIZE: f32 = 28.;
+const ACCESS_BUTTON_HEIGHT: f32 = 20.;
+pub const ATTACHMENT_ACCESS_TAG: &str = "composer/attachment-access";
 const TRAY_GAP: f32 = 8.;
 const PROGRESS_HEIGHT: f32 = 2.;
 
@@ -109,6 +116,7 @@ pub fn inline_image(name: String, bytes: Vec<u8>) -> Option<InlineImage> {
         name,
         image: Arc::new(Image::from_bytes(format.image_format(), bytes)),
         dimensions,
+        alt: None,
     })
 }
 
@@ -214,6 +222,12 @@ pub struct TrayItem {
     pub name: String,
     pub size: u64,
     pub kind: ItemKind,
+    /// What a picture shows, for people who cannot see it.
+    alt: Option<String>,
+    /// Was put away before, so it belongs to the chat and not to what is written now.
+    waited: bool,
+    /// What the people of the chat may do with the file. None when they got no access.
+    access: Option<ShareRole>,
 }
 
 impl ItemKind {
@@ -224,6 +238,20 @@ impl ItemKind {
 }
 
 impl TrayItem {
+    /// None while the file is on its way, and for a file whose access cannot change here: one in
+    /// the home tenant goes out as a link that only lets people view it.
+    fn access(&self) -> Option<(ShareRole, &UploadedFile)> {
+        let ItemKind::File {
+            upload: UploadState::Done(done),
+            ..
+        } = &self.kind
+        else {
+            return None;
+        };
+        let uploaded = done.uploaded.as_ref().filter(|file| !file.home_drive)?;
+        Some((self.access?, uploaded))
+    }
+
     fn blocks_send(&self) -> bool {
         match &self.kind {
             ItemKind::Reading => true,
@@ -251,7 +279,13 @@ impl PreviewImage {
     }
 }
 
-pub type RemoveImage = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type ImageAction = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The button for the alt text on a picture that is uploaded with the message.
+pub struct AltButton {
+    pub written: bool,
+    pub open: ImageAction,
+}
 
 #[derive(Debug, Clone)]
 pub enum JobKind {
@@ -291,9 +325,101 @@ pub struct AttachmentTray {
     items: Vec<TrayItem>,
     next_id: u64,
     notice: Option<String>,
+    put_away: HashMap<String, PutAway>,
+}
+
+/// The files of a chat that is not open. Their uploads go on.
+#[derive(Debug, Clone, Default)]
+struct PutAway {
+    items: Vec<TrayItem>,
+    notice: Option<String>,
 }
 
 impl AttachmentTray {
+    /// Keeps the files under `place`, the draft they belong to. A picture is part of the text,
+    /// and a file still being read could turn out to be one: the caller decides about them.
+    pub fn put_away(&mut self, place: String) {
+        self.put_away_if(place, |_| true);
+    }
+
+    /// Like `put_away`, but only for the files that were put away before.
+    pub fn put_away_again(&mut self, place: String) {
+        self.put_away_if(place, |item| item.waited);
+    }
+
+    fn put_away_if(&mut self, place: String, wanted: impl Fn(&TrayItem) -> bool) {
+        let (mut files, others): (Vec<_>, Vec<_>) = self
+            .items
+            .drain(..)
+            .partition(|item| matches!(item.kind, ItemKind::File { .. }) && wanted(item));
+        self.items = others;
+        if !files.is_empty() {
+            for file in &mut files {
+                file.waited = true;
+            }
+            let kept = self.put_away.entry(place).or_default();
+            kept.items.extend(files);
+            kept.notice = self.notice.take().or(kept.notice.take());
+        }
+    }
+
+    /// Puts the files of `place` back into the tray.
+    pub fn take_back(&mut self, place: &str) {
+        if let Some(kept) = self.put_away.remove(place) {
+            self.items.extend(kept.items);
+            self.notice = kept.notice;
+        }
+    }
+
+    /// The chat of `old` goes on as `new`.
+    pub fn move_put_away(&mut self, old: &str, new: String) {
+        if let Some(kept) = self.put_away.remove(old) {
+            let target = self.put_away.entry(new).or_default();
+            target.items.extend(kept.items);
+            target.notice = kept.notice.or(target.notice.take());
+        }
+    }
+
+    /// The message of `place` went out with these files.
+    pub fn forget_sent(&mut self, place: &str, attachment_ids: &[String]) {
+        let Some(kept) = self.put_away.get_mut(place) else {
+            return;
+        };
+        kept.items.retain(|item| {
+            !matches!(&item.kind, ItemKind::File { upload: UploadState::Done(done), .. }
+                if attachment_ids.contains(&done.reference.attachment_id))
+        });
+        if kept.items.is_empty() {
+            self.put_away.remove(place);
+        }
+    }
+
+    /// The drafts with files that were put away.
+    pub fn places(&self) -> impl Iterator<Item = &str> {
+        self.put_away.keys().map(String::as_str)
+    }
+
+    pub fn is_put_away(&self, id: u64) -> bool {
+        let mut kept = self.put_away.values().flat_map(|kept| &kept.items);
+        kept.any(|item| item.id == id)
+    }
+
+    /// An empty tray whose ids go on after those of `other`.
+    pub fn after(other: &Self) -> Self {
+        Self {
+            next_id: other.next_id,
+            ..Self::default()
+        }
+    }
+
+    pub fn resume_after(&mut self, other: &Self) {
+        self.next_id = self.next_id.max(other.next_id);
+    }
+
+    pub fn holds(&self, id: u64) -> bool {
+        self.items.iter().any(|item| item.id == id) || self.is_put_away(id)
+    }
+
     pub fn items(&self) -> &[TrayItem] {
         &self.items
     }
@@ -317,6 +443,17 @@ impl AttachmentTray {
             ItemKind::Remote(remote) if item.id == id => Some(PreviewImage::Remote(remote.clone())),
             _ => None,
         })
+    }
+
+    pub fn alt(&self, id: u64) -> Option<&str> {
+        let item = self.items.iter().find(|item| item.id == id)?;
+        item.alt.as_deref()
+    }
+
+    pub fn set_alt(&mut self, id: u64, alt: Option<String>) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.alt = alt.filter(|alt| !alt.trim().is_empty());
+        }
     }
 
     /// `None` when the tray is full.
@@ -344,6 +481,9 @@ impl AttachmentTray {
             name,
             size,
             kind,
+            alt: None,
+            waited: false,
+            access: Some(ShareRole::Read),
         });
         self.next_id
     }
@@ -491,10 +631,10 @@ impl AttachmentTray {
         }
     }
 
-    /// The bytes are on the server; from here a remove or switch must delete the item.
+    /// The bytes are on the server; from here removing the item must delete them.
     /// Returns the file back when its item is gone, so the caller can delete it.
     pub fn mark_uploaded(&mut self, id: u64, uploaded: UploadedFile) -> Option<UploadedFile> {
-        if !self.items.iter().any(|item| item.id == id) {
+        if !self.holds(id) {
             return Some(uploaded);
         }
         if let Some(ItemKind::File { upload, .. }) = self.kind_of_mut(id)
@@ -507,7 +647,7 @@ impl AttachmentTray {
 
     /// Returns the uploaded file of a result whose item is gone, so the caller can delete it.
     pub fn finish_upload(&mut self, id: u64, result: UploadResult) -> Option<UploadedFile> {
-        if !self.items.iter().any(|item| item.id == id) {
+        if !self.holds(id) {
             return match result {
                 UploadResult::Done(done) | UploadResult::NotShared(done) => done.uploaded,
                 UploadResult::ShareFailed(uploaded) => Some(uploaded),
@@ -524,7 +664,8 @@ impl AttachmentTray {
                 UploadResult::Failed => UploadState::Failed,
             };
             if not_shared {
-                self.notice = Some(tr("attachments.not_shared"));
+                *self.notice_of_mut(id) = Some(tr("attachments.not_shared"));
+                self.set_access(id, None);
             }
         }
         None
@@ -560,6 +701,34 @@ impl AttachmentTray {
         match self.items.remove(position).kind {
             ItemKind::File { upload, .. } => upload.uploaded(),
             _ => None,
+        }
+    }
+
+    /// A message on its way points at these files, so removing their chips deletes nothing.
+    pub fn hand_over_files(&mut self) -> Vec<(u64, UploadedFile)> {
+        self.items
+            .iter_mut()
+            .filter_map(|item| match &mut item.kind {
+                ItemKind::File {
+                    upload: UploadState::Done(done),
+                    ..
+                } => Some((item.id, done.uploaded.take()?)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The message did not go out. A file whose chip is gone stays in the cloud, because Teams
+    /// may have taken the message although the answer got lost.
+    pub fn take_back_files(&mut self, files: Vec<(u64, UploadedFile)>) {
+        for (id, uploaded) in files {
+            if let Some(ItemKind::File {
+                upload: UploadState::Done(done),
+                ..
+            }) = self.kind_of_mut(id)
+            {
+                done.uploaded = Some(uploaded);
+            }
         }
     }
 
@@ -620,21 +789,25 @@ impl AttachmentTray {
         let image_ids = images
             .iter()
             .map(|image| match image {
-                OutgoingImage::Inline(inline) => self.push(
-                    inline.name.clone(),
-                    inline.image.bytes.len() as u64,
-                    ItemKind::Image {
-                        image: inline.image.clone(),
-                        dimensions: inline.dimensions,
-                    },
-                ),
+                OutgoingImage::Inline(inline) => {
+                    let id = self.push(
+                        inline.name.clone(),
+                        inline.image.bytes.len() as u64,
+                        ItemKind::Image {
+                            image: inline.image.clone(),
+                            dimensions: inline.dimensions,
+                        },
+                    );
+                    self.set_alt(id, inline.alt.clone());
+                    id
+                }
                 OutgoingImage::Remote(remote) => {
                     self.push(remote.title.clone(), 0, ItemKind::Remote(remote.clone()))
                 }
             })
             .collect();
         for file in files {
-            self.push(
+            let id = self.push(
                 file.name.clone(),
                 file.size,
                 ItemKind::File {
@@ -646,6 +819,7 @@ impl AttachmentTray {
                     sent_as_file: false,
                 },
             );
+            self.set_access(id, file.access);
         }
         image_ids
     }
@@ -660,6 +834,7 @@ impl AttachmentTray {
                             name: item.name.clone(),
                             image: image.clone(),
                             dimensions: *dimensions,
+                            alt: item.alt.clone(),
                         }))
                     }
                     ItemKind::Remote(remote) => Some(OutgoingImage::Remote(remote.clone())),
@@ -672,6 +847,13 @@ impl AttachmentTray {
     pub fn discard_images_except(&mut self, kept: &[u64]) {
         self.items
             .retain(|item| !item.kind.is_object() || kept.contains(&item.id));
+    }
+
+    pub fn set_access(&mut self, id: u64, access: Option<ShareRole>) {
+        let kept = self.put_away.values_mut().flat_map(|kept| &mut kept.items);
+        if let Some(item) = self.items.iter_mut().chain(kept).find(|item| item.id == id) {
+            item.access = access;
+        }
     }
 
     pub fn outgoing_files(&self) -> Vec<OutgoingFile> {
@@ -687,6 +869,7 @@ impl AttachmentTray {
                     kind: FileKind::from_name(&item.name),
                     reference: done.reference.clone(),
                     uploaded: done.uploaded.clone(),
+                    access: item.access().map(|(role, _)| role),
                 }),
                 _ => None,
             })
@@ -694,10 +877,19 @@ impl AttachmentTray {
     }
 
     fn kind_of_mut(&mut self, id: u64) -> Option<&mut ItemKind> {
+        let kept = self.put_away.values_mut().flat_map(|kept| &mut kept.items);
         self.items
             .iter_mut()
+            .chain(kept)
             .find(|item| item.id == id)
             .map(|item| &mut item.kind)
+    }
+
+    /// The notice of the chat that has this item.
+    fn notice_of_mut(&mut self, id: u64) -> &mut Option<String> {
+        let mut kept = self.put_away.values_mut();
+        let kept = kept.find(|kept| kept.items.iter().any(|item| item.id == id));
+        kept.map_or(&mut self.notice, |kept| &mut kept.notice)
     }
 }
 
@@ -1016,10 +1208,65 @@ pub fn chip_state(item: &TrayItem) -> ChipState {
 }
 
 type ItemAction<T> = fn(&mut T, u64, &mut Window, &mut Context<T>);
+pub type AccessAction<T> = fn(&mut T, u64, ShareRole, &mut Context<T>);
 
-fn remove_button<T: 'static>(id: u64, remove: ItemAction<T>, cx: &mut Context<T>) -> Stateful<Div> {
+const ACCESS_ROLES: [(ShareRole, &str, &str); 2] = [
+    (
+        ShareRole::Read,
+        "shared_tab.access_view",
+        "composer.link_access.can_view",
+    ),
+    (
+        ShareRole::Write,
+        "shared_tab.access_edit",
+        "composer.link_access.can_edit",
+    ),
+];
+
+fn access_button<T: 'static>(
+    id: u64,
+    current: ShareRole,
+    choose: AccessAction<T>,
+    cx: &mut Context<T>,
+) -> Option<impl IntoElement> {
+    let (_, short, full) = ACCESS_ROLES.iter().find(|(role, ..)| *role == current)?;
+    let owner = cx.entity().downgrade();
+    Some(
+        Button::new(ElementId::Name(format!("attachment-access-{id}").into()))
+            .debug_selector(|| ATTACHMENT_ACCESS_TAG.into())
+            .ghost()
+            .h(px(ACCESS_BUTTON_HEIGHT))
+            .px(px(4.))
+            .text_size(theme::text_caption())
+            .label(tr(short))
+            .dropdown_caret(true)
+            .tooltip(tr(full))
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                ACCESS_ROLES.iter().fold(menu, |menu, (role, _, full)| {
+                    let (role, owner) = (*role, owner.clone());
+                    menu.item(
+                        PopupMenuItem::new(tr(full))
+                            .checked(role == current)
+                            .on_click(move |_, _, cx| {
+                                owner
+                                    .update(cx, |owner, cx| choose(owner, id, role, cx))
+                                    .ok();
+                            }),
+                    )
+                })
+            }),
+    )
+}
+
+fn remove_button<T: 'static>(
+    id: u64,
+    name: &str,
+    remove: ItemAction<T>,
+    cx: &mut Context<T>,
+) -> Stateful<Div> {
     div()
         .id(ElementId::Name(format!("attachment-remove-{id}").into()))
+        .button_named(joined([tr("common.remove"), name.to_owned()]))
         .size(px(CHIP_REMOVE_SIZE))
         .flex_none()
         .flex()
@@ -1056,7 +1303,8 @@ pub fn inline_preview(
     preview: Option<PreviewImage>,
     available_width: Pixels,
     selected: bool,
-    remove: RemoveImage,
+    alt: Option<AltButton>,
+    remove: ImageAction,
 ) -> AnyElement {
     let dimensions = preview.as_ref().and_then(PreviewImage::dimensions);
     let (width, height) = preview_size(dimensions, f32::from(available_width));
@@ -1099,9 +1347,11 @@ pub fn inline_preview(
                             .border_color(theme::accent()),
                     )
                 })
+                .children(alt.map(|alt| alt_button(id, alt, group.clone())))
                 .child(
                     div()
                         .id(ElementId::Name(format!("image-remove-{id}").into()))
+                        .button_named(joined([tr("common.remove"), tr("composer.draft.image")]))
                         .absolute()
                         .top(px(6.))
                         .right(px(6.))
@@ -1120,20 +1370,62 @@ pub fn inline_preview(
                             window.prevent_default();
                             cx.stop_propagation();
                         })
-                        .on_click(move |_, window, cx| remove(window, cx)),
+                        .on_press(move |_, window, cx| remove(window, cx)),
                 ),
         )
         .into_any_element()
+}
+
+fn alt_button(id: u64, alt: AltButton, group: SharedString) -> Stateful<Div> {
+    let AltButton { written, open } = alt;
+    let label = if written {
+        "composer.alt.edit"
+    } else {
+        "composer.alt.title"
+    };
+    div()
+        .id(ElementId::Name(format!("image-alt-{id}").into()))
+        .button_named(tr(label))
+        .debug_selector(|| "composer/image-alt".into())
+        .absolute()
+        .bottom(px(6.))
+        .left(px(6.))
+        .h(px(REMOVE_SIZE))
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .cursor_pointer()
+        .bg(black().opacity(0.6))
+        .text_size(theme::text_small())
+        .text_color(white())
+        .when(!written, |button| {
+            button
+                .opacity(0.)
+                .group_hover(group, |button| button.opacity(1.))
+        })
+        .hover(|button| button.bg(black().opacity(0.85)))
+        .child(if written { "Alt \u{2713}" } else { "Alt" })
+        .tooltip(move |window, cx| Tooltip::new(tr(label)).build(window, cx))
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .on_press(move |_, window, cx| open(window, cx))
 }
 
 fn chip<T: 'static>(
     item: &TrayItem,
     remove: ItemAction<T>,
     retry: ItemAction<T>,
+    choose_access: Option<AccessAction<T>>,
     cx: &mut Context<T>,
 ) -> AnyElement {
     let state = chip_state(item);
     let id = item.id;
+    let access = choose_access
+        .zip(item.access())
+        .and_then(|(choose, (role, _))| access_button(id, role, choose, cx));
     let subtitle_color = match state.tone {
         Tone::Muted => theme::text_muted(),
         Tone::Danger => theme::red(),
@@ -1164,24 +1456,31 @@ fn chip<T: 'static>(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(12.5))
+                        .text_size(theme::text_small())
                         .text_color(theme::text())
                         .child(item.name.clone()),
                 )
                 .child(
-                    div()
-                        .truncate()
-                        .text_size(px(11.))
-                        .text_color(subtitle_color)
-                        .child(state.subtitle),
+                    h_flex()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(theme::text_caption())
+                                .text_color(subtitle_color)
+                                .child(state.subtitle),
+                        )
+                        .children(access),
                 ),
         )
         .when(state.failed, |chip| {
             chip.child(
                 div()
                     .id(ElementId::Name(format!("attachment-retry-{id}").into()))
+                    .button_named(joined([tr("common.retry"), item.name.to_string()]))
                     .flex_none()
-                    .text_size(px(12.))
+                    .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::accent_text())
                     .cursor_pointer()
@@ -1190,7 +1489,7 @@ fn chip<T: 'static>(
                     .on_click(cx.listener(move |this, _, window, cx| retry(this, id, window, cx))),
             )
         })
-        .child(remove_button(id, remove, cx))
+        .child(remove_button(id, &item.name, remove, cx))
         .when_some(state.progress, |chip, percent| {
             chip.child(
                 div()
@@ -1209,6 +1508,7 @@ pub fn render_tray<T: 'static>(
     tray: &AttachmentTray,
     remove: ItemAction<T>,
     retry: ItemAction<T>,
+    choose_access: Option<AccessAction<T>>,
     cx: &mut Context<T>,
 ) -> Option<Div> {
     if !tray.has_chips() {
@@ -1218,7 +1518,7 @@ pub fn render_tray<T: 'static>(
         .items()
         .iter()
         .filter(|item| !item.kind.is_object())
-        .map(|item| chip(item, remove, retry, cx))
+        .map(|item| chip(item, remove, retry, choose_access, cx))
         .collect();
     Some(
         h_flex()
@@ -1258,7 +1558,7 @@ mod tests {
 
     use super::JobKind;
     use gpui_kit::{ClipboardEntry, ClipboardItem, ExternalPaths, Image, ImageFormat};
-    use teams_core::{FileKind, FileReference, UploadedFile};
+    use teams_core::{FileKind, FileReference, ShareRole, UploadedFile};
 
     use super::{
         AttachmentTray, CHANNEL_INLINE_IMAGE_MAX_BYTES, CHANNEL_INLINE_TOTAL_MAX_BYTES,
@@ -1330,6 +1630,41 @@ mod tests {
         let id = tray.add_pending(&["plan.pdf".to_owned()])[0];
         tray.finish_reading(id, LoadedFile::new(b"%PDF-1.7".to_vec()), Destination::Chat);
         (tray, id)
+    }
+
+    #[test]
+    fn only_a_file_shared_with_the_chat_can_be_given_to_edit() {
+        let shared = |file: UploadedFile, refused: bool| {
+            let (mut tray, id) = tray_with_file();
+            let done = DoneFile {
+                reference: reference("plan.pdf"),
+                uploaded: Some(file),
+            };
+            tray.finish_upload(
+                id,
+                match refused {
+                    true => UploadResult::NotShared(done),
+                    false => UploadResult::Done(done),
+                },
+            );
+            (tray, id)
+        };
+        let (mut tray, id) = shared(sample_upload(), false);
+        assert_eq!(tray.outgoing_files()[0].access, Some(ShareRole::Read));
+        tray.set_access(id, Some(ShareRole::Write));
+        let sent = tray.outgoing_files();
+        assert_eq!(sent[0].access, Some(ShareRole::Write));
+        let mut restored = AttachmentTray::default();
+        restored.restore(&[], &sent);
+        assert_eq!(restored.outgoing_files(), sent, "back after a failed send");
+
+        let (tray, _) = shared(sample_upload(), true);
+        assert!(tray.items()[0].access().is_none(), "nobody got access");
+        let guest = UploadedFile {
+            home_drive: true,
+            ..sample_upload()
+        };
+        assert!(shared(guest, false).0.items()[0].access().is_none());
     }
 
     #[test]
@@ -1467,6 +1802,36 @@ mod tests {
         assert_eq!(tray.outgoing_files()[0].reference, reference("plan.pdf"));
         assert!(tray.retry(id).is_none());
         assert_eq!(tray.remove(id), None);
+    }
+
+    #[test]
+    fn a_file_of_a_message_on_its_way_is_not_deleted() {
+        let done = |uploaded| {
+            let reference = FileReference {
+                attachment_id: "f1".into(),
+                content_url: "https://x".into(),
+                name: "plan.pdf".into(),
+            };
+            UploadResult::Done(DoneFile {
+                reference,
+                uploaded: Some(uploaded),
+            })
+        };
+        let (mut tray, id) = tray_with_file();
+        tray.finish_upload(id, done(sample_upload()));
+        let handed_over = tray.hand_over_files();
+        assert_eq!(handed_over, [(id, sample_upload())]);
+        assert_eq!(tray.clone().clear(), []);
+        assert_eq!(tray.clone().remove(id), None);
+        assert_eq!(tray.outgoing_files().len(), 1);
+
+        let mut switched = tray.clone();
+        switched.clear();
+        switched.take_back_files(handed_over.clone());
+        assert!(switched.items().is_empty());
+
+        tray.take_back_files(handed_over);
+        assert_eq!(tray.remove(id), Some(sample_upload()));
     }
 
     #[test]
@@ -1795,6 +2160,28 @@ mod tests {
             width: 200,
             height: 100,
         }
+    }
+
+    #[test]
+    fn a_picture_keeps_its_alt_text_when_the_draft_comes_back() {
+        let mut tray = AttachmentTray::default();
+        let picture = OutgoingImage::Inline(super::InlineImage {
+            name: "van.png".into(),
+            image: std::sync::Arc::new(gpui_kit::Image::from_bytes(
+                gpui_kit::ImageFormat::Png,
+                png(4, 4),
+            )),
+            dimensions: Some((4, 4)),
+            alt: None,
+        });
+        let ids = tray.restore(&[picture], &[]);
+        tray.set_alt(ids[0], Some("A red van".into()));
+        let images = tray.images_in(&ids);
+        let mut later = AttachmentTray::default();
+        let ids = later.restore(&images, &[]);
+        assert_eq!(later.alt(ids[0]), Some("A red van"));
+        later.set_alt(ids[0], Some("  ".into()));
+        assert_eq!(later.alt(ids[0]), None);
     }
 
     #[test]

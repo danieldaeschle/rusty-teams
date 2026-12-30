@@ -63,13 +63,19 @@ pub const RECORDING_READY_PREVIEW: &str = "Recording is ready";
 pub const TRANSCRIPT_PREVIEW: &str = "Transcript is available";
 pub const USER_ADDED_PREVIEW: &str = "User added";
 pub const USER_JOINED_PREVIEW: &str = "User joined";
-const EVENT_PREVIEWS: [&str; 6] = [
+pub const BOT_ADDED_PREVIEW: &str = "Bot added";
+pub const MEETING_STARTED_PREVIEW: &str = "Meeting started";
+pub const MEETING_ENDED_PREVIEW: &str = "Meeting ended";
+const EVENT_PREVIEWS: [&str; 9] = [
     RECORDING_STARTED_PREVIEW,
     RECORDING_STOPPED_PREVIEW,
     RECORDING_READY_PREVIEW,
     TRANSCRIPT_PREVIEW,
     USER_ADDED_PREVIEW,
     USER_JOINED_PREVIEW,
+    BOT_ADDED_PREVIEW,
+    MEETING_STARTED_PREVIEW,
+    MEETING_ENDED_PREVIEW,
 ];
 
 const AUDIO_CARD_TYPE: &str = "application/vnd.microsoft.card.audio";
@@ -78,15 +84,22 @@ const RECORDING_TYPE: &str = "#microsoft.graph.callRecordingEventMessageDetail";
 const TRANSCRIPT_TYPE: &str = "#microsoft.graph.callTranscriptEventMessageDetail";
 const MEMBERS_ADDED_TYPE: &str = "#microsoft.graph.membersAddedEventMessageDetail";
 const MEMBERS_JOINED_TYPE: &str = "#microsoft.graph.membersJoinedEventMessageDetail";
+const APP_INSTALLED_TYPE: &str = "#microsoft.graph.teamsAppInstalledEventMessageDetail";
 
 #[derive(Default)]
 struct BodyParts {
     text: String,
     images: usize,
     gifs: usize,
-    org_emoji: Vec<PreviewEmoji>,
+    /// The org emoji and mentions, as they come.
+    marks: Vec<(Range<usize>, PreviewMark)>,
     /// A reply quote goes to other people as Teams writes it: a standard emoji keeps its `:name:`.
     quoting: bool,
+}
+
+enum PreviewMark {
+    Emoji { url: String },
+    Mention,
 }
 
 /// An org emoji in a preview: where its `:name:` stands in the text, and its picture.
@@ -100,6 +113,8 @@ pub struct PreviewEmoji {
 pub struct TextPreview {
     pub text: String,
     pub emoji: Vec<PreviewEmoji>,
+    /// Where the names of mentioned people, channels and tags stand.
+    pub mentions: Vec<Range<usize>>,
 }
 
 /// Text and highlights for a search result, falling back to `Preview` when the summary has no text.
@@ -210,30 +225,35 @@ pub fn preview_text(html: &str) -> Option<String> {
     collapse(&parts.text)
 }
 
-/// [`preview_text`] plus the pictures of its org emoji, for places that can draw them.
+/// [`preview_text`] plus the pictures of its org emoji and its mentions, for places that can draw
+/// them.
 pub fn preview_with_emoji(html: &str) -> Option<TextPreview> {
     let mut parts = BodyParts::default();
     collect(&html_to_spans(html), &mut parts);
     let edges: Vec<usize> = parts
-        .org_emoji
+        .marks
         .iter()
-        .flat_map(|emoji| [emoji.range.start, emoji.range.end])
+        .flat_map(|(range, _)| [range.start, range.end])
         .collect();
     let (text, moved) = collapse_at(&parts.text, &edges);
     if text.is_empty() {
         return None;
     }
-    let emoji = parts
-        .org_emoji
-        .into_iter()
-        .zip(moved.chunks_exact(2))
-        .map(|(emoji, edges)| PreviewEmoji {
-            range: edges[0]..edges[1],
-            url: emoji.url,
-        })
-        .filter(|emoji| emoji.range.end <= text.len())
-        .collect();
-    Some(TextPreview { text, emoji })
+    let mut preview = TextPreview {
+        text,
+        ..TextPreview::default()
+    };
+    for ((_, mark), edges) in parts.marks.into_iter().zip(moved.chunks_exact(2)) {
+        let range = edges[0]..edges[1];
+        if range.end > preview.text.len() {
+            continue;
+        }
+        match mark {
+            PreviewMark::Emoji { url } => preview.emoji.push(PreviewEmoji { range, url }),
+            PreviewMark::Mention => preview.mentions.push(range),
+        }
+    }
+    Some(preview)
 }
 
 /// The preview line Teams writes into a reply quote: the text, a camera for images, a page for a file, else nothing.
@@ -265,6 +285,9 @@ pub fn is_event_preview(text: &str) -> bool {
 
 /// The chat list line for a message, with the Teams labels for bodies without text.
 pub fn message_preview(html: &str, attachments: &[AttachmentInfo]) -> Option<String> {
+    if crate::policy_mark::is_blocked(attachments) {
+        return None;
+    }
     if html.contains("<video") {
         return Some(VIDEO_PREVIEW.to_owned());
     }
@@ -320,7 +343,12 @@ fn collect(spans: &[Span], parts: &mut BodyParts) {
                 parts.text.push_str(code);
                 parts.text.push(' ');
             }
-            Span::Mention { name, .. } => parts.text.push_str(name),
+            Span::Mention { name, .. } => {
+                let start = parts.text.len();
+                parts.text.push_str(name);
+                let range = start..parts.text.len();
+                parts.marks.push((range, PreviewMark::Mention));
+            }
             Span::CustomEmoji {
                 glyph: Some(glyph), ..
             } if !parts.quoting => parts.text.push_str(glyph),
@@ -329,10 +357,9 @@ fn collect(spans: &[Span], parts: &mut BodyParts) {
                 parts.text.push(':');
                 parts.text.push_str(name);
                 parts.text.push(':');
-                parts.org_emoji.push(PreviewEmoji {
-                    range: start..parts.text.len(),
-                    url: url.clone(),
-                });
+                let range = start..parts.text.len();
+                let url = url.clone();
+                parts.marks.push((range, PreviewMark::Emoji { url }));
             }
             Span::Quote { .. } => {}
             Span::Image { hosted_content_url } if is_giphy_url(hosted_content_url) => {
@@ -432,12 +459,15 @@ fn system_event_preview(detail: &Value) -> Option<&'static str> {
             RosterEvent::from_graph(detail, None)
                 .map_or(USER_ADDED_PREVIEW, |roster| added_preview(&roster)),
         ),
-        _ => None,
+        APP_INSTALLED_TYPE => Some(BOT_ADDED_PREVIEW),
+        _ => CallEvent::from_graph(detail).and_then(|event| call_preview(&event)),
     }
 }
 
-fn call_phase_preview(phase: CallPhase) -> Option<&'static str> {
-    match phase {
+fn call_preview(event: &CallEvent) -> Option<&'static str> {
+    match event.phase {
+        CallPhase::Started if event.huddle => Some(MEETING_STARTED_PREVIEW),
+        CallPhase::Ended if event.huddle => Some(MEETING_ENDED_PREVIEW),
         CallPhase::RecordingStarted => Some(RECORDING_STARTED_PREVIEW),
         CallPhase::RecordingStopped => Some(RECORDING_STOPPED_PREVIEW),
         CallPhase::RecordingSaved => Some(RECORDING_READY_PREVIEW),
@@ -446,14 +476,15 @@ fn call_phase_preview(phase: CallPhase) -> Option<&'static str> {
     }
 }
 
-/// Teams leaves call start and end out of the chat list line; recordings and transcripts stay in it.
+/// Teams leaves call start and end out of the chat list line; recordings, transcripts and the
+/// audio meetings of a group chat (huddles) stay in it.
 pub(crate) fn keeps_previous_line(record: &MessageRecord) -> bool {
-    call_event(record).is_some_and(|event| event.phase.is_call())
+    call_event(record).is_some_and(|event| event.phase.is_call() && !event.huddle)
 }
 
 /// Teams keeps a chat in place when someone leaves it or it is renamed; only being added moves it.
 pub(crate) fn moves_the_chat(record: &MessageRecord) -> bool {
-    roster_event(record).is_none_or(|roster| roster.change == RosterChange::Added)
+    roster_event(record).is_none_or(|roster| puts_in_the_list(roster.change))
 }
 
 /// [`moves_the_chat`] for the last message the chat listing names.
@@ -462,7 +493,11 @@ pub(crate) fn listed_message_moves_the_chat(message: &Message) -> bool {
         .event_detail
         .as_ref()
         .and_then(|detail| crate::roster_event::RosterEvent::from_graph(detail, None))
-        .is_none_or(|roster| roster.change == RosterChange::Added)
+        .is_none_or(|roster| puts_in_the_list(roster.change))
+}
+
+fn puts_in_the_list(change: RosterChange) -> bool {
+    matches!(change, RosterChange::Added | RosterChange::AppAdded)
 }
 
 /// The line of an "added" event: someone who added only themselves joined the chat. The chat
@@ -499,7 +534,7 @@ impl OwnedPreview {
         let detail = message.event_detail.as_ref().filter(|_| !regular);
         let call = detail
             .and_then(CallEvent::from_graph)
-            .is_some_and(|event| event.phase.is_call());
+            .is_some_and(|event| event.phase.is_call() && !event.huddle);
         // The same body and attachments the stored message gets, so the list line matches the opened chat.
         let html = (regular && !deleted).then(|| crate::mapping::body_html(message));
         let text = if deleted {
@@ -544,9 +579,13 @@ impl OwnedPreview {
         let text = if record.deleted {
             None
         } else if let Some(event) = &event {
-            call_phase_preview(event.phase).map(str::to_owned)
+            call_preview(event).map(str::to_owned)
         } else if let Some(roster) = &roster {
-            (roster.change == RosterChange::Added).then(|| added_preview(roster).to_owned())
+            match roster.change {
+                RosterChange::Added => Some(added_preview(roster).to_owned()),
+                RosterChange::AppAdded => Some(BOT_ADDED_PREVIEW.to_owned()),
+                _ => None,
+            }
         } else {
             message_preview(&record.body_html, &attachments(record))
         };
@@ -557,7 +596,7 @@ impl OwnedPreview {
             sender_name: record.sender_name.clone().filter(|_| sender),
             deleted: record.deleted,
             system: !sender,
-            call: event.is_some_and(|event| event.phase.is_call()),
+            call: event.is_some_and(|event| event.phase.is_call() && !event.huddle),
         }
     }
 
@@ -601,6 +640,44 @@ mod tests {
         assert!(!moves_the_chat(&roster("Left")));
         assert!(!moves_the_chat(&roster("Removed")));
         assert!(moves_the_chat(&MessageRecord::default()));
+    }
+
+    #[test]
+    fn huddles_and_new_bots_are_lines_of_the_chat_list() {
+        let line = |message_type: &str, content: &str| {
+            let message = crate::native::graph_message(
+                "19:a@thread.v2",
+                &serde_json::json!({
+                    "id": "1794474789021",
+                    "messagetype": message_type,
+                    "content": content,
+                    "from": "https://x/contacts/8:orgid:ann",
+                    "originalarrivaltime": "2026-11-12T09:13:09.021Z",
+                }),
+            )
+            .unwrap();
+            let listed = OwnedPreview::from_graph(&message);
+            // The chat itself has no row for a new bot, so only the listing names it.
+            if let Some(record) = crate::mapping::message_record("c", &message) {
+                assert_eq!(listed.text, OwnedPreview::from_record(&record).text);
+            }
+            assert_eq!(listed.keeps_stored_line(), listed.text.is_none());
+            listed.text
+        };
+        let call = |rest: &str| {
+            line(
+                "Event/Call",
+                &format!("{rest}<partlist></partlist><callId>c</callId>"),
+            )
+        };
+        let huddle = r#"<call conversationType="huddleGroupCall"/>"#;
+        assert_eq!(call(huddle).as_deref(), Some(MEETING_STARTED_PREVIEW));
+        let ended = format!("<ended/>{huddle}");
+        assert_eq!(call(&ended).as_deref(), Some(MEETING_ENDED_PREVIEW));
+        assert_eq!(call("<ended/>"), None);
+        let bot = "<addmember><initiator>8:orgid:ann</initiator><target>28:b</target></addmember>";
+        let added = line("ThreadActivity/AddMember", bot);
+        assert_eq!(added.as_deref(), Some(BOT_ADDED_PREVIEW));
     }
 
     #[test]
@@ -724,6 +801,17 @@ mod tests {
             .into_iter()
             .map(|emoji| (preview.text[emoji.range].to_owned(), emoji.url))
             .collect()
+    }
+
+    #[test]
+    fn a_mention_carries_its_place_and_an_email_address_does_not() {
+        let html = r#"<p>Hi  <at id="0">Jörg Example</at>,  write to max@example.com</p>"#;
+        let preview = preview_with_emoji(html).unwrap();
+        assert_eq!(preview.text, "Hi Jörg Example, write to max@example.com");
+        let marked: Vec<&str> = (preview.mentions.iter())
+            .map(|range| &preview.text[range.clone()])
+            .collect();
+        assert_eq!(marked, ["Jörg Example"]);
     }
 
     #[test]

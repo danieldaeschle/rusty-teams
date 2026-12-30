@@ -337,6 +337,7 @@ impl Matrix {
                 vec![CallCommand::StartRecording {
                     kind,
                     title: SUBJECT.to_owned(),
+                    language: "en-US".to_owned(),
                 }]
             }
             "stop" => {
@@ -359,9 +360,10 @@ impl Matrix {
             } else {
                 MuteCommand::Unmute
             })],
-            "hand" => vec![CallCommand::SetHand(on(rest))],
+            "hand" if on(rest) => vec![CallCommand::RaiseHand(None)],
+            "hand" => vec![CallCommand::LowerOwnHand],
             "react" => reaction_named(rest)
-                .map(|reaction| vec![CallCommand::SendReaction(reaction)])
+                .map(|reaction| vec![CallCommand::SendReaction(reaction, None)])
                 .unwrap_or_default(),
             "incoming" => vec![CallCommand::SetIncomingVideo(on(rest))],
             "wants" => {
@@ -377,6 +379,7 @@ impl Matrix {
                         Some(VideoWant {
                             mri: self.mri_of(name)?,
                             detail,
+                            width: 0,
                         })
                     })
                     .collect();
@@ -646,7 +649,7 @@ async fn run() {
                     CaptionState::Failed(reason) => format!("failed: {reason}"),
                 }})),
                 Some(CallUpdate::Caption(entry)) => {
-                    if entry.is_final {
+                    if entry.is_final == Some(true) {
                         emit(json!({"event": "caption", "speaker": entry.display_name, "text": entry.text}));
                     }
                 }

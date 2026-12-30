@@ -21,8 +21,9 @@ pub fn report_directory() -> PathBuf {
 
 #[cfg(not(test))]
 pub fn report_directory() -> PathBuf {
-    app_base::support::call_reports_dir()
-        .unwrap_or_else(|| PathBuf::from(app_base::support::CALL_REPORTS_DIR))
+    app_base::support::local_data_dir()
+        .unwrap_or_default()
+        .join(app_base::support::CALL_REPORTS_DIR)
 }
 
 pub fn save_report(directory: &Path, document: &Document) -> io::Result<SavedReport> {

@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+use std::cell::Cell;
+
 use gpui_kit::component::input::Enter;
 use gpui_kit::*;
 
@@ -5,11 +8,14 @@ use crate::i18n::tr;
 
 use crate::keyboard_layout::{self, LayoutBinding};
 
+use super::custom_keys::custom_keys;
+
 use super::actions::{
-    COMPOSER_KEY_CONTEXT as COMPOSER_CONTEXT, EditLastMessage, EditLink, InsertTableLine, NewChat,
-    OpenSearch, OpenSwitcher, PastePlainText, RemoveTableLine, ReplyToHovered, ScheduleSend,
-    SetHeading1, SetHeading2, SetHeading3, SetParagraph, ToggleBold, ToggleCallMute, ToggleCode,
-    ToggleCodeBlock, ToggleFormatBar, ToggleItalic, ToggleQuote, ToggleStrike, ToggleSubscript,
+    AttachFile, COMPOSER_KEY_CONTEXT as COMPOSER_CONTEXT, EditLastMessage, EditLink,
+    InsertTableLine, NewChat, OpenSearch, OpenSwitcher, PastePlainText, RemoveTableLine,
+    ReplyToHovered, ScheduleSend, SetHeading1, SetHeading2, SetHeading3, SetParagraph, ToggleBold,
+    ToggleBulletedList, ToggleCallMute, ToggleCode, ToggleCodeBlock, ToggleFormatBar,
+    ToggleImportant, ToggleItalic, ToggleNumberedList, ToggleQuote, ToggleStrike, ToggleSubscript,
     ToggleSuperscript, ToggleUnderline,
 };
 
@@ -17,9 +23,18 @@ const TEXT_FIELD_CONTEXT: &str = "Input";
 const COMPOSER_TEXT_FIELD_CONTEXT: &str = "Composer > Input";
 const OUTSIDE_COMPOSER_CONTEXT: &str = "!Composer";
 const OUTSIDE_TEXT_FIELD_CONTEXT: &str = "!Input && !Composer";
+const CALENDAR_CONTEXT: &str = "Calendar && !Input";
+pub const MEETING_FORM_CONTEXT: &str = "MeetingForm";
 /// Keys a text field keeps for itself on macOS: Alt+Left and Alt+Right move by word,
 /// Cmd+[ and Cmd+] outdent and indent.
-pub const MAC_TEXT_FIELD_KEYS: &[&str] = &["alt-left", "alt-right", "cmd-[", "cmd-]"];
+pub const MAC_TEXT_FIELD_KEYS: &[&str] = &[
+    "alt-left",
+    "alt-right",
+    "cmd-[",
+    "cmd-]",
+    "ctrl-h",
+    "ctrl-m",
+];
 const ALTERNATE_KEYS: &[(&str, &str)] = &[
     ("Previous chat or channel", "ctrl-shift-tab"),
     ("Next chat or channel", "ctrl-tab"),
@@ -37,6 +52,10 @@ const LINUX_SHIFTED_KEYS: &[(&str, &str)] = &[
     ("Zoom in on shared content", "alt-+"),
     ("Zoom out on shared content", "alt-_"),
     ("Reset zoom on shared content", "alt-)"),
+    ("Open Day view", "alt-!"),
+    ("Open Work week view", "alt-@"),
+    ("Open Week view", "alt-#"),
+    ("Open Month view", "alt-$"),
 ];
 
 actions!(
@@ -56,12 +75,14 @@ actions!(
         FilterNonMeetingChats,
         FilterMeetingChats,
         FilterMutedChats,
+        FilterChannels,
         ClearChatFilters,
         MarkAllRead,
         CollapseAllSections,
         PreviousConversation,
         NextConversation,
         GoBack,
+        OpenHistoryMenu,
         GoForward,
         JumpToLastReadOrNewest,
         ScrollMessagesPageUp,
@@ -70,6 +91,12 @@ actions!(
         ScrollMessagesToBottom,
         GoToComposeBox,
         ReplyToLastMessage,
+        ReactToLastMessage,
+        FocusMessages,
+        FocusChatList,
+        NextListSection,
+        PreviousListSection,
+        SaveMeeting,
         PreviousUnreadConversation,
         NextUnreadConversation,
         SetPresenceAvailable,
@@ -87,6 +114,7 @@ actions!(
         ToggleCallCamera,
         ToggleCallShare,
         ToggleCallHand,
+        ToggleCallSpeaker,
         OpenLobbyList,
         StartAudioCall,
         StartVideoCall,
@@ -100,25 +128,47 @@ actions!(
         PanShareLeft,
         PanShareRight,
         ShowShortcuts,
+        ShowCommands,
+        OpenHelp,
+        ToggleDetails,
         OpenSettings,
         ZoomIn,
         ZoomOut,
-        ZoomReset
+        ZoomReset,
+        CalendarToToday,
+        CalendarPreviousPeriod,
+        CalendarNextPeriod,
+        CalendarPreviousWeek,
+        CalendarNextWeek,
+        CalendarPreviousMonth,
+        CalendarNextMonth,
+        CalendarDayView,
+        CalendarWorkWeekView,
+        CalendarWeekView,
+        CalendarMonthView,
+        CalendarNewEvent
     ]
 );
+
+/// A tab beside the name of the open chat or channel, counted from 0.
+#[derive(Action, Clone, PartialEq, Eq)]
+#[action(namespace = teams, no_json)]
+pub struct OpenHeaderTab(pub usize);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     General,
     Navigation,
+    Calendar,
     Composer,
     Calls,
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [
+    pub const ALL: [Group; 5] = [
         Group::General,
         Group::Navigation,
+        Group::Calendar,
         Group::Composer,
         Group::Calls,
     ];
@@ -127,6 +177,7 @@ impl Group {
         match self {
             Group::General => tr("shortcuts.group.general"),
             Group::Navigation => tr("shortcuts.group.navigation"),
+            Group::Calendar => tr("shortcuts.group.calendar"),
             Group::Composer => tr("shortcuts.group.composer"),
             Group::Calls => tr("shortcuts.group.calls"),
         }
@@ -141,7 +192,9 @@ pub enum Scope {
     OutsideTextFields,
     /// On a Mac, Option with a letter types a character, so text fields keep it there.
     OutsideMacTextFields,
+    Calendar,
     Composer,
+    MeetingForm,
 }
 
 pub struct Shortcut {
@@ -172,7 +225,10 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(General, GlobalOverTextFields, "Go to search", "ctrl-e", Some("cmd-e"), OpenSearch),
     shortcut!(General, Global, "New chat", "ctrl-n", Some("cmd-n"), NewChat),
     shortcut!(General, OutsideTextFields, "Pop out selected chat", "ctrl-enter", Some("cmd-enter"), PopOutSelectedChat),
+    shortcut!(General, GlobalOverTextFields, "Open conversation in new window", "ctrl-o", Some("cmd-o"), PopOutSelectedChat),
+    shortcut!(General, GlobalOverTextFields, "Show commands", "ctrl-/", Some("cmd-/"), ShowCommands),
     shortcut!(General, GlobalOverTextFields, "Keyboard shortcuts", "ctrl-.", Some("cmd-."), ShowShortcuts),
+    shortcut!(General, GlobalOverTextFields, "Open Help", "f1", None, OpenHelp),
     shortcut!(General, GlobalOverTextFields, "Settings", "ctrl-,", Some("cmd-,"), OpenSettings),
     shortcut!(General, OutsideComposer, "Zoom in", "ctrl-=", Some("cmd-="), ZoomIn),
     shortcut!(General, GlobalOverTextFields, "Zoom out", "ctrl--", Some("cmd--"), ZoomOut),
@@ -185,18 +241,33 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, GlobalOverTextFields, "Open Activity", "ctrl-1", Some("cmd-1"), OpenActivity),
     shortcut!(Navigation, GlobalOverTextFields, "Show Chats", "ctrl-2", Some("cmd-2"), OpenChatsTab),
     shortcut!(Navigation, GlobalOverTextFields, "Show Channels", "ctrl-3", Some("cmd-3"), OpenChannelsTab),
-    shortcut!(Navigation, GlobalOverTextFields, "Open Saved", "ctrl-4", Some("cmd-4"), OpenSaved),
-    shortcut!(Navigation, GlobalOverTextFields, "Open Calendar", "ctrl-shift-4", Some("cmd-shift-4"), OpenCalendar),
+    shortcut!(Navigation, GlobalOverTextFields, "Open Calendar", "ctrl-4", Some("cmd-4"), OpenCalendar),
+    shortcut!(Navigation, GlobalOverTextFields, "Open Saved", "ctrl-shift-4", Some("cmd-shift-4"), OpenSaved),
     shortcut!(Navigation, GlobalOverTextFields, "Show Calls", "ctrl-5", Some("cmd-5"), OpenCallsTab),
     shortcut!(Navigation, GlobalOverTextFields, "Open Agents", "ctrl-6", Some("cmd-6"), OpenAgents),
     shortcut!(Navigation, GlobalOverTextFields, "Go back", "alt-left", Some("cmd-["), GoBack),
     shortcut!(Navigation, GlobalOverTextFields, "Go forward", "alt-right", Some("cmd-]"), GoForward),
+    shortcut!(Navigation, GlobalOverTextFields, "Open history menu", "ctrl-h", Some("cmd-y"), OpenHistoryMenu),
     shortcut!(Navigation, GlobalOverTextFields, "Previous chat or channel", "alt-up", None, PreviousConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Next chat or channel", "alt-down", None, NextConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Go to previous unread conversation", "ctrl-alt-up", None, PreviousUnreadConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Go to next unread conversation", "ctrl-alt-down", None, NextUnreadConversation),
     shortcut!(Navigation, GlobalOverTextFields, "Go to a specific chat or channel", "ctrl-g", Some("cmd-g"), OpenSwitcher),
     shortcut!(Navigation, Global, "Go to compose box", "ctrl-r", Some("cmd-r"), GoToComposeBox),
+    shortcut!(Navigation, GlobalOverTextFields, "Move focus to message pane", "ctrl-m", Some("cmd-p"), FocusMessages),
+    shortcut!(Navigation, GlobalOverTextFields, "Move focus to chat list", "ctrl-l", Some("cmd-l"), FocusChatList),
+    shortcut!(Navigation, GlobalOverTextFields, "Go to previous section", "alt-pageup", None, PreviousListSection),
+    shortcut!(Navigation, GlobalOverTextFields, "Go to next section", "alt-pagedown", None, NextListSection),
+    shortcut!(Navigation, OutsideMacTextFields, "Toggle details pane", "alt-p", None, ToggleDetails),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 1st tab on chat header", "alt-1", None, OpenHeaderTab(0)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 2nd tab on chat header", "alt-2", None, OpenHeaderTab(1)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 3rd tab on chat header", "alt-3", None, OpenHeaderTab(2)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 4th tab on chat header", "alt-4", None, OpenHeaderTab(3)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 5th tab on chat header", "alt-5", None, OpenHeaderTab(4)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 6th tab on chat header", "alt-6", None, OpenHeaderTab(5)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 7th tab on chat header", "alt-7", None, OpenHeaderTab(6)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 8th tab on chat header", "alt-8", None, OpenHeaderTab(7)),
+    shortcut!(Navigation, OutsideMacTextFields, "Open 9th tab on chat header", "alt-9", None, OpenHeaderTab(8)),
     shortcut!(Navigation, GlobalOverTextFields, "Open filter", "ctrl-shift-f", Some("cmd-shift-f"), OpenChatFilter),
     shortcut!(Navigation, OutsideTextFields, "Scroll messages up one page", "pageup", None, ScrollMessagesPageUp),
     shortcut!(Navigation, OutsideTextFields, "Scroll messages down one page", "pagedown", None, ScrollMessagesPageDown),
@@ -206,12 +277,27 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by chats only", "ctrl-alt-c", None, FilterNonMeetingChats),
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by meeting chats only", "ctrl-alt-b", None, FilterMeetingChats),
     shortcut!(Navigation, OutsideTextFields, "Filter chat list by muted chats only", "ctrl-alt-q", None, FilterMutedChats),
+    shortcut!(Navigation, OutsideTextFields, "Show channels only", "ctrl-alt-a", None, FilterChannels),
     shortcut!(Navigation, OutsideTextFields, "Remove all filters in the chat list", "ctrl-alt-z", None, ClearChatFilters),
     shortcut!(Navigation, Global, MARK_ALL_READ_LABEL, "shift-escape", None, MarkAllRead),
     shortcut!(Navigation, OutsideMacTextFields, COLLAPSE_ALL_LABEL, "alt-q", None, CollapseAllSections),
+    shortcut!(Calendar, Calendar, "Go to today", "alt-shift-y", None, CalendarToToday),
+    shortcut!(Calendar, Calendar, "Go to previous time period", "ctrl-alt-left", None, CalendarPreviousPeriod),
+    shortcut!(Calendar, Calendar, "Go to next time period", "ctrl-alt-right", None, CalendarNextPeriod),
+    shortcut!(Calendar, Calendar, "Go to the previous week", "alt-up", None, CalendarPreviousWeek),
+    shortcut!(Calendar, Calendar, "Go to the next week", "alt-down", None, CalendarNextWeek),
+    shortcut!(Calendar, Calendar, "Go to the previous month", "alt-pageup", None, CalendarPreviousMonth),
+    shortcut!(Calendar, Calendar, "Go to the next month", "alt-pagedown", None, CalendarNextMonth),
+    shortcut!(Calendar, Calendar, "Open Day view", "alt-shift-1", None, CalendarDayView),
+    shortcut!(Calendar, Calendar, "Open Work week view", "alt-shift-2", None, CalendarWorkWeekView),
+    shortcut!(Calendar, Calendar, "Open Week view", "alt-shift-3", None, CalendarWeekView),
+    shortcut!(Calendar, Calendar, "Open Month view", "alt-shift-4", None, CalendarMonthView),
+    shortcut!(Calendar, Calendar, "Create a new event", "alt-n", None, CalendarNewEvent),
+    shortcut!(Calendar, MeetingForm, "Save/send meeting request", "ctrl-s", Some("cmd-s"), SaveMeeting),
     shortcut!(Composer, GlobalOverTextFields, "Find in chat", "ctrl-f", Some("cmd-f"), FindInChat),
     shortcut!(Composer, Global, "Reply to the message under the pointer", "alt-r", None, ReplyToHovered),
     shortcut!(Composer, Global, "Reply to the last message", "alt-shift-r", None, ReplyToLastMessage),
+    shortcut!(Composer, GlobalOverTextFields, "React to the last message", "ctrl-alt-r", Some("cmd-alt-r"), ReactToLastMessage),
     shortcut!(Composer, Composer, "Edit last message", "ctrl-up", Some("cmd-up"), EditLastMessage),
     shortcut!(Composer, Global, "Jump to last read or newest message", "ctrl-j", Some("cmd-j"), JumpToLastReadOrNewest),
     shortcut!(Composer, Composer, "Bold", "ctrl-b", Some("cmd-b"), ToggleBold),
@@ -226,10 +312,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Composer, Composer, "Insert link", "ctrl-k", Some("cmd-k"), EditLink),
     shortcut!(Composer, Composer, "Paste as plain text", "ctrl-shift-v", Some("cmd-shift-v"), PastePlainText),
     shortcut!(Composer, Composer, "Schedule send", "ctrl-shift-enter", None, ScheduleSend),
+    shortcut!(Composer, Composer, "Mark as important", "ctrl-shift-i", Some("cmd-shift-i"), ToggleImportant),
+    shortcut!(Composer, Composer, "Attach file", "alt-shift-o", None, AttachFile),
     shortcut!(Composer, Composer, "Insert column or row", "ctrl-alt-=", None, InsertTableLine),
     shortcut!(Composer, Composer, "Delete column, row, or table", "ctrl-alt--", None, RemoveTableLine),
     shortcut!(Composer, Composer, "Code block", "ctrl-shift-b", None, ToggleCodeBlock),
     shortcut!(Composer, Composer, "Quote", "ctrl-alt-4", None, ToggleQuote),
+    shortcut!(Composer, Composer, "Numbered list", "ctrl-shift-7", Some("cmd-shift-7"), ToggleNumberedList),
+    shortcut!(Composer, Composer, "Bulleted list", "ctrl-shift-8", Some("cmd-shift-8"), ToggleBulletedList),
     shortcut!(Composer, Composer, "Heading 1", "ctrl-alt-1", None, SetHeading1),
     shortcut!(Composer, Composer, "Heading 2", "ctrl-alt-2", None, SetHeading2),
     shortcut!(Composer, Composer, "Heading 3", "ctrl-alt-3", None, SetHeading3),
@@ -240,6 +330,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Calls, GlobalOverTextFields, "Join the meeting from its reminder", "ctrl-shift-j", Some("cmd-shift-j"), JoinMeetingFromToast),
     shortcut!(Calls, GlobalOverTextFields, "Hang up or leave", "ctrl-shift-h", Some("cmd-shift-h"), HangUpCall),
     shortcut!(Calls, GlobalOverTextFields, "Mute or unmute", "ctrl-shift-m", Some("cmd-shift-m"), ToggleCallMute),
+    shortcut!(Calls, GlobalOverTextFields, "Toggle speaker", "ctrl-shift-u", Some("cmd-shift-u"), ToggleCallSpeaker),
     shortcut!(Calls, GlobalOverTextFields, "Turn camera on or off", "ctrl-shift-o", Some("cmd-shift-o"), ToggleCallCamera),
     shortcut!(Calls, GlobalOverTextFields, "Open the share menu or stop sharing", "ctrl-shift-e", Some("cmd-shift-e"), ToggleCallShare),
     shortcut!(Calls, GlobalOverTextFields, "Raise or lower hand", "ctrl-shift-k", Some("cmd-shift-k"), ToggleCallHand),
@@ -259,25 +350,120 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Calls, OutsideTextFields, PUSH_TO_TALK_LABEL, "ctrl-space", Some("alt-space"), PushToTalk),
 ];
 
-/// Push to talk lasts while Ctrl, or Option on a Mac, is held with Space.
+/// Push to talk lasts while Ctrl, or Option on a Mac, is held with Space, or with the user's own
+/// keys while all of their modifiers are held.
 pub fn push_to_talk_modifier_held(modifiers: &Modifiers) -> bool {
-    modifiers.control || (cfg!(target_os = "macos") && modifiers.alt)
+    match custom_keys(PUSH_TO_TALK_LABEL).and_then(|keys| Keystroke::parse(&keys).ok()) {
+        Some(own) => own.modifiers.is_subset_of(modifiers),
+        None => modifiers.control || (cfg!(target_os = "macos") && modifiers.alt),
+    }
+}
+
+/// Whether letting go of `key` ends push to talk.
+pub fn ends_push_to_talk(key: &str) -> bool {
+    match custom_keys(PUSH_TO_TALK_LABEL).and_then(|keys| Keystroke::parse(&keys).ok()) {
+        Some(own) => own.key == key,
+        None => key == "space",
+    }
+}
+
+/// The tabs of the bar in their usual order. Ctrl+1 opens the first one of the bar, as in Teams.
+const TAB_LABELS: [&str; 6] = [
+    "Open Activity",
+    "Show Chats",
+    "Show Channels",
+    "Open Calendar",
+    "Show Calls",
+    "Open Agents",
+];
+const TAB_KEYS: [(&str, &str); 6] = [
+    ("ctrl-1", "cmd-1"),
+    ("ctrl-2", "cmd-2"),
+    ("ctrl-3", "cmd-3"),
+    ("ctrl-4", "cmd-4"),
+    ("ctrl-5", "cmd-5"),
+    ("ctrl-6", "cmd-6"),
+];
+
+thread_local! {
+    static TAB_PLACES: Cell<[&'static str; 6]> = const { Cell::new(TAB_LABELS) };
+}
+
+/// `shown` first, then the tabs the bar does not show.
+fn tab_places(shown: &[&'static str]) -> [&'static str; 6] {
+    let mut places = TAB_LABELS;
+    places.sort_by_key(|label| {
+        let place = shown.iter().position(|one| one == label);
+        place.unwrap_or(shown.len())
+    });
+    places
+}
+
+/// Gives the tabs of the bar the number keys of their places.
+pub fn number_tabs(shown: &[&'static str], cx: &mut App) {
+    let places = tab_places(shown);
+    if TAB_PLACES.replace(places) != places {
+        cx.defer(bind_again);
+    }
 }
 
 impl Shortcut {
-    pub fn keys_for_platform(&self) -> &'static str {
-        match self.mac_keys {
-            Some(mac_keys) if cfg!(target_os = "macos") => mac_keys,
-            _ => self.keys,
+    pub fn default_keys(&self) -> &'static str {
+        match TAB_PLACES.get().iter().position(|tab| *tab == self.label) {
+            Some(place) => TAB_KEYS[place].0,
+            None => self.keys,
         }
     }
 
-    pub fn display_keys(&self) -> String {
-        display_keys(self.keys_for_platform())
+    fn default_mac_keys(&self) -> Option<&'static str> {
+        match TAB_PLACES.get().iter().position(|tab| *tab == self.label) {
+            Some(place) => Some(TAB_KEYS[place].1),
+            None => self.mac_keys,
+        }
+    }
+
+    pub fn keys_for_platform(&self) -> &'static str {
+        match self.default_mac_keys() {
+            Some(mac_keys) if cfg!(target_os = "macos") => mac_keys,
+            _ => self.default_keys(),
+        }
+    }
+
+    /// The user's keys or the default ones. `None` when the user gave its keys to another shortcut.
+    pub fn current_keys(&self) -> Option<Cow<'static, str>> {
+        match custom_keys(self.label) {
+            Some(keys) => (!keys.is_empty()).then_some(Cow::Owned(keys)),
+            None => Some(Cow::Borrowed(self.keys_for_platform())),
+        }
+    }
+
+    /// All keys that trigger this shortcut now.
+    pub(super) fn bound_keys(&self) -> Vec<Cow<'static, str>> {
+        if custom_keys(self.label).is_some() {
+            return self.current_keys().into_iter().collect();
+        }
+        let linux_keys = LINUX_SHIFTED_KEYS
+            .iter()
+            .filter(|_| cfg!(target_os = "linux"));
+        let alternates = ALTERNATE_KEYS
+            .iter()
+            .chain(linux_keys)
+            .filter(|(label, _)| *label == self.label)
+            .map(|(_, alternate)| *alternate);
+        [self.default_keys()]
+            .into_iter()
+            .chain(alternates)
+            .chain(
+                self.default_mac_keys()
+                    .filter(|_| cfg!(target_os = "macos")),
+            )
+            .map(Cow::Borrowed)
+            .collect()
     }
 
     /// Every key and context this shortcut is bound to, in binding order.
     fn sources(&self) -> Vec<LayoutBinding> {
+        let as_pressed = custom_keys(self.label).is_some();
         let contexts: &[Option<&'static str>] = match self.scope {
             Scope::Global => &[None],
             Scope::OutsideComposer => &[Some(OUTSIDE_COMPOSER_CONTEXT)],
@@ -287,28 +473,20 @@ impl Shortcut {
                 &[Some(OUTSIDE_TEXT_FIELD_CONTEXT)]
             }
             Scope::OutsideMacTextFields => &[None],
+            Scope::Calendar => &[Some(CALENDAR_CONTEXT)],
             Scope::Composer => &[Some(COMPOSER_CONTEXT)],
+            Scope::MeetingForm => &[Some(MEETING_FORM_CONTEXT)],
         };
-        let mut keys = vec![self.keys];
-        let linux_keys = LINUX_SHIFTED_KEYS
-            .iter()
-            .filter(|_| cfg!(target_os = "linux"));
-        keys.extend(
-            ALTERNATE_KEYS
-                .iter()
-                .chain(linux_keys)
-                .filter(|(label, _)| *label == self.label)
-                .map(|(_, alternate)| *alternate),
-        );
-        keys.extend(self.mac_keys.filter(|_| cfg!(target_os = "macos")));
-        keys.iter()
+        self.bound_keys()
+            .into_iter()
             .flat_map(|keys| {
-                contexts_for(keys, contexts, cfg!(target_os = "macos"))
+                contexts_for(&keys, contexts, cfg!(target_os = "macos"))
                     .into_iter()
                     .map(move |context| LayoutBinding {
-                        keys,
+                        keys: keys.clone(),
                         context,
                         action: self.action,
+                        as_pressed,
                     })
             })
             .collect()
@@ -344,7 +522,23 @@ pub fn keys_for_label(label: &str) -> Option<String> {
     SHORTCUTS
         .iter()
         .find(|shortcut| shortcut.label == label)
-        .map(Shortcut::display_keys)
+        .and_then(Shortcut::current_keys)
+        .map(|keys| display_keys(&keys))
+}
+
+/// A text that names the default keys of a shortcut, with the user's own keys instead.
+pub fn with_current_keys(text: String, label: &str) -> String {
+    let Some(shortcut) = SHORTCUTS.iter().find(|shortcut| shortcut.label == label) else {
+        return text;
+    };
+    if custom_keys(label).is_none() {
+        return text;
+    }
+    let default = display_keys(shortcut.keys_for_platform());
+    match shortcut.current_keys() {
+        Some(keys) => text.replace(&default, &display_keys(&keys)),
+        None => text.replace(&format!(" ({default})"), ""),
+    }
 }
 
 pub fn display_keys(keys: &str) -> String {
@@ -367,7 +561,7 @@ fn format_keys(keys: &str, localized: bool) -> String {
         .chain([key])
         .map(|part| {
             let (catalog_key, english) = match part {
-                "ctrl" => return "Ctrl".to_owned(),
+                "ctrl" => ("shortcuts.key.ctrl", "Ctrl"),
                 "cmd" => return "Cmd".to_owned(),
                 "alt" => return "Alt".to_owned(),
                 "shift" => ("shortcuts.key.shift", "Shift"),
@@ -396,13 +590,30 @@ fn format_keys(keys: &str, localized: bool) -> String {
         .join("+")
 }
 
-pub fn bind_scopes(cx: &mut App, scopes: &[Scope]) {
-    let sources = SHORTCUTS
+/// The scopes of every [`bind_scopes`] call, to bind them again.
+#[derive(Default)]
+struct BoundScopes(Vec<Vec<Scope>>);
+
+impl Global for BoundScopes {}
+
+fn sources_in(scopes: &[Scope]) -> Vec<LayoutBinding> {
+    SHORTCUTS
         .iter()
         .filter(|shortcut| scopes.contains(&shortcut.scope))
         .flat_map(Shortcut::sources)
-        .collect();
-    keyboard_layout::bind(cx, sources);
+        .collect()
+}
+
+pub fn bind_scopes(cx: &mut App, scopes: &[Scope]) {
+    cx.default_global::<BoundScopes>().0.push(scopes.to_vec());
+    keyboard_layout::bind(cx, sources_in(scopes));
+}
+
+/// Brings the bindings in line with the user's own keys.
+pub(super) fn bind_again(cx: &mut App) {
+    let scopes = &cx.default_global::<BoundScopes>().0;
+    let batches = scopes.iter().map(|scopes| sources_in(scopes)).collect();
+    keyboard_layout::rebind(cx, batches);
 }
 
 /// Only these keys, not every key bound to the same caret movements (Cmd+Left on
@@ -436,6 +647,10 @@ mod tests {
         );
         assert_eq!(
             contexts_for("cmd-[", &global, true),
+            [Some(OUTSIDE_TEXT_FIELD_CONTEXT)]
+        );
+        assert_eq!(
+            contexts_for("ctrl-h", &global, true),
             [Some(OUTSIDE_TEXT_FIELD_CONTEXT)]
         );
         assert_eq!(contexts_for("alt-left", &global, false), global);

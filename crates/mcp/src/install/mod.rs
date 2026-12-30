@@ -135,6 +135,9 @@ impl Target {
             Target::VsCode => {
                 let base = match location {
                     Location::Windows => home.join("AppData").join("Roaming"),
+                    Location::Native if cfg!(target_os = "macos") => {
+                        home.join("Library").join("Application Support")
+                    }
                     _ => home.join(".config"),
                 };
                 base.join("Code").join("User").join("mcp.json")
@@ -158,7 +161,7 @@ impl Target {
             Target::Codex => &["codex"],
             Target::CopilotCli => &["copilot"],
             Target::VsCode => &["code"],
-            Target::Cursor => &["cursor"],
+            Target::Cursor => &["cursor", "cursor-agent"],
         }
     }
 

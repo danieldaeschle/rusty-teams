@@ -7,13 +7,14 @@ use gpui_kit::*;
 
 use teams_core::is_notes_chat;
 
-use super::ConversationView;
+use super::{ConversationView, HEADER_COMPACT_GAP, HEADER_GAP, ViewMode};
 use crate::app_state::{AppState, Selection};
+use crate::call::has_group_room;
 use crate::data::Directory;
-use crate::find_in_chat::find_in_chat;
 use crate::i18n::tr;
 use crate::theme;
 use crate::views::avatar::status_glyph;
+use crate::views::call_people::call_faces;
 use crate::views::channel_menu::channel_menu;
 use crate::views::chat_menu::{ChatMenuTarget, MenuContext, chat_menu};
 use crate::views::composer::plus_menu::chat_invitees;
@@ -23,6 +24,7 @@ use crate::views::widgets::{icon, menu_icon, symbol};
 pub const CHAT_HEADER_MORE_TAG: &str = "chat-header-more";
 pub const CHAT_HEADER_TITLE_TAG: &str = "chat-header/title";
 pub const CHAT_HEADER_FIND_TAG: &str = "chat-header/find";
+pub const CHAT_HEADER_COPILOT_TAG: &str = "chat-header/copilot";
 pub const CHANNEL_HEADER_MORE_TAG: &str = "channel-header-more";
 const SCHEDULE_MEETING_LABEL: &str = "conversation.header.schedule_meeting";
 const BUTTON_SIZE: f32 = 32.;
@@ -48,13 +50,13 @@ impl ConversationView {
                 .ghost()
                 .size(px(BUTTON_SIZE))
                 .rounded(px(8.))
-                .tooltip(find_in_chat())
+                .tooltip(self.find_label(cx))
                 .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx)))
                 .into_any_element(),
         )
     }
 
-    pub(super) fn channel_more_button(&self, cx: &App) -> Option<AnyElement> {
+    pub(super) fn channel_more_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let Selection::Channel(channel_id) = &self.current.as_ref()?.selection else {
             return None;
         };
@@ -75,6 +77,8 @@ impl ConversationView {
             })?
             .channel_notifications(channel_id);
         let (state, channel_id) = (self.app.clone(), channel_id.clone());
+        let view = cx.entity().downgrade();
+        let details_label = self.channel_details_in_menu().then(|| self.details_label());
         Some(
             Button::new(CHANNEL_HEADER_MORE_TAG)
                 .icon(IconName::Ellipsis)
@@ -84,6 +88,9 @@ impl ConversationView {
                 .tooltip(tr("conversation.header.more_channel"))
                 .debug_selector(|| CHANNEL_HEADER_MORE_TAG.into())
                 .dropdown_menu(move |popup, window, cx| {
+                    let popup = popup.when_some(details_label.clone(), |popup, label| {
+                        popup.item(details_item(view.clone(), label)).separator()
+                    });
                     channel_menu(popup, window, cx, state.clone(), &channel_id, notifications)
                 })
                 .into_any_element(),
@@ -96,14 +103,22 @@ impl ConversationView {
             .filter(|_| !self.popped_out && !self.pinned)
     }
 
-    /// Join and "Back to meeting" take different room, so the header is measured with each.
+    /// Join and "Back to meeting" take different room, texts are as long as their language makes
+    /// them, and Copilot is not always there, so the header is measured with each.
     pub(super) fn header_layout_id(&self, chat_id: &str) -> String {
         let meeting = if self.header_in_meeting.get() {
-            "back"
+            "back".to_owned()
         } else {
-            "join"
+            let (faces, digits) = self.header_call_faces.get();
+            format!("join{faces}+{digits}")
         };
-        format!("{meeting}/{chat_id}")
+        let copilot = if self.header_has_copilot.get() {
+            "copilot"
+        } else {
+            "plain"
+        };
+        let language = app_base::ui_locale::active_language();
+        format!("{language}/{meeting}/{copilot}/{chat_id}")
     }
 
     pub(super) fn is_in_meeting(&self, state: &AppState) -> bool {
@@ -111,8 +126,44 @@ impl ConversationView {
         current.is_some_and(|current| state.is_in_meeting_of(current.selection.conversation_id()))
     }
 
+    /// Only while the header shows the call: a chat that is left, covered or hidden is not followed.
+    pub(super) fn follow_chat_call(&mut self, cx: &mut Context<Self>) {
+        let chat_id = self
+            .header_chat_id()
+            .filter(|_| !self.is_out_of_sight(cx) && (!self.pinned || self.popped_out))
+            .filter(|chat_id| self.app.read(cx).running_meeting(chat_id).is_some())
+            .map(str::to_owned);
+        let followed = self.chat_call.take();
+        self.chat_call = chat_id.and_then(|chat_id| {
+            self.app.update(cx, |state, cx| {
+                state.follow_chat_call(&chat_id, followed, cx)
+            })
+        });
+    }
+
+    pub(super) fn call_faces(&self, state: &AppState) -> (usize, usize) {
+        let mut chats = state.sidebar.chats.iter();
+        self.header_chat_id()
+            .filter(|chat_id| chats.any(|chat| chat.id == *chat_id && has_group_room(chat)))
+            .and_then(|chat_id| state.running_call_attendance(chat_id))
+            .map_or((0, 0), |attendance| {
+                let (faces, more) = call_faces(&attendance);
+                (
+                    faces,
+                    more.checked_ilog10().map_or(0, |tens| tens as usize + 1),
+                )
+            })
+    }
+
     pub(super) fn refresh_join_button(&self, cx: &mut Context<Self>) {
         if self.is_in_meeting(self.app.read(cx)) != self.header_in_meeting.get() {
+            cx.notify();
+        }
+    }
+
+    /// The user's own agent for "Write with" was chosen or removed.
+    pub(super) fn refresh_copilot_button(&self, cx: &mut Context<Self>) {
+        if self.copilot_offered(cx) != self.header_has_copilot.get() {
             cx.notify();
         }
     }
@@ -124,20 +175,43 @@ impl ConversationView {
         self.foldable_chat_id().is_none() && width > 0. && width < CALL_LABELS_MIN_WIDTH
     }
 
+    /// Too narrow for wide gaps: they would take the room of the title.
+    pub(super) fn header_is_narrow(&self) -> bool {
+        let width = self.header_width.get();
+        width > 0. && width < HEADER_COMPACT_WIDTH
+    }
+
+    pub(super) fn header_gap(&self) -> f32 {
+        if self.header_overflows() || (self.channel_id().is_some() && self.header_is_narrow()) {
+            HEADER_COMPACT_GAP
+        } else {
+            HEADER_GAP
+        }
+    }
+
+    /// The narrow header of a conversation has no room for the details button.
+    pub(super) fn channel_details_in_menu(&self) -> bool {
+        self.channel_id().is_some() && self.in_thread() && self.header_is_narrow()
+    }
+
+    pub(super) fn in_thread(&self) -> bool {
+        let current = self.current.as_ref();
+        current.is_some_and(|current| matches!(current.mode, ViewMode::Thread(_)))
+    }
+
     pub(super) fn header_overflows(&self) -> bool {
         let width = self.header_width.get();
         let Some(chat_id) = self.foldable_chat_id() else {
             return false;
         };
-        let title = self
-            .current
-            .as_ref()
-            .map_or("", |current| current.title.as_str());
         width > 0.
-            && (width < HEADER_COMPACT_WIDTH
+            && (self.header_is_narrow()
                 || self
                     .header_fit
-                    .needed_width(&self.header_layout_id(chat_id), title)
+                    .needed_width(
+                        &self.header_layout_id(chat_id),
+                        self.header_title_width.get(),
+                    )
                     .is_some_and(|needed| width < needed))
     }
 
@@ -152,13 +226,9 @@ impl ConversationView {
         let target = ChatMenuTarget::for_chat(self.app.read(cx), chat_id)?;
         let context = MenuContext::new(&self.app, cx);
         let view = cx.entity().downgrade();
-        let (open_details, close_details) = self.details_labels();
-        let details_label = if self.channel_details_open {
-            close_details
-        } else {
-            open_details
-        };
-        let copilot_label = self.copilot_label(cx);
+        let details_label = self.details_label();
+        let find_label = self.find_label(cx);
+        let copilot_label = self.copilot_offered(cx).then(|| self.copilot_label(cx));
         Some(
             Button::new(CHAT_HEADER_MORE_TAG)
                 .icon(IconName::Ellipsis)
@@ -174,6 +244,7 @@ impl ConversationView {
                             view.clone(),
                             copilot_label.clone(),
                             details_label.clone(),
+                            find_label.clone(),
                         )
                     } else {
                         popup
@@ -193,13 +264,14 @@ impl ConversationView {
 fn overflow_items(
     popup: PopupMenu,
     view: WeakEntity<ConversationView>,
-    copilot_label: String,
+    copilot_label: Option<String>,
     details_label: String,
+    find_label: String,
 ) -> PopupMenu {
     let (find_view, details_view) = (view.clone(), view.clone());
     popup
         .item(
-            PopupMenuItem::new(find_in_chat())
+            PopupMenuItem::new(find_label)
                 .icon(menu_icon(IconName::Search))
                 .on_click(move |_, window, cx| {
                     find_view
@@ -207,24 +279,26 @@ fn overflow_items(
                         .ok();
                 }),
         )
-        .item(
-            PopupMenuItem::new(copilot_label)
-                .icon(menu_icon(IconName::Bot))
-                .on_click(move |_, window, cx| {
-                    view.update(cx, |this, cx| this.toggle_copilot(window, cx))
-                        .ok();
-                }),
-        )
-        .item(
-            PopupMenuItem::new(details_label)
-                .icon(menu_icon(IconName::PanelRight))
-                .on_click(move |_, _, cx| {
-                    details_view
-                        .update(cx, |this, cx| this.toggle_details(cx))
-                        .ok();
-                }),
-        )
+        .when_some(copilot_label, |popup, label| {
+            popup.item(
+                PopupMenuItem::new(label)
+                    .icon(menu_icon(IconName::Bot))
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| this.toggle_copilot(window, cx))
+                            .ok();
+                    }),
+            )
+        })
+        .item(details_item(details_view, details_label))
         .separator()
+}
+
+fn details_item(view: WeakEntity<ConversationView>, label: String) -> PopupMenuItem {
+    PopupMenuItem::new(label)
+        .icon(menu_icon(IconName::PanelRight))
+        .on_click(move |_, _, cx| {
+            view.update(cx, |this, cx| this.toggle_details(cx)).ok();
+        })
 }
 
 fn schedule_meeting_item(popup: PopupMenu, context: &MenuContext, chat_id: &str) -> PopupMenu {
@@ -245,7 +319,7 @@ pub fn member_count(count: usize) -> Div {
     h_flex()
         .gap(px(4.))
         .items_center()
-        .text_size(px(13.))
+        .text_size(theme::text_label())
         .text_color(theme::text_soft())
         .child(icon(IconName::Users, COUNT_GLYPH, theme::text_soft()))
         .child(count.to_string())
@@ -259,7 +333,7 @@ pub fn external_badge() -> Div {
         .px(px(6.))
         .rounded(px(4.))
         .bg(theme::row_hover())
-        .text_size(px(11.))
+        .text_size(theme::text_caption())
         .line_height(px(18.))
         .text_color(theme::text_soft())
         .child(tr("conversation.header.external"))

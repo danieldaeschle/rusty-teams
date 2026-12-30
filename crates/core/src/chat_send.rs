@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::engine::SyncEngine;
 use crate::error::{Error, Result};
+use crate::markdown::escape_html;
 use crate::remote::Remote;
 use crate::teams_quote::{TeamsQuote, chatsvc_mention_html, message_properties};
 
@@ -22,6 +23,22 @@ pub(crate) struct ChatsvcSent {
 }
 
 impl<R: Remote> SyncEngine<R> {
+    pub(crate) async fn upload_images(
+        &self,
+        conversation_id: &str,
+        images: &[HostedImage],
+    ) -> Result<Vec<AmsImage>> {
+        let mut uploaded = Vec::new();
+        for image in images {
+            uploaded.push(
+                self.remote
+                    .upload_ams_image(conversation_id, &image.bytes, &image_file_name(image))
+                    .await?,
+            );
+        }
+        Ok(uploaded)
+    }
+
     /// Posts like Teams web: mention spans, AMS images and the `files` property; `quote` puts a reply quote first.
     pub(crate) async fn send_via_chatsvc(
         &self,
@@ -30,10 +47,10 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
-        quote: Option<&TeamsQuote>,
+        quotes: &[TeamsQuote],
     ) -> Result<ChatsvcSent> {
-        let properties = message_properties(
-            quote,
+        let mut properties = message_properties(
+            quotes,
             mentions,
             extras.importance,
             &files_property(&extras.files),
@@ -41,25 +58,27 @@ impl<R: Remote> SyncEngine<R> {
         .ok_or(Error::Unsupported(
             "a team, channel or tag mention in a chat",
         ))?;
+        if extras.share_in_main && root_id.is_some() {
+            properties["isSharedInMain"] = json!(true);
+        }
         self.ensure_display_name().await?;
         let me = self
             .me()
             .ok_or(Error::Unsupported("sending before sign-in"))?;
         let conversation_id = conversation.conversation_id();
-        let mut uploaded = Vec::new();
-        for image in &extras.images {
-            uploaded.push(
-                self.remote
-                    .upload_ams_image(&conversation_id, &image.bytes, &image_file_name(image))
-                    .await?,
-            );
-        }
+        let uploaded = self.upload_images(&conversation_id, &extras.images).await?;
         let body = with_ams_images(html, &uploaded);
-        let quote_html = quote.map(|quote| quote.html.as_str()).unwrap_or_default();
+        let quote_html: String = quotes.iter().map(|quote| quote.html.as_str()).collect();
         let content = format!("{quote_html}{}", chatsvc_mention_html(&body, mentions));
         let message_id = self
             .remote
-            .post_chatsvc_message(conversation, &content, &me.display_name, &properties)
+            .post_chatsvc_message(
+                extras.client_message_id.as_deref(),
+                conversation,
+                &content,
+                &me.display_name,
+                &properties,
+            )
             .await?;
         let created_at = message_id
             .parse::<i64>()
@@ -84,6 +103,7 @@ impl<R: Remote> SyncEngine<R> {
             "messageType": "message",
             "createdDateTime": created_at.to_rfc3339(),
             "replyToId": root_id,
+            "sharedInMain": extras.share_in_main && root_id.is_some(),
             "importance": extras.importance,
             "from": {"user": {"id": me.user_id, "displayName": me.display_name}},
             "body": {"contentType": "html", "content": cached_html},
@@ -108,21 +128,107 @@ pub fn image_file_name(image: &HostedImage) -> String {
     format!("image.{extension}")
 }
 
+fn default_alt() -> String {
+    "image".to_owned()
+}
+
+/// Escaped, for a new tag.
+fn alt_of(tag: &str) -> String {
+    scraper::Html::parse_fragment(tag)
+        .root_element()
+        .descendants()
+        .filter_map(scraper::ElementRef::wrap)
+        .find_map(|element| element.value().attr("alt"))
+        .filter(|alt| !alt.trim().is_empty())
+        .map_or_else(default_alt, escape_html)
+}
+
 /// Swaps each Graph `../hostedContents/{n}/$value` image for its AMS upload; images not placed in the text go last.
 pub fn with_ams_images(html: &str, uploaded: &[AmsImage]) -> String {
     let mut body = html.to_owned();
     for (index, image) in uploaded.iter().enumerate() {
+        let placeholder = format!("{HOSTED_PREFIX}{}{HOSTED_SUFFIX}", index + 1);
+        let place = image_tag_around(&body, &placeholder);
+        let alt = place.map_or_else(default_alt, |(start, end)| alt_of(&body[start..end]));
         let tag = format!(
-            "<img itemtype=\"{AMS_IMAGE_ITEMTYPE}\" itemscope=\"\" src=\"{}\" itemid=\"{}\" alt=\"image\">",
+            "<img itemtype=\"{AMS_IMAGE_ITEMTYPE}\" itemscope=\"\" src=\"{}\" itemid=\"{}\" alt=\"{alt}\">",
             image.url, image.object_id
         );
-        let placeholder = format!("{HOSTED_PREFIX}{}{HOSTED_SUFFIX}", index + 1);
-        match image_tag_around(&body, &placeholder) {
+        match place {
             Some((start, end)) => body.replace_range(start..end, &tag),
             None => body.push_str(&format!("<p>{tag}</p>")),
         }
     }
     body
+}
+
+/// `media` with a picture Graph serves from a channel or chat message written as the Teams
+/// image behind it. Teams' own chat service does not know the Graph link and drops it on an edit.
+pub(crate) fn graph_picture_as_ams(media: &str) -> String {
+    let Some(at) = media.find(" src=\"") else {
+        return media.to_owned();
+    };
+    let start = at + " src=\"".len();
+    let Some(length) = media[start..].find('"') else {
+        return media.to_owned();
+    };
+    let source = media[start..start + length].replace("&amp;", "&");
+    let Some(ams) = chatsvc::hosted_content_image_url(&source) else {
+        return media.to_owned();
+    };
+    let Some(object_id) = ams
+        .split("/objects/")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .filter(|id| !id.is_empty())
+    else {
+        return media.to_owned();
+    };
+    let url = match ams.find("/views/") {
+        Some(views) => format!("{}/views/imgo", &ams[..views]),
+        None => ams.clone(),
+    };
+    // A kept picture is a paragraph of its own; its tag is all of it, whatever its attributes hold.
+    let whole = media
+        .strip_prefix("<p>")
+        .and_then(|inner| inner.strip_suffix("</p>"))
+        .filter(|inner| inner.starts_with("<img"))
+        .map(|inner| ("<p>".len(), "<p>".len() + inner.len()));
+    let (Some(tag_start), Some(tag_end)) = whole.map_or_else(
+        || {
+            (
+                media[..at].rfind("<img"),
+                media[at..].find('>').map(|end| at + end + 1),
+            )
+        },
+        |(start, end)| (Some(start), Some(end)),
+    ) else {
+        return media.to_owned();
+    };
+    // The picture keeps the size it was shown at.
+    let original = scraper::Html::parse_fragment(&media[tag_start..tag_end]);
+    let size: String = original
+        .root_element()
+        .descendants()
+        .filter_map(scraper::ElementRef::wrap)
+        .find(|element| element.value().name() == "img")
+        .map(|image| {
+            ["width", "height"]
+                .iter()
+                .filter_map(|name| {
+                    let value = image.value().attr(name)?;
+                    Some(format!(" {name}=\"{}\"", escape_html(value)))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let tag = format!(
+        "<img itemtype=\"{AMS_IMAGE_ITEMTYPE}\" itemscope=\"\" src=\"{}\" itemid=\"{}\" alt=\"{}\"{size}>",
+        escape_html(&url),
+        escape_html(object_id),
+        alt_of(&media[tag_start..tag_end])
+    );
+    format!("{}{tag}{}", &media[..tag_start], &media[tag_end..])
 }
 
 fn image_tag_around(html: &str, source: &str) -> Option<(usize, usize)> {
@@ -133,7 +239,7 @@ fn image_tag_around(html: &str, source: &str) -> Option<(usize, usize)> {
 }
 
 /// The `files` property Teams writes for a shared OneDrive or SharePoint file.
-fn files_property(files: &[FileReference]) -> Value {
+pub(crate) fn files_property(files: &[FileReference]) -> Value {
     Value::Array(
         files
             .iter()
@@ -192,6 +298,35 @@ mod tests {
             object_id: object_id.into(),
             url: format!("https://ams.example/{object_id}"),
         }
+    }
+
+    #[test]
+    fn an_uploaded_picture_keeps_its_alt_text() {
+        let html = "<p><img alt=\"A &quot;red&quot; &lt;van&gt;\" src=\"../hostedContents/1/$value\"><img src=\"../hostedContents/2/$value\"></p>";
+        let body = with_ams_images(html, &[uploaded("one"), uploaded("two")]);
+        assert!(body.contains("itemid=\"one\" alt=\"A &quot;red&quot; &lt;van&gt;\">"));
+        assert!(body.contains("itemid=\"two\" alt=\"image\">"));
+        assert_eq!(body.matches("<img").count(), 2);
+    }
+
+    #[test]
+    fn a_kept_graph_picture_becomes_the_teams_image_behind_it() {
+        use base64::Engine as _;
+        let ams = "https://eu-api.asm.skype.com/v1/objects/0-neu-d5-abc/views/imgpsh_fullsize";
+        let id = base64::engine::general_purpose::STANDARD.encode(format!("id=x,type=1,url={ams}"));
+        let media = format!(
+            "<p><img src=\"https://graph.microsoft.com/v1.0/teams/t/channels/c/messages/1/hostedContents/{id}/$value\" alt=\"image\" width=\"300\" height=\"120\"></p>"
+        );
+        assert_eq!(
+            graph_picture_as_ams(&media),
+            "<p><img itemtype=\"http://schema.skype.com/AMSImage\" itemscope=\"\" src=\"https://eu-api.asm.skype.com/v1/objects/0-neu-d5-abc/views/imgo\" itemid=\"0-neu-d5-abc\" alt=\"image\" width=\"300\" height=\"120\"></p>"
+        );
+        let alt = format!(
+            "<p><img src=\"https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/{id}/$value\" alt=\"a > b\"></p>"
+        );
+        assert!(graph_picture_as_ams(&alt).ends_with("alt=\"a &gt; b\"></p>"));
+        let teams = "<p><img src=\"https://eu-api.asm.skype.com/v1/objects/0-a/views/imgo\"></p>";
+        assert_eq!(graph_picture_as_ams(teams), teams);
     }
 
     #[test]

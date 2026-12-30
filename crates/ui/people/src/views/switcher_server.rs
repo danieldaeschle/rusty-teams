@@ -28,6 +28,7 @@ pub fn server_person_results(
     people: &[SearchPerson],
     my_user_id: Option<&str>,
 ) -> Vec<PersonResult> {
+    let mut seen = HashSet::new();
     people
         .iter()
         .filter_map(|person| {
@@ -38,6 +39,7 @@ pub fn server_person_results(
             })
         })
         .filter(|person| Some(person.user_id.as_str()) != my_user_id)
+        .filter(|person| seen.insert(person.user_id.clone()))
         .collect()
 }
 
@@ -311,7 +313,7 @@ pub fn server_message_results(
         .collect()
 }
 
-fn user_id_of(mri: &str) -> String {
+pub(super) fn user_id_of(mri: &str) -> String {
     mri.strip_prefix("8:orgid:").unwrap_or(mri).to_owned()
 }
 

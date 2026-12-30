@@ -32,21 +32,30 @@ common:
   copy: コピー
   copied: コピーしました
   open_link: リンクを開く
+  open_in_this_app: "このアプリで開く"
   copy_link: リンクをコピー
   preview: "プレビュー"
+  stop_preview: "プレビューを停止"
   search: "検索"
   unknown: "不明"
 notice:
   generic_detail: "問題が発生しました: %{detail}"
   refused_org_no_sign_in: "%{name} はまだ Rusty Teams で表示できないサインインを求めているため、ホーム組織を開いています"
   refused_org: "%{name} へのサインインが完了しなかったため、ホーム組織を開いています。再試行するには、もう一度 %{name} に切り替えてください。"
+  personal_status_unavailable: "個人用 Teams Free ではまだ使えません: 状態は変更されませんでした"
   personal_reaction_unavailable: "個人用 Teams Free ではまだ使えません: リアクションは送信されませんでした"
   personal_delete_unavailable: "個人用 Teams Free ではまだ使えません: メッセージは削除されませんでした"
   personal_reply_unavailable: "個人用 Teams Free ではまだ使えません: 送信できるのは通常のチャット メッセージのみです"
 search_page:
   all: "すべて"
   channel: "チャネル"
+  clear: "クリア"
   clear_all: "すべてクリア"
+  file_type: "ファイルの種類"
+  modified_by: "更新者"
+  text_file: "テキスト ファイル"
+  from_day: "開始日"
+  hide_apps: "アプリとボットを非表示にする"
   in: "範囲"
   messages: "メッセージ"
   more_channels: "その他のチャネル"
@@ -54,30 +63,44 @@ search_page:
   more_group_chats: "その他のグループ チャット"
   more_messages: "その他のメッセージ"
   more_people: "その他のユーザー"
-  no_results: "「%{term}」に該当する結果は見つかりませんでした"
+  no_results: "\"%{term}\" に該当する結果は見つかりませんでした"
   person: "ユーザー"
+  select_date: "日付を選択"
+  to_day: "終了日"
   type: "種類"
 settings:
+  files:
+    office: "Word、PowerPoint、Excel ファイルを常に開く場所"
+    office_detail: "このデバイスに適用されます。ファイルのメニューから別の場所でも開けます。"
+    this_app: "このアプリ"
+    desktop_app: "デスクトップ アプリ"
+    browser: "ブラウザー"
   search:
     no_results: 設定が見つかりません
   nav:
+    files: "ファイルとリンク"
     general: 全般
+    privacy: "プライバシー"
     notifications: 通知とアクティビティ
-    appearance: 外観とアクセシビリティ
+    appearance: "表示とアクセシビリティ"
     chats: チャットとチャネル
     calls: 通話
     calendar: 予定表
     calendar_accounts: 予定表アカウント
     devices: デバイス
     agents: エージェント
-    mcp: MCP
+    mcp: "MCP と CLI"
     help: ヘルプ
     about: バージョン情報
     agent_runs: "エージェントの実行"
   devices:
-    auto_gain: "マイクの感度を自動調整する"
+    auto_gain: "マイクの感度を自動的に調整する"
+    headset_buttons: "デバイスのボタンを同期する"
+    headset_buttons_detail: "USB ヘッドセットのミュート ボタンで通話をミュートします。通話とヘッドセットの状態が合わない場合はオフにしてください"
     noise_suppression: "ノイズ抑制"
     noise_suppression_detail: "マイクの背景ノイズを除去します"
+    incoming_noise: "受信する音声のノイズ抑制"
+    incoming_noise_detail: "聞こえる声から背景ノイズを除去します。音楽や共有されたコンピューターの音は悪くなります"
     off_in_music_mode: "音楽モードがオンの間はオフ"
     auto_framing: "自動フレーミング"
     camera_in_use: "カメラは通話で使用中です"
@@ -123,7 +146,7 @@ settings:
     create_bundle_detail: このコンピューター上の、個人情報を除いた診断情報と最近の通話レポート
     create_bundle_button: 作成
     open_issue: GitHub Issue
-    open_issue_detail: 下書きを入力済みの状態で danieldaeschle/rusty-teams を開きます
+    open_issue_detail: "下書きを入力済みの状態で %{repository} を開きます"
     open_issue_button: 開く
     copy_summary: クライアントの概要
     copy_summary_detail: Issue で使われるものと同じ英語のブロックをコピーします
@@ -133,6 +156,7 @@ settings:
     third_party: "サードパーティに関する通知"
     third_party_detail: "このアプリに含まれるコード、フォント、画像のライセンス"
   caption:
+    blocked_contacts: "ブロックした連絡先"
     system: システム
     browser: ブラウザー
     compose_box: 作成ボックス
@@ -208,7 +232,7 @@ settings:
     copy_link: リンクをコピー
     connected_detail: 接続したアカウントは下に表示されます。接続を解除すると、このデバイスからトークンが削除されます。
     google_account: Google アカウント
-    disconnect: 接続を解除
+    disconnect: "切断"
     primary: メインの予定表
     show_in_grid: 予定表のグリッドに表示
     also_write_to: "新しい会議を %{name} にも書き込む"
@@ -246,12 +270,14 @@ settings:
     ics_name_placeholder: "祝日"
   general:
     auto_start: Teams を自動起動する
-    open_in_background: アプリケーションをバックグラウンドで開く
+    open_in_background: "バックグラウンドでアプリケーションを開く"
+    teams_links: "Teams のリンクを Rusty Teams で開く"
+    teams_links_detail: "他のアプリの会議やチャットのリンクがここで開きます。オンにすると Windows の設定が開くので、MSTEAMS リンクに Rusty Teams を選んでください"
     reopen_last_view: "前回の続きから開く"
     reopen_last_view_detail: "アプリの起動時に前回のチャット、チャネル、ビューを開きます。オフにするとチャットから始まります。この組織にのみ適用されます"
     show_in_tray: トレイにアイコンを表示する
     show_in_tray_detail: "macOS のメニュー バーまたはシステム トレイに表示します。オフにすると、ウィンドウを閉じたときにアプリが終了します"
-    close_to_tray: "閉じてもアプリケーションを実行し続ける"
+    close_to_tray: "閉じる時に、アプリケーションを実行中のままにする"
     close_to_tray_detail: タイトル バーの X でウィンドウをトレイに隠します
     confirm_quit_in_call: 通話中に終了する前に確認する
     confirm_quit_in_call_detail: 終了やウィンドウを閉じる操作で進行中の通話が終わる前に確認します
@@ -261,6 +287,15 @@ settings:
     sign_in_browser: Teams セッション ブラウザー
     sign_in_browser_detail: "Teams はこのブラウザーの専用プロファイルで動作し、サインイン後は非表示になります。[自動] では、既定のブラウザーが Chromium 系または Firefox 系であればそれを使います。変更するとアプリが再起動します。"
     sign_in_browser_automatic: 自動
+    sign_in_user_agent: "User-Agent"
+    sign_in_user_agent_detail: "セッションブラウザーのカスタム User-Agent（任意）。空にすると既定値を使います。変更するとアプリを再起動します。"
+    sign_in_user_agent_placeholder: "既定（自動）"
+    sign_in_user_agent_save: "保存"
+    sign_in_user_agent_reset: "リセット"
+    sign_in_user_agent_invalid: "User-Agent には印字可能な ASCII 文字のみ使用できます。"
+    sign_in_user_agent_too_long: "User-Agent は 512 文字以内にしてください。"
+    sign_in_user_agent_save_failed: "User-Agent を保存できませんでした。"
+    sign_in_user_agent_restart_failed: "新しい User-Agent を適用するためにアプリを再起動できませんでした。"
     external_browser: リンクと Google のサインインを開くブラウザー
     external_browser_detail: Teams セッション ブラウザーは変更されません。
     external_browser_system: システムの既定
@@ -269,30 +304,35 @@ settings:
     translation_not_loaded: 翻訳の設定をまだ読み込んでいません
     translation_title: 翻訳
     translate_into: メッセージをこの言語に翻訳する
-    behavior_title: ほかの言語のメッセージの扱い
+    behavior_title: "他の言語によるメッセージへの処理方法"
     behavior_ask: 翻訳する前に確認する
-    behavior_auto: すべてのメッセージを自動翻訳する
+    behavior_auto: "すべてのメッセージを自動翻訳"
     behavior_never: 翻訳しない
-    never_translate: 次の言語のメッセージは翻訳しない
+    never_translate: "これらの言語のメッセージを翻訳しない"
   notifications:
-    flash_taskbar: 通知を受け取ったときにタスク バーを点滅させる
+    flash_taskbar: "通知を受信したときにタスクバーを点滅させる"
     flash_taskbar_detail: "新しいメッセージがあると、ウィンドウを開くまで点滅します"
-    play_sounds: 通知時にサウンドを再生する
-    urgent_sounds: 緊急および優先連絡先の通知でサウンドを再生する
-    call_sounds: "着信、参加リクエスト、会議開始の通知でサウンドを再生する"
-    busy_sounds: "取り込み中または会議中もサウンドを再生する"
-    hide_in_calls: 通話中と会議中は通知を表示しない
+    play_sounds: "通知についてサウンドを再生する"
+    urgent_sounds: "緊急および優先度の高い連絡先通知でサウンドを再生する"
+    call_sounds: "着信通話、参加要求、会議開始通知で音を鳴らす"
+    busy_sounds: "忙しいときや会議中にサウンドを再生する"
+    hide_in_calls: "通話中と会議中に通知を非表示にする"
     hide_in_calls_detail: 通話中はメッセージのトーストを表示しません
     position: 画面上の位置
     position_detail: メイン画面の隅
     test: テスト通知
     test_detail: 上の設定でトーストを表示します
+    system_notifications: メッセージにシステム通知を使用する
+    system_notifications_detail: システム設定で通知を許可し、下でテスト通知を送信してください。
+    unread_badge: アプリのアイコンに未読数を表示する
     send_test: テスト通知を送信
     notification_sound: 通知音
     urgent_sound: 緊急時のサウンド
     chat_messages: チャット メッセージの通知
     meeting_chats: 会議チャットの通知
-    likes_reactions: いいねとリアクション
+    event_invites: "新しい招待、更新、キャンセルが自分に送信されました"
+    event_forwards: "ユーザーが、私の開催した会議を転送する場合"
+    likes_reactions: "いいね! とリアクション"
     teams_channels: チームとチャネル
     show_preview: メッセージのプレビューを表示
     channel_mentions: "チャネルの @メンション"
@@ -301,11 +341,14 @@ settings:
     show_preview_detail: "オフ: 「新しいメッセージ」のみ"
     team_mentions: "チームの @メンション"
   appearance:
+    settings_file_read_only: "設定ファイル %{path} は読み取り専用です。変更は再起動するまで有効です。"
+    settings_file_invalid: "%{path} の無効な値には既定値を使用します: %{keys}"
+    settings_file_unreadable: "%{path} を読み取れません。修正されるまで最後の設定を使用します。"
     color_scheme: 配色
     color_scheme_detail: Rusty Teams で使う色
     theme: テーマ
-    theme_detail: Teams で使うテーマ
-    theme_follow_os: オペレーティング システムのテーマに従う
+    theme_detail: "Teams で使用するテーマ"
+    theme_follow_os: "オペレーティング システムのテーマに合わせる"
     theme_light: ライト
     theme_dark: ダーク
     theme_high_contrast: ハイ コントラスト
@@ -327,7 +370,17 @@ settings:
       title: 週の最初の曜日
       detail: "予定表の週・月と日付の選択はこの曜日から始まります"
       auto: "自動 (%{day})"
+  privacy:
+    manage_vips: "VIPs の管理"
+    manage_vips_detail: "状態が応答不可の場合でも、VIP(非常に重要なユーザー) からの通知を受け取ることができます。"
+    in_reports: "出席レポートで自分を識別する"
+    in_reports_detail: "会議またはイベントの開催者に出席情報を知らせます。"
   chats:
+    unblock: "ブロック解除"
+    no_blocked: "ブロックされた連絡先はありません"
+    blocked_loading: "禁止された連絡先を読み込んでいます"
+    blocked_failed: "禁止された連絡先を読み込めませんでした。"
+    unblock_failed: "この連絡先のブロックを解除できませんでした。"
     customize_view: "ビューのカスタマイズ"
     viewing_chats_channels: "チャットとチャネルの表示"
     viewing_chats_channels_detail: "チャット、チーム、チャネルをサイドバーに表示する方法を選択します。"
@@ -344,11 +397,12 @@ settings:
     status_icons_teams: "Teams (丸いチェックと目)"
     status_icons_ticks: "チェック マーク"
     message_actions: 右クリックでメッセージ アクションを表示する
-    muted_section: ミュートした項目を専用のセクションに表示する
+    meeting_section: "会議チャットを専用のセクションに表示する"
+    muted_section: "ミュートされた項目を、それぞれのセクションに表示する"
     enter_to: "メッセージの入力中に Enter キーを押すと"
     markdown: Markdown を使ってメッセージを書式設定する
     markdown_detail: "Markdown 言語を使ってメッセージの構造と外観を指定します。書式はメッセージを送信すると反映されます。オンにすると、書式オプションのメニューは表示されません。"
-    density_detail: "チャットを詰めて表示し、より多くのメッセージを表示します"
+    density_detail: "チャットをコンパクトにして、さらに多くのメッセージを表示する"
     enter_detail: "メッセージの書式設定がアクティブなときは、この設定は適用されません。"
     message_actions_detail: "メッセージをポイントしたときではなく、右クリックしたときにリアクションと [その他のオプション] を表示します。"
     read_from_account: "Teams アカウントから読み込む"
@@ -366,18 +420,18 @@ settings:
     enter_new_line: "改行する (送信するには [送信] を選ぶか Ctrl+Enter を押します)。"
     enter_send: "メッセージを送信する"
     meeting_mute: "ミュート"
-    meeting_mute_detail: "どの会議についても通知を送信しません。"
-    meeting_mute_until_join: "参加するかメッセージを送信するまでミュート"
+    meeting_mute_detail: "どの会議についても通知が送信されません。"
+    meeting_mute_until_join: "自分が参加またはメッセージを送信するまでミュート"
     meeting_unmute: "ミュート解除"
-    meeting_unmute_detail: "すべての会議について通知を送信します。"
-    meeting_until_join_detail: "会議に参加したかメッセージを送信した場合のみ通知を送信します。"
+    meeting_unmute_detail: "すべての会議について、通知が送信されます。"
+    meeting_until_join_detail: "自分が会議に参加またはメッセージを送信した場合にのみ通知が送信されます。"
     preset_all: "すべてのアクティビティ"
     preset_all_detail: "新しいメッセージ、リアクション、すべてのメンション"
     preset_custom: "カスタム"
     preset_custom_detail: "カスタム設定が有効です。"
     preset_mentions: "メンションと返信"
-    preset_mentions_detail: "個人へのメンションと自分のメッセージへの返信"
-    up_edit: "最後のメッセージを編集"
+    preset_mentions_detail: "個人のメンションとメッセージへの返信"
+    up_edit: "最新のメッセージを編集する"
     up_navigate: "メッセージ リストにフォーカスを移動"
     up_stay: "作成ボックスにとどまる"
   mcp:
@@ -408,34 +462,54 @@ settings:
     no_chat: "表示できるチャットはありません"
     none: "なし"
     not_installed: "未インストール"
-    note_direct: "エージェントはここで許可したものだけを参照できます。確認なしの場合は、あなたとして送信します。"
-    note_review: "エージェントはここで許可したものだけを参照できます。エージェントが送信することはなく、送信するのはあなたです。"
-    off: "オフ - エージェントは Rusty Teams にアクセスできません"
+    note_direct: "エージェントと「teams」コマンドはここで許可したものだけを参照できます。確認なしの場合は、あなたとして送信します。"
+    note_review: "エージェントと「teams」コマンドはここで許可したものだけを参照できます。勝手に送信することはなく、送信するのはあなたです。"
+    off: "オフ - エージェントと「teams」コマンドは Rusty Teams にアクセスできません"
     out_of_date: "古いバージョン - 更新"
     port: "ポート"
     port_detail: "このコンピューターからのみ接続できます"
     port_in_use: "ポート %{port} は別のプログラムが使用中です。別のポートを選んでから、エージェントごとにもう一度 [インストール] を押してください。"
     port_invalid: "1 から 65535 のポートを入力してください。何も保存されていません。"
     removing: "削除中..."
+    organize: "自分のチャット一覧を整理"
+    organize_detail: "\"teams\" コマンドで会話のピン留め、ミュート、非表示、セクションの変更、メッセージの保存、下書きの読み書きができます。フォローするユーザーと短縮ダイヤルも変更できます。他の人には分かりません"
+    manage: "グループ チャットの変更"
+    manage_detail: "\"teams\" コマンドでチャットの開始、グループ チャットの名前変更、ユーザーの追加と削除、メッセージのピン留め、チャットからの退出ができます。変更のたびにアプリ内のカードで確認します"
+    status: "自分の状態の設定"
+    status_detail: "\"teams\" コマンドで状態、ステータス メッセージ、勤務場所を設定できます。変更のたびにチャット一覧の上のカードで確認します"
+    calls: "通話"
+    calls_detail: "\"teams\" コマンドで通話履歴と進行中の通話の確認、通話の終了、マイクとカメラのオフができます。オンにすることはできません。チャットへの発信は確認後にのみ行われます"
+    runs: "エージェントの実行"
+    runs_detail: "\"teams\" コマンドで、エージェントと許可したチャットでの実行の一覧、実行の回答の確認、実行の停止ができます。開始することはできません"
+    app_settings: "アプリの設定"
+    app_settings_detail: "\"teams\" コマンドで、通知、テーマ、言語、地域、スペルチェックなど、このデバイスの設定を確認および変更できます。アプリの終了と更新のインストールもできます。ここで許可している内容は変更できません"
     review: "送信前に確認する"
+    local_attachments: "許可したフォルダーのファイルと画像を確認なしで送信する"
+    local_warning: "誤って誘導されたエージェントが、あなたとして非公開のファイルを送信する可能性があります。専用のフォルダーを使ってください。そこに書き込める人は誰でも、送信される内容を変更できます。"
+    allowed_folders: "許可したフォルダー"
+    folder_rules: "サブフォルダーも含まれます。リストが空の場合は常に確認が必要です。確認をオフにするか、書き込みの許可時間内である必要もあります。"
+    add_folder: "フォルダーを追加"
+    invalid_folder: "アクセスできるフォルダーを選んでください。隠しフォルダー、機密情報の保存場所、ドライブのルートは選べません。"
+    policy_not_saved: "変更は有効ですが、保存できませんでした。再起動後に以前の権限に戻る可能性があります。"
+    recent_sends: "このデバイスで最近確認なしで送信したもの"
     review_off: "オフ: エージェントがあなたとしてすぐに送信・リアクションします"
     review_on: "作成ボックスの上にカード、メッセージの下にメモが表示されます。決めるのはあなたです"
-    running: "このコンピューター上のエージェントが読み書きできます"
+    running: "このコンピューター上のエージェントと「teams」コマンドが Rusty Teams にアクセスできます"
     selected: "選択済み"
-    server: "MCP サーバー"
+    server: "ローカルアクセス"
     token: "トークン"
     transcripts: "会議の文字起こし"
     transcripts_detail: "話した内容がエージェントのプロバイダーに送られます"
     update: "更新"
-    updating: "更新中..."
+    updating: "更新しています..."
     write: "メッセージとリアクションを送信する"
     write_detail: "エージェントは上のチャットとチャネルで返信できます"
     wsl_warning: "WSL のエージェントは Windows の 127.0.0.1 にアクセスできません。.wslconfig に networkingMode=mirrored を追加して wsl --shutdown を実行してください。"
-  search_placeholder: "設定を検索"
+  search_placeholder: "設定で検索します"
   sound_choice:
     default: "既定"
   ringtone_type:
-    regular: "自分あての通話"
+    regular: "あなた宛の通話"
     call_group: "転送された通話"
     call_queue: "通話キューの通話"
     delegate: "委任された通話"
@@ -475,6 +549,7 @@ app_menu:
   zoom_in: 拡大
   zoom_out: 縮小
   full_screen: 全画面表示にする
+  exit_full_screen: 全画面表示を終了
   close: 閉じる
   bring_all_to_front: すべてを手前に移動
   help: "%{app} ヘルプ"
@@ -487,10 +562,11 @@ app_menu:
 sign_out:
   title: "サインアウトしますか?"
   body: "%{app} が再起動し、このデバイスからこのアカウント (サインイン情報、キャッシュされたチャット、下書き、アプリの設定) を削除します。チャットは Teams に残ります。"
+  stays: "ログ、クラッシュレポート、通話レポートはこのコンピューターに残り、他のデバイスはサインインしたままです。"
   in_call: "まだ通話中です。サインアウトすると通話が切断されます。"
   other_account: "%{typed} としてサインインすると、先に %{signed_in} がこのデバイスからサインアウトされます。"
   demo: "デモ モードではサインアウトできません。"
-  custom_session: "--database または --endpoint を付けて実行している場合はサインアウトできません。"
+  custom_session: "--database、--endpoint、--chrome-approval のいずれか を付けて実行している場合はサインアウトできません。"
   incomplete: "サインアウトが完了しませんでした。もう一度試すにはアプリを再起動してください。"
   given_up: "サインアウトが完了しませんでした。残りを削除するには、もう一度サインアウトしてください。"
 quit:
@@ -499,6 +575,8 @@ quit:
   always_ask: 終了する前に毎回確認する
   hang_up_and_quit: 通話を切断して終了
 tray:
+  up_next: "次の予定"
+  now: "現在"
   back_to_meeting: 会議に戻る
   open: 開く
   quit: 終了
@@ -506,6 +584,17 @@ tray:
   notifications: 通知
   mute_sound: サウンドをミュート
 notify:
+  delivery_app: "アプリ内バナーを使用します。"
+  delivery_system: "システム通知を選択しました。テストを送信してください。"
+  delivery_off: "通知はオフです。テストはメッセージの規則を無視します。"
+  delivery_bundle: "システム通知にはインストール済みの Rusty Teams.app を開いてください。"
+  delivery_denied: "通知がブロックされています。システム設定 → 通知で Rusty Teams を許可してください。"
+  delivery_accepted: "macOS が通知を受け付けました。集中モードではバナーが非表示になる場合があります。"
+  delivery_error: "macOS が通知を受け付けませんでした。システム設定 → 通知を確認してください。"
+  badge_test: "アプリアイコンのバッジ"
+  badge_button: "バッジをテスト"
+  badge_running: "4秒間テスト中…"
+  badge_detail: "対応環境で未読状態を変えずに4秒間「1」を表示します。"
   mark_read: 既読にする
   reply: 返信
   decline: 拒否
@@ -520,7 +609,7 @@ notify:
   hint_send: 送信
   hint_new_line: 改行
   hint_close: 閉じる
-  sent_to: "%{name} に送信しました"
+  sent_to: "%{name} さんに送信済み"
   could_not_send: "送信できませんでした"
   hide_all: すべて非表示
   more_waiting: "ほかに %{count} 件が待機中"
@@ -528,6 +617,7 @@ notify:
   agent_failed: "%{agent} が失敗しました: %{action} (%{sender})"
   agent_finished: "%{agent} が完了しました: %{action} (%{sender})"
   auto_start_failed: "自動起動を変更できませんでした: %{error}"
+  teams_links_failed: "Teams のリンクを設定できませんでした: %{error}"
   sent_picture: "画像を送信しました"
   ends_current_call: "承諾すると現在の通話が終了します"
 install:
@@ -537,7 +627,7 @@ install:
   not_now: 後で
   dont_ask: "今後確認しない"
   failed: "インストールできませんでした: %{detail}"
-  removed: アプリケーション メニューから削除しました
+  removed: "アプリケーション メニューと自動起動から削除しました。サインイン情報とメッセージはこのデバイスに残ります。削除するには、アプリを終了する前にサインアウトしてください。"
   remove_failed: "削除できませんでした: %{detail}"
   menu_title: アプリケーション メニュー
   installed_detail: "%{folder} にインストール済み"
@@ -568,6 +658,29 @@ install:
   update_failed: "更新を確認できませんでした: %{detail}"
   download_failed: "更新をダウンロードできませんでした: %{detail}"
 calls:
+  capture:
+    started_by: "%{name} によって開始されました。"
+    started_by_you: "あなたが開始しました。"
+    consent_recording: "この会議に出席すると、録画することに同意したものと見なされます。"
+    consent_transcript: "この会議に参加すると、文字起こしされることに同意したことになります。"
+    consent_both: "この会議に参加すると、記録と文字起こしに同意したことになります。"
+    tell_recording: "録画されていることを全員に知らせましょう。"
+    tell_transcript: "文字起こし中であることを全員に知らせてください。"
+    tell_both: "記録と文字起こしを行っていることを全員に知らせてください。"
+    privacy: "プライバシー ポリシー"
+  confirm:
+    end_title: "会議を終了しますか?"
+    end_detail: "すべてのユーザーの会議を終了します。"
+    mute_title: "全員をミュートしますか?"
+    mute_detail: "会議に参加している自分以外の全員がミュートになります。"
+    lower_title: "すべての手を下げますか?"
+    admit_title: "ロビーの全員を許可しますか?"
+    lock_title: "会議をロックしますか?"
+    lock_detail: "会議がロックされている場合、他のユーザーは会議に参加できません。"
+    spotlight_title: "全員にスポットライトを設定しますか?"
+    spotlight_detail: "会議の全員に対してこのビデオを強調表示します。"
+    role_title: "役割を変更しますか?"
+  camera_blocked_by_windows: "Windows がデスクトップ アプリのカメラ使用をブロックしています。Windows の設定の [プライバシーとセキュリティ] > [カメラ] で許可してください。"
   notice:
     not_connected: まだ Teams に接続していません
     already_in_call: "すでに通話中です"
@@ -582,6 +695,7 @@ calls:
     delete_read_only: 読み取り専用モードでは会議を削除できません。
     no_meeting_chat: この会議チャットは利用できません
     invite_failed: このユーザーを追加できませんでした
+    merge_failed: "通話を統合できませんでした。もう一度お試しください。"
     no_peer: この通話は拡張できません
     missed: 不在着信
     not_found: その会議が見つかりませんでした
@@ -616,7 +730,7 @@ calls:
     resume_failed: 通話を再開できませんでした
     transfer_not_allowed: この通話は転送できません
     transfer_call_failed: 通話を転送できませんでした
-    transferring: "%{detail} に転送しています..."
+    transferring: "%{detail} さんに転送しています..."
     whiteboards_meetings_only: ホワイトボードは会議でのみ使えます
     whiteboard_open_failed: ホワイトボードを開けませんでした
     reaction_failed: リアクションを送信できませんでした
@@ -635,6 +749,9 @@ calls:
     deny_failed: このユーザーの参加を拒否できませんでした
     remove_participant_failed: このユーザーを削除できませんでした
     mute_participant_failed: このユーザーをミュートできませんでした
+    muted_by_someone: "ミュートされました。会議の参加者があなたをミュートしました。"
+    speaking_while_muted: "マイクがミュートになっています。"
+    unmute: "ミュート解除"
     mute_all_failed: 全員をミュートできませんでした
     meeting_lock_failed: 会議のロックを変更できませんでした
     change_role_failed: その役割を変更できませんでした
@@ -657,22 +774,74 @@ calls:
     computer_sound_failed: "コンピューター サウンドを開始できなかったため、サウンドなしで共有しています"
     mic_processing_failed: "マイクの処理を開始できなかったため、標準のマイクを使用しています"
     mic_starting: "マイクを起動中のため、ほかの参加者にはまだあなたの声が聞こえません"
+    mic_turned_off: "マイクが無効になりました。"
+    cannot_unmute: "ミュートを解除できなくなりました。"
+    mic_turned_on: "マイクが有効になりました。"
+    unmute_to_speak: "音声機能を使用する場合は、ミュートを解除します。"
+    camera_turned_off: "カメラが無効になっています。"
+    cannot_share_video: "ビデオを共有できなくなりました。"
+    camera_turned_on: "カメラが有効になっています。"
     mic_start_failed: "マイクを開始できなかったため、ほかの参加者にはあなたの声が聞こえません。ミュートとミュート解除で再試行するか、別のマイクを選んでください。"
     device_disconnected: "%{detail} が切断されました。"
     device_disconnected_using: "%{detail} が切断されました。%{detail2} を使用しています。"
     stop_reason_macos: "macOS がキャプチャを停止しました"
     stop_reason_system: "システムがキャプチャを停止しました"
+    stop_reason_no_picture: "システムから画像が届きませんでした"
   page:
+    details: "通話の詳細"
     title: 通話
     history: 履歴
     speed_dial: 短縮ダイヤル
-    speed_dial_empty: すばやくアクセスできるように、短縮ダイヤルにユーザーを追加しましょう。
+    speed_dial_empty: "クイック アクセスのために短縮ダイヤルにユーザーを追加します。"
+    expired: "過去の通話履歴レコードは使用できません。組織のアイテム保持ポリシーにより、古い通話履歴が削除されました。"
     speed_dial_add: 短縮ダイヤルに追加
     pick_one: 通話する相手を 1 人選んでください
-    call_back: "折り返し電話"
+    call_back: "コール バック"
     open_chat: "チャットを開く"
     remove_speed_dial: "短縮ダイヤルから削除"
+  breakout:
+    action_failed: "操作できませんでした。"
+    add: "ルームを追加"
+    announce: "アナウンスを作成"
+    assign_few: "%{count} 人のユーザーを会議室に自動的に割り当てる"
+    assign_manually: "会議室にユーザーを手動で割り当てる"
+    assign_many: "%{count} 人のユーザーを会議室に自動的に割り当てる"
+    assign_one: "%{count} 人を会議室に自動的に割り当てる"
+    assign_range: "%{min} - %{max} 人のユーザーを自動的に会議室に割り当てる"
+    choose_own: "ユーザーが自分の会議室を選択できるようにする"
+    choose_room: "会議室の選択"
+    close: "閉じる"
+    close_all: "会議室の終了"
+    create: "ルームの作成"
+    creating: "ルームを作成しています..."
+    default_name: "会議室 %{number}"
+    delete: "削除"
+    delete_question: "\"%{name}\" を削除しますか?"
+    empty: "この会議室は空です"
+    how_many: "ルームはいくつ必要ですか?"
+    intro: "ルームを表示して、希望どおりにすぐにここで設定できます。"
+    is_closed: "終了"
+    is_open: "オープン"
+    let_return: "ユーザーがメインの会議に戻ることができるようにする"
+    load_failed: "現在、ブレークアウト ルームの情報を読み込むことができません"
+    loading: "ブレークアウト ルーム情報を読み込んでいます"
+    move_people: "会議室にユーザーを自動的に移動する"
+    open: "開く"
+    open_all: "会議室を開く"
+    remove_all: "会議室を削除"
+    remove_detail: "これにより、既存のすべての会議室が削除されます。"
+    remove_question: "会議室を削除しますか?"
+    rename: "名前の変更"
+    settings: "会議室の設定"
+    shuffle: "シャッフル"
+    time_limit: "時間制限を設定"
+    time_limit_detail: "期間が経過すると、全員がメイン会議に戻ります。"
+    title: "ブレークアウト ルーム"
+    tool: "ルーム"
+    unassigned: "未割り当て"
   chrome:
+    group_too_big: "通話は、%{count} 人を超えるユーザーとのチャットでは使用できません"
+    ring_group_question: "グループ内のすべてのユーザーに通話しますか?"
     video_call: ビデオ通話
     audio_call: 音声通話
     call_options: 通話オプション
@@ -680,14 +849,11 @@ calls:
     stop_sharing: 共有を停止
     raise_hand: 手を挙げる
     lower_hand: 手を下ろす
-    lower_all_hands: すべての手を下ろす
     end_meeting_for_all: 全員の会議を終了
     open_chat: チャットを開く
     close_chat: チャットを閉じる
     share_entire_screen: 画面全体を共有
-    share_screen_n: "画面 %{n} を共有"
     share_window: ウィンドウを共有
-    share_window_ellipsis: ウィンドウを共有...
     computer_sound_on: コンピューター サウンド オン
     computer_sound_off: コンピューター サウンド オフ
     sharing_label: "共有中: %{label}"
@@ -702,7 +868,7 @@ calls:
     no_windows: ウィンドウが見つかりません
     lobby_waiting: ロビーで待機しています...
     include_computer_sound: コンピューター サウンドを含める
-    optimize_motion: 動きに合わせて最適化
+    optimize_motion: "ビデオを再生するために最適化"
     show_me_over_content: コンテンツの上に自分を表示
     camera_on_first: 先にカメラをオンにしてください
     noise_suppression: ノイズ抑制
@@ -710,10 +876,17 @@ calls:
     mic_level: マイクのレベル
     push_to_talk: ミュート解除中 - %{keys} を離すとミュートします
     hand_raised: 手を挙げています
+    hand_goes_down: "数秒後に手を下ろします"
+    you_spoke: "あなたが話し終わったことを確認しました。"
+    keep_hand: "手を上げたままにする"
+    five_minutes_left: "会議の残り時間は 5 分です。"
     hand_position: "挙手 %{position}"
     reconnecting: 再接続しています...
     microphone: マイク
     speaker: スピーカー
+    mute_speaker: "スピーカーをミュート"
+    unmute_speaker: "スピーカーのミュートを解除"
+    speakers_muted: "スピーカーがミュートになっています。"
     return_main: メインの会議に戻る
     breakout_room: ブレークアウト ルーム
     on_hold: 保留中
@@ -742,6 +915,7 @@ calls:
     view: "表示"
   prejoin:
     camera_off: カメラはオフです
+    default_camera: "既定のカメラ"
     default_device: 既定のデバイス
     starting_camera: カメラを起動しています...
     camera_failed: "カメラを開始できませんでした: %{detail}"
@@ -752,19 +926,19 @@ calls:
     join_now: 今すぐ参加
     choose_av: "ビデオとオーディオの設定を選んでから参加してください"
   join_dialog:
-    title: 会議 ID で参加
+    title: "会議 ID で参加する"
     meeting_id: 会議 ID
     passcode: パスコード
-    passcode_placeholder: パスコード (招待状に記載がある場合)
+    passcode_placeholder: "会議のパスコードを入力"
+    meeting_id_placeholder: "会議 ID を入力"
   meeting:
     new_title: 新しい会議
     title_label: タイトル
-    title_placeholder: タイトルを追加
-    people: 参加者
+    title_placeholder: "タイトルの追加"
+    people: "ユーザー"
     date: 日付
     start: 開始
     end: 終了
-    repeat: 繰り返し
     details: 詳細
     details_placeholder: 詳細を追加
     location: "場所"
@@ -779,6 +953,8 @@ calls:
     room_unavailable: "空きなし"
     rooms_series_hint: "空き状況は最初の会議のものです。終了日のない定期的な会議は、会議室に辞退されることがあります。"
     rooms_not_booked: "会議を作成しましたが、Outlook の予定表には保存されていないため、会議室は予約されていない可能性があります。%{url}"
+    options_not_set: "会議の一部のオプションを設定できませんでした。会議を開いて確認してください。"
+    label_required: "組織では、会議を保存する前に、秘密度ラベルを追加する必要があります。"
     show_as: 予定の公開方法
     show_as_free: 空き時間
     show_as_working_elsewhere: 他の場所で作業中
@@ -798,10 +974,57 @@ calls:
     err_other_outlook_rsvp: "読み取り専用の Outlook 予定表では出欠を返信できません"
     err_cancelled: "リクエストはキャンセルされました。"
     partial_create: "会議のリンクは準備できましたが、%{calendars} への書き込みに失敗しました: %{url}"
-    repeat_never: "繰り返さない"
-    repeat_daily: "毎日"
-    repeat_weekdays: "平日"
-    repeat_weekly: "毎週"
+    err_repeat_until: "定期的な会議は最初の会議より前に終了できません。"
+    scheduler: "スケジューラ"
+    back_to_form: "戻る"
+    discard_title: "未保存の変更"
+    discard_detail: "編集内容を破棄しますか、それとも編集を続けますか?"
+    keep_editing: "編集を続ける"
+    required_people: "必須出席者"
+    availability: "空き状況"
+    suggestions: "時間の候補"
+    suggestions_none: "全員に合う時間がありません"
+    suggestion_previous: "前の候補"
+    suggestion_next: "次の候補"
+    show_as_unknown: "不明"
+    recurring: "定期的"
+    repeat_every: "繰り返す間隔"
+    unit_day: "日"
+    unit_week: "週"
+    unit_month: "か月"
+    unit_year: "年"
+    repeat_until: "終了日"
+    repeat_no_end: "終了日を選択"
+    week_first: "第1"
+    week_second: "第2"
+    week_third: "第3"
+    week_fourth: "第4"
+    week_last: "最終"
+    two_days: "%{first} および %{last}"
+    many_days: "%{days}, %{last}"
+    month_day: "%{month}%{day}日"
+    every_day: "毎日"
+    every_days: "%{count} 日ごと"
+    every_week: "毎週 %{days}"
+    every_weeks: "%{count} 週間ごとの %{days}"
+    every_month_date: "毎月 %{day} 日"
+    every_months_date: "%{count} か月ごとの %{day} 日"
+    every_month_weekday: "毎月%{week}%{weekday}"
+    every_months_weekday: "%{count} か月ごとの%{week}%{weekday}"
+    every_year_date: "毎年 %{date}"
+    every_year_weekday: "毎年 %{month}の%{week}%{weekday}"
+    on_day: "%{day} 日"
+    on_weekday: "%{week} %{weekday}"
+    on_date: "%{date}"
+    on_weekday_of: "%{month}の%{week} %{weekday}"
+    series_until: "%{pattern}の %{start} から %{end} に開催 (開始日: %{date}、終了日: %{until})"
+    series_no_end: "%{pattern}の %{start} から %{end} に開催 (開始日: %{date})"
+    series_all_day_until: "%{pattern}に開催 (開始日: %{date}、終了日: %{until})"
+    series_all_day_no_end: "%{pattern}に開催 (開始日: %{date})"
+    print: "印刷"
+    print_all_people: "すべての出席者を表示"
+    print_more: "他 %{count} 人"
+    print_failed: "印刷ページを開けませんでした。"
   model:
     respond: "出欠確認"
     size_small: "小"
@@ -811,9 +1034,9 @@ calls:
     position_top: "上"
     layout_gallery: "ギャラリー"
     layout_speaker: "スピーカー"
-    layout_content: "コンテンツにフォーカス"
-    in_this_call: "この通話の参加者"
-    in_this_meeting: "この会議の参加者"
+    layout_content: "コンテンツにフォーカスを移動"
+    in_this_call: "この通話で"
+    in_this_meeting: "この会議で"
     group_organizers: "開催者"
     group_presenters: "発表者"
     group_attendees: "出席者"
@@ -841,12 +1064,12 @@ calls:
     rr_external: "開催者と異なる組織のユーザーは利用できません"
     rr_call_policy: "組織のポリシーにより、この通話では利用できません。アクセスするには IT 管理者に問い合わせてください。"
     rr_meeting_policy: "組織のポリシーにより、この会議では利用できません。アクセスするには IT 管理者に問い合わせてください。"
-    rr_org_policy: "組織のポリシーにより利用できません。アクセスするには IT 管理者に問い合わせてください。"
+    rr_org_policy: "組織のポリシーにより利用できません。アクセスするには、IT 管理者にお問い合わせください。"
     rr_capability: "この会議では利用できません"
     rec_start: "レコーディングを開始"
     rec_audio_only: "音声のみをレコーディング"
     rec_transcript_only: "文字起こしのみを開始"
-    rec_confirm_both: "レコーディングと文字起こしを停止しますか?"
+    rec_confirm_both: "レコーディングと文字起こしの作成を停止しますか?"
     rec_confirm_recording: "レコーディングを停止しますか?"
     rec_confirm_transcription: "文字起こしを停止しますか?"
     rec_stop: "レコーディングを停止"
@@ -856,14 +1079,14 @@ calls:
     chip_recording: "レコーディング中"
     chip_transcribing: "文字起こし中"
     end_removed_meeting: "会議から削除されました"
-    end_removed_call: "通話から削除されました"
+    end_removed_call: "通話から削除しました"
     end_dropped: "通話が切断されました"
-    end_removed_meeting_detail: "会議から削除されました。もう一度参加を試すことができます。"
-    end_removed_call_detail: "通話から削除されました。もう一度参加を試すことができます。"
-    end_dropped_call_detail: "通話を再接続できませんでした。インターネットに接続されていることを確認して、かけ直してください。"
-    end_dropped_meeting_detail: "会議に戻れませんでした。インターネットに接続されていることを確認して、もう一度参加してください。"
-    end_call_back: "折り返し電話"
-    end_rejoin: "再参加"
+    end_removed_meeting_detail: "誰かがあなたを会議から削除しました。もう一度参加することができます。"
+    end_removed_call_detail: "誰かがあなたを通話から削除しました。もう一度参加できます。"
+    end_dropped_call_detail: "申し訳ございませんが、通話の再接続ができませんでした。インターネットに接続していることを確認し、もう一度、おかけ直しください。"
+    end_dropped_meeting_detail: "申し訳ございませんが、会議への再参加ができませんでした。インターネットに接続していることを確認し、再度参加してみてください。"
+    end_call_back: "コール バック"
+    end_rejoin: "もう一度参加する"
     dismiss: "閉じる"
     test_call: "テスト通話"
     consult_on_hold: "%{name} は保留中です"
@@ -879,6 +1102,10 @@ calls:
     call_ended_after: "通話が終了しました (%{elapsed})"
     call_ended: "通話が終了しました"
     call_cancelled: "通話がキャンセルされました"
+    denied_from_lobby: "申し訳ございませんが、会議へのアクセスを拒否されました。"
+    lobby_timed_out: "申し訳ございませんが、あなたの参加リクエストにだれも応答しませんでした。もう一度お試しください。"
+    meeting_full: "この会議は満席です"
+    lobby_full: "現在、ミーティング ロビーがいっぱいです。数分後にもう一度お試しください。"
     call_failed: "通話に失敗しました: %{message}"
     peer_declined: "%{name} が拒否しました"
     no_answer: "応答なし"
@@ -901,9 +1128,9 @@ calls:
     reminder_now: "%{clock} - まもなく開始"
     reminder_soon: "%{clock} - %{minutes} 分後に開始"
   gallery:
-    maximize: "会議ウィンドウを最大化"
+    maximize: "会議ウィンドウを最大化する"
     show_more_people: "さらに多くの参加者を表示"
-    show_speaker_only: "アクティブな話者のみを表示"
+    show_speaker_only: "アクティブなスピーカーのみを表示"
   health:
     cpu_banner: "コンピューターに負荷がかかっています。ビデオ効果をオフにすると改善する場合があります。"
     encryption: "暗号化"
@@ -915,6 +1142,11 @@ calls:
     title: "通話の正常性"
     turn_off_effects: "効果をオフにする"
     turn_off_incoming: "受信ビデオをオフにする"
+  alone:
+    title: "この会議に残っているのはあなただけです"
+    detail: "応答がない場合、%{minutes} 分後に自動的に退出します。"
+    detail_one: "応答がない場合、1 分以内に自動的に退出します。"
+    stay: "残る"
   hold:
     local_detail: "%{name} にはあなたの声が聞こえず、あなたにも相手の声は聞こえません。"
     remote_detail: "%{name} が通話を保留にしました。"
@@ -928,24 +1160,42 @@ calls:
   mini:
     back_to_call: "通話に戻る"
   options:
-    attendee_camera: "出席者のカメラを許可"
-    attendee_mic: "出席者のマイクを許可"
+    attendee_camera: "出席者のカメラを許可する"
+    attendee_mic: "出席者のマイクを許可する"
+    attendance_report: "出席レポートを許可する"
+    announce_phone: "ダイヤルインしているユーザーの参加または退出を通知する"
+    admit_from_lobby: "ロビーからの参加を許可できるユーザー"
     bypass_lobby: "ロビーをバイパスできるユーザー"
     chat: "会議チャット"
+    co_organizers: "共同開催者"
     choice:
+      default: "既定"
       everyone: "全員"
       in_meeting_only: "会議中のみ"
       off: "オフ"
       on: "オン"
       only_me: "自分のみ"
+      organizers_and_co_organizers: "開催者と共同開催者"
+      organizers_co_organizers_and_presenters: "開催者、共同開催者、発表者"
       people_i_invite: "自分が招待したユーザー"
       people_in_my_org: "組織内のユーザー"
       people_in_my_org_and_trusted_orgs: "組織内と信頼された組織のユーザー"
       people_in_my_org_no_guests: "組織内のユーザー (ゲストを除く)"
+      specific_people: "特定のユーザー"
     loading: "会議のオプションを読み込んでいます..."
+    no_label: "なし"
+    label_reason_title: "理由が必要です"
+    label_reason_text: "組織が会議の秘密度の変更理由を求めています"
+    label_reason_not_needed: "以前のラベルは適用しません"
+    label_reason_wrong: "以前のラベルが正しくありません"
+    label_reason_other: "その他 (説明が必要です)"
+    label_reason_confirm: "確認"
     presenters: "発表できるユーザー"
+    phone_bypasses_lobby: "ダイヤルインしているユーザーはロビーをバイパスできる"
     reactions: "リアクションを許可"
+    questions: "Q&A を許可する"
     record: "自動的にレコーディング"
+    recording_access: "レコーディングまたはトランスクリプトにアクセスできるユーザー"
     saving: "保存しています..."
     title: "会議のオプション"
   organizer:
@@ -959,31 +1209,40 @@ calls:
     disable_camera: "カメラを無効にする"
     disable_mic: "マイクを無効にする"
     fill_frame: "フレームに合わせて拡大"
-    fit_frame: "フレームに合わせる"
+    fit_frame: "フレームに収める"
     hide_for_me: "自分に対して非表示"
     hold: "保留"
+    lobby_view: "表示"
     lobby_many: "%{count} 人がロビーで待機しています"
     lobby_one: "1 人がロビーで待機しています"
     make_attendee: "出席者にする"
     make_presenter: "発表者にする"
     more: "その他"
     mute: "ミュート"
-    pin_for_me: "自分用にピン留め"
+    pin_for_me: "自分用にピン留めする"
     remove_detail: "このユーザーは通話から退出し、再び参加しない限り戻れません。"
-    remove_from_meeting: "会議から削除..."
+    remove_from_meeting: "会議から削除する..."
     remove_title: "%{name} を会議から削除しますか?"
     spotlight: "スポットライト"
-    spotlight_all: "全員に対してスポットライトを設定"
+    spotlight_all: "全員にスポットライトを設定"
     stop_spotlight: "スポットライトを終了"
     transfer_menu: "転送..."
+    merge_calls: "通話を統合"
+    merging_calls: "通話を統合中..."
     turn_on_incoming_video: "受信ビデオをオンにする"
     unpin: "ピン留めを外す"
     whiteboard: "ホワイトボード"
   people:
+    guest: "ゲスト"
+    unverified: "未確認"
     admit_all: "全員の参加を許可"
-    allow_attendee_camera: "出席者のカメラを許可"
-    allow_attendee_mic: "出席者のマイクを許可"
+    allow_attendee_camera: "出席者のカメラを許可する"
+    allow_attendee_mic: "出席者のマイクを許可する"
     close_list: "参加者リストを閉じる"
+    type_a_name: "名前を入力"
+    not_in_meeting: "この会議には参加していません"
+    not_in_call: "この通話に含まれていません"
+    no_results: "該当する結果はありません"
     disable_attendee_camera: "出席者のカメラを無効にする"
     disable_attendee_mic: "出席者のマイクを無効にする"
     hands_count: "挙手 (%{count})"
@@ -998,7 +1257,7 @@ calls:
     people_count: "参加者 (%{count})"
     ringing: "呼び出し中"
     show: "参加者を表示"
-    title: "参加者"
+    title: "ユーザー"
     unlock: "ロック解除"
     unlock_meeting: "会議のロックを解除"
   reaction:
@@ -1019,7 +1278,13 @@ calls:
     show_transcript: "トランスクリプトを表示"
     size: "サイズ"
     spoken_language: "音声言語"
+    spoken_language_detail: "全員が話している言語を選択してください。トランスクリプトと字幕は、全員に対してこの言語を使用します。"
+    start: "開始"
     stop_detail: "ファイルは開催者の OneDrive に保存され、リンクが会議チャットに届きます。"
+    change_language_for_all: "音声を処理する機能の正確性を確保するために、会議の音声言語をすべてのユーザーに対して %{language} に変更します。"
+    confirm_language: "確認"
+    language_may_be_wrong: "音声言語の設定が正しくない可能性があります"
+    select_language: "言語の選択"
   stage:
     bring_back: "元に戻す"
     full_window_hint: "ダブルクリックするか Esc キーを押すとウィンドウ全体表示を終了します"
@@ -1038,8 +1303,9 @@ calls:
   view:
     chat_bubbles: "チャットの吹き出し"
     hide_me: "自分を非表示"
+    label_changed: "会議が %{label} に変更されました"
     hide_no_video: "ビデオなしの参加者を非表示"
-    hide_timer: "会議のタイマーを非表示"
+    hide_timer: "ミーティング タイマーを非表示にします"
     layout: "レイアウト"
     only_while_sharing: "だれかが共有している間のみ"
 calendar:
@@ -1047,13 +1313,13 @@ calendar:
     all_day: 終日
     teams_meeting: Microsoft Teams 会議
     google_meet: Google Meet
-    series: 定期的な予定
+    series: "全ての予定"
     accepted: 承諾済み
     declined: 辞退済み
     tentative: 仮承諾
     no_response: "未返信"
     email_organizer: 開催者にメールを送信
-    message_placeholder: メッセージを追加 (省略可能)
+    message_placeholder: "メッセージを追加してください (オプション)"
     accept: 承諾
     decline: 辞退
     tentative_action: 仮承諾
@@ -1063,6 +1329,7 @@ calendar:
     tracking: 追跡
     rsvp: 出欠確認
     accepted_of: "%{total} 人中 %{accepted} 人が承諾"
+    sensitivity: "秘密度"
     you_responded: 「%{reply}」と返信しました
     more_people: "ほか %{count} 人"
     attendees: 出席者
@@ -1089,13 +1356,17 @@ calendar:
     span_work_week: 稼働日
     span_week: 週
     span_month: 月
+    span_agenda: "議題"
+    agenda_empty_today: "今日は会議がありません。"
+    agenda_empty_day: "%{date} には会議がありません。"
+    schedule_meeting: "会議の予約"
     previous_day: 前の日に移動
     previous_week: 前の週に移動
     previous_month: 前の月に移動
     next_day: 次の日に移動
     next_week: 次の週に移動
     next_month: 次の月に移動
-    join_with_id: ID で参加
+    join_with_id: "ID を使用して参加"
     meet_now: 今すぐ会議
     new_meeting: 新しい会議
     toggle_pane: 予定表の一覧を表示または非表示
@@ -1120,8 +1391,8 @@ calendar:
     color_hue: "色相"
     color_saturation: "彩度"
     color_brightness: "明るさ"
-    move_up: "上へ移動"
-    move_down: "下へ移動"
+    move_up: "上に移動"
+    move_down: "下に移動"
     move_to: "移動先"
     rename_group: "名前の変更"
     delete_group: "削除"
@@ -1138,7 +1409,21 @@ calendar:
     outlook_no_access: アクセス権なし
     show_all: すべて表示
     show_fewer: 表示を減らす
-    series: 定期的な予定
+    series: "全ての予定"
+  filter:
+    all: "すべて"
+    meetings: "会議"
+    private: "非公開"
+    title: "フィルター"
+    appointments: "予定"
+    organizer: "自分が開催者"
+    attendee: "自分が出席者"
+    canceled: "キャンセル済み"
+    categories: "分類項目"
+    recurrence: "繰り返し"
+    single: "単発"
+    privacy: "プライバシー"
+    not_private: "非公開でない"
   weekday:
     mon: 月曜日
     tue: 火曜日
@@ -1186,7 +1471,7 @@ agents:
     allow_and_start: 許可して開始
     start: 開始
     message_placeholder: 送信するメッセージを入力
-    chat_invisible: "エージェントはまだこのチャットを参照できません。"
+    chat_invisible: "エージェントはまだここで読み書きできません。開始すると MCP サーバーがオンになり、このチャットがエージェントに公開され、許可したすべてのチャットで書き込めるようになります。"
     extra_placeholder: "例: バックエンドのみ、完了したら PR を作成"
     action_default: アクションの既定
     from_session: セッションから
@@ -1208,12 +1493,14 @@ agents:
     new_action: 新しいアクション
     custom_agent: カスタム エージェント
     unknown_agent: 不明なエージェント
+    actions_moved: "削除したエージェントのアクションは、今後 %{name} を使用します。"
     add_action: "+ アクションを追加"
     add_agent: "+ エージェントを追加"
     agent: "エージェント"
     api_key: "API キー"
     api_key_saved: "キーは保存済みです。置き換えるには新しいキーを入力してください。Ollama の場合は空欄のままでかまいません。"
-    api_key_stored: "ローカルのアプリ データベースに保存されます。Ollama の場合は空欄のままでかまいません。"
+    api_key_stored: "このコンピューターのキーリングに保存されます。キーリングがない場合は、ローカルのアプリ データベースに保存されます。Ollama の場合は空欄のままでかまいません。"
+    api_key_unreadable: "このコンピューターのキーリングから API キーを取得できませんでした。キーリングのロックを解除するか、設定でキーをもう一度入力してください。"
     ask_extra: "追加の指示を確認する"
     ask_extra_detail: "実行のたびにダイアログを表示"
     base_url: "ベース URL"
@@ -1222,7 +1509,7 @@ agents:
     choose_model: "モデルを選択"
     command: "コマンド"
     command_empty: "コマンドが空です"
-    command_hint: "コマンドに {prompt} がない場合、プロンプトは stdin に渡されます。"
+    command_hint: "コマンドに {prompt} がない場合、プロンプトは stdin に渡されます。{prompt} がある場合、エージェントの実行中はこのコンピューターの他のユーザーがプロンプトを読めます。"
     answer_without_tool_limit: "「Answer this」では、このエージェントは確認なしですべてのツールと MCP サーバーを使えます。他の人のメッセージがそうさせようとする可能性があります。"
     distro_name: "ディストリビューション名"
     extra_args: "追加の引数"
@@ -1244,6 +1531,7 @@ agents:
     output: "出力"
     output_claude: "Claude stream-json - ステップをライブ表示"
     output_copilot: "Copilot JSON - ステップをライブ表示"
+    output_opencode: "OpenCode JSON"
     output_hint: "プレーン テキストでは時刻と最後の行のみ表示されます。"
     output_text: "プレーン テキスト - 時刻と最後の行"
     prompt: "プロンプト"
@@ -1281,14 +1569,15 @@ auth:
     syncing: 新しいメッセージを同期しています
     opening: "%{title} を開いています"
     cannot_reach: "Teams に接続できません。再試行しています"
-    personal_account_unsupported: 個人用 Microsoft アカウントにはまだ対応していません。職場または学校のアカウントでサインインしてください。アプリは 1 分ごとに再確認します。
+    personal_account_unsupported: "個人用 Microsoft アカウントでサインインしました。アプリは Teams Free のセッションを探しています。職場または学校のアカウントでサインインすることもできます。"
   banner:
     connecting: 接続しています...
     reconnecting: 再接続しています...
     offline: Teams への接続中に問題が発生しました。会話を続けるには再接続してください。
     sign_in: サインインが必要です。開いたブラウザー ウィンドウで Teams にサインインしてください。
-    back_to_org: "%{name} に戻る"
-    personal_account_unsupported: 個人用 Microsoft アカウントにはまだ対応していません。職場または学校のアカウントでサインインしてください。アプリは 1 分ごとに再確認します。
+    sign_in_again: "組織により再サインインが求められています。サインインするまで、通話、予定表、以前のメッセージが読み込まれないことがあります。"
+    back_to_org: "\"%{name}\" に戻る"
+    personal_account_unsupported: "個人用 Microsoft アカウントでサインインしました。アプリは Teams Free のセッションを探しています。職場または学校のアカウントでサインインすることもできます。"
     live_unavailable: ライブ更新は利用できません
     last_synced: "最終同期: %{time}"
     sign_in_page: "サインイン ページ: %{host}"
@@ -1314,7 +1603,7 @@ status:
   be_right_back: 一時退席中
   away: 退席中
   offline: オフライン
-  appear_away: 退席中として表示
+  appear_away: "退席中表示"
   appear_offline: オフラインとして表示
   duration_30_minutes: 30 分
   duration_1_hour: 1 時間
@@ -1322,12 +1611,12 @@ status:
   duration_today: 今日
   duration_this_week: 今週
   set_status: ステータスを設定
-  work_location_failed: "勤務場所を設定できませんでした。もう一度お試しください。"
+  work_location_failed: "作業場所を設定できませんでした。もう一度お試しください。"
   duration_never: なし
   duration_4_hours: 4 時間
   placeholder: "ステータス メッセージを入力"
-  clear_after: ステータス メッセージを消去するまでの期間
-  show_when_messaged: ユーザーからメッセージが届いたときに表示する
+  clear_after: "ステータス メッセージの有効期間"
+  show_when_messaged: "他のユーザーが自分にメッセージを送るときに表示する"
   clear_message: メッセージを消去
 status_menu:
   guest_org: "%{name} (ゲスト)"
@@ -1341,25 +1630,35 @@ status_menu:
   chat_list: チャット リスト
   translation: 翻訳
   notification_settings: 通知の設定
-  test_call: テスト通話を発信
+  test_call: "テスト通話を開始"
   simulate_incoming: 着信をシミュレート
   duration: 期間
-  reset_status: ステータスをリセット
-  work_location_today: 今日の勤務場所を設定
+  reset_status: "状態のリセット"
+  work_location_today: "今日の勤務先の場所を設定する"
   office: オフィス
   remote: リモート
-  clear_work_location: 勤務場所を消去
+  clear_work_location: "勤務先の場所をクリアする"
   build: "ビルド %{build_id}"
 sidebar:
+  general_channel: "一般"
+  view: "表示"
+  view_all: "すべて"
+  view_unread_only: "未読のみ"
+  see_read: "既読を表示"
   pinned: ピン留め
   quick_views: クイック ビュー
   teams: チーム
   proposal_from: "%{agent} からの提案"
   show_message_previews: メッセージのプレビューを表示
   mark_all_read: すべて既読にする
+  mark_all_read_question: "このリストのすべてを既読にしますか?"
+  mark_all_read_detail: "これを元に戻すことはできません。"
   collapse_all: すべてのセクションを折りたたむ
+  expand_all: すべてのセクションを展開する
   hidden_teams: 非表示のチーム
-  see_all_channels: すべてのチャネルを表示
+  shared_channel: "共有チャネル"
+  shared_with_other_orgs: "このチャンネルは他の組織のメンバーと共有されます"
+  see_all_channels: "すべてのチャネルを表示する"
   see_fewer_channels: 表示するチャネルを減らす
   loading_older: 以前のチャットを読み込んでいます
   new_chat: 新しいチャット
@@ -1370,10 +1669,14 @@ sidebar:
   not_sent: 未送信
   see_more: "さらに表示 (%{count})"
   see_less: 表示を減らす
+  row_unread: "未読"
+  row_muted: "ミュート中"
+  expanded: "展開済み"
+  collapsed: "折りたたみ済み"
   new_section: 新しいセクション
   rename_section: セクションの名前を変更
-  move_up: 上へ移動
-  move_down: 下へ移動
+  move_up: "上に移動"
+  move_down: "下に移動"
   delete_section: セクションを削除
   delete_section_title: "セクション「%{name}」を削除しますか?"
   delete_section_detail: セクション内のチャットは [チャット] に戻ります。
@@ -1384,15 +1687,15 @@ sidebar:
   notify_banner_activity: バナーとアクティビティ
   notify_activity_only: アクティビティのみ
   notify_off: "オフ"
-  include_thread_replies: スレッドの返信を含める
+  include_thread_replies: "スレッドの返信を含めます"
   filter:
-    placeholder: ユーザー名またはチャット名でフィルター
-    channel_placeholder: チャネル名でフィルター
+    placeholder: "ユーザーまたはチャット名でフィルター処理してください"
+    channel_placeholder: "チャネル名でフィルター処理してください"
     no_matches: "一致するものが見つかりませんでした。"
     clear: フィルターをクリア
-    clear_text: フィルターのテキストをクリア
-    show_box: フィルターのテキスト ボックスを表示
-    close_box: フィルターのテキスト ボックスを閉じる
+    clear_text: "フィルター テキストのクリア"
+    show_box: "フィルター テキスト ボックスを表示します"
+    close_box: "フィルター テキスト ボックスを閉じます"
     show_shortcut: "%{label} (Ctrl+Shift+F)"
     unread: 未読
   pill:
@@ -1424,11 +1727,20 @@ sidebar:
     loop: "Loop コンポーネント"
     recording_started: "レコーディングを開始しました"
     recording_stopped: "レコーディングを停止しました"
-    recording_ready: "レコーディングの準備ができました"
+    recording_ready: "レコーディング データが利用可能です"
     transcript: "トランスクリプトを利用できます"
     user_added: "ユーザーが追加されました"
+    bot_added: "ボットが追加されました"
     user_joined: "ユーザーが参加しました"
 shortcuts:
+  edit: "ショートカットを編集"
+  press_keys: "カスタム ショートカットを入力"
+  not_set: "未設定"
+  reserved: "このショートカットは予約されています。別のものを選んでください。"
+  needs_modifier: "Ctrl や Alt などのキーを追加してください。"
+  in_use: "既に使用中: %{name}。保存すると、そちらから削除されます。"
+  reset: "既定値にリセット"
+  reset_all: "すべて既定値にリセット"
   search: "操作またはキーで検索"
   empty: "一致するショートカットはありません"
   title: キーボード ショートカット
@@ -1438,27 +1750,49 @@ shortcuts:
     composer: メッセージと作成ボックス
     calls: 通話
   label:
-    accept_audio_call: "音声通話に応答"
-    accept_video_call: "ビデオ通話に応答"
+    accept_audio_call: "音声通話を承諾"
+    accept_video_call: "ビデオ通話を承諾"
     bold: "太字"
     code: "コード"
     code_block: "コード ブロック"
     decline_call: "通話を拒否"
-    delete_column_row_or_table: "列、行、または表を削除"
-    edit_last_message: "最後のメッセージを編集"
+    delete_column_row_or_table: "列、行、またはテーブルを削除する"
+    edit_last_message: "最新のメッセージを編集する"
     expand_compose_box: "作成ボックスを展開"
     filter_chat_list_by_chats_only: "チャット リストをチャットのみでフィルター"
-    filter_chat_list_by_meeting_chats_only: "チャット リストを会議チャットのみでフィルター"
-    filter_chat_list_by_muted_chats_only: "チャット リストをミュートしたチャットのみでフィルター"
+    filter_chat_list_by_meeting_chats_only: "会議チャットのみでチャット リストをフィルター処理する"
+    filter_chat_list_by_muted_chats_only: "ミュートされたチャットのみでチャット リストをフィルター処理します"
     mark_all_as_read: すべて既読にする
     collapse_all_sections: すべてのセクションを折りたたむ
-    filter_chat_list_by_unread_chats_only: "チャット リストを未読のチャットのみでフィルター"
+    filter_chat_list_by_unread_chats_only: "未読のチャットのみでチャット リストをフィルター処理する"
     find_in_chat: "チャット内を検索"
     full_screen: "全画面表示"
-    go_to_a_specific_chat_or_channel: "特定のチャットまたはチャネルに移動"
+    open_9th_tab_on_chat_header: "チャット ヘッダー上の 9 番目のタブを開きます"
+    open_8th_tab_on_chat_header: "チャット ヘッダー上の 8 番目のタブを開きます"
+    open_7th_tab_on_chat_header: "チャット ヘッダー上の 7 番目のタブを開きます"
+    open_6th_tab_on_chat_header: "チャット ヘッダー上の 6 番目のタブを開きます"
+    open_5th_tab_on_chat_header: "チャット ヘッダー上の 5 番目のタブを開きます"
+    open_4th_tab_on_chat_header: "チャット ヘッダー上の 4 番目のタブを開きます"
+    open_3rd_tab_on_chat_header: "チャット ヘッダー上の 3 番目のタブを開きます"
+    open_2nd_tab_on_chat_header: "チャット ヘッダー上の 2 番目のタブを開きます"
+    open_1st_tab_on_chat_header: "チャット ヘッダー上の 1 番目のタブを開きます"
+    attach_file: "ファイルを添付する"
+    mark_as_important: "重要としてマーク"
+    bulleted_list: "箇条書き"
+    numbered_list: "番号付きリスト"
+    show_channels_only: "チャネルのみを表示"
+    toggle_details_pane: "詳細ウィンドウを切り替えます"
+    open_help: "ヘルプを開く"
+    show_commands: "コマンドを表示"
+    open_conversation_in_new_window: "会話を新しいウィンドウで開く"
+    go_to_a_specific_chat_or_channel: "特定のチャットまたはチャネルに移動します"
     go_to_compose_box: "作成ボックスに移動"
-    go_to_next_unread_conversation: "次の未読の会話に移動"
-    go_to_previous_unread_conversation: "前の未読の会話に移動"
+    move_focus_to_message_pane: "メッセージ ウィンドウにフォーカスを移動する"
+    move_focus_to_chat_list: "チャット リストにフォーカスを移動する"
+    go_to_next_section: "次のセクションへ移動"
+    go_to_previous_section: "前のセクションへ移動"
+    go_to_next_unread_conversation: "次の未読の会話に移動する"
+    go_to_previous_unread_conversation: "前の未読の会話に移動する"
     go_to_search: "検索に移動"
     hang_up_or_leave: "通話を切る、または退出"
     heading_1: "見出し 1"
@@ -1469,37 +1803,41 @@ shortcuts:
     insert_link: "リンクを挿入"
     italic: "斜体"
     join_the_meeting_from_its_reminder: "リマインダーから会議に参加"
-    jump_to_last_read_or_newest_message: "最後に読んだメッセージまたは最新のメッセージに移動"
+    jump_to_last_read_or_newest_message: "最後に読んだか最新のメッセージにジャンプします"
     keyboard_shortcuts: "キーボード ショートカット"
     mute_or_unmute: "ミュートまたはミュート解除"
+    toggle_speaker: "スピーカーを切り替える"
     new_chat: "新しいチャット"
     next_chat_or_channel: "次のチャットまたはチャネル"
     open_activity: "アクティビティを開く"
     open_agents: "エージェントを開く"
     open_calendar: "予定表を開く"
+    open_history_menu: "[履歴] メニューを開く"
+    save_send_meeting_request: "会議出席依頼の保存と送信"
     open_filter: "フィルターを開く"
     open_saved: "保存済みを開く"
     open_the_lobby_list: "ロビーの一覧を開く"
     open_the_share_menu_or_stop_sharing: "共有メニューを開く、または共有を停止"
     paragraph: "段落"
     paste_as_plain_text: "プレーン テキストとして貼り付け"
-    pop_out_selected_chat: "選択したチャットをポップアウト"
+    pop_out_selected_chat: "選択したチャットをポップアウトします"
     previous_chat_or_channel: "前のチャットまたはチャネル"
     quote: "引用"
     raise_or_lower_hand: "手を挙げる、または下ろす"
-    remove_all_filters_in_the_chat_list: "チャット リストのすべてのフィルターを解除"
-    reply_to_the_last_message: "最後のメッセージに返信"
+    remove_all_filters_in_the_chat_list: "チャット リスト内のすべてのフィルターを削除する"
+    reply_to_the_last_message: "最新のメッセージに返信する"
+    react_to_the_last_message: "最新のメッセージにリアクションする"
     reply_to_the_message_under_the_pointer: "ポインターの位置のメッセージに返信"
-    reset_zoom_level: "ズーム レベルをリセット"
+    reset_zoom_level: "ズーム レベルのリセット"
     reset_zoom_on_shared_content: "共有コンテンツのズームをリセット"
     schedule_send: "送信のスケジュール設定"
     search_and_switch_chats: "チャットを検索して切り替え"
-    send_expanded_compose_box: "送信 (展開した作成ボックス)"
-    set_presence_status_to_available: "プレゼンス状態を [連絡可能] に設定"
-    set_presence_status_to_away: "プレゼンス状態を [退席中] に設定"
+    send_expanded_compose_box: "送信 (拡張作成ボックス)"
+    set_presence_status_to_available: "プレゼンス状態を [連絡可能] に設定する"
+    set_presence_status_to_away: "プレゼンス状態を [退席中] に設定する"
     set_presence_status_to_be_right_back: "プレゼンス状態を [一時退席中] に設定"
-    set_presence_status_to_busy: "プレゼンス状態を [取り込み中] に設定"
-    set_presence_status_to_do_not_disturb: "プレゼンス状態を [応答不可] に設定"
+    set_presence_status_to_busy: "プレゼンスの状態を [取り込み中] に設定する"
+    set_presence_status_to_do_not_disturb: "プレゼンス状態を [応答不可] に設定する"
     settings: "設定"
     show_calls: "通話を表示"
     show_channels: "チャネルを表示"
@@ -1509,8 +1847,8 @@ shortcuts:
     strikethrough: "取り消し線"
     subscript: "下付き"
     superscript: "上付き"
-    toggle_background_blur: "背景のぼかしを切り替え"
-    toggle_live_captions: "ライブ キャプションを切り替え"
+    toggle_background_blur: "背景のぼかしの切り替え"
+    toggle_live_captions: "ライブ キャプションを切り替えます"
     turn_camera_on_or_off: "カメラのオンとオフを切り替え"
     underline: "下線"
     zoom_in: "拡大"
@@ -1582,11 +1920,32 @@ translation:
   working: 翻訳しています...
   failed: "翻訳できませんでした。"
   showing_original: 原文を表示しています
-  translated_from: "%{language} から翻訳"
+  translated_from: "%{language}から翻訳"
   translated: 翻訳済み
   see_translation: 翻訳を表示
   see_original: 原文を表示
 conversation:
+  external_file:
+    text: "このファイルは外部ソースから取得されます"
+    title: "開いてよろしいですか?"
+  request:
+    title: "%{name} さんがあなたとのチャットを希望しています"
+    external_title: "%{name} さん (外部) があなたとのチャットを希望しています"
+    group_title: "新しいグループ チャットのリクエスト: %{name}"
+    line: "新しいチャット リクエスト"
+    toast: "新しい連絡先からメッセージが届きました"
+    warning: "不明なユーザーや予期しないユーザーからのメッセージは、スパムやフィッシング詐欺の試みである可能性があります。アカウント情報を共有したり、チャットでサインイン要求を承認したりしないでください。"
+    preview: "メッセージをプレビュー"
+    accept: "承諾"
+    block: "ブロック"
+    leave: "退出"
+    accept_title: "このチャットを承諾しますか?"
+    accept_text: "承諾すると、組織のセキュリティが危険にさらされる場合があります。これがフィッシングまたはスパムでないことが確かである場合は、承諾することを選択できます。"
+    accept_confirm: "同意して続行する"
+    block_title: "このユーザーをブロックしますか?"
+    block_text: "ブロックした連絡先は、あなたに電話をかけたり、メッセージを送信したり、あなたのプレゼンスを確認したりできなくなります。"
+    leave_title: "このチャットから退出しますか?"
+    leave_text: "このチャットのメッセージは届かなくなります。"
   tab:
     posts: 投稿
     shared: 共有
@@ -1598,12 +1957,19 @@ conversation:
     open_chat: チャットの詳細を開く
     close_chat: チャットの詳細を閉じる
     in_this_chat: このチャット内
-    people: 参加者
+    people: "ユーザー"
     pinned: ピン留め
     see_all: すべて表示
-    see_all_pinned: ピン留めした投稿をすべて表示
+    see_all_pinned: "ピン留めされたすべての投稿を表示"
     see_all_shared: 共有ファイルをすべて表示
     see_all_people: このチャットの全員を表示
+    see_all_channel_people: "すべてのユーザーを表示"
+    add_people: "メンバーの追加"
+    description: "説明"
+    add_description: "説明の追加"
+    edit_description: "説明の編集"
+    options: "オプション"
+    updates: "更新"
     back: 戻る
     pinned_post: ピン留めした投稿
   header:
@@ -1614,14 +1980,15 @@ conversation:
     taking_longer: 通常より時間がかかっています...
     loading_messages: メッセージを読み込んでいます...
     external: "外部"
-    more_channel: "チャネルのその他のオプション"
-    more_chat: "チャットのその他のオプション"
+    more_channel: "その他のチャネル オプション"
+    more_chat: "その他のチャット オプション"
     schedule_meeting: "会議をスケジュール"
   pin:
     fallback: ピン留めしたメッセージ
-    unpin_for_everyone: 全員に対してピン留めを外す
+    unpin_for_everyone: "すべてのユーザーのピン留めを外す"
     position: "%{position}/%{total}"
   deleted_tombstone: このメッセージは削除されました。
+  deleted_by_retention: "保持ポリシーにより、この投稿は削除されました。"
   undo_delete: 元に戻す
   older_failed: 以前のメッセージを読み込めませんでした
   copilot:
@@ -1631,15 +1998,14 @@ conversation:
     message_to: "%{name} にメッセージを送信"
     open: "%{name} を開く"
     reading: "%{name} がチャットを読み込んでいます..."
-    suggest_decisions: "どのような決定がされましたか?"
+    suggest_decisions: "どのような決定が下されましたか?"
     suggest_open: "未解決の項目は何ですか?"
     suggest_summary: "このチャットを要約"
     unavailable: "%{name} にはサインイン済みのアカウントが必要です。"
   notes:
-    text: "このチャットはあなた専用です。下書きに使ったり、自分にファイルを送ったり、チャットの機能を試したりできます。"
-    title: "ここはあなた専用のスペースです"
+    text: "このチャットはあなた専用の、あなたしかいないチャットです。 下書きに使用したり、ファイルを自分に送信したり、チャット機能にもっと詳しくなったりできます。"
+    title: "これはあなたのスペースです"
   notice:
-    message_too_large: "メッセージが大きすぎて送信できません。"
     add_person: "先に 1 人以上追加してください"
     create_failed: "チャットを作成できませんでした。"
     delete_failed: "削除できませんでした: %{error}"
@@ -1677,13 +2043,27 @@ conversation:
     search_transcript: "トランスクリプトを検索"
   shared:
     folder_name: "フォルダー名"
-  jump_to_newest: "最新に移動"
+  too_many_quotes: "引用返信は一度に %{count} 件まで追加できます。"
+  see_more: "さらに表示"
+  see_less: "表示を減らす"
+  jump_to_newest: "最新のメッセージにジャンプ"
   select_chat: "チャットまたはチャネルを選択してください"
   loading_older: "以前のメッセージを読み込んでいます"
   loading_newer: "新しいメッセージを読み込んでいます"
   beginning: "ここから会話が始まります"
+  locked_moderated_reply: "チャネル モデレーターのみが返信できます。"
+  suggested_by_bot: "返信の候補がボットによって生成されました"
+  locked_chat_not_member: "チャットのメンバーではないために、メッセージを送信できません。"
+  locked_chat_during_meeting: "チャットは会議中にのみ使用できます"
+  locked_chat_off: "この会議のチャットはオフになっています"
+  locked_moderated_post: "このチャネルに投稿できるのは、チームのモデレーターだけです。"
+  locked_muted_reply: "ミュートにされているため、返信できません。"
+  locked_muted_post: "ミュートされているため、会話を開始できません。"
+  locked_channel_archived: "このチャネルはアーカイブ済みのため、追加のメッセージを投稿することはできません。"
+  locked_team_archived: "このチームはアーカイブ済みのため、追加のメッセージを投稿することはできません。"
   no_posts: "このチャネルにはまだ投稿がありません"
 proposal:
+  no_urgent: "このチャットでは緊急メッセージを送信できません"
   send_and_allow: 送信して許可する期間
   free_writing: "%{agent} は %{time} まで確認なしでここに書き込みます"
   just_now: たった今
@@ -1691,13 +2071,23 @@ proposal:
   hours_ago: "%{count} 時間前"
   days_ago: "%{count} 日前"
   proposes_post: "%{agent} が投稿を提案しています"
+  proposes_forward: "%{agent} がメッセージの転送を提案しています"
   proposes_reply: "%{agent} が返信を提案しています"
+  proposes_messages: "%{agent} が %{count} 件のメッセージを提案しています"
+  batch_held_typing: "%{name} が入力中のため %{count} 件を保留しました"
+  batch_held_reply: "新しいメッセージが届いたため %{count} 件を保留しました"
+  batch_held_access: "書き込み権限が終了したため %{count} 件を保留しました"
   outdated: "%{agent} の返信は古くなっています - あなたは %{time} に返信済みです"
   could_not_send: "送信できませんでした - %{reason}"
   mentions: "メンション: %{names}"
   edit: 編集
   discard: 破棄
 composer:
+  alt:
+    title: "代替テキストの追加"
+    edit: "代替テキストの編集"
+    question: "目の見えない人や視力の弱い人にこの画像をどのように説明しますか?"
+    placeholder: "画像を説明します。代替テキストの最大文字数は 240 文字です"
   emoji_gifs_stickers: "絵文字、GIF、ステッカー"
   placeholder: メッセージを入力
   message_to: "%{name} にメッセージを送信"
@@ -1717,9 +2107,9 @@ composer:
     opened_minute: "%{count} 分前に開いた"
     opened_minutes: "%{count} 分前に開いた"
     opened_now: "たった今開いた"
-    recent: "最近使ったクラウド ファイル"
+    recent: "最近使用したクラウド ファイル"
     results: "クラウド ファイル"
-    search: "クラウド ファイルを検索"
+    search: "クラウド ファイルを検索してください"
     upload: "このデバイスからアップロード"
   cloud:
     col_modified: "更新日時"
@@ -1738,9 +2128,15 @@ composer:
     my_files: "マイ ファイル"
     quick_access: "クイック アクセス"
     shared: "共有"
-    shared_with_you: "自分と共有"
+    shared_with_you: "あなたと共有"
   delivery:
     send_as_standard: "標準として送信"
+  link_access:
+    now: "このファイルを表示するためのアクセス許可が、1 人以上のユーザーに必要になります。"
+    now_and_later: "このファイルにアクセスするための許可が、このチャットに参加している 1 人以上のユーザーと、後でチャットに参加するユーザーに必要になります。"
+    later: "このファイルにアクセスするための許可が、後でチャットに参加するユーザーに必要になります。"
+    can_view: "このチャット内のユーザーがこのアイテムを表示できます"
+    can_edit: "このチャット内のユーザーがこのアイテムを編集できます"
   draft:
     image: "画像"
   format:
@@ -1756,7 +2152,7 @@ composer:
     color_periwinkle_grey: "ペリウィンクル グレー"
     color_primrose: "プリムローズ"
     color_red: "赤"
-    color_regent_blue: "リージェント ブルー"
+    color_regent_blue: "リージェント ストリート ブルー"
     color_rose_bud: "ローズ バッド"
     color_sunglow: "サングロー"
     color_tuscan_orange: "タスカン オレンジ"
@@ -1785,7 +2181,7 @@ composer:
     highlight: "テキストの強調表示の色"
     font_color: "フォントの色"
     paragraph_style: "リッチ スタイル"
-    clear: "すべての書式をクリア"
+    clear: "すべての書式設定をクリア"
     outdent: "インデントを減らす"
     indent: "インデントを増やす"
     code_block: "コード ブロック (Ctrl+Shift+B)"
@@ -1799,9 +2195,10 @@ composer:
     style_heading_2: "見出し 2"
     style_heading_3: "見出し 3"
   mention:
-    add_someone: "チャットにユーザーを追加"
+    add_someone: "他のユーザーをチャットに追加"
+    share_contact: "他のユーザーの連絡先情報を共有"
     channel: "チャネル"
-    everyone: "チャットの全員に通知"
+    everyone: "チャットの全員に通知する"
     not_in_chat: "このチャットにいません"
     suggestions: "候補"
     tag: "タグ"
@@ -1812,11 +2209,11 @@ composer:
     title: "アクションとアプリ"
   post:
     announcement: "アナウンス"
-    audience_many: "%{count} 人にメッセージが表示されます。"
+    audience_many: "%{count} 人のユーザーにあなたのメッセージが表示されます。"
     audience_one: "1 人にメッセージが表示されます。"
-    headline: "見出しを入力"
+    headline: "見出しを入力してください"
     post: "投稿"
-    subheading: "小見出しを追加"
+    subheading: "小見出しを追加してください"
     subject: "件名を追加"
     upload_image: "画像をアップロード"
   render:
@@ -1832,15 +2229,16 @@ composer:
     adjust_confident: "自信のある"
     adjust_enthusiastic: "熱意のある"
     adjust_longer: "長く"
+    adjust_length: "長さ"
     adjust_professional: "プロフェッショナル"
-    button: "Copilot で下書き"
-    custom: "カスタム"
-    custom_placeholder: "調整の仕方を入力してください (例: もっと親しみやすくして)"
-    disclaimer: "AI が生成したコンテンツは誤りを含む可能性があります"
+    adjust_tone: "トーン"
+    ai_generated: "AI により生成"
+    button: "Copilot を使って書く"
+    custom_placeholder: "変更が必要な場合は、お知らせください"
+    disclaimer: "AI 生成コンテンツは誤りを含む可能性があります"
     empty: "先にメッセージを入力してから、%{name} に書き直してもらいましょう。"
     failed: "%{name} はこれを書き直せませんでした:"
-    proofread: "校正"
-    replace: "置き換え"
+    proofread: "スペルと文章校正を絞り込みます"
     rewrite: "書き直し"
     switch_hint: "別のモデルは [設定] > [エージェント] の [文章作成に使う] で選べます。"
     text_only: "%{name} が書き直せるのはテキストのみです。先に画像と表をメッセージから移動してください。"
@@ -1849,42 +2247,49 @@ composer:
     bad_time: "14:30 のように時刻を入力してください。"
     blocked_blank: "スケジュールするものがまだありません"
     blocked_editing: "編集中はスケジュールできません"
-    blocked_files: "画像やファイルを含むメッセージはまだスケジュールできません"
-    blocked_mentions: "メンションを含むメッセージはまだスケジュールできません"
+    blocked_upload: "まだアップロードされていないファイルがあります"
     blocked_new_chat: "新しいチャットではまだ利用できません"
     blocked_notes: "メモでは利用できません"
+    blocked_chat_thread: "チャットのスレッドではまだ利用できません"
     blocked_read_only: "読み取り専用モード"
-    blocked_replies: "返信はまだスケジュールできません"
-    blocked_reply: "返信をスケジュールするには会話を開いてください"
     confirm: "スケジュール"
     custom: "カスタム..."
     send: "送信のスケジュール設定"
   slash:
-    desc_available: "ステータスを連絡可能に設定"
-    desc_away: "ステータスを退席中に設定"
-    desc_brb: "ステータスを一時退席中に設定"
-    desc_busy: "ステータスを取り込み中に設定"
-    desc_dnd: "ステータスを応答不可に設定"
-    desc_goto: "チャットまたはチャネルに直接移動"
-    desc_leavechat: "チャットから退出"
-    desc_mute: "チャットをミュート"
-    desc_offline: "ステータスをオフラインに設定"
-    desc_reset: "プレゼンス状態をリセット"
-    desc_schedulemessage: "メッセージをスケジュール"
+    desc_available: "状態を [連絡可能] に設定"
+    desc_away: "状態を [退席中] に設定"
+    desc_brb: "状態を [一時退席中] に設定"
+    desc_busy: "状態を [取り込み中] に設定"
+    desc_code: "コード ブロックを追加する"
+    desc_dnd: "状態を [応答不可] に設定"
+    desc_gif: "GIF を追加します"
+    desc_goto: "チャットまたはチャネルに直接移動します"
+    desc_hide: "チャットを非表示にする"
+    desc_leavechannel: "チャネルから脱退する"
+    desc_leavechat: "チャットから退出する"
+    desc_leavemeeting: "会議から退出する"
+    desc_meetnow: "簡単な会議を開始します"
+    desc_mute: "チャットをミュートにします"
+    desc_offline: "状態をオフラインに設定します"
+    desc_participants: "チャットの参加者を表示"
+    desc_record: "オーディオ クリップを録音する"
+    desc_removehistory: "チャット履歴を削除する"
+    desc_reset: "プレゼンス状態をリセットする"
+    desc_schedulemessage: "メッセージのスケジュールを設定する"
     desc_settings: "設定を開く"
-    desc_shortcuts: "キーボード ショートカットを開く"
-    desc_unmute: "チャットのミュートを解除"
-    done_available: "ステータスを連絡可能に設定しました。"
-    done_away: "ステータスを退席中に設定しました。"
-    done_brb: "ステータスを一時退席中に設定しました。"
-    done_busy: "ステータスを取り込み中に設定しました。"
-    done_dnd: "ステータスを応答不可に設定しました。"
-    done_offline: "ステータスをオフラインに設定しました。"
-    done_reset: "プレゼンス状態をリセットしました。"
+    desc_shortcuts: "キーボード ショートカットを開きます"
+    desc_unmute: "チャットのミュートを解除します"
+    done_available: "状態が連絡可能に設定されています。"
+    done_away: "状態が退席中に設定されています。"
+    done_brb: "状態が一時退席中に設定されています。"
+    done_busy: "状態が取り込み中に設定されています。"
+    done_dnd: "状態が応答不可に設定されています。"
+    done_offline: "状態がオフラインに設定されています。"
+    done_reset: "プレゼンス状態がリセットされます。"
     header: "コマンド"
     no_results: "結果はありません"
   table:
-    insert: "%{columns}x%{rows} の表を挿入"
+    insert: "%{columns} x %{rows} の表を挿入"
   toolbar:
     link_placeholder: "リンクを貼り付けるか入力"
   upload:
@@ -1898,6 +2303,7 @@ composer:
     delete_column: "列を削除"
     delete_table: "表を削除"
   code_plain_text: "プレーン テキスト"
+  code_auto_detect_language: "言語を自動検出する"
 fun_picker:
   popular: 人気
   recent: 最近使用したもの
@@ -1906,6 +2312,11 @@ fun_picker:
   search_emoji: 絵文字を検索
   search_gifs: GIF を検索
   search_stickers: ステッカーを検索
+  edit_sticker: "ステッカーを編集"
+  sticker_failed: "画像を読み込めませんでした"
+  caption: "キャプション"
+  caption_top: "上部のキャプション"
+  caption_bottom: "下部のキャプション"
   results: 結果
   no_emoji_found: 絵文字が見つかりません
   no_emoji_results: "「%{query}」の絵文字はありません"
@@ -1989,7 +2400,10 @@ state:
       meeting: "Teams 会議"
       reply_with_quote: "引用して返信しました"
     recap_ready: "会議の要約の準備ができました"
-    recap_ready_subject: "要約の準備完了: %{subject}"
+    recap_ready_subject: "要約が準備できました: %{subject}"
+    event_created: "%{name}さんがイベントを作成しました"
+    event_updated: "%{name}さんがイベントを更新しました"
+    event_cancelled: "%{name}さんがイベントを取り消しました"
   absence:
     out_of_office: "%{name} は外出中のため、返信できない可能性があります"
   action_failed: "「%{label}」に失敗しました: %{reason}"
@@ -2008,9 +2422,11 @@ state:
     hide: "非表示"
     undo: "元に戻す"
     leave_chat: "チャットから退出"
+    accept_chat: "チャットの承諾"
+    block_person: "ユーザーのブロック"
     remove_from_chat: "チャットから削除"
     add_people: "ユーザーを追加"
-    remove_history: "チャット履歴を削除"
+    remove_history: "チャット履歴を削除する"
     rename_group: "グループ チャットの名前を変更"
     change_picture: "グループの画像を変更"
     chat_list_setting: "チャット リストの設定"
@@ -2018,7 +2434,7 @@ state:
     setting: "設定"
     sound_setting: "サウンドの設定"
     chat_notifications: "チャットの通知"
-    status: "ステータス"
+    status: "状態"
     status_message: "ステータス メッセージ"
     save: "保存"
     unsave: "保存を解除"
@@ -2033,10 +2449,10 @@ state:
     only_you: "(自分のみ)"
     unknown_user: "不明なユーザー"
   work_location:
-    set: "勤務場所を設定"
-    office: "オフィス"
-    office_planned: "オフィス (予定)"
-    office_checked_in: "オフィスにチェックイン済み"
+    set: "勤務先の場所を設定する"
+    office: "オフィス内"
+    office_planned: "オフィスで計画されています"
+    office_checked_in: "オフィスにチェックインしました"
     remote_planned: "リモート勤務 (予定)"
     remote: "リモート勤務"
   message:
@@ -2051,6 +2467,7 @@ state:
   replies:
     count_one: "%{count} 件の返信"
     count_other: "%{count} 件の返信"
+    last_reply: "最終返信日時 %{time}"
     from_one: "%{people} から %{count} 件の返信"
     from_other: "%{people} から %{count} 件の返信"
     two: "%{first} と %{second}"
@@ -2066,21 +2483,22 @@ state:
     missed: "不在着信"
     day_one: "1 日"
     day_other: "%{count} 日"
-    started_recording_period: "%{name} がレコーディングを開始しました。"
-    stopped_recording_period: "%{name} がレコーディングを停止しました。"
-    started_recording: "%{name} がレコーディングを開始しました"
+    started_recording_period: "%{name} さんがレコーディングを開始しました。"
+    stopped_recording_period: "%{name} さんがレコーディングを停止しました。"
+    started_recording: "%{name} さんがレコーディングを開始しました"
     saved_and_expires: "%{saved}。有効期限は %{days} 後です。"
     recording_saved_yours: "レコーディングはあなたの OneDrive に保存されました"
-    recording_saved_owner: "レコーディングは %{owner} の OneDrive に保存されました"
-    recording_saved: "レコーディングは OneDrive に保存されました"
+    recording_saved_owner: "レコーディングが、%{owner}さんの OneDrive に保存されました"
+    recording_saved: "レコーディングが OneDrive に保存されました"
     title_missed: "不在着信"
     title_call_started: "通話が開始されました"
     title_call_ended: "通話が終了しました"
+    recap_call_with: "%{name} との通話"
     title_meeting_started: "会議が開始されました"
     title_meeting_ended: "会議が終了しました"
     title_recording_started: "レコーディングを開始しました"
     title_recording_stopped: "レコーディングを停止しました"
-    title_recording_ready: "レコーディングの準備ができました"
+    title_recording_ready: "レコーディング データが利用可能です"
     title_transcript_started: "文字起こしを開始しました"
     title_colon: "%{title}:"
     title_period: "%{title}。"
@@ -2096,32 +2514,34 @@ state:
     selected: "%{count} 件を選択"
     limit_reason: "一度に転送できるメッセージは 5 件までです。"
     image_limit_reason: "6 枚以上の画像を含むメッセージは転送できません。"
-    undelivered_reason: "配信されていないメッセージは転送できません。"
-    scheduled_reason: "スケジュール済みのメッセージは送信されるまで転送できません。"
+    undelivered_reason: "配信されなかったメッセージは転送できません。"
+    scheduled_reason: "スケジュールされたメッセージは、送信されるまで転送できません。"
     default_reason: "このメッセージは転送できません。"
     loading: "転送されたメッセージを読み込んでいます"
     unavailable: "元のメッセージは利用できません"
   importance:
     important: "重要!"
     urgent: "緊急!"
-    urgent_toast: "%{sender} が緊急のメッセージを送信しました"
+    urgent_toast: "%{sender} さんが緊急メッセージを送信しました"
   notifications:
     turn_off: "通知をオフにする"
-    turn_on: "通知をオンにする"
   post_follow:
-    turned_on: "通知をオンにしました"
-    turned_off: "通知をオフにしました"
-    turn_on_failed: "通知をオンにできませんでした"
-    turn_off_failed: "通知をオフにできませんでした"
+    follow: "スレッドをフォロー"
+    unfollow: "スレッドのフォローを解除"
+    turned_on: "スレッドをフォローしました"
+    turned_off: "スレッドのフォローを解除しました"
+    turn_on_failed: "スレッドをフォローできませんでした"
+    turn_off_failed: "スレッドのフォローを解除できませんでした"
   presence:
-    notify_when_available: "連絡可能になったら通知"
-    manage_notifications: "ステータスの通知を管理"
-    notifications_description: "ユーザーのステータスを追跡し、連絡可能またはオフラインになったときに通知を受け取ります。"
+    last_seen: "最終ログイン %{time}"
+    notify_when_available: "連絡可能になったら通知する"
+    manage_notifications: "状態通知を管理"
+    notifications_description: "他のユーザーの状態を把握し、そのユーザーが連絡可能またはオフラインになったときに通知を受け取ります。"
     turn_off: "オフにする"
     now_available: "連絡可能になりました"
     now_offline: "オフラインになりました"
-    following: "%{name} のプレゼンスのフォローを開始しました"
-    unfollowing: "%{name} のプレゼンスのフォローを解除しました"
+    following: "現在、%{name} のプレゼンス情報をフォローしています"
+    unfollowing: "%{name} のプレゼンス情報をフォローしなくなりました"
     out_of_office: "外出中"
     in_call: "通話中"
     in_meeting: "会議中"
@@ -2130,9 +2550,13 @@ state:
     find_in_chat: "チャット内を検索"
     find_in_channel: "チャネル内を検索"
     empty_hint: "このチャットで共有されたメッセージとリンクを検索します。"
-    no_results_chat: "このチャットで結果が見つかりませんでした"
-    no_results_channel: "このチャネルで結果が見つかりませんでした"
-    load_error: "結果の読み込み中に問題が発生しました。"
+    no_results_chat: "このチャットでは結果が見つかりませんでした"
+    no_results_channel: "このチャネルでは結果が見つかりませんでした"
+    find_in_post: "この投稿内で検索"
+    find_in_thread: "このスレッドで検索する"
+    no_results_post: "この投稿では結果が見つかりませんでした"
+    no_results_thread: "このスレッドでは結果が見つかりませんでした"
+    load_error: "結果を読み込んでいるときに問題が発生しました。"
     loading: "データを取得しています..."
     from: "差出人"
     date: "日付"
@@ -2140,7 +2564,7 @@ state:
     mentions: "@メンション"
     this_month: "今月"
     last_month: "先月"
-    no_results_filters: "適用したフィルターでは「%{term}」の結果が見つかりませんでした。"
+    no_results_filters: "フィルターが適用された状態で \"%{term}\" に該当する結果は見つかりませんでした。"
   pause:
     menu_label: "通知を一時停止"
     paused_until: "%{until} 一時停止中"
@@ -2155,22 +2579,29 @@ state:
     edit: "チャネルを編集"
     manage: "チャネルを管理"
     delete: "チャネルを削除"
+    leave: "チャネルから脱退"
     add: "チャネルを追加"
     manage_team: "チームを管理"
+    manage_tags: "タグを管理"
+    leave_team: "チームを脱退"
+    edit_team: "チームを編集"
+    archive_team: "チームをアーカイブ"
+    restore_team: "チームを復元"
+    delete_team: "チームを削除"
     copy_failed: "リンクをコピーできませんでした: %{reason}"
     open_web_failed: "Web 版 Teams を開けませんでした: %{reason}"
     copied_to_clipboard: "クリップボードにコピーしました"
-    pinned_cannot_hide: "ピン留めしたチャネルは非表示にできません。"
+    pinned_cannot_hide: "ピン留めされたチャネルは非表示にできません。"
     pin_failed: "チャネルをピン留めできませんでした。"
     unpin_failed: "チャネルのピン留めを外せませんでした。"
     show_failed: "チャネルを表示できませんでした。"
     hide_failed: "チャネルを非表示にできませんでした。"
     team_show_failed: "チームを表示できませんでした。"
     team_hide_failed: "チームを非表示にできませんでした。"
-    pin_post_title: "チャネルにピン留め"
-    pin_post_body: "このメッセージは、チャネルを表示する全員に対してピン留めされます。"
-    unpin_post_title: "このメッセージのピン留めを外しますか?"
-    unpin_post_body: "このメッセージは、チャネルを表示する全員に対してピン留めが外されます。"
+    pin_post_title: "チャネルにピン留めする"
+    pin_post_body: "メッセージは、チャネルを表示するユーザー全員にピン留めされます。"
+    unpin_post_title: "このメッセージの固定表示を解除しますか?"
+    unpin_post_body: "チャネルを表示するユーザー全員にメッセージの固定表示が解除されます。"
     post_pinned: "投稿をピン留めしました"
     post_unpinned: "投稿のピン留めを外しました"
     post_pin_failed: "投稿をピン留めできませんでした。"
@@ -2183,7 +2614,17 @@ state:
     name_edges: "チャネル名の先頭に _ や . は使えず、末尾に . は使えません"
     name_length: "チャネル名は 50 文字までです。"
     delete_failed: "%{name} チャネルを削除できませんでした。もう一度削除してみてください。"
-    deleted: "%{name} を削除しました"
+    deleted: "%{name} が削除されました"
+    restore_failed: "%{name} チャネルを復元できませんでした。もう一度復元してみてください。"
+    restored: "チャネルが正常に復元されました"
+    leave_failed: "チームからの脱退に失敗しました"
+    team_archived: "チームが正常にアーカイブされました"
+    team_archive_failed: "問題が発生したため、チームをアーカイブできませんでした。後でもう一度お試しください"
+    team_restored: "チームが正常にアーカイブ解除されました"
+    team_restore_failed: "問題が発生したため、チームのアーカイブを解除できませんでした。後でもう一度お試しください"
+    leave_last_owner: "あなたは %{team} チームの最後のオーナーです。 あなたがチームを離れるには、少なくとも 1 人の他のオーナーが必要です。"
+    leave_channel_last_owner: "%{channel} チャネルの最後の所有者です。このチャネルから脱退するには、1 人以上の別の所有者が必要です。"
+    leave_channel_failed: "退出を試みましたが問題が発生しました。"
   filters:
     more: "その他のフィルター"
     fewer: "フィルターを減らす"
@@ -2194,8 +2635,8 @@ state:
     local_time: "現地時刻 %{time}"
     status_local_time: "%{availability} - 現地時刻 %{time}"
   reactions:
-    and_last: "%{names}、%{last}"
-    and_others: "%{names} とほか %{count} 人"
+    and_last: "%{names} および %{last}"
+    and_others: "%{names} とその他 %{count} 名のユーザー"
     all: "すべて"
   notify:
     new_message: "新しいメッセージ"
@@ -2220,6 +2661,7 @@ state:
     caldav_no_calendars: "この CalDAV アカウントにイベントの予定表が見つかりません"
     caldav_url_empty: "CalDAV URL が空です"
     url_credentials: "ユーザー名とアプリ パスワードは URL ではなくフォームの欄に入力してください"
+    url_not_encrypted: "このアドレスは暗号化されていないため、パスワードがネットワーク上で読み取られる可能性があります。https:// のアドレスを使用してください"
     ics_url_empty: "ICS URL が空です"
     ics_scheme: "サポートされていない ICS URL のスキーム: %{scheme}"
     caldav_password_missing: "%{user} の CalDAV パスワードがありません: %{error}"
@@ -2228,6 +2670,11 @@ state:
     google_account_missing: "Google アカウントがありません"
     google_credentials_missing: "資格情報がありません。もう一度サインインしてください"
     google_refresh_failed: "Google トークンを更新できませんでした: %{error}"
+  tags:
+    name_taken: "この名前のタグは既にチームにあります。"
+    not_allowed: "このチームのタグは変更できません。"
+    limit_reached: "チームのタグ数またはタグのユーザー数が上限に達しました。"
+    outdated: "他のユーザーがこのタグを変更しました。タグを再度読み込みました。"
   team:
     not_connected: "まだ接続されていません"
     members_failed: "メンバーを読み込めませんでした。後でもう一度お試しください。"
@@ -2244,58 +2691,90 @@ state:
     bottom_left: "左下"
     bottom_right: "右下"
   delivery:
-    button_title: "配信オプションを設定"
-    urgent_too_many: "21 人以上のチャットでは利用できません"
+    button_title: "配信オプションを設定する"
+    urgent_too_many: "20 人を超えるユーザーとのチャットでは利用できません"
     standard: "標準"
-    standard_content: "メッセージは通常どおり送信されます"
+    standard_content: "メッセージは通常どおりに送信されます"
     important: "重要"
-    important_content: "メッセージは重要としてマークされます"
+    important_content: "メッセージは、重要とマークされます"
     urgent: "緊急"
     urgent_content: "受信者に 2 分ごとに 20 分間通知されます"
     banner_many: "受信者に 2 分ごとに 20 分間通知します"
     banner_one: "受信者に 2 分ごとに 20 分間通知します"
   roster:
     join_two: "%{first} と %{second}"
-    join_others: "%{first} とほか %{count} 人"
-    left: "%{initiator} がチャットから退出しました。"
-    renamed: "%{initiator} がグループ名を %{topic} に変更しました。"
-    renamed_none: "%{initiator} がこの会話のグループ名を削除しました。"
-    removed: "%{initiator} が %{targets} をチャットから削除しました。"
-    invited_one: "%{targets} が会議に招待されました。"
+    join_others: "%{first} とその他 %{count} 名のユーザー"
+    left: "%{initiator} さんがチャットから退出しました。"
+    renamed: "%{initiator} さんがグループ名を %{topic} に変更しました。"
+    renamed_none: "%{initiator} さんがこの会話のグループ名を削除しました。"
+    removed: "%{initiator} さんが %{targets} さんをチャットから削除しました。"
+    invited_one: "%{targets} さんが会議に招待されました。"
     invited_many: "%{targets} が会議に招待されました。"
-    meeting_named: "%{initiator} が会議に %{topic} という名前を付けました。"
+    meeting_named: "%{initiator} さんが会議の名前を %{topic} にしました。"
     unnamed_app: "アプリ"
     app_added: "%{initiator} が %{app} をチャットに追加しました。"
+    unpinned: "%{initiator} がメッセージをピン留めを外しました。"
+    pinned: "%{initiator} がメッセージをピン留めしました。"
+    picture_changed: "%{initiator} さんがグループのプロフィール画像を変更しました。"
+    retention_deleted: "組織のアイテム保持ポリシーにより、古いメッセージを削除しました。"
+    earlier_hidden: "チャットに参加する前に送信されたメッセージは表示されません。"
     added: "%{initiator} が %{targets} をチャットに追加しました。"
     added_all_history: "%{initiator} が %{targets} をチャットに追加し、すべてのチャット履歴を共有しました。"
     added_history_day: "%{initiator} が %{targets} をチャットに追加し、過去 1 日のチャット履歴を共有しました。"
     added_history_days: "%{initiator} が %{targets} をチャットに追加し、過去 %{days} 日間のチャット履歴を共有しました。"
 activity:
+  asked_to_join: "%{actor} さんが %{team} への参加を要求しました"
+  asked_to_add: "%{actor} さんが %{team} へのメンバーの追加をリクエストしました"
+  shared_channel_you: "%{actor} さんがあなたとチャネルを共有しました"
+  made_channel_owner: "%{actor} さんがあなたをチャネルの所有者にしました"
+  shared_channel_team: "%{actor} さんがチャネルをあなたのチームと共有しました"
+  unshared_channel_team: "%{actor} さんがあなたのチームとのチャネルの共有を停止しました"
+  unshared_channel: "%{actor} がチームとのチャネル共有を停止しました"
   a_team: "チーム"
-  added_you: "%{actor} があなたを %{team} に追加しました"
+  message_blocked: "メッセージがブロックされました"
+  message_flagged: "メッセージにフラグが設定されています"
+  sent_urgent: "%{actor} さんが緊急メッセージを送信しました"
+  reminder_due: "リマインダー期限"
+  moved_to_channel: "%{actor} さんがチャットからチャネルにメッセージを移動しました"
+  converted_chat: "%{actor} がチャットをチャネルに変換しました"
+  has_joined: "%{actor} さんが参加しました。"
+  added_you: "%{actor} さんがあなたを %{team} に追加しました"
   agent_proposals: "エージェントの提案"
-  asked_join_meeting: "%{actor} があなたに会議への参加を求めています"
+  asked_join_meeting: "%{actor} さんから会議に参加するよう依頼されました"
   chat_with: "%{names} とのチャット"
   made_owner: "%{actor} があなたを %{team} の所有者にしました"
   mark_read: "既読にする"
+  mark_unread: "未読にする"
+  delete: "削除"
+  removed: "削除されました"
+  not_removed: "アクティビティを削除できませんでした"
+  no_reactions: "いいね! とリアクションをすべてオフにする"
+  no_team_mentions: "すべてのチャネルとチームのメンションをオフにする"
+  call_back: "コール バック"
+  chat: "チャット"
+  notification_settings: "通知設定"
   mentioned_channel: "%{names} がチャネルをメンションしました"
   mentioned_everyone: "%{names} が全員をメンションしました"
-  mentioned_name: "%{names} が %{target} をメンションしました"
+  mentioned_name: "%{names} さんが %{target} をメンションしました"
   mentioned_team: "%{names} がチームをメンションしました"
-  mentioned_you: "%{names} があなたをメンションしました"
+  mentioned_you: "%{names} さんがあなたにメンションしました"
   missed_call_from: "%{actor} からの不在着信"
   missed_calls: "%{count} 件の不在着信"
-  posted_new_message: "%{names} が新しいメッセージを投稿しました"
+  posted_new_message: "%{names} さんが新しいメッセージを投稿しました"
   reacted: "%{names} があなたのメッセージにリアクションしました"
   reaction_to: "%{glyphs}: %{preview}"
-  replied: "%{names} が返信しました"
-  replied_to_message: "%{names} がメッセージに返信しました"
-  replied_to_post: "%{names} があなたの投稿に返信しました"
+  replied: "%{names} さんが返信しました"
+  replied_to_message: "%{names} さんがメッセージに返信しました"
+  replied_to_post: "%{names} さんがあなたの投稿に返信しました"
   voicemail_from: "%{actor} からのボイスメール"
+share_contact:
+  info: "@メンションも通知もされません"
+  share: "共有"
+  title: "メッセージに含まれている他のユーザーの連絡先情報を共有"
 add_people:
-  all_history: "すべてのチャット履歴を含める"
-  no_history: "チャット履歴を含めない"
-  some_history: "過去の日数分の履歴を含める:"
+  all_history: "チャットの履歴をすべて含める"
+  no_history: "チャットの履歴を含めない"
+  some_history: "過去の日数からの履歴を含める:"
   title: "ユーザーを追加"
 announcement:
   indigo: "インディゴ"
@@ -2323,6 +2802,7 @@ attachments:
   sent_as_file: "%{size}、ファイルとして送信"
   share_failed: "共有に失敗しました。"
   too_large: "%{name} は %{size} MB を超えています。"
+  personal_upload_unsupported: "個人用 Teams Free アカウントではまだ利用できません。"
   upload_failed: "アップロードに失敗しました。"
   uploading: "アップロード中 %{percent} %"
 card:
@@ -2336,16 +2816,34 @@ card:
   not_supported: "このアプリではサポートされていません"
   add_app_unavailable: "アプリの追加はサポートされていません"
 channel_dialog:
+  layout: "チャネルのレイアウト"
+  posts_detail: "件名を付けて投稿し、その下で返信を読みます。"
+  threads_detail: "下部で入力し、サイドパネルで返信を開きます。"
+  layout_private: "これはプライベート チャネルです。Rusty Teams では標準チャネルのみレイアウトを変更できます。"
+  layout_read_only: "読み取り専用では変更できません。"
+  layout_offline: "レイアウトを変更するには Teams に再接続してください。"
+  layout_partial: "詳細は保存されました。レイアウトを確認できませんでした。再試行する前にチャネルを更新してください。"
+  layout_saving: "チャネルのレイアウトを保存中…"
+  layout_loading: "Teams でチャネルのレイアウトを確認しています…"
+  layout_unavailable: "チーム、標準チャネルの種類、または編集権限を確認できませんでした。Teams でチャネルを確認し、もう一度お試しください。"
+  layout_shared: "チャネルの全員のレイアウトが変わります。"
+  layout_failed: "Teams で変更を確認できませんでした。チャネルを更新してください。"
   channel_name: "チャネル名"
-  choose_type: "チャネルの種類を選択"
+  choose_type: "チャネルの種類を選択する"
   create_title: "「%{team}」チームにチャネルを作成"
   delete_private: "%{channel} チャネルを削除してもよろしいですか? すべてのファイルと会話が削除されます。"
   delete_standard: "%{channel} チャネルを削除してもよろしいですか? すべての会話が削除されます。"
   delete_title: "チャネルを削除"
+  leave_title: "本当に %{team} チームを離れてもよろしいですか?"
+  leave_no: "いいえ"
+  leave_yes: "はい"
+  leave_channel_title: "チャネルから退出しますか?"
+  leave_channel_text: "チャネル \"%{channel}\" を終了してよろしいですか?"
+  leave_channel_confirm: "退出"
   description: "説明"
   description_optional: "説明 (省略可能)"
-  description_placeholder: "説明を入力して、ほかのユーザーが適切なチャネルを見つけやすくしましょう"
-  edit_title: "「%{team}」チームの「%{channel}」チャネルを編集"
+  description_placeholder: "他のユーザーが、適切なチャネルを見つけられるように説明を入力します"
+  edit_title: "\"%{team}\" チームの \"%{channel}\" チャネルを編集"
   name_placeholder: "文字、数字、スペースを使用できます"
   private: "プライベート: 特定のチーム メンバーがアクセスできます"
   standard: "標準: チームの全員がアクセスできます"
@@ -2353,7 +2851,7 @@ chat_menu:
   all_new_messages: "すべての新しいメッセージ"
   desktop_match: "すべてのチャットで使われる設定に合わせる"
   desktop_off: "デスクトップ通知を受け取らない"
-  desktop_preference: "デスクトップ通知の設定"
+  desktop_preference: "デスクトップ通知の基本設定を設定する"
   hide: "非表示"
   leave: "チャットから退出..."
   leave_many: "ほかのメンバーには、あなたが退出したことが表示されます。だれかに追加されない限り戻れません。"
@@ -2365,15 +2863,19 @@ chat_menu:
   mark_unread: "未読にする"
   move_to_section: "セクションに移動"
   mute: "ミュート"
-  notification_mode: "チャットの通知モード"
+  notification_mode: "チャット通知モード"
   remove_from_section: "セクションから削除"
-  remove_history: "チャット履歴を削除"
+  remove_history: "チャット履歴を削除する"
   remove_history_text: "チャットがリストと検索から削除されます。影響があるのはあなただけです。"
   remove_history_title: "チャット履歴を削除しますか?"
   unmute: "ミュート解除"
 chat_pop_out:
-  pop_in: "メイン ウィンドウに戻す"
-  pop_out: "チャットをポップアウト"
+  close_again: "このウィンドウのファイル、音声メッセージ、編集、または返信はまだ送信されていません。破棄するには、もう一度閉じてください。"
+  new_window: "新しいウィンドウで開く"
+  new_window_thread: "会話を新しいウィンドウで開く"
+  not_sent: "先に、このウィンドウのファイル、音声メッセージ、編集、または返信を送信するか削除してください。"
+  pop_in: "メインウィンドウへ戻る"
+  pop_out: "チャットを別ウィンドウで表示する"
 emoji_popup:
   close: "閉じる"
   insert: "挿入"
@@ -2381,19 +2883,20 @@ emoji_popup:
 forward:
   action: "転送"
   attachment: "添付ファイル"
-  message_placeholder: "メッセージを追加 (省略可能)"
+  message_placeholder: "メッセージを追加してください (オプション)"
   not_connected: "接続されていません"
+  people_placeholder: "ユーザー、グループ、またはチャネルの名前を入力"
   read_only: "読み取り専用モード: メッセージは転送されていません"
-  search_placeholder: "チャットとチャネルを検索"
   subtitle: "任意のチャットまたはチャネルに転送できます。"
-  title: "このメッセージを転送"
+  title: "このメッセージを転送する"
+  to_group_chat: "メッセージはグループ チャットに転送されます"
   to: "宛先: %{title}"
 group_name:
-  button_tooltip: "グループ チャットに名前を付ける"
+  button_tooltip: "グループチャットに名前を付ける"
   field_label: "グループ名"
-  invalid_character: "「%{character}」はグループ名に使用できない文字です。"
-  placeholder: "グループ名を入力"
-  too_long: "グループ名は %{max} 文字以内にしてください。"
+  invalid_character: "「%{character}」はグループ名の有効な文字ではありません。"
+  placeholder: "グループ名を入力します"
+  too_long: "グループ名は %{max} 文字を超えることはできません。"
 image_menu:
   copy: "画像をコピー"
   download: "ダウンロード"
@@ -2421,27 +2924,70 @@ meeting_proposal:
 members:
   add_people: "ユーザーを追加"
   people_count: "参加者 (%{count})"
+  participants_count: "参加者 (%{count})"
+  agents_count: "エージェント (%{count})"
+  agent: "エージェント"
   remove_detail: "このユーザーは引き続きチャット履歴にアクセスできます。"
+  remove_agent_detail: "エージェントのアプリがこのチャットから削除されます。"
   remove_from_chat: "チャットから削除"
-  remove_title: "%{name} を会話から削除しますか?"
-  view_and_add: "参加者を表示して追加"
+  remove_title: "チャットから %{name} を削除しますか?"
+  view_and_add: "参加者の表示と追加"
+  view_in_call: "参加者を表示"
 message_menu:
+  read_by: "%{count}/%{total} 人が既読"
   agents: "エージェント"
   copy_text: "テキストをコピー"
   edit: "編集"
   manage_actions: "アクションを管理..."
   mark_unread: "未読にする"
-  pin: "全員に対してピン留め"
+  pin: "すべてのユーザーに対してピン留めする"
   refresh_card: "カードを更新"
   reply: "返信"
   save: "このメッセージを保存する"
   translation: "翻訳"
   unpin: "ピン留めを外す"
-  unsave: "このメッセージの保存を解除する"
+  unsave: "このメッセージの保存を取り消す"
 message_row:
+  policy:
+    blocked: "組織ポリシーにより、メッセージがブロックされています。"
+    file_type: "このメッセージは、許可されていないファイルの種類が含まれているため、ブロックされました。"
+    harmful_content: "このメッセージは、有害な可能性のあるコンテンツが原因でブロックされました。"
+    harmful_link: "このメッセージには、有害な可能性があるリンクが含まれています。"
+    learn_more: "詳細情報"
+    own_blocked: "このメッセージはブロックされました。"
+    own_blocked_reported: "ブロックされています。この旨を管理者にレポートしました。"
+    own_flagged: "このメッセージにはフラグが設定されました。"
+    own_flagged_reported: "フラグ設定されています。このことを管理者に報告しました。"
+    phishing: "このメッセージはフィッシング詐欺の試みである可能性があります。"
+    phishing_help: "フィッシング対策の詳細情報"
+    what_is_this: "この機能について"
+    what_can_i_do: "操作項目"
+    dialog_blocked: "組織ポリシーにより、メッセージがブロックされています"
+    dialog_flagged: "組織ポリシーにより、メッセージにフラグが付いています"
+    what_you_can_do: "実行できること"
+    may_override: "ポリシーを無視してメッセージを送信するか、メッセージがエラーによりブロックされていると考えられる場合は管理者にレポートしてください。"
+    may_override_flagged: "メッセージが誤ってフラグ設定されたと思われる場合は、ポリシーを上書きしてメッセージをフラグ解除するか、または管理者に報告します。"
+    may_override_report: "ポリシーを無視してメッセージを送信します。メッセージがエラーによりブロックされていると考えられる場合は、管理者にレポートすることもできます。"
+    may_override_report_flagged: "ポリシーを上書きしてメッセージのフラグを解除します。メッセージがエラーによりフラグ設定されていると考えられる場合は、管理者にレポートすることもできます。"
+    may_report: "メッセージがエラーでブロックされたと思われる場合は、管理者にレポートしてください。レポートを行っても、メッセージは送信されません。"
+    may_report_flagged: "メッセージが誤ってフラグ設定されたと思われる場合は、管理者にレポートしてください。レポートを行っても、メッセージのフラグは解除されません。"
+    may_report_send: "メッセージがエラーでブロックされたと思われる場合は、管理者にレポートしてください。メッセージが送信されます。"
+    may_report_unflag: "メッセージが誤ってフラグ設定されたと思われる場合は、管理者に報告します。報告ではメッセージはフラグ解除されません。"
+    override: "上書きして送信"
+    override_flagged: "オーバーライドし、フラグを解除します"
+    override_report: "無視して送信し、管理者にレポートしてください"
+    override_report_flagged: "無視してフラグ解除し、管理者にレポートしてください"
+    report_wrong: "管理者にレポートください。このメッセージは 組織ポリシーに違反していません"
+    justification: "理由を入力します"
+    report_send: "レポートと送信"
+    report_unflag: "報告し、フラグを解除"
+    report: "レポート"
+    confirm: "確認"
   edited: "編集済み"
+  citation_open: "リンクを開く"
+  only_you: "このメッセージはあなただけに表示されます"
   forwarded: "転送済み"
-  new: "新着"
+  new: "新規"
   scheduled_change_failed: "スケジュール済みメッセージを変更できませんでした。"
   scheduled_failed: "スケジュールした時刻に送信できませんでした。"
   send_failed: "送信できませんでした。"
@@ -2456,8 +3002,8 @@ new_chat:
   people: "ユーザー"
   search_failed: "検索に失敗しました"
   searching: "検索しています..."
-  starting_hint: "最初のメッセージを下に入力してください。"
-  starting_title: "新しい会話を始めようとしています"
+  starting_hint: "下に最初のメッセージを入力してください。"
+  starting_title: "新しい会話を開始します"
   suggested: "おすすめ"
   to_placeholder: "名前またはメール アドレスを入力"
   to_label: "宛先:"
@@ -2466,9 +3012,9 @@ notice_toast:
 post_card:
   announcement: "アナウンス"
   post: "投稿"
-  post_in_channel: "チャネルに投稿"
+  post_in_channel: "チャネルで投稿"
 profile_card:
-  audio_call_with: "%{name} と音声通話を開始"
+  audio_call_with: "%{name} さんとの音声通話を開始"
   contact: "連絡先"
   copy_email: "メール アドレスをコピー"
   direct_reports: "直属の部下 %{count} 人"
@@ -2479,29 +3025,60 @@ profile_card:
   organization: "組織"
   schedule_meeting: "会議をスケジュール"
   unknown_person: "不明なユーザー"
-  video_call_with: "%{name} とビデオ通話を開始"
+  video_call_with: "%{name} さんとのビデオ通話を開始"
 quick_view:
   unknown_author: "不明"
   unsave: "保存を解除"
 reactions:
-  choose_emoji: "絵文字を選択"
-  customize_description: "下のリアクションをクリックしてから、置き換える絵文字を選んでください。"
+  choose_emoji: "絵文字を選択する"
+  customize_description: "下のリアクションをクリックし、絵文字を選択して置き換えます。"
   customize_title: "Teams のリアクションと外観をカスタマイズ"
   customize_tooltip: "既定のリアクションをカスタマイズ"
   no_emoji_found: "絵文字が見つかりません"
   remove: "リアクションを削除"
   results: "結果"
   search_emoji: "絵文字を検索"
-  skin_tone_text: "肌の色を選んでください。選択後は、リアクションと絵文字がこの肌の色で表示されます。"
+  skin_tone_text: "スキン トーンを選択します。選択後、リアクションと絵文字はこのスキン トーンで表示されます。"
 recap:
+  access_help: "アクセスのヘルプについては、%{name} までお問い合わせください。"
+  access_requested: "アクセスを要求しました。アイテムの所有者が返信すると、メールが届きます。"
+  no_access: "レコーディングとトランスクリプトへのアクセスがない可能性があります。これらが存在する場合は、所有者にアクセスを要求してください。"
+  request_access: "アクセス許可を要求"
+  request_access_message: "アクセス許可をお願いします"
+  request_not_sent: "要求を送信できませんでした: %{reason}"
+  send_request: "要求を送信"
+  remove_expiration: "有効期限を削除する"
+  copy_link: "要約のリンクをコピーする"
+  share: "要約を共有する"
+  share_subtitle: "リンクを共有し、特定の連絡先または選択したチャットに要約へのアクセスを許可します。"
+  shared: "要約が共有されました"
+  share_link_only: "既存のアクセス許可を持つユーザーのみが要約を表示できます。他のユーザーはアクセスを要求する必要があります。"
   attendance: "出席"
+  attendance_report: "参加者のレポート"
+  download_attendance: "出席レポートをダウンロード"
+  participants: "参加者"
+  meeting_duration: "会議の長さ"
+  average_attendance: "出席時間の平均"
+  role: "役割"
+  role_organizer: "開催者"
+  role_presenter: "発表者"
+  role_attendee: "出席者"
+  first_join: "初めての参加"
+  last_leave: "最終退出"
+  report_summary: "要約"
+  report_title: "会議のタイトル"
+  report_start: "開始時刻"
+  report_end: "終了時刻"
+  report_in_meeting: "会議の長さ"
+  report_email: "メール"
+  report_activities: "会議中のアクティビティ"
+  report_join: "参加時刻"
+  report_leave: "退出時刻"
   audio_only: "音声のみ"
   download_docx: ".docx をダウンロード"
   download_vtt: ".vtt をダウンロード"
-  duration: "出席時間"
+  duration: "期間"
   files: "ファイル"
-  joined: "参加時刻"
-  left: "退出時刻"
   loading_attendance: "出席情報を読み込んでいます..."
   loading_recording: "レコーディングを読み込んでいます..."
   loading_transcript: "トランスクリプトを読み込んでいます..."
@@ -2519,14 +3096,140 @@ scheduled_toolbar:
   edit: "編集"
 section_dialog:
   name_placeholder: "セクション名"
-  rename: "名前を変更"
+  rename: "名前の変更"
+  icon_add_tooltip: "セクションのアイコンを追加"
+  icon_menu_header: "セクションのアイコン"
+  icon_change: "アイコンを変更"
+  icon_remove: "アイコンを削除"
 share_bar:
   keep_visible: "バーを常に表示"
   unpin: "バーのピン留めを外す"
 shared_tab:
+  messages_error: "他の項目を読み込めませんでした。"
+  messages_loading: "読み込み中…"
+  access_overview: "アクセスの管理"
+  access_people: "ユーザー"
+  access_groups: "グループ"
+  access_links: "リンク"
+  access_search: "表示名を検索"
+  access_open_sharepoint: "SharePoint で開く"
+  access_no_match: "一致する結果がありません"
+  access_upload_blocked: "ファイルをアップロードする前にアクセスの概要を閉じてください。"
+  access_remove_direct: "直接アクセスを削除する"
+  access_confirm_remove: "%{name} の返されたアクセス許可を削除しますか？グループ経由など他のアクセスは残る場合があります。"
+  access_confirm_self: "自分のアクセス (%{name}) を変更しますか？このファイルへのアクセスを失う可能性があります。"
+  access_removed_grant: "アクセス許可を削除しました。グループ経由など他のアクセスは残る場合があります。"
+  access_updated_grant: "アクセス許可を更新しました。他のアクセスは残る場合があります。"
+  access_mutation_unconfirmed: "変更を確認できませんでした。続行前に更新してください。"
+  access_mutation_forbidden: "Microsoft がアクセス許可の変更を拒否しました。"
+  access_mutation_changed: "アクセス許可またはファイルが変更されました。更新された一覧を確認してください。"
+  access_mutation_unproven: "直接のアクセス許可または操作権限を確認できませんでした。"
+  access_mutation_stopped: "セッションまたは操作が停止しました。"
+  access_disclaimer: "アカウントに返されたアクセス許可を表示します。結果が不完全な場合や、継承された許可が欠落している場合、リンクが期限切れの場合があります。確認済みの直接アクセス許可のみ変更できます。"
+  access_loading: "アクセス情報を読み込み中…"
+  access_empty: "アカウントに共有アクセス許可が返されませんでした。"
+  access_denied: "この情報へのアクセス権がありません。"
+  access_unavailable: "アクセス情報を利用できません。SharePoint でファイルを開いてください。"
+  access_changed: "ファイルまたはセッションが変更されました。フォルダーを更新してください。"
+  access_limit: "サイズまたは時間の上限を超えました。SharePoint でファイルを開いてください。"
+  access_view: "表示可能"
+  access_edit: "編集可能"
+  access_group: "グループ"
+  access_application: "アプリケーション"
+  access_link: "共有リンク"
+  access_anyone: "リンクを知っている全員"
+  access_org: "組織"
+  access_specific: "特定のユーザー"
+  access_existing: "既存のアクセス"
+  access_embed: "埋め込み"
+  access_no_download: "このリンクからのダウンロードはブロックされています"
+  access_inherited: "継承"
+  upload_folder: "フォルダー"
+  folder_incomplete: "%{name} は完全ではありません。不足している項目: %{count}"
+  folder_left_out: "リンク、空のファイル、250 MB を超えるファイルは除外されます"
+  folder_too_many_files: "フォルダーのファイル数が %{count} を超えています"
+  same_for_all: "他のすべてのファイルにも同じ操作を行う"
+  new_document: "新規"
+  new_word: "Word 文書"
+  new_excel: "Excel ブック"
+  new_powerpoint: "PowerPoint プレゼンテーション"
+  new_link: "リンク"
+  new_link_title: "リンクの作成"
+  new_link_url: "Web アドレス (https://...)"
+  new_link_name: "リンク名"
+  new_link_invalid_url: "有効な http:// または https:// の Web アドレスを入力してください。"
+  new_link_invalid_name: "有効なリンク名を入力してください。"
+  folder_color: "フォルダーの色"
+  color_yellow: "黄"
+  color_red: "赤"
+  color_orange: "オレンジ"
+  color_green: "緑"
+  color_teal: "青緑"
+  color_blue: "青"
+  color_purple: "紫"
+  color_pink: "ピンク"
+  color_gray: "灰色"
+  color_light_red: "薄い赤"
+  color_light_orange: "薄いオレンジ"
+  color_light_green: "薄い緑"
+  color_light_teal: "薄い青緑"
+  color_light_blue: "水色"
+  color_light_purple: "薄い紫"
+  color_light_pink: "薄いピンク"
+  folder_archive_stopping: "停止中… ファイルシステムの応答を待っています"
+  folder_archive_download: "フォルダーをダウンロード (ZIP)"
+  selected_archive_download: "ZIP としてダウンロード"
+  selected_archive_hint: "選択したフォルダーとファイルを 1 つのアーカイブにまとめます。"
+  selected_archive_unavailable: "フォルダーを含む直下の項目を 2～50 個選択してください。フォルダーが 1 つの場合はそのメニューを使用してください。"
+  selected_archive_preparing: "選択した項目を確認中…"
+  selected_archive_select_all_files: "すべてのファイルを選択"
+  folder_archive_destination: "ZIP の保存先を選択 (%{count} ファイル、%{size})"
+  folder_archive_busy: "別のフォルダーをダウンロードしています。"
+  folder_archive_unsupported: "このフォルダーはここではダウンロードできません。SharePoint で開いてダウンロードしてください。"
+  folder_archive_limit: "このフォルダーは ZIP ファイルには大きすぎるか (最大 500 項目、3 GB)、サポートされていない名前が含まれています。"
+  folder_archive_cancelled: "フォルダーのダウンロードがキャンセルされました。"
+  folder_archive_failed: "フォルダーをダウンロードできませんでした。ZIP ファイルは保存されていません。"
+  folder_archive_timeout: "フォルダーのダウンロードに時間がかかりすぎました。ZIP ファイルは保存されていません。"
+  bulk_delete_body: "選択したファイルはごみ箱に移動されます。最初のエラーで処理を停止します。"
+  bulk_delete_result: "選択した %{total} 件のファイルのうち %{count} 件を削除しました。"
+  bulk_delete_cancelled: "次の削除要求を送信する前に停止しました。"
+  bulk_retry_session: "ダウンロードセッションまたは保存先フォルダーが変更されました。ライブラリでファイルを再選択してください。"
+  bulk_download: "ダウンロード (%{count})"
+  bulk_limit: "一度に最大 %{count} ファイルを選択してください。"
+  bulk_unavailable: "選択したファイルを安全にダウンロードできません。"
+  bulk_download_hint: "既存ファイルを置き換えずに選択したファイルを保存します。 保存済みまたはダウンロード中のファイルはスキップされます。"
+  bulk_destination: "保存先フォルダーを選択"
+  bulk_queued: "選択した %{total} ファイルのうち %{count} 件をキューに追加しました。"
+  sort: "並べ替え"
+  sort_type: "種類"
+  filter_folder: "このフォルダーを絞り込む"
+  filter_loaded: "読み込み済みの共有アイテムを絞り込む"
+  search_shared: "共有アイテムを検索"
+  load_older_messages: "以前のメッセージを読み込む"
+  search_older_messages: "以前のメッセージを検索"
+  refresh: "フォルダーを更新"
+  sort_ascending: "昇順"
+  sort_descending: "降順"
+  change_running: "別の変更がまだ実行中です。しばらくしてからもう一度お試しください"
+  rename: "名前の変更"
+  delete_title: "「%{name}」を削除しますか？"
+  delete_body: "アイテムとフォルダーの内容はごみ箱に移動されます。"
+  change_failed: "ライブラリの変更を完了できませんでした。"
+  change_unconfirmed: "ライブラリの変更を確認できませんでした。再試行する前に、元のフォルダーと、削除した場合はごみ箱を確認してください。"
+  rename_hint: "Enter で名前を変更、Esc でキャンセル"
+  item_changed: "アイテムが変更されたか、安全に変更できません。フォルダーを更新してください。"
+  item_locked: "アイテムがロックされています。閉じるか、後で再試行してください。"
+  permission_denied: "このアイテムを変更する権限がありません。"
+  name_conflict: "名前が既に使われているか、変更が別の操作と競合しています。"
   create_hint: "Enter で作成、Esc でキャンセル"
   empty_library: "まだファイルはありません。ここにファイルをアップロードするかドロップしてください。"
   empty_messages: "このチャネルではまだファイルやリンクが共有されていません。"
+  empty_chat: "このチャットで共有されているコンテンツはありません"
+  empty_chat_hint: "このチャットでファイルまたはリンクの共有を開始すると、ここに表示されます"
+  empty_chat_files: "このチャットで共有されているファイルはありません"
+  empty_chat_files_hint: "このチャットでファイルの共有を開始すると、ここに表示されます"
+  empty_chat_links: "このチャットで共有されているリンクはありません"
+  empty_chat_links_hint: "このチャットでリンクの共有を開始すると、ここに表示されます"
   failed_retry: "失敗しました。クリックして再試行"
   filter_all: "すべて"
   filter_files: "ファイル"
@@ -2538,9 +3241,28 @@ shared_tab:
   modified_by: "更新者"
   name: "名前"
   new_folder: "新しいフォルダー"
-  open_sharepoint: "SharePoint で開く ↗"
+  open_sharepoint: "SharePoint で開く"
   saved: "保存しました"
   size: "サイズ"
+  version_history: "バージョン履歴"
+  version_history_title: "バージョン履歴: %{name}"
+  version_history_loading: "バージョンを読み込んでいます..."
+  version_history_empty: "以前のバージョンが見つかりません。"
+  version_label: "バージョン %{id}"
+  version_current: "現在"
+  version_download: "ダウンロード"
+  version_restore: "復元"
+  version_restore_title: "\"%{name}\" のバージョン %{id} を復元しますか？"
+  version_restore_body: "選択したバージョンの内容で新しい現在のバージョンが作成されます。"
+  version_restored: "バージョン %{id} を復元しました。"
+  share: "共有"
+  share_title: "共有: %{name}"
+  share_role_view: "表示可能"
+  share_role_edit: "編集可能"
+  share_scope_org: "組織内のユーザー"
+  share_scope_anyone: "リンクを知っているすべてのユーザー"
+  share_create_link: "リンクを作成してコピー"
+  share_link_created: "共有リンクを作成してコピーしました。"
 switcher:
   created_by: "作成者: %{author}"
   find_in_this_channel: "このチャネル内で検索"
@@ -2560,16 +3282,115 @@ switcher:
   more_messages_for: "その他のメッセージを見る"
   placeholder: "ユーザー、メッセージ、ファイルなどを検索します"
   unknown_sender: "不明"
+team_dialog:
+  name: "チーム名"
+  description: "説明"
+  privacy: "プライバシー"
+  archive_title: "%{team} チームをアーカイブしますか?"
+  archive_text: "これにより、チームのアクティビティはすべて凍結されますが、メンバーの削除やロールの更新は引き続き可能です。"
+  archive: "アーカイブ"
+  archive_check: "SharePoint サイトをチーム メンバーに対して読み取り専用にする"
+  delete_title: "%{team} チームを削除する"
+  delete_check: "すべてが削除されることを理解しています"
 team_page:
   loading: "メンバーを読み込んでいます..."
   member: "メンバー"
   members: "メンバー"
-  members_and_guests: "メンバーとゲスト"
+  members_and_guests: "メンバーおよびゲスト"
   no_match: "「%{query}」に一致するメンバーはいません"
   open_in_browser: "ブラウザーで開く"
   owner: "所有者"
   owners: "所有者"
   search_placeholder: "メンバーを検索"
+  tags: "タグ"
+  create_tag: "タグを作成"
+  rename_tag: "タグの名前を変更"
+  delete_tag: "タグを削除"
+  add_to_tag: "ユーザーを追加"
+  add_to_tag_title: "%{tag} へのユーザーの追加"
+  tag_name: "タグ名"
+  search_tags: "タグを検索する"
+  loading_tags: "タグを読み込み中..."
+  no_tags: "このチームにはまだタグがありません。"
+  no_tag_match: "「%{query}」に一致するタグはありません"
+  tags_off: "組織がタグを無効にしています。"
+  tags_failed: "タグを読み込めませんでした。後でもう一度お試しください。"
+  tag_person: "%{count} 人"
+  tag_people: "%{count} 人"
+  delete_tag_title: "タグ %{tag} を削除しますか?"
+  delete_tag_text: "今後は誰もこのタグを @メンションできなくなります。ユーザーはチームに残ります。"
+  pending_requests: "保留中の要求"
+  no_requests: "参加要求がありません。"
+  requests_failed: "問題が発生したため、参加要求を読み込めませんでした。"
+  requested_by: "要求者"
+  accept: "承諾"
+  deny: "拒否"
+  accept_all: "すべて承諾"
+  deny_all: "すべて拒否"
+  deny_all_title: "すべての参加リクエストを拒否する"
+  deny_all_text: "%{team}のすべての参加リクエストを拒否してよろしいですか?"
+  request_accepted: "要求を承諾しました。"
+  request_denied: "要求を拒否しました。"
+  request_team_full: "このチームは、いっぱいです。複数の参加要求を承認する前に一部のユーザーを削除する必要があります。"
+  request_not_allowed: "IT 管理者の設定により、ユーザーを追加できません"
+  request_member: "%{name} さんは既にメンバーです。"
+  request_gone: "%{name} さんの保留中のリクエストはなくなりました。"
+  request_failed: "参加要求の状態の更新で問題が発生しました。最新の更新を表示するには画面を更新してください。"
+  restore_channel_title: "\"%{name}\" チャネルを復元しますか?"
+  restore_channel_text: "チャネルとすべての会話およびコンテンツが復元されます。"
+  no_channel_match: "該当するものが見つかりませんでした。"
+  restore: "復元"
+  channels_of_other_teams: "他のチームから共有"
+  archived_channels: "アーカイブ済み"
+  deleted_channels: "削除済み"
+  active_channels: "アクティブ"
+  find_channel: "チャネルを検索します"
+  channels: "チャネル"
+  settings: "設定"
+  picture: "チームの画像"
+  change_picture: "画像を変更"
+  loading_settings: "読み込み中..."
+  member_permissions: "メンバー アクセス許可"
+  permissions_about: "チャネルの作成、アプリの追加などを許可します"
+  members_can: "メンバーができること:"
+  create_channels: "チャネルを作成および更新する"
+  create_private_channels: "プライベート チャネルの作成と更新"
+  private_channels_need: "プライベート チャネルを作成するアクセス許可のためには、チャネルの作成も有効にする必要があります。"
+  delete_channels: "チャネルを削除および復元する"
+  add_apps: "アプリを追加および削除する"
+  upload_apps: "カスタム アプリをアップロードする"
+  change_tabs: "タブの作成、更新、削除"
+  owners_delete_messages: "所有者はすべてのメッセージを削除できます"
+  change_connectors: "コネクタを作成、更新、削除する"
+  delete_messages: "メッセージを削除する"
+  edit_messages: "メッセージを編集する"
+  guest_permissions: "ゲストのアクセス許可"
+  guests_about: "チャネルの作成を有効にします"
+  guests_create_channels: "ゲストにチャネルの作成と更新を許可"
+  guests_create_need: "ゲストのチャネル作成アクセス許可のためには、メンバーのチャネル作成も有効にする必要があります。"
+  guests_delete_channels: "ゲストにチャネルの削除を許可する"
+  guests_delete_need: "ゲストのチャネル削除アクセス許可のためには、メンバーのチャネル削除も有効にする必要があります。"
+  mentions: "@メンション"
+  mentions_about: "@チームと @チャネルのメンションを使用できるユーザーを選択します"
+  mention_team: "@チームまたは @ を使用してメンションを行うオプションをメンバーに表示する (これによりチームの全員に通知が送信されます)"
+  mention_channel: "@チャネルまたは @[チャネル名] を使用してメンションを行うオプションをメンバーに提供します。チャネルに参加したすべてのユーザーに通知します。"
+  team_code: "チーム コード"
+  team_code_about: "このコードを共有して、チームに直接参加できます。参加のリクエストは受け取りません"
+  team_code_guests: "注: ゲストはチーム コードを使用して参加することはできません"
+  generate_code: "生成"
+  reset_code: "リセット"
+  reset_code_about: "チーム コードをリセットすると、新しい参加コードが生成されます"
+  remove_code: "削除"
+  remove_code_about: "チーム コードを削除すると、現在のコードが削除され、今後のユーザーはコードを使用してこのチームに参加できなくなります"
+  fun_stuff: "お楽しみツール"
+  fun_stuff_about: "ミーム、GIF、またはステッカーを許可する"
+  giphy: "このチームの Giphy を有効にする"
+  giphy_rating: "以下の設定のいずれかを使用して、不適切なコンテンツをフィルタリングします"
+  giphy_rating_g: "G (GIPHY コンテンツの規制に基づく)"
+  giphy_rating_pg: "PG (GIPHY コンテンツの規制に基づく)"
+  giphy_rating_pg13: "PG-13 (GIPHY コンテンツの規制に基づく)"
+  stickers: "ステッカーとミームを有効にする"
+  memes: "ミームのアップロードを許可する"
 title_bar:
   demo: "デモ"
   read_only: "読み取り専用"
@@ -2630,12 +3451,14 @@ agent_api:
   not_valid: "%{path} は無効です: %{message}"
   cannot_start_server: "ポート %{port} で MCP サーバーを起動できません: %{error}"
   could_not_update: "%{target} を更新できませんでした: %{error}"
+  proposes_change: "%{agent} の提案: %{action}"
   proposes_meeting: "%{agent} が会議を提案しています: %{subject}"
+  proposes_new_chat: "%{agent} が %{people} との新しいチャットを用意しました"
   meetings_off: "会議の開催はオフです - %{subject} は作成されませんでした"
   could_not_create: "%{subject} を作成できませんでした: %{reason}"
   proposes_reply: "%{agent} が返信を提案しています"
   proposes_reaction: "%{agent} がリアクションを提案しています"
-  headline_in: "%{chat} の %{title}"
+  headline_in: "%{chat} の %{title} 件"
   reaction_to: "%{glyph}: %{excerpt}"
   not_in_contacts: "%{name} (連絡先にありません)"
 errors:
@@ -2654,6 +3477,7 @@ errors:
     picture_too_big_to_shrink: "画像を十分に小さくできません"
     posted_without_banner: "バナーなしで投稿しました"
     stale_older_link: "古いチャット履歴のリンクは使用できなくなりました"
+    no_agent_entitlement: "このエージェントには、チャットから削除できるアプリがありません"
   chatsvc:
     unexpected_answer: "サービスから予期しない応答がありました: %{error}"
     stale_link: "古いページのリンクは使用できなくなりました: %{error}"
@@ -2690,6 +3514,7 @@ errors:
     image_files: "画像ファイルのキャッシュ: %{error}"
     google_credentials: "OS のキーリングにある Google カレンダーの資格情報にアクセスできません"
     poisoned: "データベースのロックが壊れています"
+    upload_lock: "ファイルのアップロード待ちをロックできません"
   transcript:
     no_recording: "この会議チャットに完了したレコーディングはありません"
     no_transcript: "レコーディングにトランスクリプトがありません"
@@ -2733,3 +3558,13 @@ errors:
     devtools: "devtools: %{error}"
     parse: "予期しない応答: %{error}"
     launch: "起動に失敗しました: %{error}"
+workflows_dialog:
+  title: "ワークフロー"
+  select: "%{place} に設定するワークフローを選択します。"
+  find: "ワークフローを検索する"
+  notify_chat: "チャットに通知する"
+  notify_team: "チームに通知する"
+  digest: "ダイジェストの投稿"
+  all: "すべてのテンプレート"
+  none: "提案されたワークフローがないようです"
+  manage: "ワークフローを管理"
