@@ -6,6 +6,7 @@ use teams_core::GroupMentionKind;
 
 use super::rules::{ChannelSignals, ChatKind, ChatSignals, Incoming, Preview};
 use crate::app_state::chat_title;
+use crate::sidebar_model::localized_preview;
 use app_ui_kit::search_filters::same_user;
 
 const RECENT_WINDOW: usize = 20;
@@ -452,13 +453,19 @@ pub fn preview_of(record: &MessageRecord) -> Preview {
             Preview::EmojiText(preview)
         };
     }
-    if !teams_core::images(record).is_empty() {
-        return Preview::Image;
+    // The line of the chat list, but a picture with its icon and a file by its name.
+    let attachments = teams_core::attachments(record);
+    match teams_core::message_preview(&record.body_html, &attachments) {
+        Some(line) if line == teams_core::IMAGE_PREVIEW => Preview::Image,
+        Some(line) if line != teams_core::FILE_PREVIEW => Preview::Text(localized_preview(&line)),
+        _ => {
+            let mut names = attachments
+                .into_iter()
+                .filter_map(|attachment| attachment.name);
+            let name = names.next();
+            Preview::Text(name.unwrap_or_else(|| app_base::ui_locale::tr("state.notify.file")))
+        }
     }
-    let file_name = teams_core::attachments(record)
-        .into_iter()
-        .find_map(|attachment| attachment.name);
-    Preview::Text(file_name.unwrap_or_else(|| app_base::ui_locale::tr("state.notify.file")))
 }
 
 #[cfg(test)]
@@ -1157,6 +1164,82 @@ mod tests {
             found.preview,
             Preview::Text(app_base::ui_locale::tr("state.notify.file"))
         );
+    }
+
+    #[test]
+    fn a_message_without_text_names_what_it_holds() {
+        let tr = app_base::ui_locale::tr;
+        let of_type = |content_type: &str| serde_json::json!({ "content_type": content_type });
+        let named = |content_type: &str, name: &str| serde_json::json!({ "content_type": content_type, "name": name });
+        let card = "application/vnd.microsoft.card.adaptive";
+        let voice = "application/vnd.microsoft.card.audio";
+        let loop_card = "application/vnd.microsoft.card.fluidEmbedCard";
+        let forward = "forwardedMessageReference";
+        let mut card_with_text = of_type(card);
+        card_with_text["content"] =
+            r#"{"type":"AdaptiveCard","body":[{"type":"TextBlock","text":"Build   passed"}]}"#
+                .into();
+        let picture = r#"<img src="https://example.com/a.png">"#;
+        let gif =
+            r#"<img alt="Party (GIF Image)" src="https://media2.giphy.com/media/a/giphy.gif">"#;
+        let video = r#"<video src="https://example.com/v.mp4"></video>"#;
+        let mut forwarded_picture = of_type(forward);
+        forwarded_picture["content"] =
+            serde_json::json!({ "originalMessageId": "1", "originalMessageContent": picture })
+                .to_string()
+                .into();
+        let cases = [
+            ("", vec![of_type(card)], tr("sidebar.preview.card")),
+            (
+                "",
+                vec![named(card, "card.json")],
+                tr("sidebar.preview.card"),
+            ),
+            ("", vec![card_with_text.clone()], "Build passed".to_owned()),
+            ("", vec![of_type(voice)], tr("sidebar.preview.audio")),
+            (
+                "",
+                vec![named(voice, "voice.mp4")],
+                tr("sidebar.preview.audio"),
+            ),
+            ("", vec![of_type(loop_card)], tr("sidebar.preview.loop")),
+            ("", vec![of_type(forward)], tr("sidebar.preview.forward")),
+            ("", vec![forwarded_picture], tr("sidebar.preview.forward")),
+            (
+                "",
+                vec![named("reference", "plan.pdf")],
+                "plan.pdf".to_owned(),
+            ),
+            (
+                "",
+                vec![card_with_text, named("reference", "plan.pdf")],
+                "plan.pdf".to_owned(),
+            ),
+            ("", vec![of_type("reference")], tr("state.notify.file")),
+            (
+                "",
+                vec![named("image/png", "photo.png")],
+                "photo.png".to_owned(),
+            ),
+            ("<p>Look</p>", vec![of_type(card)], "Look".to_owned()),
+            (gif, vec![], tr("sidebar.preview.gif")),
+            (video, vec![], tr("sidebar.preview.video")),
+        ];
+        for (body, attachments, expected) in cases {
+            let mut message = record("direct", "u1", Utc::now(), body);
+            message.attachments_json = serde_json::to_string(&attachments).unwrap();
+            assert_eq!(
+                preview_of(&message).text(),
+                Some(expected.as_str()),
+                "{body} {attachments:?}"
+            );
+        }
+        // An own picture, also beside a card or as the comment to a forward.
+        for beside in [None, Some(of_type(card)), Some(of_type(forward))] {
+            let mut message = record("direct", "u1", Utc::now(), picture);
+            message.attachments_json = serde_json::json!(Vec::from_iter(beside)).to_string();
+            assert_eq!(preview_of(&message), Preview::Image);
+        }
     }
 
     #[test]

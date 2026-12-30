@@ -138,7 +138,7 @@ pub struct SectionInput<'a> {
 }
 
 /// The stored chat-list line is English for the bodies without text ("Sent a file"); shown in the UI language.
-fn localized_preview(text: &str) -> String {
+pub(crate) fn localized_preview(text: &str) -> String {
     use teams_core as core;
     let key = match text {
         core::IMAGE_PREVIEW => "sidebar.preview.image",
