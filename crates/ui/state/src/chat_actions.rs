@@ -253,14 +253,15 @@ impl AppState {
         let _ = self.store.upsert_chats(std::slice::from_ref(&accepted));
         self.reload_sidebar(cx);
         let Some(engine) = engine_or_demo else {
-            return;
+            return self.read_kept_unread(chat_id, cx);
         };
         let (chat_id, person_id) = (chat_id.to_owned(), person_id.map(str::to_owned));
+        let accepted_id = chat_id.clone();
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.accept_chat"),
             async move { engine.accept_chat(&chat_id, person_id.as_deref()).await },
             move |state, cx| state.restore_chat_locally(&chat, cx),
-            |_, _| {},
+            move |state, cx| state.read_kept_unread(&accepted_id, cx),
             cx,
         );
     }
