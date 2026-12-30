@@ -1878,6 +1878,40 @@ pub(super) async fn on_command(
                 }
             }
         }
+        Some(CallCommand::ListenTo(group)) => {
+            let before = s.interpretation.chosen().map(|group| group.id.clone());
+            let Some(target) = group.as_ref().or(before.as_ref()).cloned() else {
+                return Ok(DriveStep::Stay);
+            };
+            if group == before {
+                return Ok(DriveStep::Stay);
+            }
+            match on_heap(|| {
+                s.remote.signaling.change_language_group(
+                    &s.remote.conversation,
+                    &s.remote.participant,
+                    &target,
+                    group.is_none(),
+                    &s.links,
+                )
+            })
+            .await
+            {
+                Ok(operation) => {
+                    s.group_request = Some(GroupRequest {
+                        operation,
+                        before,
+                        sent: std::time::Instant::now(),
+                    });
+                    s.interpretation.choose(group);
+                    control.send(CallUpdate::Interpretation(s.interpretation.clone()));
+                }
+                Err(error) => {
+                    timeline.record("language group failed", error.to_string());
+                    control.send(CallUpdate::Notice(LISTEN_TO_FAILED_NOTICE.into()));
+                }
+            }
+        }
         Some(CallCommand::EndMeeting) => {
             silence_for_hold(true, true, live.audio.as_ref(), s.software_audio.as_ref());
             control.command_done();

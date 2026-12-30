@@ -429,7 +429,7 @@ impl Inline {
         let line_height = text_layout.line_height();
         let glyphs = glyph_boxes(
             text_layout,
-            window.text_style().text_align,
+            window.text_style().text_align.in_reading_direction(),
             bounds.size.width,
         );
         // The glyph drawing the text at the offset, or, for text with no
@@ -822,7 +822,7 @@ impl Inline {
     fn paint_range_highlights(&self, text_layout: &TextLayout, window: &mut Window) {
         let glyphs = glyph_boxes(
             text_layout,
-            window.text_style().text_align,
+            window.text_style().text_align.in_reading_direction(),
             text_layout.bounds().size.width,
         );
         let origin = text_layout.bounds().origin;

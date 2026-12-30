@@ -884,6 +884,7 @@ calls:
     spotlight_failed: Nie udało się wyróżnić tej osoby
     stop_spotlight_failed: Nie udało się zakończyć wyróżnienia
     meeting_timer_failed: "Nie udało się zaktualizować timera spotkania"
+    listen_to_failed: "Nie można przełączyć języka interpretacji"
     no_chat: "Nie masz jeszcze czatu z tą osobą"
     bad_meeting_id: "Wpisz identyfikator spotkania z zaproszenia."
     consult_hung_up: "%{name} rozłączył(a) się"
@@ -1398,6 +1399,13 @@ calls:
     add_1_min: "+1 min"
     add_5_min: "+5 min"
     add_10_min: "+10 min"
+  interpretation:
+    title: "Tłumaczenie ustne języka"
+    available: "Interpretacja na żywo jest dostępna"
+    choose_detail: "Wybierz język, w który chcesz słuchać spotkania."
+    choose: "Wybierz język interpretacji"
+    listen_in: "Posłuchaj spotkania w"
+    original: "Oryginalny dźwięk"
   organizer:
     admit_all: "Wpuść wszystkich"
     allow_camera: "Zezwól na kamerę"

@@ -884,6 +884,7 @@ calls:
     spotlight_failed: 無法將該人員設為焦點
     stop_spotlight_failed: 無法停止焦點顯示
     meeting_timer_failed: "無法更新會議計時器"
+    listen_to_failed: "無法切換解譯語言"
     no_chat: "尚未與此人建立聊天"
     bad_meeting_id: "請輸入邀請函中的會議識別碼。"
     consult_hung_up: "%{name} 已掛斷"
@@ -1398,6 +1399,13 @@ calls:
     add_1_min: "+1 分鐘"
     add_5_min: "+5 分鐘"
     add_10_min: "+10 分鐘"
+  interpretation:
+    title: "語言口譯"
+    available: "提供 AI 口譯"
+    choose_detail: "選擇要聆聽會議的語言。"
+    choose: "選擇解譯語言"
+    listen_in: "用以下語言聆聽會議:"
+    original: "原始音訊"
   organizer:
     admit_all: "全部准許"
     allow_camera: "允許攝影機"

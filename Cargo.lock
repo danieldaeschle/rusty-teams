@@ -481,6 +481,7 @@ dependencies = [
  "chrono",
  "gpui-kit",
  "image",
+ "serde_json",
  "store",
 ]
 

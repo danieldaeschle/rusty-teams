@@ -214,9 +214,12 @@ fn render_block(
             .child(render_inline(inline, id, own, cx))
             .into_any_element(),
         Block::Code { language, code } => {
-            render_code(language.as_deref(), code, id, own, in_full, cx)
+            left_to_right(render_code(language.as_deref(), code, id, own, in_full, cx))
+                .into_any_element()
         }
-        Block::CodeLine { code } => render_code_line(code, id, own, cx),
+        Block::CodeLine { code } => {
+            left_to_right(render_code_line(code, id, own, cx)).into_any_element()
+        }
         Block::Reply {
             message_id,
             children,
@@ -817,7 +820,7 @@ fn render_list(
             } else {
                 BULLETS[depth.lists.min(BULLETS.len() - 1)].to_owned()
             };
-            let rtl = item.first().is_some_and(Block::starts_rtl);
+            let rtl = item.first().is_some_and(Block::starts_rtl) != mirrored();
             h_flex()
                 .w_full()
                 .items_start()

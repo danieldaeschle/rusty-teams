@@ -639,7 +639,8 @@ impl RenderOnce for TimeField {
             root = root.child((self.segment)(item, segment_state, window, cx));
         }
 
-        root.refine_style(&self.style)
+        // Digits run from the left in every language.
+        gpui::left_to_right(root.refine_style(&self.style))
     }
 }
 

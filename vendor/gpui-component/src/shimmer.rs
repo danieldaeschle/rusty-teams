@@ -275,7 +275,7 @@ impl ShimmerGlyphs {
         );
         let layout = self.text.layout();
         let line_height = layout.line_height();
-        let text_align = window.text_style().text_align;
+        let text_align = window.text_style().text_align.in_reading_direction();
         let mut line_origin = bounds.origin;
 
         window.paint_layer(bounds, |window| {
