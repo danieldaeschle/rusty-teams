@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "إضافة التطبيقات غير مدعومة"
 team_dialog:
   description: "الوصف"
+  privacy: "الخصوصية"
   archive_title: "هل تريد أرشفة فريق %{team}؟"
   archive_text: "سيؤدي ذلك إلى تجميد كافة أنشطة الفريق، ولكن سيظل بإمكانك إزالة أعضاء وتحديث الأدوار."
   archive: "أرشفة"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "البحث عن قناة"
   channels: "القنوات"
   settings: "الإعدادات"
+  picture: "صورة الفريق"
+  change_picture: "تغيير الصورة"
   loading_settings: "يتم الآن التحميل..."
   member_permissions: "أذونات الأعضاء"
   permissions_about: "السماح بإنشاء القناة وإضافة التطبيقات والمزيد"

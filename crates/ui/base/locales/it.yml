@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "L'aggiunta di app non è supportata"
 team_dialog:
   description: "Descrizione"
+  privacy: "Privacy"
   archive_title: "Vuoi archiviare il team %{team}?"
   archive_text: "Questa operazione comporta il blocco di tutte le azioni del team, ma sarà comunque possibile rimuovere membri e aggiornare i ruoli."
   archive: "Archivia"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "Trova un canale"
   channels: "Canali"
   settings: "Impostazioni"
+  picture: "Immagine team"
+  change_picture: "Cambia immagine"
   loading_settings: "Caricamento in corso..."
   member_permissions: "Autorizzazioni dei membri"
   permissions_about: "Consenti la creazione di canali, l'aggiunta di app e altro ancora"

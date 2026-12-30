@@ -39,13 +39,13 @@ pub(crate) use app_call::views::{call_pop_out, calls_page};
 pub(crate) use app_cards::views::dialog_overlay;
 pub(crate) use app_composer::views::composer;
 pub(crate) use app_conversation::views::{
-    call_controls, chat_pop_out, conversation, forward_dialog, quick_view_pane,
+    call_controls, chat_pop_out, conversation, forward_dialog, group_picture, quick_view_pane,
 };
 #[cfg(test)]
 pub(crate) use app_conversation::views::{
-    call_notice, call_people, find_panel, group_name, group_picture, jump_highlight,
-    message_actions, message_context_menu, message_row, pin_banner, post_card, proposal_card,
-    recap_tab, thread_post,
+    call_notice, call_people, find_panel, group_name, jump_highlight, message_actions,
+    message_context_menu, message_row, pin_banner, post_card, proposal_card, recap_tab,
+    thread_post,
 };
 #[cfg(test)]
 pub(crate) use app_people::views::new_chat;

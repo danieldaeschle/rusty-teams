@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "앱 추가는 지원되지 않습니다"
 team_dialog:
   description: "설명"
+  privacy: "개인정보처리방침"
   archive_title: "%{team} 팀을 보관하시겠습니까?"
   archive_text: "이렇게 하면 모든 팀 활동이 정지되지만 여전히 구성원을 제거하고 역할을 업데이트할 수 있습니다."
   archive: "보관"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "채널 찾기"
   channels: "채널"
   settings: "설정"
+  picture: "팀 사진"
+  change_picture: "이미지 변경"
   loading_settings: "로드 중..."
   member_permissions: "구성원 권한"
   permissions_about: "채널 생성, 앱 추가 등을 허용합니다"

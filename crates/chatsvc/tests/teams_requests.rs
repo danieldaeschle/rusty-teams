@@ -510,6 +510,13 @@ async fn a_team_is_changed_as_teams_does() {
     let edit = TeamChange::Edit {
         name: Some("Platform".into()),
         description: Some("Builds and releases".into()),
+        privacy: None,
+        check_name: false,
+    };
+    let publish = TeamChange::Edit {
+        name: None,
+        description: None,
+        privacy: Some(chatsvc::TeamPrivacy::Public),
         check_name: false,
     };
     let archive = TeamChange::Archive {
@@ -517,6 +524,7 @@ async fn a_team_is_changed_as_teams_does() {
     };
     for (fixture, change) in [
         ("edit a team", edit),
+        ("make a team public", publish),
         ("archive a team", archive),
         ("restore a team", TeamChange::Restore),
         ("delete a team", TeamChange::Delete),
@@ -527,6 +535,19 @@ async fn a_team_is_changed_as_teams_does() {
             .unwrap();
         check(fixture, &recorder.only());
     }
+}
+
+#[tokio::test]
+async fn a_team_picture_is_sent_as_teams_does() {
+    let recorder = Recorder::default();
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    admin
+        .set_team_picture("19:team@thread.tacv2", "group", "anBlZw==")
+        .await
+        .unwrap();
+    let sent = recorder.only();
+    check("change the picture of a team", &sent);
+    assert_eq!(sent.body_base64.as_deref(), Some("anBlZw=="));
 }
 
 #[tokio::test]

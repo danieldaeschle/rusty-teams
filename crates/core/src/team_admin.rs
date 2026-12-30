@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::time::Instant;
 
 use chatsvc::{
     ChannelEdit, ChannelPrivacy, CreateTeamOutcome, DeletedChannel, ExistingChannel,
@@ -8,6 +9,7 @@ use chatsvc::{
 };
 use chrono::{Duration, Utc};
 
+use crate::avatars::{GroupPicture, team_avatar_key};
 use crate::engine::SyncEngine;
 use crate::error::{Error, Result};
 use crate::events::CoreEvent;
@@ -17,6 +19,7 @@ pub const MAX_CHANNEL_NAME_LENGTH: usize = 50;
 pub const MAX_CHANNEL_DESCRIPTION_LENGTH: usize = 1024;
 pub const MAX_TEAM_NAME_LENGTH: usize = 256;
 const META_DELETED_CHANNELS: &str = "deleted_channels";
+const SET_PRIVACY_GRACE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 const DELETED_CHANNEL_GRACE_MINUTES: i64 = 60;
 const META_LEFT_TEAMS: &str = "left_teams";
 /// Shorter than for a channel: somebody can add the user again.
@@ -229,6 +232,14 @@ impl<R: Remote> SyncEngine<R> {
         source
             .change_team(&team_thread_id, team_id, &change)
             .await?;
+        if let TeamChange::Edit {
+            privacy: Some(privacy),
+            ..
+        } = &change
+            && let Ok(mut set) = self.set_privacy.lock()
+        {
+            set.insert(team_id.to_owned(), (*privacy, Instant::now()));
+        }
         if change == TeamChange::Delete {
             self.forget_team(team_id)?;
             return Ok(());
@@ -358,6 +369,32 @@ impl<R: Remote> SyncEngine<R> {
             log::warn!("join team: the list did not refresh: {error}");
         }
         Ok(())
+    }
+
+    /// Public or private; `None` for a team that is neither.
+    pub async fn team_privacy(&self, team_id: &str) -> Result<Option<TeamPrivacy>> {
+        if let Ok(mut set) = self.set_privacy.lock() {
+            set.retain(|_, (_, at)| at.elapsed() < SET_PRIVACY_GRACE);
+            if let Some((privacy, _)) = set.get(team_id) {
+                return Ok(Some(*privacy));
+            }
+        }
+        let visibility = self.remote.team_visibility(team_id).await?;
+        let visibility = visibility.map(|visibility| visibility.to_ascii_lowercase());
+        Ok(match visibility.as_deref() {
+            Some("private") => Some(TeamPrivacy::Private),
+            Some("public") => Some(TeamPrivacy::Public),
+            _ => None,
+        })
+    }
+
+    /// Only for an owner. The team shows the picture without fetching it back.
+    pub async fn set_team_picture(&self, team_id: &str, picture: GroupPicture) -> Result<()> {
+        let team_thread_id = self.team_thread(team_id)?;
+        self.folder_source()?
+            .set_team_picture(&team_thread_id, team_id, &picture.jpeg)
+            .await?;
+        self.cache_picture(team_avatar_key(team_id), picture.jpeg)
     }
 
     pub async fn deleted_channels(&self, team_id: &str) -> Result<Vec<DeletedChannel>> {

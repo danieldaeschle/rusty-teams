@@ -454,6 +454,7 @@ impl Render for ManageTeamPage {
         let on_requests = manage_team.tab == TeamPageTab::PendingRequests;
         let on_channels = manage_team.tab == TeamPageTab::Channels;
         let on_settings = manage_team.tab == TeamPageTab::Settings;
+        let picture_in_flight = state.team_picture_in_flight(&manage_team.team_id);
         let can_add = matches!(
             &manage_team.members,
             MembersLoad::Loaded(members) if can_change_team_members(members, my_user_id)
@@ -508,7 +509,7 @@ impl Render for ManageTeamPage {
                 let query = self.channel_search.read(cx).value().to_string();
                 channels_body(&self.app, state, manage_team, &query)
             }
-            _ if on_settings => vec![settings_body(&self.app, manage_team)],
+            _ if on_settings => vec![settings_body(&self.app, manage_team, picture_in_flight)],
             _ if on_requests => {
                 let query = self.request_search.read(cx).value().to_string();
                 requests_body(&self.app, manage_team, &query, directory)

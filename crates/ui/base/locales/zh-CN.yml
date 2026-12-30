@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "不支持添加应用"
 team_dialog:
   description: "描述"
+  privacy: "隐私"
   archive_title: "想要将 %{team} 团队存档?"
   archive_text: "这将冻结所有团队活动，但你仍然可以删除成员和更新角色。"
   archive: "存档"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "查找频道"
   channels: "频道"
   settings: "设置"
+  picture: "团队图片"
+  change_picture: "更改图片"
   loading_settings: "正在加载..."
   member_permissions: "成员权限"
   permissions_about: "允许创建频道、添加应用等"

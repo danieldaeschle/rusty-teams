@@ -1199,6 +1199,7 @@ channel_dialog:
 team_dialog:
   name: "Nombre del equipo"
   description: "Descripción"
+  privacy: "Privacidad"
   archive_title: "¿Desea archivar el equipo %{team}?"
   archive_text: "La actividad del equipo se detendrá, pero podrá quitar miembros y actualizar roles."
   archive: "Archivar"
@@ -1251,6 +1252,8 @@ team_page:
   find_channel: "Buscar un canal"
   channels: "Canales"
   settings: "Configuración"
+  picture: "Imagen del equipo"
+  change_picture: "Cambiar imagen"
   loading_settings: "Cargando..."
   member_permissions: "Permisos de miembros"
   permissions_about: "Permitir la creación de canales, agregar aplicaciones y más"

@@ -3224,6 +3224,7 @@ switcher:
 team_dialog:
   name: "チーム名"
   description: "説明"
+  privacy: "プライバシー"
   archive_title: "%{team} チームをアーカイブしますか?"
   archive_text: "これにより、チームのアクティビティはすべて凍結されますが、メンバーの削除やロールの更新は引き続き可能です。"
   archive: "アーカイブ"
@@ -3285,6 +3286,8 @@ team_page:
   find_channel: "チャネルを検索します"
   channels: "チャネル"
   settings: "設定"
+  picture: "チームの画像"
+  change_picture: "画像を変更"
   loading_settings: "読み込み中..."
   member_permissions: "メンバー アクセス許可"
   permissions_about: "チャネルの作成、アプリの追加などを許可します"

@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "Dodawanie aplikacji nie jest obsługiwane"
 team_dialog:
   description: "Opis"
+  privacy: "Prywatność"
   archive_title: "Chcesz zarchiwizować zespół %{team}?"
   archive_text: "Spowoduje to zablokowanie całej aktywności zespołu, ale nadal będzie można usuwać członków i aktualizować role."
   archive: "Archiwizuj"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "Znajdowanie kanału"
   channels: "Kanały"
   settings: "Ustawienia"
+  picture: "Obrazek zespołu"
+  change_picture: "Zmień obraz"
   loading_settings: "Trwa ładowanie..."
   member_permissions: "Uprawnienia członków"
   permissions_about: "Zezwalaj na tworzenie kanałów, dodawanie aplikacji i nie tylko"

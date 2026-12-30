@@ -5,8 +5,9 @@ use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, v_flex};
 use gpui_kit::*;
-use teams_core::{MAX_TEAM_NAME_LENGTH, TeamChange};
+use teams_core::{MAX_TEAM_NAME_LENGTH, TeamChange, TeamPrivacy};
 
+use super::create_team_dialog::privacy_options;
 use super::new_meeting_dialog::labeled;
 use crate::app_state::AppState;
 use crate::i18n::{tr, tr_with};
@@ -21,6 +22,9 @@ struct EditTeamForm {
     old_name: String,
     /// None until it is loaded.
     old_description: Option<String>,
+    /// None until it is loaded, and for a team that is neither public nor private.
+    old_privacy: Option<TeamPrivacy>,
+    privacy: Option<TeamPrivacy>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -53,6 +57,17 @@ impl EditTeamForm {
                 .ok();
         })
         .detach();
+        let loading = state.update(cx, |app, cx| app.load_team_privacy(team_id, cx));
+        cx.spawn_in(window, async move |form, cx| {
+            let privacy = loading.await;
+            form.update_in(cx, |form, window, _| {
+                form.old_privacy = privacy;
+                form.privacy = privacy;
+                window.refresh();
+            })
+            .ok();
+        })
+        .detach();
         EditTeamForm {
             state,
             team_id: team_id.to_owned(),
@@ -60,6 +75,8 @@ impl EditTeamForm {
             description,
             old_name,
             old_description: None,
+            old_privacy: None,
+            privacy: None,
             _subscriptions: subscriptions,
         }
     }
@@ -85,9 +102,14 @@ impl EditTeamForm {
         let name = (name != self.old_name).then_some(name);
         let old = self.old_description.as_deref().unwrap_or_default().trim();
         let description = (description != old).then_some(description);
-        (name.is_some() || description.is_some()).then_some(TeamChange::Edit {
+        let privacy = self
+            .privacy
+            .filter(|privacy| Some(*privacy) != self.old_privacy);
+        let changed = name.is_some() || description.is_some() || privacy.is_some();
+        changed.then_some(TeamChange::Edit {
             name,
             description,
+            privacy,
             check_name: false,
         })
     }
@@ -104,7 +126,12 @@ impl EditTeamForm {
 }
 
 impl Render for EditTeamForm {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let privacy = self.privacy.map(|privacy| {
+            privacy_options("edit-team", privacy, cx, |form: &mut Self, privacy| {
+                form.privacy = Some(privacy);
+            })
+        });
         v_flex()
             .gap_4()
             .child(labeled(&tr("team_dialog.name"), Input::new(&self.name)))
@@ -112,6 +139,7 @@ impl Render for EditTeamForm {
                 &tr("team_dialog.description"),
                 Input::new(&self.description),
             ))
+            .children(privacy.map(|options| labeled(&tr("team_dialog.privacy"), options)))
     }
 }
 

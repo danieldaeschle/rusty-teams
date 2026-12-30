@@ -883,12 +883,15 @@ async fn an_owner_renames_and_deletes_a_team_while_graph_still_has_the_old_state
         teams.into_iter().map(|team| team.team.name).collect()
     };
     let rename = chatsvc::TeamChange::Edit {
+        privacy: Some(chatsvc::TeamPrivacy::Public),
         name: Some("Crew".into()),
         description: None,
         check_name: false,
     };
     engine.change_team("team-1", rename).await.unwrap();
     assert_eq!(names(), ["Crew"]);
+    let privacy = engine.team_privacy("team-1").await.unwrap();
+    assert_eq!(privacy, Some(chatsvc::TeamPrivacy::Public));
 
     let delete = chatsvc::TeamChange::Delete;
     engine.change_team("team-1", delete).await.unwrap();
@@ -898,6 +901,28 @@ async fn an_owner_renames_and_deletes_a_team_while_graph_still_has_the_old_state
     );
     engine.refresh_sidebar_full().await.unwrap();
     assert!(names().is_empty());
+}
+#[tokio::test]
+async fn a_new_team_picture_is_sent_and_shown_without_a_download() {
+    let fake = Arc::new(Fake::default());
+    *fake.teams.lock().unwrap() =
+        vec![serde_json::from_value(json!({"id": "team-1", "displayName": "Squad"})).unwrap()];
+    let source = FakeFolders::new();
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    engine.refresh_sidebar_full().await.unwrap();
+    let mut chosen = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(200, 200)
+        .write_to(&mut chosen, image::ImageFormat::Png)
+        .unwrap();
+    let picture = teams_core::prepare_group_picture(&chosen.into_inner()).unwrap();
+    let sent = format!("picture {CHANNEL} team-1 {}", picture.jpeg.len());
+    engine.set_team_picture("team-1", picture).await.unwrap();
+    assert_eq!(source.calls.lock().unwrap().last(), Some(&sent));
+    assert!(
+        engine
+            .avatar(&teams_core::team_avatar_key("team-1"))
+            .is_some()
+    );
 }
 #[tokio::test]
 async fn a_left_team_stays_gone_while_graph_still_lists_it() {

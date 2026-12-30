@@ -1184,6 +1184,7 @@ channel_dialog:
 team_dialog:
   name: "Teamnaam"
   description: "Beschrijving"
+  privacy: "Privacy"
   archive_title: "Wilt u het team %{team} archiveren?"
   archive_text: "Hierdoor worden alle teamactiviteiten geblokkeerd, maar kunt u nog steeds leden verwijderen en rollen bijwerken."
   archive: "Archiveren"
@@ -1236,6 +1237,8 @@ team_page:
   find_channel: "Een kanaal zoeken"
   channels: "Kanalen"
   settings: "Instellingen"
+  picture: "Teamafbeelding"
+  change_picture: "Afbeelding wijzigen"
   loading_settings: "Laden..."
   member_permissions: "Lidmachtigingen"
   permissions_about: "Het maken van kanalen, toevoegen van apps en meer toestaan"

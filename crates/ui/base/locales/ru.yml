@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "Добавление приложений не поддерживается"
 team_dialog:
   description: "Описание"
+  privacy: "Конфиденциальность"
   archive_title: "Хотите архивировать команду %{team}?"
   archive_text: "Все действия команды будут заблокированы, но вы по-прежнему сможете удалять участников и изменять роли."
   archive: "Архивировать"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "Найти канал"
   channels: "Каналы"
   settings: "Настройки"
+  picture: "Аватар команды"
+  change_picture: "Изменить рисунок"
   loading_settings: "Загрузка..."
   member_permissions: "Разрешения участников"
   permissions_about: "Разрешать создание каналов, добавление приложений и др"

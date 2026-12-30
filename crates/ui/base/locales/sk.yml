@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "Pridávanie aplikácií nie je podporované"
 team_dialog:
   description: "Popis"
+  privacy: "Ochrana osobných údajov"
   archive_title: "Chcete archivovať tím %{team}?"
   archive_text: "Týmto sa zmrazí celá aktivita tímu, ale stále budete môcť odstraňovať členov a aktualizovať roly."
   archive: "Archív"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "Vyhľadať kanál"
   channels: "Kanály"
   settings: "Nastavenia"
+  picture: "Obrázok tímu"
+  change_picture: "Zmeniť obrázok"
   loading_settings: "Načítava sa..."
   member_permissions: "Povolenia členov"
   permissions_about: "Povoliť vytvorenie kanála, pridávanie aplikácií a ďalšie"

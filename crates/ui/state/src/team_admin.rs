@@ -1,7 +1,10 @@
 use crate::channel_menu::OwnerMenu;
 use gpui_kit::*;
 use store::{ChannelAccess, TeamRights};
-use teams_core::{ChannelPrivacy, LeaveTeamOutcome, MAX_CHANNEL_NAME_LENGTH, TeamChange};
+use teams_core::{
+    ChannelPrivacy, GroupPicture, LeaveTeamOutcome, MAX_CHANNEL_NAME_LENGTH, TeamChange,
+    TeamPrivacy,
+};
 
 use crate::app_state::{AppState, Selection};
 
@@ -458,6 +461,75 @@ impl AppState {
             Some(general) => self.load_channel_description(&general, cx),
             None => Task::ready(None),
         }
+    }
+
+    pub fn load_team_privacy(
+        &self,
+        team_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<TeamPrivacy>> {
+        if self.mode.demo {
+            return Task::ready(Some(TeamPrivacy::Private));
+        }
+        let Some(engine) = self.engine.clone() else {
+            return Task::ready(None);
+        };
+        let team_id = team_id.to_owned();
+        let receiver = crate::runtime::spawn(async move { engine.team_privacy(&team_id).await });
+        let log = self.diagnostics.clone();
+        cx.spawn(async move |_, _| match receiver.await {
+            Ok(Ok(privacy)) => privacy,
+            Ok(Err(error)) => {
+                log.record(format!("edit team: privacy failed: {error}"));
+                None
+            }
+            Err(_) => None,
+        })
+    }
+
+    pub fn set_team_picture(
+        &mut self,
+        team_id: &str,
+        picture: GroupPicture,
+        cx: &mut Context<Self>,
+    ) {
+        if self.team_picture_in_flight(team_id) {
+            return;
+        }
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let Some(engine) = engine else {
+            self.directory.set_avatar(
+                &teams_core::team_avatar_key(team_id),
+                crate::data::avatar_state_from("image/jpeg", picture.jpeg, false),
+            );
+            self.release_retired_avatar_textures(cx);
+            cx.emit(crate::app_state::AppEvent::Directory);
+            cx.notify();
+            return;
+        };
+        let team_id = team_id.to_owned();
+        self.pictures_in_flight.insert(team_id.clone());
+        let (failed_id, done_id) = (team_id.clone(), team_id.clone());
+        self.run_chat_action(
+            app_base::ui_locale::tr("state.label.change_picture"),
+            async move { engine.set_team_picture(&team_id, picture).await },
+            move |state, cx| {
+                state.pictures_in_flight.remove(&failed_id);
+                cx.notify();
+            },
+            move |state, cx| {
+                state.pictures_in_flight.remove(&done_id);
+                cx.notify();
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    pub fn team_picture_in_flight(&self, team_id: &str) -> bool {
+        self.pictures_in_flight.contains(team_id)
     }
 
     pub fn change_team(&mut self, team_id: &str, change: TeamChange, cx: &mut Context<Self>) {

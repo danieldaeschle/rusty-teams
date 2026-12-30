@@ -82,6 +82,7 @@ pub enum TeamChange {
     Edit {
         name: Option<String>,
         description: Option<String>,
+        privacy: Option<TeamPrivacy>,
         /// From [`TeamCreation`].
         check_name: bool,
     },
@@ -92,8 +93,16 @@ pub enum TeamChange {
     Delete,
 }
 
-fn team_edit_body(name: Option<&str>, description: Option<&str>, check_name: bool) -> Value {
+fn team_edit_body(
+    name: Option<&str>,
+    description: Option<&str>,
+    privacy: Option<TeamPrivacy>,
+    check_name: bool,
+) -> Value {
     let mut body = channel_edit_body(ChannelEdit { name, description });
+    if let Some(privacy) = privacy {
+        body["accessType"] = json!(privacy.access_type());
+    }
     body["validationRequired"] = json!(check_name);
     body
 }
@@ -441,6 +450,29 @@ impl<T: CsaTransport> TeamAdmin<T> {
         ensure_success(&answer)
     }
 
+    /// Teams sends the picture itself as the body, and calls it JSON.
+    pub async fn set_team_picture(
+        &self,
+        team_thread_id: &str,
+        group_id: &str,
+        picture_base64: &str,
+    ) -> Result<()> {
+        let mut request = Request::get(self.teams_url(&format!(
+            "{}/profilepicture?threadId={}",
+            encode(group_id),
+            encode(team_thread_id)
+        )));
+        request.method = Method::Post;
+        request.body_base64 = Some(picture_base64.to_owned());
+        let mut request = with_headers(request);
+        request
+            .headers
+            .push(("Content-Type".to_owned(), "application/json".to_owned()));
+        let answer = self.middle_tier.send(request).await?;
+        refusal(&answer.body, "team picture")?;
+        ensure_success(&answer)
+    }
+
     pub async fn leave_channel(
         &self,
         team_thread_id: &str,
@@ -498,9 +530,15 @@ impl<T: CsaTransport> TeamAdmin<T> {
             TeamChange::Edit {
                 name,
                 description,
+                privacy,
                 check_name,
             } => {
-                let body = team_edit_body(name.as_deref(), description.as_deref(), *check_name);
+                let body = team_edit_body(
+                    name.as_deref(),
+                    description.as_deref(),
+                    *privacy,
+                    *check_name,
+                );
                 (
                     &self.middle_tier,
                     Request::with_body(Method::Patch, team, body),

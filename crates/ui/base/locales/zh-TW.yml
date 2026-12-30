@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "不支援新增應用程式"
 team_dialog:
   description: "描述"
+  privacy: "隱私權"
   archive_title: "想要封存 %{team} 團隊?"
   archive_text: "這樣會凍結所有團隊活動，但您仍可移除成員，並更新角色。"
   archive: "封存"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "尋找頻道"
   channels: "頻道"
   settings: "設定"
+  picture: "團隊圖片"
+  change_picture: "變更圖片"
   loading_settings: "正在載入..."
   member_permissions: "成員權限"
   permissions_about: "允許建立頻道、新增應用程式等等"

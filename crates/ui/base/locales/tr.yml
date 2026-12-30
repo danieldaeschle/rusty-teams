@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: Uygulama ekleme desteklenmiyor
 team_dialog:
   description: "Açıklama"
+  privacy: "Gizlilik"
   archive_title: "%{team} ekibini arşivlemek istiyor musunuz?"
   archive_text: "Bu, tüm ekip etkinliğini dondurur, ancak yine de üye kaldırabilir ve rolleri güncelleyebilirsiniz."
   archive: "Arşivle"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "Bir kanal ekle"
   channels: "Kanallar"
   settings: "Ayarlar"
+  picture: "Ekip fotoğrafı"
+  change_picture: "Resmi değiştir"
   loading_settings: "Yükleniyor..."
   member_permissions: "Üye izinleri"
   permissions_about: "Kanal oluşturmaya, uygulama eklemeye ve daha fazlasına izin ver"

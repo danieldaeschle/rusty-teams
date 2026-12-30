@@ -4,6 +4,8 @@ use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use chatsvc::settings::{
     parse_chat_sections, parse_default_reactions, parse_skin_tone, parse_teams_order,
 };
@@ -296,6 +298,14 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<usize>> {
         Box::pin(async { Err(Error::Unsupported("team members without chatsvc")) })
     }
+    fn set_team_picture<'a>(
+        &'a self,
+        _team_thread_id: &'a str,
+        _group_id: &'a str,
+        _jpeg: &'a [u8],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("team pictures without chatsvc")) })
+    }
     fn deleted_channels<'a>(
         &'a self,
         _team_thread_id: &'a str,
@@ -582,6 +592,21 @@ impl FolderSource for ChatsvcFolderSource {
             Ok(self
                 .team_admin
                 .answer_join_requests(group_id, user_mris, accept)
+                .await?)
+        })
+    }
+
+    fn set_team_picture<'a>(
+        &'a self,
+        team_thread_id: &'a str,
+        group_id: &'a str,
+        jpeg: &'a [u8],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let picture = STANDARD.encode(jpeg);
+            Ok(self
+                .team_admin
+                .set_team_picture(team_thread_id, group_id, &picture)
                 .await?)
         })
     }

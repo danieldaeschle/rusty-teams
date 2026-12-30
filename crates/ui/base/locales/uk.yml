@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "Додавання застосунків не підтримується"
 team_dialog:
   description: "Опис"
+  privacy: "Конфіденційність"
   archive_title: "Архівувати команду \"%{team}\"?"
   archive_text: "Усю активність команди буде заморожено, але ви й надалі зможете додавати або вилучати учасників і оновлювати ролі."
   archive: "Архівувати"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "Знайти канал"
   channels: "Канали"
   settings: "Параметри"
+  picture: "Аватар команди"
+  change_picture: "Змінити зображення"
   loading_settings: "Завантаження..."
   member_permissions: "Дозволи учасників"
   permissions_about: "Дозволити створювати канали, додавати програми тощо"

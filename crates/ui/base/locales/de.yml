@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "Das Hinzufügen von Apps wird nicht unterstützt"
 team_dialog:
   description: "Beschreibung"
+  privacy: "Datenschutz"
   archive_title: "Möchten Sie das Team %{team} archivieren?"
   archive_text: "Dadurch werden alle Teamaktivitäten eingefroren, aber Sie können weiterhin Mitglieder entfernen und Rollen aktualisieren."
   archive: "Archivieren"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "Suchen eines Kanals"
   channels: "Kanäle"
   settings: "Einstellungen"
+  picture: "Teambild"
+  change_picture: "Bild ändern"
   loading_settings: "Wird geladen..."
   member_permissions: "Mitgliederberechtigungen"
   permissions_about: "Kanalerstellung, Hinzufügen von Apps und mehr zulassen"

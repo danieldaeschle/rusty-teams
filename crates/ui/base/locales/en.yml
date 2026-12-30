@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "Adding apps is not supported"
 team_dialog:
   description: "Description"
+  privacy: "Privacy"
   archive_title: "Want to archive the %{team} team?"
   archive_text: "This will freeze all team activity, but you'll still be able to remove members and update roles."
   archive: "Archive"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "Find a channel"
   channels: "Channels"
   settings: "Settings"
+  picture: "Team picture"
+  change_picture: "Change picture"
   loading_settings: "Loading..."
   member_permissions: "Member permissions"
   permissions_about: "Allow channel creation, adding apps, and more"

@@ -8,7 +8,7 @@ use super::super::chat_pop_out;
 use super::super::find_panel::{FindPanel, FindPanelEvent, FindPost, panel_title};
 use super::super::group_name::group_name_button;
 use super::super::group_picture::{
-    BUTTON_TOOLTIP as PICTURE_TOOLTIP, GROUP_PICTURE_BUTTON, open_group_picture_dialog,
+    BUTTON_TOOLTIP as PICTURE_TOOLTIP, GROUP_PICTURE_BUTTON, PictureOf, open_group_picture_dialog,
 };
 use super::super::profile_card::opens_profile_on_avatar;
 use super::super::widgets::icon;
@@ -392,7 +392,7 @@ impl ConversationView {
                                 .on_click(move |_, window, cx| {
                                     open_group_picture_dialog(
                                         app.clone(),
-                                        chat_id.clone(),
+                                        PictureOf::Chat(chat_id.clone()),
                                         window,
                                         cx,
                                     )

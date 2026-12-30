@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "Không hỗ trợ thêm ứng dụng"
 team_dialog:
   description: "Mô tả"
+  privacy: "Quyền riêng tư"
   archive_title: "Bạn muốn lưu trữ nhóm %{team}?"
   archive_text: "Thao tác này sẽ đóng băng tất cả hoạt động của nhóm nhưng bạn vẫn có thể xóa thành viên và cập nhật vai trò."
   archive: "Lưu trữ"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "Tìm kênh"
   channels: "Kênh"
   settings: "Cài đặt"
+  picture: "Hình ảnh Nhóm"
+  change_picture: "Thay đổi ảnh"
   loading_settings: "Đang tải..."
   member_permissions: "Quyền của thành viên"
   permissions_about: "Cho phép tạo kênh, thêm ứng dụng và nhiều tính năng khác"

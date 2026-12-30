@@ -281,6 +281,23 @@
       "path": "beta/teams/19:team@thread.tacv2",
       "body": { "displayName": "<string>", "description": "<string>", "validationRequired": false }
     },
+    "make a team public": {
+      "source": "web worker inner~4 `editTeam`, inner~2 `UpdateTeamInput` with `accessType` 1 private or 3 public",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/teams/19:team@thread.tacv2",
+      "body": {
+        "accessType": 3,
+        "validationRequired": false
+      }
+    },
+    "change the picture of a team": {
+      "source": "web worker inner~4 `changeTeamPicture` (`beta/teams/${group}/profilepicture?threadId=${thread}`), inner~2 sends the picture itself as the body",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/teams/group/profilepicture?threadId=19:team@thread.tacv2",
+      "body": null
+    },
     "archive a team": {
       "source": "web worker inner~2 `archiveTeam`, inner~4 `groups/${group}/archive`",
       "service": "provisioning",

@@ -6,7 +6,7 @@ use graph::{
 };
 use store::{ChatRecord, MessageRecord};
 
-use crate::avatars::GroupPicture;
+use crate::avatars::{GroupPicture, chat_picture_key};
 use crate::chat_send::with_ams_images;
 use crate::draft::sent_html;
 use crate::engine::{Conversation, META_USER_ID, SyncEngine, error_status};
@@ -1044,7 +1044,7 @@ impl<R: Remote> SyncEngine<R> {
                 (picture_url.clone(), std::time::Instant::now()),
             );
         }
-        self.cache_chat_picture(&picture_url, picture.jpeg)?;
+        self.cache_picture(chat_picture_key(&picture_url), picture.jpeg)?;
         if let Some(mut chat) = self.store.chat(chat_id)? {
             chat.picture_url = Some(picture_url);
             chat.picture_known = true;

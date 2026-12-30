@@ -3137,6 +3137,7 @@ card:
   add_app_unavailable: "Não há suporte para adicionar aplicativos"
 team_dialog:
   description: "Descrição"
+  privacy: "Privacidade"
   archive_title: "Deseja arquivar a equipe %{team}?"
   archive_text: "Isso congelará todas as atividades da equipe, mas você ainda poderá remover membros e atualizar funções."
   archive: "Arquivar"
@@ -3709,6 +3710,8 @@ team_page:
   find_channel: "Localizar um canal"
   channels: "Canais"
   settings: "Configurações"
+  picture: "Foto da equipe"
+  change_picture: "Alterar imagem"
   loading_settings: "Carregando..."
   member_permissions: "Permissões de membro"
   permissions_about: "Permitir a criação de canais, a adição de aplicativos e mais"

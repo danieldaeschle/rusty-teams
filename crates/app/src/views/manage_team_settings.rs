@@ -9,6 +9,7 @@ use gpui_kit::*;
 use state::manage_team_settings::{JoinCodeLoad, SettingsLoad, TeamSettingKey};
 use teams_core::{GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange, TeamSettings};
 
+use super::group_picture::{PictureOf, open_group_picture_dialog};
 use super::manage_team_page::notice;
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -224,7 +225,11 @@ fn join_code(app: &Entity<AppState>, team: &ManageTeam) -> Div {
     part.child(muted(tr("team_page.team_code_guests")))
 }
 
-pub(super) fn settings_body(app: &Entity<AppState>, team: &ManageTeam) -> AnyElement {
+pub(super) fn settings_body(
+    app: &Entity<AppState>,
+    team: &ManageTeam,
+    picture_in_flight: bool,
+) -> AnyElement {
     let settings = match &team.settings.load {
         SettingsLoad::Loading => {
             return notice(tr("team_page.loading_settings")).into_any_element();
@@ -250,6 +255,18 @@ pub(super) fn settings_body(app: &Entity<AppState>, team: &ManageTeam) -> AnyEle
                 control.child(hint("team_page.private_channels_need"))
             })
     });
+    let picture = {
+        let (app, team_id) = (app.clone(), team.team_id.clone());
+        Button::new("team-picture")
+            .debug_selector(|| "manage-team/picture".into())
+            .outline()
+            .label(tr("team_page.change_picture"))
+            .disabled(team.archived || picture_in_flight)
+            .on_click(move |_, window, cx| {
+                let of = PictureOf::Team(team_id.clone());
+                open_group_picture_dialog(app.clone(), of, window, cx);
+            })
+    };
     v_flex()
         .debug_selector(|| "manage-team/settings".into())
         .w_full()
@@ -257,6 +274,13 @@ pub(super) fn settings_body(app: &Entity<AppState>, team: &ManageTeam) -> AnyEle
         .px(px(8.))
         .pb(px(12.))
         .gap(px(28.))
+        .child(
+            v_flex()
+                .gap(px(10.))
+                .items_start()
+                .child(heading("team_page.picture"))
+                .child(picture),
+        )
         .child(
             section(
                 "team_page.member_permissions",
