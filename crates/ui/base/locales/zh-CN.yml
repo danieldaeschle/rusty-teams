@@ -2288,7 +2288,7 @@ conversation:
     taking_longer: 加载时间比平时长…
     loading_messages: 正在加载消息…
     external: "外部"
-    external_group_tooltip: "此群组包含不属于你的组织的成员。"
+    external_group_tooltip: "此组有一些成员不属于你的组织。"
     more_channel: "更多频道选项"
     more_chat: "更多聊天选项"
     schedule_meeting: "安排会议"

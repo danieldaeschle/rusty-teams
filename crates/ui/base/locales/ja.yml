@@ -2002,7 +2002,7 @@ conversation:
     taking_longer: 通常より時間がかかっています...
     loading_messages: メッセージを読み込んでいます...
     external: "外部"
-    external_group_tooltip: "このグループには、組織に属していないメンバーが含まれています。"
+    external_group_tooltip: "このグループには、組織に属していないメンバーがいます。"
     more_channel: "その他のチャネル オプション"
     more_chat: "その他のチャット オプション"
     schedule_meeting: "会議をスケジュール"

@@ -2288,7 +2288,7 @@ conversation:
     taking_longer: Dauert länger als üblich ...
     loading_messages: Nachrichten werden geladen ...
     external: "Extern"
-    external_group_tooltip: "Diese Gruppe enthält Mitglieder, die nicht zu Ihrer Organisation gehören."
+    external_group_tooltip: "Diese Gruppe hat Mitglieder, die nicht Teil Ihrer Organisation sind."
     more_channel: "Weitere Kanaloptionen"
     more_chat: "Mehr Chat-Optionen"
     schedule_meeting: "Besprechung planen"
