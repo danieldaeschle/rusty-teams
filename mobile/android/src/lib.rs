@@ -63,6 +63,8 @@ struct WireChat {
     time: String,
     #[serde(default)]
     unread: bool,
+    #[serde(default)]
+    favorite: bool,
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
@@ -361,6 +363,7 @@ struct DemoChat {
     time: String,
     color: u32,
     unread: bool,
+    favorite: bool,
     is_live: bool,
     messages: Vec<DemoMessage>,
 }
@@ -420,73 +423,8 @@ struct MobileShell {
     account_label: Option<String>,
     syncing: bool,
     sync_error: Option<String>,
-}
-
-fn demo_chats() -> Vec<DemoChat> {
-    vec![
-        DemoChat {
-            id: "release-planning".to_owned(),
-            title: "Release planning".to_owned(),
-            initials: "RP".to_owned(),
-            preview: "Try tapping the message box below to test the IME.".to_owned(),
-            time: "1:42 PM".to_owned(),
-            color: 0xC45C2E,
-            unread: true,
-            is_live: false,
-            messages: vec![
-                DemoMessage {
-                    sender: "Mara Lindqvist".to_owned(),
-                    text: "Android prototype is rendering smoothly on Vulkan!".into(),
-                    time: "1:38 PM".to_owned(),
-                    own: false,
-                },
-                DemoMessage {
-                    sender: "You".to_owned(),
-                    text: "Yep! Shared core crates are linked now too.".into(),
-                    time: "1:40 PM".to_owned(),
-                    own: true,
-                },
-                DemoMessage {
-                    sender: "Jonas Ortega".to_owned(),
-                    text: "Try tapping the message box below to test the IME.".into(),
-                    time: "1:42 PM".to_owned(),
-                    own: false,
-                },
-            ],
-        },
-        DemoChat {
-            id: "mobile-wg".to_owned(),
-            title: "Mobile prototype".to_owned(),
-            initials: "MP".to_owned(),
-            preview: "GpuiInputActivity handles Android InputConnection.".to_owned(),
-            time: "12:15 PM".to_owned(),
-            color: 0x3B6EA5,
-            unread: true,
-            is_live: false,
-            messages: vec![DemoMessage {
-                sender: "Priya Nair".to_owned(),
-                text: "GpuiInputActivity handles Android InputConnection.".into(),
-                time: "12:15 PM".to_owned(),
-                own: false,
-            }],
-        },
-        DemoChat {
-            id: "notes".to_owned(),
-            title: "Saved notes (You)".to_owned(),
-            initials: "YN".to_owned(),
-            preview: "Next: Microsoft OAuth sign-in & live personal/work sync.".to_owned(),
-            time: "Yesterday".to_owned(),
-            color: 0x4A7C59,
-            unread: false,
-            is_live: false,
-            messages: vec![DemoMessage {
-                sender: "You".to_owned(),
-                text: "Next: Microsoft OAuth sign-in & live personal/work sync.".into(),
-                time: "Yesterday".to_owned(),
-                own: true,
-            }],
-        },
-    ]
+    pull_start_y: Option<f32>,
+    pull_distance: f32,
 }
 
 fn chats_from_wire(wire: Vec<WireChat>) -> Vec<DemoChat> {
@@ -502,6 +440,7 @@ fn chats_from_wire(wire: Vec<WireChat>) -> Vec<DemoChat> {
                 time: c.time,
                 color,
                 unread: c.unread,
+                favorite: c.favorite,
                 is_live: true,
                 messages: Vec::new(),
             }
@@ -601,24 +540,10 @@ impl MobileShell {
             account_label,
             syncing: should_auto_sync,
             sync_error: None,
-            chats: cached_chats.unwrap_or_else(demo_chats),
-            activities: vec![
-                DemoActivity {
-                    title: "Mara Lindqvist mentioned you",
-                    detail: "Release planning · Android prototype is rendering smoothly...",
-                    time: "1:38 PM",
-                },
-                DemoActivity {
-                    title: "Jonas Ortega replied to your message",
-                    detail: "Release planning · Try tapping the message box below...",
-                    time: "1:42 PM",
-                },
-                DemoActivity {
-                    title: "Priya Nair reacted with thumbs up",
-                    detail: "Mobile prototype · Shared Rust crates linked",
-                    time: "12:15 PM",
-                },
-            ],
+            pull_start_y: None,
+            pull_distance: 0.0,
+            chats: cached_chats.unwrap_or_default(),
+            activities: Vec::new(),
         }
     }
 
@@ -761,7 +686,9 @@ impl MobileShell {
         self.account_label = None;
         self.syncing = false;
         self.sync_error = None;
-        self.chats = demo_chats();
+        self.pull_start_y = None;
+        self.pull_distance = 0.0;
+        self.chats.clear();
         if let Some(store) = &self.store {
             let _ = store.set_meta(META_ACCOUNT_MODE, "");
             let _ = store.set_meta(META_ACCOUNT_HOST, "");
@@ -805,7 +732,7 @@ impl MobileShell {
         ) {
             (Some("personal"), Some(label)) => format!("Personal · {label}"),
             (Some("work"), Some(label)) => format!("Work · {label}"),
-            _ => "Rusty Teams Mobile · Demo".to_owned(),
+            _ => "Sign in to connect".to_owned(),
         }
     }
 
@@ -1029,32 +956,6 @@ impl Render for MobileShell {
                             .child(self.subtitle()),
                     ),
             )
-            .when(
-                self.open_chat.is_none()
-                    && self.active_tab == MobileTab::Chats
-                    && self.account_label.is_some(),
-                |row| {
-                    row.child(
-                        div()
-                            .id("refresh-chats-button")
-                            .size(px(36.))
-                            .flex_none()
-                            .rounded(px(18.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.request_sync_chats(cx);
-                            }))
-                            .child(
-                                svg()
-                                    .path("icons/refresh.svg")
-                                    .size(px(20.))
-                                    .text_color(rgb(0xF2F2F5)),
-                            ),
-                    )
-                },
-            )
             .when(self.open_chat.is_some(), |row| {
                 row.child(
                     div()
@@ -1239,24 +1140,31 @@ impl Render for MobileShell {
                 .into_any_element()
         } else {
             match self.active_tab {
-                MobileTab::Chats => div()
-                    .id("chats-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .p(px(14.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .children(self.chats.iter().enumerate().map(|(index, chat)| {
+                MobileTab::Chats => {
+                    let signed_in = self.account_label.is_some();
+                    let pull_ready = self.pull_distance >= 52.0;
+                    let show_pull = signed_in && (self.syncing || self.pull_distance > 12.0);
+                    let favorites: Vec<(usize, &DemoChat)> = self
+                        .chats
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| c.favorite)
+                        .collect();
+                    let regular: Vec<(usize, &DemoChat)> = self
+                        .chats
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, c)| !c.favorite)
+                        .collect();
+
+                    let render_row = |index: usize, chat: &DemoChat, cx: &mut Context<Self>| {
                         let preview = if !chat.preview.is_empty() {
                             chat.preview.clone()
                         } else {
                             chat.messages
                                 .last()
                                 .map(|msg| msg.text.clone())
-                                .unwrap_or_else(|| "Start a conversation".to_owned())
+                                .unwrap_or_default()
                         };
                         let time = if !chat.time.is_empty() {
                             chat.time.clone()
@@ -1278,7 +1186,6 @@ impl Render for MobileShell {
                             .items_center()
                             .gap(px(14.))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_chat(index, cx)))
-                            // Crisp circular avatar (adapts to compact screens)
                             .child(
                                 div()
                                     .size(px(avatar_size))
@@ -1298,7 +1205,7 @@ impl Render for MobileShell {
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(4.))
+                                    .gap(px(3.))
                                     .child(
                                         div()
                                             .flex()
@@ -1323,34 +1230,174 @@ impl Render for MobileShell {
                                                     .child(time),
                                             ),
                                     )
+                                    .when(!preview.is_empty() || chat.unread, |col| {
+                                        col.child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap(px(10.))
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .text_size(px(13.))
+                                                        .text_color(rgb(0xB8B8C2))
+                                                        .truncate()
+                                                        .child(preview),
+                                                )
+                                                .when(chat.unread, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .size(px(9.))
+                                                            .flex_none()
+                                                            .rounded(px(5.))
+                                                            .bg(rgb(0xF58A4B)),
+                                                    )
+                                                }),
+                                        )
+                                    }),
+                            )
+                    };
+
+                    div()
+                        .id("chats-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .overflow_y_scroll()
+                        .p(px(14.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
+                                if this.account_label.is_some() {
+                                    this.pull_start_y = Some(f32::from(event.position.y));
+                                    this.pull_distance = 0.0;
+                                }
+                            }),
+                        )
+                        .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                            if let Some(start) = this.pull_start_y {
+                                let delta = (f32::from(event.position.y) - start).max(0.0);
+                                if (delta - this.pull_distance).abs() > 4.0 {
+                                    this.pull_distance = delta;
+                                    cx.notify();
+                                }
+                            }
+                        }))
+                        .on_mouse_up(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                let trigger = this.pull_distance >= 52.0;
+                                this.pull_start_y = None;
+                                this.pull_distance = 0.0;
+                                if trigger && !this.syncing {
+                                    this.request_sync_chats(cx);
+                                } else {
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .when(show_pull, |col| {
+                            let label = if self.syncing {
+                                "Refreshing chats..."
+                            } else if pull_ready {
+                                "Release to refresh"
+                            } else {
+                                "Pull down to refresh"
+                            };
+                            col.child(
+                                div()
+                                    .w_full()
+                                    .py(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(0xF58A4B))
+                                    .child(label),
+                            )
+                        })
+                        .when(!signed_in, |col| {
+                            col.child(
+                                div()
+                                    .w_full()
+                                    .mt(px(24.))
+                                    .p(px(20.))
+                                    .rounded(px(16.))
+                                    .bg(rgb(0x232327))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap(px(12.))
                                     .child(
                                         div()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap(px(10.))
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .text_size(px(13.))
-                                                    .text_color(rgb(0xB8B8C2))
-                                                    .truncate()
-                                                    .child(preview),
-                                            )
-                                            .when(chat.unread, |row| {
-                                                row.child(
-                                                    div()
-                                                        .size(px(9.))
-                                                        .flex_none()
-                                                        .rounded(px(5.))
-                                                        .bg(rgb(0xF58A4B)),
-                                                )
-                                            }),
+                                            .text_size(px(16.))
+                                            .text_color(rgb(0xF2F2F5))
+                                            .child("No account signed in"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .text_color(rgb(0x9A9AA6))
+                                            .child("Sign in to sync your Teams chats."),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("empty-go-settings")
+                                            .px(px(18.))
+                                            .py(px(10.))
+                                            .rounded(px(10.))
+                                            .bg(rgb(0xD96B2B))
+                                            .text_size(px(14.))
+                                            .text_color(rgb(0xFFFFFF))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.select_tab(MobileTab::Settings, cx);
+                                            }))
+                                            .child("Go to Sign in"),
                                     ),
                             )
-                    })),
+                        })
+                        .when(signed_in && self.chats.is_empty() && !self.syncing, |col| {
+                            col.child(
+                                div()
+                                    .w_full()
+                                    .py(px(28.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(0x9A9AA6))
+                                    .child("No chats yet · Pull down to refresh"),
+                            )
+                        })
+                        .when(!favorites.is_empty(), |col| {
+                            col.child(
+                                div()
+                                    .px(px(4.))
+                                    .pt(px(2.))
+                                    .text_size(px(12.))
+                                    .text_color(rgb(0x9A9AA6))
+                                    .child("Favorites"),
+                            )
+                            .children(favorites.into_iter().map(|(idx, ch)| render_row(idx, ch, cx)))
+                        })
+                        .when(!regular.is_empty(), |col| {
+                            col.child(
+                                div()
+                                    .px(px(4.))
+                                    .pt(px(6.))
+                                    .text_size(px(12.))
+                                    .text_color(rgb(0x9A9AA6))
+                                    .child("Chats"),
+                            )
+                            .children(regular.into_iter().map(|(idx, ch)| render_row(idx, ch, cx)))
+                        })
+                }
                 MobileTab::Activity => div()
                     .id("activity-scroll")
                     .flex_1()
@@ -1361,6 +1408,19 @@ impl Render for MobileShell {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
+                    .when(self.activities.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .w_full()
+                                .py(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(13.))
+                                .text_color(rgb(0x9A9AA6))
+                                .child("No activity yet"),
+                        )
+                    })
                     .children(self.activities.iter().map(|entry| {
                         div()
                             .w_full()
@@ -1414,7 +1474,7 @@ impl Render for MobileShell {
                         (Some("work"), Some(label), Some(host)) => {
                             format!("● Work · {label} ({host})")
                         }
-                        _ => "○ Not signed in (Demo chats)".to_owned(),
+                        _ => "○ Not signed in".to_owned(),
                     };
                     let account_color = if signed_in { 0x78C890 } else { 0xB8B8C2 };
 
@@ -1606,7 +1666,7 @@ impl Render for MobileShell {
 
 /// Returns the current experimental milestone identifier.
 pub fn experimental_milestone() -> &'static str {
-    "android-gpui-v6-m7-live"
+    "android-gpui-v7-m7-parity"
 }
 
 #[cfg(target_os = "android")]
@@ -1676,6 +1736,6 @@ mod tests {
 
     #[test]
     fn milestone_is_non_empty() {
-        assert_eq!(experimental_milestone(), "android-gpui-v6-m7-live");
+        assert_eq!(experimental_milestone(), "android-gpui-v7-m7-parity");
     }
 }
