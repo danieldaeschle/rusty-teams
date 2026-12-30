@@ -35,13 +35,14 @@ impl PrivatePulseAudio {
         let spawned = Command::new("pulseaudio")
             .args(["-n", "-F"])
             .arg(&config)
-            .args(["--daemonize=no", "--exit-idle-time=10", "--use-pid-file=no"])
+            .args(["--daemonize=no", "--exit-idle-time=60", "--use-pid-file=no"])
             .env("HOME", path)
             .env("XDG_RUNTIME_DIR", path)
             .env("PULSE_RUNTIME_PATH", path)
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+            .env_remove("LD_LIBRARY_PATH")
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
             .spawn();
         let child = match spawned {
             Ok(child) => child,
