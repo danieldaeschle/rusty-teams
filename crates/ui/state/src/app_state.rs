@@ -4328,6 +4328,9 @@ async fn download_personal_image(
         return Err("empty personal image response".to_owned());
     }
     let extension = personal_image_extension(&content_type, &bytes);
+    if extension == "bin" && chatsvc::personal::personal_content_download_url(key).is_some() {
+        return Err("personal image response was not an image".to_owned());
+    }
     cache
         .put(key, &bytes, extension)
         .map_err(|error| error.to_string())
