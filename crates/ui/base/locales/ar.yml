@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "يزيل الضوضاء الخلفية من الأصوات التي تسمعها. تتأثر جودة الموسيقى وصوت الحاسوب المشترك"
     off_in_music_mode: "معطّل أثناء تفعيل وضع الموسيقى"
     auto_framing: "إطار تلقائي"
+    green_screen: "شاشة خضراء"
+    green_screen_detail: "قم بتشغيل الشاشة الخضراء للحصول على مظهر أفضل عند استخدام خلفية ظاهرية."
+    screen_color: "ما لون الخلفية لديك؟"
+    pick_screen_color: "انتقاء لون"
     camera_in_use: "الكاميرا قيد الاستخدام في المكالمة"
     music_mode_detail: "يحافظ على إلغاء الصدى، ويعطّل الباقي"
     report: "حفظ تقرير اختبار بعد كل مكالمة"
@@ -1047,6 +1051,7 @@ calls:
     background_none: لا شيء
     background_standard_blur: "تمويه قياسي"
     background_portrait_blur: "تمويه الصورة الشخصية"
+    green_screen_settings: "إعدادات الشاشة الخضراء"
     add_image: إضافة صورة...
     mic: ميكروفون
     camera: كاميرا

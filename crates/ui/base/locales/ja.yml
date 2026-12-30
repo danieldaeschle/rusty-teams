@@ -107,6 +107,10 @@ settings:
     incoming_noise_detail: "聞こえる声から背景ノイズを除去します。音楽や共有されたコンピューターの音は悪くなります"
     off_in_music_mode: "音楽モードがオンの間はオフ"
     auto_framing: "自動フレーミング"
+    green_screen: "グリーン スクリーン"
+    green_screen_detail: "仮想背景を使用しているときは、グリーン スクリーンをオンにすると見た目が良くなります。"
+    screen_color: "背景色は何ですか?"
+    pick_screen_color: "色を選択"
     camera_in_use: "カメラは通話で使用中です"
     music_mode_detail: "エコー キャンセルは維持し、それ以外はオフにします"
     report: "通話ごとにテスト レポートを保存する"
@@ -930,6 +934,7 @@ calls:
     background_none: なし
     background_standard_blur: "標準ぼかし"
     background_portrait_blur: "人物背景用ぼかし"
+    green_screen_settings: "グリーン スクリーンの設定"
     add_image: 画像を追加...
     mic: マイク
     camera: カメラ

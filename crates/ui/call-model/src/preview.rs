@@ -1,12 +1,13 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use calling::background::BackgroundPicture;
 use calling::blur::BlurSettings;
 use calling::camera::{CameraBinding, CameraSelection};
+use calling::green_screen::{CameraColors, ScreenColor};
 use calling::running_camera::RunningCamera;
 use calling::video_frame::surface_from_i420;
 use calling::video_pattern::{PatternKind, pattern_frame};
@@ -66,6 +67,9 @@ pub struct CameraPreview {
     last_tick: Instant,
     last_failure: Option<String>,
     last_background_failed: bool,
+    /// The newest colours while the user picks one, see `set_picking`.
+    colors: Arc<Mutex<Option<CameraColors>>>,
+    picking: Arc<AtomicBool>,
 }
 
 impl CameraPreview {
@@ -86,6 +90,8 @@ impl CameraPreview {
             last_tick: now,
             last_failure: None,
             last_background_failed: false,
+            colors: Arc::default(),
+            picking: Arc::default(),
         };
         (preview, receiver)
     }
@@ -149,12 +155,16 @@ impl CameraPreview {
         let frames = Arc::downgrade(&self.frames);
         let failure = self.failure.clone();
         let mirror = self.blur.clone();
+        let (picking, colors) = (self.picking.clone(), self.colors.clone());
         let started = RunningCamera::open(
             choice,
             quality,
             self.blur.clone(),
             move |buffer| {
                 let flipped = mirror.effects().mirror;
+                if picking.load(Ordering::Relaxed) {
+                    *colors.lock().expect("colors lock") = Some(CameraColors::of(&buffer));
+                }
                 if let Some(surface) = surface_from_i420(buffer, PREVIEW_MAX_WIDTH, flipped) {
                     hub.publish_surface_if(VideoKey::LocalCamera, surface, || {
                         let Some(current) = frames.upgrade() else {
@@ -178,6 +188,20 @@ impl CameraPreview {
                 *self.failure.lock().expect("preview failure lock") = Some(error.to_string())
             }
         }
+    }
+
+    /// Keeps the colours of each picture for `color_at`. The caller shows the camera without a
+    /// background meanwhile.
+    pub fn set_picking(&self, picking: bool) {
+        self.picking.store(picking, Ordering::Relaxed);
+        self.colors.lock().expect("colors lock").take();
+    }
+
+    /// The colour at a place (0..1) of the shown picture, which covers an area of `aspect`.
+    pub fn color_at(&self, place: (f32, f32), aspect: f32) -> Option<ScreenColor> {
+        let colors = self.colors.lock().expect("colors lock");
+        let mirrored = self.blur.effects().mirror;
+        (colors.as_ref()).map(|colors| colors.at(place, aspect, mirrored))
     }
 
     pub fn publish_demo_frame(&self, tick: u32) {

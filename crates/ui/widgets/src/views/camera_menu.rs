@@ -14,6 +14,8 @@ use super::image_memory::bounded;
 use crate::app_state::AppState;
 use crate::call::BackgroundPick;
 use crate::i18n::tr;
+use crate::main_window;
+use crate::settings_section::SettingsSection;
 use crate::theme;
 
 pub const MENU_WIDTH: f32 = 280.;
@@ -34,6 +36,9 @@ pub struct CameraMenu {
     pub images: Vec<(String, String, Option<PathBuf>)>,
     pub customs: Vec<PathBuf>,
     pub quality: calling::VideoQuality,
+    /// The way to the settings of the green screen. In a call its colour cannot be picked: the
+    /// call has the camera.
+    pub links_green_screen: bool,
 }
 
 impl CameraMenu {
@@ -81,6 +86,7 @@ impl CameraMenu {
                 .cloned()
                 .collect(),
             quality: state.call_video_quality,
+            links_green_screen: state.call.is_none() || state.call_effects.screen_color.is_some(),
         }
     }
 }
@@ -208,11 +214,29 @@ pub fn background_items(popup: PopupMenu, app: &Entity<AppState>, menu: &CameraM
             .aria_label(tr("calls.chrome.background")),
         );
     }
-    popup.item(
+    let popup = popup.item(
         PopupMenuItem::new(tr("calls.chrome.add_image"))
             .icon(IconName::Plus)
             .on_click(move |_, _, cx| {
                 add_app.update(cx, |state, cx| state.add_call_background(preview_id, cx))
+            }),
+    );
+    if !menu.links_green_screen {
+        return popup;
+    }
+    let settings_app = app.clone();
+    popup.item(
+        PopupMenuItem::new(tr("calls.chrome.green_screen_settings"))
+            .icon(IconName::Settings)
+            .on_click(move |_, _, cx| {
+                main_window::show(cx);
+                // A main window that comes back from the tray has to listen first.
+                let app = settings_app.clone();
+                cx.defer(move |cx| {
+                    app.update(cx, |state, cx| {
+                        state.open_settings(SettingsSection::Devices, cx)
+                    })
+                });
             }),
     )
 }

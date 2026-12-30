@@ -611,6 +611,7 @@ calls:
     background_none: Ninguno
     background_standard_blur: "Desenfoque estándar"
     background_portrait_blur: "Desenfoque de retrato"
+    green_screen_settings: "Configuración de pantalla verde"
     add_image: Añadir imagen...
   prejoin:
     camera_off: La cámara está apagada

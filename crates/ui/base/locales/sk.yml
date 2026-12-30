@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Odstraňuje šum v pozadí z hlasov, ktoré počujete. Hudba a zdieľaný zvuk počítača znejú horšie"
     off_in_music_mode: "Vypnuté počas hudobného režimu"
     auto_framing: "Automatické orámovanie"
+    green_screen: "Zelená obrazovka"
+    green_screen_detail: "Ak používate virtuálne pozadie, zapnite si Zelené plátno, aby ste dosiahli lepší vzhľad."
+    screen_color: "Akú farbu má vaše pozadie?"
+    pick_screen_color: "Vybrať farbu"
     camera_in_use: "Kamera sa používa počas hovoru"
     music_mode_detail: "Ponechá potlačenie ozveny, ostatné vypne"
     report: "Po každom hovore uložiť testovaciu správu"
@@ -1047,6 +1051,7 @@ calls:
     background_none: Žiadne
     background_standard_blur: "Štandardné rozmazanie"
     background_portrait_blur: "Portrétové rozmazanie"
+    green_screen_settings: "Nastavenia zeleného plátna"
     add_image: Pridať obrázok...
     mic: Mikrofón
     camera: Kamera

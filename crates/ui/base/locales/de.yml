@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Entfernt Hintergrundgeräusche aus den Stimmen, die Sie hören. Musik und geteilter Computerton leiden darunter"
     off_in_music_mode: "Aus, solange der Musikmodus an ist"
     auto_framing: "Automatische Bildausschnitte"
+    green_screen: "Greenscreen"
+    green_screen_detail: "Aktivieren Sie den Greenscreen, um einen besseren Look zu erhalten, wenn Sie einen virtuellen Hintergrund verwenden."
+    screen_color: "Was ist Ihre Hintergrundfarbe?"
+    pick_screen_color: "Farbe wählen"
     camera_in_use: "Die Kamera wird vom Anruf verwendet"
     music_mode_detail: "Behält die Echounterdrückung bei, schaltet den Rest ab"
     report: "Nach jedem Anruf einen Testbericht speichern"
@@ -1047,6 +1051,7 @@ calls:
     background_none: "Keine"
     background_standard_blur: "Standardunschärfe"
     background_portrait_blur: "Porträtunschärfe"
+    green_screen_settings: "Grün-Filter-Einstellungen"
     add_image: Bild hinzufügen...
     mic: Mikro
     camera: Kamera

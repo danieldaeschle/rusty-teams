@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Usuwa szum tła z głosów, które słyszysz. Muzyka i udostępniany dźwięk komputera brzmią z nim gorzej"
     off_in_music_mode: "Wyłączone, gdy tryb muzyki jest włączony"
     auto_framing: "Automatyczne kadrowanie"
+    green_screen: "Zielony ekran"
+    green_screen_detail: "Włącz zielony ekran, aby uzyskać lepszy wygląd, gdy używasz wirtualnego tła."
+    screen_color: "Jaki jest Twój kolor tła?"
+    pick_screen_color: "Wybierz kolor"
     camera_in_use: "Kamera jest używana przez połączenie"
     music_mode_detail: "Zostawia usuwanie echa, wyłącza resztę"
     report: "Zapisuj raport testowy po każdym połączeniu"
@@ -1047,6 +1051,7 @@ calls:
     background_none: Brak
     background_standard_blur: "Rozmycie standardowe"
     background_portrait_blur: "Rozmycie portretowe"
+    green_screen_settings: "Ustawienia zielonego ekranu"
     add_image: Dodaj obraz...
     mic: Mikrofon
     camera: Kamera

@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "濾除您聽到的聲音中的背景雜音。音樂和共用的電腦音效會變差"
     off_in_music_mode: "音樂模式開啟時會停用"
     auto_framing: "自動取景"
+    green_screen: "綠幕"
+    green_screen_detail: "當您使用虛擬背景時，開啟綠色螢幕以獲得更佳的觀看效果。"
+    screen_color: "您的背景色彩是什麼?"
+    pick_screen_color: "挑選色彩"
     camera_in_use: "通話正在使用攝影機"
     music_mode_detail: "保留回音消除，停用其他效果"
     report: "每次通話結束後儲存測試報告"
@@ -1047,6 +1051,7 @@ calls:
     background_none: 無
     background_standard_blur: "標準背景模糊"
     background_portrait_blur: "人像背景模糊"
+    green_screen_settings: "綠幕設定"
     add_image: 新增圖片...
     mic: 麥克風
     camera: 攝影機

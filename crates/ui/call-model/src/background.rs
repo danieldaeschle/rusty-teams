@@ -47,6 +47,10 @@ impl BackgroundPick {
         }
     }
 
+    pub fn is_picture(&self) -> bool {
+        matches!(self, BackgroundPick::Default(_) | BackgroundPick::Custom(_))
+    }
+
     pub fn is_blur(&self) -> bool {
         matches!(self, BackgroundPick::Blur | BackgroundPick::PortraitBlur)
     }
@@ -138,6 +142,16 @@ impl BackgroundLibrary {
     pub fn cached_image(&self, id: &str) -> Option<PathBuf> {
         let image = self.find(id)?;
         Some(self.cache.image_path(image)).filter(|path| path.exists())
+    }
+
+    /// A picture that shows without a download.
+    pub fn ready_picture(&self) -> Option<BackgroundPick> {
+        let custom = self.customs.iter().find(|path| path.exists()).cloned();
+        custom.map(BackgroundPick::Custom).or_else(|| {
+            let ready = |image: &&DefaultBackground| self.cache.image_path(image).exists();
+            let image = self.images.iter().find(ready)?;
+            Some(BackgroundPick::Default(image.id.clone()))
+        })
     }
 
     pub fn find(&self, id: &str) -> Option<&DefaultBackground> {

@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Removes background noise from the voices you hear. Music and shared computer sound suffer from it"
     off_in_music_mode: "Off while music mode is on"
     auto_framing: "Auto framing"
+    green_screen: "Green Screen"
+    green_screen_detail: "Turn on Green screen for a better look when you're using a virtual background."
+    screen_color: "What is your background color?"
+    pick_screen_color: "Pick a color"
     camera_in_use: "Camera is in use by the call"
     music_mode_detail: "Keeps echo cancellation, turns off the rest"
     report: "Save a test report after each call"
@@ -1047,6 +1051,7 @@ calls:
     background_none: None
     background_standard_blur: "Standard blur"
     background_portrait_blur: "Portrait blur"
+    green_screen_settings: "Green screen settings"
     add_image: Add image...
     mic: Mic
     camera: Camera

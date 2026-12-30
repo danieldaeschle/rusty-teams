@@ -37,6 +37,7 @@ pub mod framing;
 pub mod gpu_compositor;
 #[cfg(any(target_os = "linux", windows))]
 pub mod gpu_effects;
+pub mod green_screen;
 pub mod health;
 pub mod hold;
 pub mod host_load;

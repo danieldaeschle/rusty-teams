@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Rimuove il rumore di fondo dalle voci che senti. La musica e l'audio del computer condiviso ne risentono"
     off_in_music_mode: Non disponibile con la modalità musica attiva
     auto_framing: Inquadratura automatica
+    green_screen: "Schermo verde"
+    green_screen_detail: "Attiva lo Sfondo verde per un aspetto migliore quando usi uno sfondo virtuale."
+    screen_color: "Qual è il tuo colore di sfondo?"
+    pick_screen_color: "Scegli un colore"
     camera_in_use: La fotocamera è in uso nella chiamata
     music_mode_detail: "Mantiene la cancellazione dell'eco e disattiva il resto"
     report: Salva un report di test dopo ogni chiamata
@@ -1047,6 +1051,7 @@ calls:
     background_none: Nessuno
     background_standard_blur: "Sfocatura standard"
     background_portrait_blur: "Sfocatura verticale"
+    green_screen_settings: "Impostazioni schermo verde"
     add_image: Aggiungi immagine...
     mic: Mic
     camera: Video

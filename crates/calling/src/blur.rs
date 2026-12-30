@@ -12,6 +12,7 @@ use crate::camera::i420_from_rgba;
 use crate::composite::{Backdrop, PicturePlanes, composite};
 use crate::effects::CameraEffects;
 use crate::error::Result;
+use crate::green_screen::ScreenColor;
 use crate::latest::Latest;
 use crate::mask::Mask;
 use crate::matte::{Matte, Planes, refine};
@@ -301,6 +302,13 @@ impl BlurSettings {
 
     pub fn effects(&self) -> CameraEffects {
         *self.effects.lock().expect("effects lock")
+    }
+
+    /// The screen to replace. As in Teams only a picture does that, blur does not.
+    pub(crate) fn screen_color(&self) -> Option<ScreenColor> {
+        let effects = self.effects();
+        (effects.screen_color)
+            .filter(|_| effects.green_screen && !self.standout() && self.picture().is_some())
     }
 
     pub fn active(&self) -> bool {

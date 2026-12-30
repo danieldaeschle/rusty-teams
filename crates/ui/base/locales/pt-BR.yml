@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Remove ruídos de fundo das vozes que você ouve. Música e som compartilhado do computador ficam piores"
     off_in_music_mode: "Desativado enquanto o modo música estiver ligado"
     auto_framing: "Enquadramento automático"
+    green_screen: "Tela Verde"
+    green_screen_detail: "Ative a tela verde para uma melhor aparência quando você estiver usando um plano de fundo virtual."
+    screen_color: "Qual é a cor da tela de fundo?"
+    pick_screen_color: "Escolha uma cor"
     camera_in_use: "A câmera está em uso pela chamada"
     music_mode_detail: "Mantém o cancelamento de eco e desativa o restante"
     report: "Salvar um relatório de teste após cada chamada"
@@ -1047,6 +1051,7 @@ calls:
     background_none: Nenhum
     background_standard_blur: "Desfoque padrão"
     background_portrait_blur: "Desfoque retrato"
+    green_screen_settings: "Configurações de tela verde"
     add_image: Adicionar imagem...
     mic: "Microfone"
     camera: "Câmera"

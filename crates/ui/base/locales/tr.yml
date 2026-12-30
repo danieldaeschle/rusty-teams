@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Duyduğunuz seslerdeki arka plan gürültüsünü kaldırır. Müzik ve paylaşılan bilgisayar sesi daha kötü duyulur"
     off_in_music_mode: Müzik modu açıkken kapalı
     auto_framing: Otomatik çerçeveleme
+    green_screen: "Yeşil Ekran"
+    green_screen_detail: "Sanal arka plan kullanırken daha iyi bir görünüm için Yeşil ekranı açın."
+    screen_color: "Arka plan renginiz nedir?"
+    pick_screen_color: "Bir renk seçin"
     camera_in_use: Kamera arama tarafından kullanılıyor
     music_mode_detail: Yankı engellemeyi korur, geri kalanını kapatır
     report: Her aramadan sonra bir test raporu kaydet
@@ -1047,6 +1051,7 @@ calls:
     background_none: Yok
     background_standard_blur: "Standart bulanıklaştırma"
     background_portrait_blur: "Portre bulanıklaştırma"
+    green_screen_settings: "Yeşil ekran ayarları"
     add_image: Resim ekle...
     mic: Mikrofon
     camera: Kamera

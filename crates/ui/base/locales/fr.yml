@@ -115,6 +115,10 @@ settings:
     incoming_noise_detail: "Supprime le bruit de fond des voix que vous entendez. La musique et le son d'ordinateur partagé en pâtissent"
     off_in_music_mode: Désactivé lorsque le mode musique est actif
     auto_framing: "Cadrage automatique"
+    green_screen: "Écran vert"
+    green_screen_detail: "Activez le mode Fond vert pour obtenir un meilleur rendu lorsque vous utilisez un arrière-plan virtuel."
+    screen_color: "Quelle est votre couleur d’arrière-plan ?"
+    pick_screen_color: "Choisir une couleur"
     camera_in_use: "La caméra est utilisée par l'appel"
     music_mode_detail: "Conserve l'annulation d'écho, désactive le reste"
     report: "Enregistrer un rapport de test après chaque appel"
@@ -1047,6 +1051,7 @@ calls:
     background_none: Aucun
     background_standard_blur: "Flou standard"
     background_portrait_blur: "Flou portrait"
+    green_screen_settings: "Paramètres du fond vert"
     add_image: Ajouter une image…
     mic: Micro
     camera: Caméra
