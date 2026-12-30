@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Rusty Teams: a native Microsoft Teams client in Rust (GPUI). It must behave like the Teams web client.
+Rusty Teams: a native Microsoft Teams client in Rust (GPUI). It must behave like Teams, web and desktop: features that only the desktop app has are part of the baseline.
 
 ## Read first
 
