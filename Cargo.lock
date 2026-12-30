@@ -1724,6 +1724,7 @@ dependencies = [
  "tract-onnx",
  "url",
  "uuid",
+ "v4l",
  "webrtc-sys",
  "webview",
  "wgpu",
