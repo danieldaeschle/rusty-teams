@@ -495,6 +495,7 @@ pub struct AppState {
     /// Teams shows the title bar Downloads button while a download runs and for 10 s after the last one ends.
     pub downloads_in_title: bool,
     pub(crate) downloads_title_generation: u64,
+    pub(crate) download_news: crate::download_news::DownloadNews,
     /// The list Teams shows for 3 s when a download starts, without taking focus.
     pub downloads_peek: bool,
     pub(crate) downloads_peek_generation: u64,
@@ -1088,6 +1089,7 @@ impl AppState {
             downloads_open_in_title: false,
             downloads_in_title: false,
             downloads_title_generation: 0,
+            download_news: Default::default(),
             downloads_peek: false,
             downloads_peek_generation: 0,
             download_requests: HashMap::new(),

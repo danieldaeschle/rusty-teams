@@ -607,6 +607,7 @@ pub fn settings_more_button(
     cx: &mut App,
 ) -> AnyElement {
     let downloads = super::downloads_dialog::downloads_menu_anchor(app, window, cx);
+    let news = super::downloads_dialog::downloads_news(app.read(cx));
     let app = app.clone();
     div()
         .debug_selector(|| SETTINGS_MORE_TAG.into())
@@ -622,6 +623,7 @@ pub fn settings_more_button(
                 }),
         )
         .children(downloads)
+        .children(news)
         .into_any_element()
 }
 
