@@ -448,6 +448,15 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Ok(asked) => commands.set_call(asked).await,
             Err(error) => Err(error),
         },
+        ("call", "transfer") => match parse(&body) {
+            Ok(asked) => commands.transfer_call(asked).await,
+            Err(error) => Err(error),
+        },
+        ("call", "react") => match parse(&body) {
+            Ok(asked) => commands.react_call(asked).await,
+            Err(error) => Err(error),
+        },
+        ("device", "list") => commands.devices().await,
         ("share", "list") => commands.share_list().await,
         ("share", "start") => match parse(&body) {
             Ok(asked) => commands.start_share(asked).await,
@@ -701,6 +710,16 @@ struct StartShareAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct TransferCallAsked {
+    person: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReactCallAsked {
+    emoji: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct ParticipantPeopleAsked {
     people: Vec<String>,
 }
@@ -731,6 +750,32 @@ fn call_snapshot_meta(snapshot: &Value) -> Result<(u64, String), Failure> {
         .ok_or_else(|| Failure::internal("missing call_id in snapshot"))?;
     let title = snapshot["title"].as_str().unwrap_or_default().to_owned();
     Ok((call_id, title))
+}
+
+fn normalize_call_reaction(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mapped = match trimmed.to_ascii_lowercase().as_str() {
+        "👍" | "thumbsup" | "thumbs_up" | "+1" => "like",
+        "❤️" | "❤" | "♥" => "heart",
+        "👏" | "clap" => "applause",
+        "😂" | "😄" | "😆" => "laugh",
+        "😮" | "😲" | "wow" => "surprised",
+        "🎉" | "tada" => "celebrate",
+        "💯" => "hundred",
+        "🔥" => "fire",
+        "🤩" => "starstruck",
+        "🚀" => "rocket",
+        "🤝" => "handshake",
+        "👌" => "okay",
+        "👋" => "wave",
+        "🤯" => "mindblown",
+        "🤔" => "thinking",
+        other => return Some(other.to_owned()),
+    };
+    Some(mapped.to_owned())
 }
 
 #[derive(Debug, Deserialize)]
@@ -3172,6 +3217,77 @@ impl Commands {
             return Err(Failure::argument("nothing to change"));
         }
         self.call(AppRequest::TurnOff { microphone, camera }).await
+    }
+
+    async fn transfer_call(&self, asked: TransferCallAsked) -> Answer {
+        self.may_use_calls()?;
+        let snapshot = self.ask_app(AppRequest::CallTransferCandidates).await?;
+        if snapshot.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        if snapshot["can_transfer"] != true {
+            return Err(Failure::argument(
+                "this call cannot be transferred right now",
+            ));
+        }
+        let person = asked.person.trim();
+        let chosen = (snapshot["candidates"].as_array().into_iter().flatten()).find(|candidate| {
+            candidate["id"].as_str() == Some(person)
+                || candidate["user_id"].as_str() == Some(person)
+                || candidate["chat_id"].as_str() == Some(person)
+        });
+        let Some(chosen) = chosen else {
+            return Err(Failure::not_found(format!(
+                "no transfer target {}",
+                asked.person
+            )));
+        };
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        let target = ProposalMention {
+            user_id: chosen["id"].as_str().unwrap_or_default().to_owned(),
+            name: chosen["name"].as_str().unwrap_or_default().to_owned(),
+        };
+        self.propose(
+            String::new(),
+            ReviewedChange::CallTransfer {
+                call_id,
+                call_title,
+                target,
+            },
+        )
+    }
+
+    async fn react_call(&self, asked: ReactCallAsked) -> Answer {
+        self.may_use_calls()?;
+        let reaction = normalize_call_reaction(&asked.emoji)
+            .ok_or_else(|| Failure::argument("name a reaction"))?;
+        let snapshot = self.ask_app(AppRequest::CallReactState).await?;
+        if snapshot.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        if snapshot["can_react"] != true {
+            return Err(Failure::argument(
+                "reactions are not available in this call",
+            ));
+        }
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallReact {
+                call_id,
+                call_title,
+                reaction,
+            },
+        )
+    }
+
+    async fn devices(&self) -> Answer {
+        self.may_use_calls()?;
+        let mut answer = self.ask_app(AppRequest::Devices).await?;
+        Ok(json!({
+            "items": answer["items"].take(),
+            "next_cursor": null,
+        }))
     }
 
     /// The app lists the screens and windows anew; that takes a moment and comes with the call.

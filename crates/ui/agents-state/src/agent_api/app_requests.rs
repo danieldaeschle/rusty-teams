@@ -3,7 +3,10 @@
 use gpui_kit::{App, Global};
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
-use state::call::summary::{CallParticipantsSnapshot, CallSummary, ShareSnapshot};
+use state::call::summary::{
+    CallParticipantsSnapshot, CallReactSnapshot, CallSummary, CallTransferSnapshot, DeviceSummary,
+    ShareSnapshot,
+};
 use state::notify::settings as device_settings;
 use store::Store;
 
@@ -129,6 +132,20 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             return serde_json::to_value(snapshot.map(participants_json))
                 .map_err(|error| error.to_string());
         }
+        AppRequest::CallTransferCandidates => {
+            let snapshot = app.read(cx).call_transfer_snapshot();
+            return serde_json::to_value(snapshot.map(transfer_json))
+                .map_err(|error| error.to_string());
+        }
+        AppRequest::CallReactState => {
+            let snapshot = app.read(cx).call_react_snapshot();
+            return serde_json::to_value(snapshot.map(react_json))
+                .map_err(|error| error.to_string());
+        }
+        AppRequest::Devices => {
+            let items = app.read(cx).devices_snapshot();
+            return Ok(devices_json(items));
+        }
         AppRequest::Report => {
             let written = app.read(cx).create_support_bundle()?;
             return Ok(json!({"path": written.directory.to_string_lossy()}));
@@ -148,7 +165,11 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             | AppRequest::AskToRun { .. }
             | AppRequest::StopRun(_) => None,
             AppRequest::Get => state.call_summary(),
-            AppRequest::ShareSources { .. } | AppRequest::CallParticipants => None,
+            AppRequest::ShareSources { .. }
+            | AppRequest::CallParticipants
+            | AppRequest::CallTransferCandidates
+            | AppRequest::CallReactState
+            | AppRequest::Devices => None,
             AppRequest::StopShare => {
                 let summary = state.call_summary();
                 if summary.is_some() {
@@ -295,6 +316,51 @@ fn participants_json(snapshot: CallParticipantsSnapshot) -> Value {
         "can_change_roles": snapshot.can_change_roles,
         "participants": participants,
     })
+}
+
+fn transfer_json(snapshot: CallTransferSnapshot) -> Value {
+    let candidates: Vec<Value> = snapshot
+        .candidates
+        .into_iter()
+        .map(|candidate| {
+            json!({
+                "id": candidate.mri,
+                "user_id": candidate.user_id,
+                "name": candidate.name,
+                "chat_id": candidate.chat_id,
+            })
+        })
+        .collect();
+    json!({
+        "call_id": snapshot.call_id,
+        "title": snapshot.title,
+        "can_transfer": snapshot.can_transfer,
+        "candidates": candidates,
+    })
+}
+
+fn react_json(snapshot: CallReactSnapshot) -> Value {
+    json!({
+        "call_id": snapshot.call_id,
+        "title": snapshot.title,
+        "can_react": snapshot.can_react,
+    })
+}
+
+fn devices_json(items: Vec<DeviceSummary>) -> Value {
+    let items: Vec<Value> = items
+        .into_iter()
+        .map(|device| {
+            json!({
+                "id": device.id,
+                "kind": device.kind,
+                "name": device.name,
+                "default": device.default,
+                "selected": device.selected,
+            })
+        })
+        .collect();
+    json!({"items": items})
 }
 
 fn call_now(call: CallSummary) -> CallNow {

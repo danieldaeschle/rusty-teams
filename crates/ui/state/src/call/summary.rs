@@ -2,10 +2,12 @@
 
 use app_base::ui_locale::tr;
 use calling::{
-    CallCommand, CallState, HoldState, MeetingRole, MuteCommand, ShareKind, ShareSource,
+    CallCommand, CallState, DeviceChoice, HoldState, MeetingRole, MuteCommand, Reaction, ShareKind,
+    ShareSource,
 };
 use gpui_kit::Context;
 
+use super::features::TransferCandidate;
 use super::model::TileState;
 use crate::app_state::AppState;
 
@@ -73,6 +75,31 @@ pub struct CallParticipantsSnapshot {
     pub can_admit: bool,
     pub can_change_roles: bool,
     pub participants: Vec<CallParticipantSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallTransferSnapshot {
+    pub call_id: u64,
+    pub title: String,
+    pub can_transfer: bool,
+    pub candidates: Vec<TransferCandidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallReactSnapshot {
+    pub call_id: u64,
+    pub title: String,
+    pub can_react: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceSummary {
+    pub id: String,
+    /// "microphone", "speaker", or "camera".
+    pub kind: &'static str,
+    pub name: String,
+    pub default: bool,
+    pub selected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,6 +264,122 @@ impl AppState {
             can_change_roles: model.organizes_meeting(),
             participants,
         })
+    }
+
+    pub fn call_transfer_snapshot(&self) -> Option<CallTransferSnapshot> {
+        let call = self.call.as_ref()?;
+        if matches!(call.model.state, CallState::Ended { .. }) {
+            return None;
+        }
+        Some(CallTransferSnapshot {
+            call_id: call.id,
+            title: call.model.title.clone(),
+            can_transfer: self.can_transfer_call(),
+            candidates: self.transfer_candidates(),
+        })
+    }
+
+    pub fn transfer_call_by_mri(
+        &mut self,
+        call_id: u64,
+        mri: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.call.as_ref().is_none_or(|call| call.id != call_id) || !self.can_transfer_call() {
+            return false;
+        }
+        let Some(target) = self
+            .transfer_candidates()
+            .into_iter()
+            .find(|candidate| candidate.mri == mri)
+        else {
+            return false;
+        };
+        self.transfer_call_blind(target, cx);
+        true
+    }
+
+    pub fn call_react_snapshot(&self) -> Option<CallReactSnapshot> {
+        let call = self.call.as_ref()?;
+        if matches!(call.model.state, CallState::Ended { .. }) {
+            return None;
+        }
+        Some(CallReactSnapshot {
+            call_id: call.id,
+            title: call.model.title.clone(),
+            can_react: call.model.is_active() && call.model.has_reaction_controls(),
+        })
+    }
+
+    pub fn send_call_reaction_for_call(
+        &mut self,
+        call_id: u64,
+        reaction: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(call) = self.call.as_ref() else {
+            return false;
+        };
+        if call.id != call_id || !call.model.is_active() || !call.model.has_reaction_controls() {
+            return false;
+        }
+        let Some(reaction) = Reaction::from_name(reaction) else {
+            return false;
+        };
+        self.send_call_reaction(reaction, cx);
+        true
+    }
+
+    pub fn devices_snapshot(&self) -> Vec<DeviceSummary> {
+        let audio = calling::devices::list_devices(&calling::devices::shared_factory());
+        let cameras = calling::camera::list_cameras();
+        let mut items = Vec::new();
+        for entry in audio.input_entries() {
+            let selected = entry.choice == self.call_input;
+            let (id, default) = match entry.choice {
+                DeviceChoice::SystemDefault => ("default".to_owned(), true),
+                DeviceChoice::Device(key) => (key, false),
+            };
+            items.push(DeviceSummary {
+                id,
+                kind: "microphone",
+                name: entry.label,
+                default,
+                selected,
+            });
+        }
+        for entry in audio.output_entries() {
+            let selected = entry.choice == self.call_output;
+            let (id, default) = match entry.choice {
+                DeviceChoice::SystemDefault => ("default".to_owned(), true),
+                DeviceChoice::Device(key) => (key, false),
+            };
+            items.push(DeviceSummary {
+                id,
+                kind: "speaker",
+                name: entry.label,
+                default,
+                selected,
+            });
+        }
+        items.push(DeviceSummary {
+            id: "default".to_owned(),
+            kind: "camera",
+            name: calling::devices::DEFAULT_DEVICE_LABEL.to_owned(),
+            default: true,
+            selected: self.call_camera == DeviceChoice::SystemDefault,
+        });
+        for camera in cameras {
+            let selected = self.call_camera == DeviceChoice::Device(camera.key.clone());
+            items.push(DeviceSummary {
+                id: camera.key,
+                kind: "camera",
+                name: camera.name,
+                default: false,
+                selected,
+            });
+        }
+        items
     }
 
     /// The call that rings, None without one.

@@ -8,8 +8,8 @@ use crate::client::{Client, Extent};
 use crate::event::EventVerb;
 use crate::failure::Failure;
 use crate::meeting::{
-    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, MeetingVerb, ParticipantVerb,
-    RecordingVerb, ShareVerb, TranscriptVerb,
+    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, DeviceVerb, MeetingVerb,
+    ParticipantVerb, RecordingVerb, ShareVerb, TranscriptVerb,
 };
 use crate::output::{Format, Printer, fields, moment, text_of};
 use crate::write::{self, Review};
@@ -157,6 +157,11 @@ pub enum Noun {
     Participant {
         #[command(subcommand)]
         verb: ParticipantVerb,
+    },
+    /// Microphones, speakers and cameras on this computer.
+    Device {
+        #[command(subcommand)]
+        verb: DeviceVerb,
     },
     /// Recordings of a meeting.
     Recording {
@@ -1757,5 +1762,18 @@ mod tests {
         assert!(parses("teams participant admit 8:orgid:g"));
         assert!(parses("teams participant deny 8:orgid:g"));
         assert!(!parses("teams participant deny"));
+    }
+
+    #[test]
+    fn parses_call_transfer_react_and_device_commands() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses("teams call transfer 8:orgid:a"));
+        assert!(parses("teams call transfer 8:orgid:a --no-wait"));
+        assert!(!parses("teams call transfer"));
+        assert!(parses("teams call react like"));
+        assert!(parses("teams call react like --no-wait"));
+        assert!(!parses("teams call react"));
+        assert!(parses("teams device list"));
+        assert!(!parses("teams device"));
     }
 }

@@ -67,6 +67,8 @@ pub fn action_label(change: &ReviewedChange) -> String {
                 _ => "common.save",
             },
         },
+        ReviewedChange::CallTransfer { .. } => "calls.chrome.transfer",
+        ReviewedChange::CallReact { .. } => "calls.chrome.reactions",
     })
 }
 
@@ -316,6 +318,22 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
         ReviewedChange::CallParticipants {
             call_title, action, ..
         } => Some(call_participants_detail(call_title, action)),
+        ReviewedChange::CallTransfer {
+            call_title, target, ..
+        } => {
+            let title = (!call_title.is_empty()).then(|| call_title.as_str());
+            let lines: Vec<&str> = title.into_iter().chain([target.name.as_str()]).collect();
+            Some(lines.join("\n"))
+        }
+        ReviewedChange::CallReact {
+            call_title,
+            reaction,
+            ..
+        } => {
+            let title = (!call_title.is_empty()).then(|| call_title.as_str());
+            let lines: Vec<&str> = title.into_iter().chain([reaction.as_str()]).collect();
+            Some(lines.join("\n"))
+        }
     }
 }
 
@@ -505,6 +523,47 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
             (
                 ChangeOutcome::Stale,
                 Some("the call or participants changed".to_owned()),
+            )
+        };
+        hub.resolve_change(&id, outcome, feedback);
+        return;
+    }
+    if let ReviewedChange::CallTransfer {
+        call_id, target, ..
+    } = change
+    {
+        let transferred =
+            app.update(cx, |state, cx| state.transfer_call_by_mri(call_id, &target.user_id, cx));
+        let (outcome, feedback) = if transferred {
+            (ChangeOutcome::Done, None)
+        } else {
+            app.update(cx, |state, cx| {
+                state.raise_notice(tr("calls.notice.card_outdated"), None, cx)
+            });
+            (
+                ChangeOutcome::Stale,
+                Some("the call or transfer target changed".to_owned()),
+            )
+        };
+        hub.resolve_change(&id, outcome, feedback);
+        return;
+    }
+    if let ReviewedChange::CallReact {
+        call_id, reaction, ..
+    } = change
+    {
+        let reacted = app.update(cx, |state, cx| {
+            state.send_call_reaction_for_call(call_id, &reaction, cx)
+        });
+        let (outcome, feedback) = if reacted {
+            (ChangeOutcome::Done, None)
+        } else {
+            app.update(cx, |state, cx| {
+                state.raise_notice(tr("calls.notice.card_outdated"), None, cx)
+            });
+            (
+                ChangeOutcome::Stale,
+                Some("the call ended or changed".to_owned()),
             )
         };
         hub.resolve_change(&id, outcome, feedback);
@@ -1102,5 +1161,63 @@ mod tests {
             share("", true, true),
             "Standup\nShare entire screen\nInclude computer sound"
         );
+    }
+
+    #[gpui_kit::test]
+    fn transfer_and_react_cards_name_the_call_and_reject_stale_calls(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use calling::{CallState, CallUpdate, call_channel};
+        use gpui_kit::AppContext as _;
+        use state::app_state::{AppState, Mode};
+        use state::call::{ActiveCall, CallModel};
+        use std::sync::Arc;
+        use store::Store;
+
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let mut model = CallModel::meeting("Standup", true);
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: std::time::Instant::now(),
+        }));
+        app.update(cx, |state, _| {
+            state.call = Some(ActiveCall::new(
+                41,
+                model,
+                handle.commands,
+                None,
+                handle.video,
+            ));
+        });
+
+        let transfer_detail = detail(&ReviewedChange::CallTransfer {
+            call_id: 41,
+            call_title: "Standup".to_owned(),
+            target: ProposalMention {
+                user_id: "8:orgid:ada".to_owned(),
+                name: "Ada".to_owned(),
+            },
+        })
+        .unwrap();
+        assert_eq!(transfer_detail, "Standup\nAda");
+
+        let react_detail = detail(&ReviewedChange::CallReact {
+            call_id: 41,
+            call_title: "Standup".to_owned(),
+            reaction: "like".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(react_detail, "Standup\nlike");
+
+        // Wrong call_id must not transfer or react.
+        let wrong_transfer = app.update(cx, |state, cx| {
+            state.transfer_call_by_mri(99, "8:orgid:ada", cx)
+        });
+        assert!(!wrong_transfer);
+        let wrong_react =
+            app.update(cx, |state, cx| state.send_call_reaction_for_call(99, "like", cx));
+        assert!(!wrong_react);
+        assert!(control.try_recv_command().is_none());
     }
 }
