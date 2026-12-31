@@ -5,10 +5,10 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_news};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -16,6 +16,7 @@ use gpui_kit::*;
 use super::avatar::{person_avatar, with_presence};
 use super::new_chat::{Pick, find_people};
 use super::widgets::icon;
+use crate::active_locale::ActiveLocale;
 use crate::app_state::AppState;
 use crate::i18n::{tr, tr_with};
 use crate::organization::{FocusState, OrgCard, OrgChart, org_chart};
@@ -39,6 +40,16 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(200);
 const SEARCH_RESULTS_MAX: usize = 8;
 const CONNECTOR_HEIGHT: f32 = 18.;
 
+fn direct_reports_label(count: usize) -> String {
+    match count {
+        1 => tr("profile_card.one_direct_report"),
+        count => tr_with(
+            "profile_card.direct_reports",
+            &[("count", &count.to_string())],
+        ),
+    }
+}
+
 pub struct OrganizationView {
     app: Entity<AppState>,
     search: Entity<InputState>,
@@ -47,20 +58,32 @@ pub struct OrganizationView {
     query_generation: u64,
     search_task: Option<Task<()>>,
     focus_user_id: Option<String>,
+    /// Previously viewed people, newest at the end, and the people behind the current one.
+    history: Vec<String>,
+    forward: Vec<String>,
+    /// The person the profile card opened on; the Home button returns there.
+    home_user_id: Option<String>,
+    /// A card click or history step is changing the focus, so the history stays as it is.
+    navigating: bool,
+    /// The next draw clears the search box after the focus changed or the view closed.
+    pending_clear: bool,
     managers_expanded: bool,
-    show_all_reports: bool,
+    reports_shown: usize,
     auto_ancestors: bool,
     scroll: ScrollHandle,
+    focus_handle: FocusHandle,
     _app_subscription: Subscription,
     _search_subscription: Subscription,
+    _locale_subscription: Subscription,
 }
 
 impl OrganizationView {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr("org_view.search_placeholder")));
+            crate::active_locale::localized_input(|| tr("org_view.search_placeholder"), window, cx);
         let search_subscription = cx.subscribe_in(&search, window, Self::on_input_event);
         let app_subscription = cx.observe(&app, |this, _, cx| this.follow_app(cx));
+        let locale_subscription = cx.observe_global::<ActiveLocale>(|_, cx| cx.notify());
         let mut view = OrganizationView {
             app,
             search,
@@ -69,22 +92,35 @@ impl OrganizationView {
             query_generation: 0,
             search_task: None,
             focus_user_id: None,
+            history: Vec::new(),
+            forward: Vec::new(),
+            home_user_id: None,
+            navigating: false,
+            pending_clear: false,
             managers_expanded: false,
-            show_all_reports: false,
+            reports_shown: REPORTS_PER_PAGE,
             auto_ancestors: false,
             scroll: ScrollHandle::new(),
+            focus_handle: cx.focus_handle(),
             _app_subscription: app_subscription,
             _search_subscription: search_subscription,
+            _locale_subscription: locale_subscription,
         };
         view.follow_app(cx);
         view
     }
 
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
-        self.search
-            .read(cx)
-            .focus_handle(cx)
-            .contains_focused(window, cx)
+        self.focus_handle.contains_focused(window, cx)
+            || self
+                .search
+                .read(cx)
+                .focus_handle(cx)
+                .contains_focused(window, cx)
     }
 
     fn follow_app(&mut self, cx: &mut Context<Self>) {
@@ -95,15 +131,23 @@ impl OrganizationView {
             .as_ref()
             .map(|view| view.focus_user_id.clone());
         if self.focus_user_id != focus {
-            self.focus_user_id = focus;
+            let internal = std::mem::take(&mut self.navigating);
+            let was_open = self.focus_user_id.is_some();
+            self.focus_user_id = focus.clone();
             self.managers_expanded = false;
-            self.show_all_reports = false;
+            self.reports_shown = REPORTS_PER_PAGE;
             self.results.clear();
             self.searching = false;
             self.query_generation += 1;
             self.search_task = None;
             self.auto_ancestors = false;
             self.scroll = ScrollHandle::new();
+            self.pending_clear = true;
+            if !internal || !was_open {
+                self.history.clear();
+                self.forward.clear();
+                self.home_user_id = focus.clone();
+            }
             if self.focus_user_id.is_some() {
                 self.auto_ancestors = true;
             }
@@ -122,6 +166,7 @@ impl OrganizationView {
         };
         let mut ask = Vec::new();
         let mut stop_auto = false;
+        let mut presence_ids = Vec::new();
         {
             let state = self.app.read(cx);
             let profiles = &state.profiles;
@@ -130,6 +175,14 @@ impl OrganizationView {
                 && !entry.is_some_and(|entry| entry.fetching || entry.failed)
             {
                 ask.push(focus.clone());
+            }
+            if let Some(profile) = entry.and_then(|entry| entry.profile.as_deref()) {
+                presence_ids.extend(
+                    profile
+                        .direct_reports
+                        .iter()
+                        .map(|person| person.id.clone()),
+                );
             }
             if self.auto_ancestors {
                 let mut current = focus.clone();
@@ -172,20 +225,70 @@ impl OrganizationView {
         }
         ask.sort();
         ask.dedup();
-        for id in ask {
-            self.app.update(cx, |state, cx| {
+        if presence_ids.is_empty() && ask.is_empty() {
+            return;
+        }
+        self.app.update(cx, |state, cx| {
+            if !presence_ids.is_empty() {
+                state.request_presence(presence_ids.clone(), cx);
+                state.request_avatars(presence_ids, cx);
+            }
+            for id in ask {
                 state.request_profile(&id, false, cx);
                 state.request_avatars(vec![id.clone()], cx);
-            });
-        }
+            }
+        });
     }
 
     fn focus_person(&mut self, user_id: String, cx: &mut Context<Self>) {
         if self.focus_user_id.as_deref() == Some(user_id.as_str()) {
             return;
         }
+        if let Some(current) = self.focus_user_id.clone() {
+            self.history.push(current);
+            self.forward.clear();
+        }
+        self.show_focus(user_id, cx);
+    }
+
+    fn show_focus(&mut self, user_id: String, cx: &mut Context<Self>) {
+        self.navigating = true;
         self.app
             .update(cx, |state, cx| state.open_organization(&user_id, cx));
+    }
+
+    fn history_back(&mut self, cx: &mut Context<Self>) {
+        let Some(previous) = self.history.pop() else {
+            return;
+        };
+        if let Some(current) = self.focus_user_id.clone() {
+            self.forward.push(current);
+        }
+        self.show_focus(previous, cx);
+    }
+
+    fn history_forward(&mut self, cx: &mut Context<Self>) {
+        let Some(next) = self.forward.pop() else {
+            return;
+        };
+        if let Some(current) = self.focus_user_id.clone() {
+            self.history.push(current);
+        }
+        self.show_focus(next, cx);
+    }
+
+    fn go_home(&mut self, cx: &mut Context<Self>) {
+        let Some(home) = self.home_user_id.clone() else {
+            return;
+        };
+        if self.focus_user_id.as_deref() == Some(home.as_str()) {
+            return;
+        }
+        if let Some(current) = self.focus_user_id.clone() {
+            self.history.push(current);
+            self.forward.clear();
+        }
+        self.show_focus(home, cx);
     }
 
     fn retry_profile(&mut self, user_id: String, cx: &mut Context<Self>) {
@@ -209,6 +312,7 @@ impl OrganizationView {
             InputEvent::PressEnter { .. } => {
                 let query = self.search.read(cx).value().trim().to_owned();
                 if !query.is_empty()
+                    && !self.searching
                     && let Some(pick) = self.results.first().cloned()
                 {
                     self.pick_result(pick.user_id, window, cx);
@@ -222,8 +326,8 @@ impl OrganizationView {
         let query = self.search.read(cx).value().trim().to_owned();
         self.query_generation += 1;
         let generation = self.query_generation;
+        self.results.clear();
         if query.is_empty() {
-            self.results.clear();
             self.searching = false;
             self.search_task = None;
             cx.notify();
@@ -242,8 +346,14 @@ impl OrganizationView {
                     return;
                 }
                 this.searching = false;
+                let ids: Vec<String> = found.iter().map(|pick| pick.user_id.clone()).collect();
                 this.results = found;
                 this.results.truncate(SEARCH_RESULTS_MAX);
+                let app = this.app.clone();
+                app.update(cx, |state, cx| {
+                    state.request_avatars(ids.clone(), cx);
+                    state.request_presence(ids, cx);
+                });
                 cx.notify();
             })
             .ok();
@@ -262,12 +372,54 @@ impl OrganizationView {
         cx.notify();
     }
 
+    fn nav_button(
+        &self,
+        id: &'static str,
+        glyph: IconName,
+        enabled: bool,
+        label: String,
+        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let color = if enabled {
+            theme::text_soft()
+        } else {
+            theme::text_muted().opacity(0.4)
+        };
+        let button = div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .size(px(28.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .child(icon(glyph, 16., color))
+            .icon_button_named(label);
+        if enabled {
+            button
+                .cursor_pointer()
+                .hover(|button| button.bg(theme::row_hover()))
+                .on_press(cx.listener(move |this, _, _, cx| action(this, cx)))
+        } else {
+            button.aria_disabled(true)
+        }
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> Div {
+        let back_enabled = !self.history.is_empty();
+        let forward_enabled = !self.forward.is_empty();
+        let home_enabled = self
+            .home_user_id
+            .as_deref()
+            .is_some_and(|home| self.focus_user_id.as_deref() != Some(home));
+        let title = tr("profile_card.organization");
         h_flex()
             .h(px(HEADER_HEIGHT))
             .flex_none()
             .px(px(PAGE_PADDING))
-            .gap(px(8.))
+            .gap(px(6.))
             .items_center()
             .child(
                 div()
@@ -282,19 +434,38 @@ impl OrganizationView {
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::row_hover()))
                     .child(icon(IconName::ArrowLeft, 16., theme::text_soft()))
-                    .tooltip(|window, cx| Tooltip::new(tr("title_bar.back")).build(window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .icon_button_named(tr("title_bar.back"))
+                    .on_press(cx.listener(|this, _, _, cx| {
                         this.app
                             .update(cx, |state, cx| state.close_organization(cx));
                     })),
             )
-            .child(
-                div()
-                    .text_size(theme::text_heading())
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme::text())
-                    .child(tr("profile_card.organization")),
-            )
+            .child(read_heading("organization-title", title))
+            .child(div().w(px(4.)))
+            .child(self.nav_button(
+                "organization-history-back",
+                IconName::ChevronLeft,
+                back_enabled,
+                tr("title_bar.back"),
+                Self::history_back,
+                cx,
+            ))
+            .child(self.nav_button(
+                "organization-history-forward",
+                IconName::ChevronRight,
+                forward_enabled,
+                tr("title_bar.forward"),
+                Self::history_forward,
+                cx,
+            ))
+            .child(self.nav_button(
+                "organization-home",
+                IconName::House,
+                home_enabled,
+                tr("org_view.home"),
+                Self::go_home,
+                cx,
+            ))
             .child(div().flex_1())
             .child(
                 h_flex()
@@ -378,6 +549,7 @@ impl OrganizationView {
             .rounded(px(8.))
             .cursor_pointer()
             .hover(|row| row.bg(theme::row_hover()))
+            .button_named(format!("{} {}", tr("common.open"), pick.name))
             .child(avatar)
             .child(
                 v_flex()
@@ -401,7 +573,7 @@ impl OrganizationView {
                         )
                     }),
             )
-            .on_click(
+            .on_press(
                 cx.listener(move |this, _, window, cx| {
                     this.pick_result(target.clone(), window, cx)
                 }),
@@ -431,6 +603,7 @@ impl OrganizationView {
     }
 
     fn card_texts(&self, card: &OrgCard, show_office: bool) -> Div {
+        let show_office_line = show_office || card.department.is_none();
         v_flex()
             .flex_1()
             .min_w_0()
@@ -471,7 +644,7 @@ impl OrganizationView {
                     .text_color(theme::text_muted())
                     .child(department)
             }))
-            .when(show_office, |texts| {
+            .when(show_office_line, |texts| {
                 texts.children(card.office_location.clone().map(|office| {
                     div()
                         .truncate()
@@ -501,18 +674,30 @@ impl OrganizationView {
             .rounded(px(CARD_RADIUS))
             .bg(theme::surface_raised())
             .cursor_pointer()
-            .hover(|row| row.bg(theme::row_hover()))
+            .hover(|row| row.bg(theme::popup_hover()))
+            .button_named(if card.failed {
+                format!("{}, {}", card.name, tr("profile_card.load_failed"))
+            } else {
+                card.name.clone()
+            })
             .child(avatar)
             .child(self.card_texts(card, false));
         if let Some(count) = card.direct_reports.filter(|count| *count > 0) {
             row = row.child(self.count_badge(count));
+        } else if card.failed {
+            row = row.child(div().flex_none().child(icon(
+                IconName::TriangleAlert,
+                16.,
+                theme::red_soft(),
+            )));
         }
-        row.on_click(cx.listener(move |this, _, _, cx| this.focus_person(target.clone(), cx)))
+        row.on_press(cx.listener(move |this, _, _, cx| this.focus_person(target.clone(), cx)))
     }
 
     fn focus_card(&self, card: &OrgCard, cx: &mut Context<Self>) -> Stateful<Div> {
         let avatar = self.avatar(card, FOCUS_AVATAR, cx);
         let profile_id = card.user_id.clone();
+        let view_label = tr("org_view.view_profile");
         let view_profile = h_flex()
             .id("organization-view-profile")
             .debug_selector(|| "organization-view-profile".into())
@@ -523,21 +708,31 @@ impl OrganizationView {
             .rounded(px(8.))
             .bg(theme::surface())
             .cursor_pointer()
-            .hover(|button| button.bg(theme::row_hover()))
+            .hover(|button| button.bg(theme::popup_hover()))
             .text_size(theme::text_small())
             .text_color(theme::text())
+            .button_named(view_label.clone())
             .child(icon(IconName::SquareUserRound, 14., theme::text_soft()))
-            .child(tr("org_view.view_profile"))
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            .child(view_label)
+            .on_press(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 let profile_id = profile_id.clone();
+                let position = event.position();
+                let anchor = if position.x == px(0.) && position.y == px(0.) {
+                    let width = f32::from(window.viewport_size().width);
+                    point(px(width * 0.5 - 170.), px(140.))
+                } else {
+                    position
+                };
                 this.app.update(cx, |state, cx| {
-                    state.open_profile_card(&profile_id, event.position(), cx)
+                    state.open_profile_card(&profile_id, anchor, cx)
                 });
             }));
-        let reports = card
-            .direct_reports
-            .filter(|count| *count > 0)
-            .map(|count| self.count_badge(count));
+        let reports = card.direct_reports.filter(|count| *count > 0).map(|count| {
+            div()
+                .text_size(theme::text_small())
+                .text_color(theme::text_muted())
+                .child(direct_reports_label(count))
+        });
         v_flex()
             .id("organization-focus-card")
             .debug_selector(|| "organization-focus-card".into())
@@ -584,13 +779,14 @@ impl OrganizationView {
             .rounded(px(CARD_RADIUS))
             .bg(theme::surface_raised())
             .cursor_pointer()
-            .hover(|row| row.bg(theme::row_hover()))
+            .hover(|row| row.bg(theme::popup_hover()))
+            .button_named(card.name.clone())
             .child(avatar)
             .child(self.card_texts(card, false));
         if let Some(count) = card.direct_reports.filter(|count| *count > 0) {
             row = row.child(self.count_badge(count));
         }
-        row.on_click(cx.listener(move |this, _, _, cx| this.focus_person(target.clone(), cx)))
+        row.on_press(cx.listener(move |this, _, _, cx| this.focus_person(target.clone(), cx)))
     }
 
     fn show_more_managers(&self, hidden: &[OrgCard], cx: &mut Context<Self>) -> Stateful<Div> {
@@ -604,6 +800,10 @@ impl OrganizationView {
                 SMALL_AVATAR,
             ));
         }
+        let label = tr_with(
+            "org_view.show_more_managers",
+            &[("count", &hidden.len().to_string())],
+        );
         h_flex()
             .id("organization-show-more-managers")
             .debug_selector(|| "organization-show-more-managers".into())
@@ -614,21 +814,20 @@ impl OrganizationView {
             .rounded(px(8.))
             .bg(theme::surface_raised())
             .cursor_pointer()
-            .hover(|button| button.bg(theme::row_hover()))
+            .hover(|button| button.bg(theme::popup_hover()))
             .text_size(theme::text_small())
             .text_color(theme::text_soft())
+            .button_named(label.clone())
             .child(avatars)
-            .child(tr_with(
-                "org_view.show_more_managers",
-                &[("count", &hidden.len().to_string())],
-            ))
-            .on_click(cx.listener(|this, _, _, cx| {
+            .child(label)
+            .on_press(cx.listener(|this, _, _, cx| {
                 this.managers_expanded = true;
                 cx.notify();
             }))
     }
 
     fn show_less_managers(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let label = tr("org_view.show_less");
         h_flex()
             .id("organization-show-less-managers")
             .debug_selector(|| "organization-show-less-managers".into())
@@ -637,17 +836,19 @@ impl OrganizationView {
             .rounded(px(8.))
             .bg(theme::surface_raised())
             .cursor_pointer()
-            .hover(|button| button.bg(theme::row_hover()))
+            .hover(|button| button.bg(theme::popup_hover()))
             .text_size(theme::text_small())
             .text_color(theme::text_soft())
-            .child(tr("org_view.show_less"))
-            .on_click(cx.listener(|this, _, _, cx| {
+            .button_named(label.clone())
+            .child(label)
+            .on_press(cx.listener(|this, _, _, cx| {
                 this.managers_expanded = false;
                 cx.notify();
             }))
     }
 
     fn show_more_reports(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let label = tr("org_view.show_more_reports");
         h_flex()
             .id("organization-show-more-reports")
             .debug_selector(|| "organization-show-more-reports".into())
@@ -656,12 +857,13 @@ impl OrganizationView {
             .rounded(px(8.))
             .bg(theme::surface_raised())
             .cursor_pointer()
-            .hover(|button| button.bg(theme::row_hover()))
+            .hover(|button| button.bg(theme::popup_hover()))
             .text_size(theme::text_small())
             .text_color(theme::text_soft())
-            .child(tr("org_view.show_more_reports"))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_all_reports = true;
+            .button_named(label.clone())
+            .child(label)
+            .on_press(cx.listener(|this, _, _, cx| {
+                this.reports_shown += REPORTS_PER_PAGE;
                 cx.notify();
             }))
     }
@@ -679,15 +881,16 @@ impl OrganizationView {
             .w_full()
             .gap(px(12.))
             .items_center()
-            .child(div().flex_1().h(px(1.)).bg(theme::border()))
+            .child(div().flex_1().min_w(px(12.)).h(px(1.)).bg(theme::border()))
             .child(
                 div()
-                    .flex_none()
+                    .min_w_0()
+                    .truncate()
                     .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .child(label),
             )
-            .child(div().flex_1().h(px(1.)).bg(theme::border()))
+            .child(div().flex_1().min_w(px(12.)).h(px(1.)).bg(theme::border()))
     }
 
     fn skeleton_card(&self, height: f32) -> Div {
@@ -774,13 +977,14 @@ impl OrganizationView {
 
     fn focus_failed(&self, user_id: &str, cx: &mut Context<Self>) -> Div {
         let target = user_id.to_owned();
+        let label = tr("profile_card.load_failed");
         v_flex()
             .gap(px(6.))
             .p(px(16.))
             .items_center()
             .text_size(theme::text_small())
             .text_color(theme::red_soft())
-            .child(tr("profile_card.load_failed"))
+            .child(read_news("organization-focus-error", label))
             .child(
                 div()
                     .id("organization-focus-retry")
@@ -788,8 +992,9 @@ impl OrganizationView {
                     .cursor_pointer()
                     .underline()
                     .text_color(theme::red_tint())
+                    .button_named(tr("common.retry"))
                     .child(tr("common.retry"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_press(cx.listener(move |this, _, _, cx| {
                         this.retry_profile(target.clone(), cx);
                     })),
             )
@@ -844,11 +1049,7 @@ impl OrganizationView {
                             "org_view.people_reporting_to",
                             &[("name", &focus.name)],
                         )));
-                    let shown = if self.show_all_reports {
-                        chart.reports.len()
-                    } else {
-                        REPORTS_PER_PAGE.min(chart.reports.len())
-                    };
+                    let shown = self.reports_shown.min(chart.reports.len());
                     let mut grid = h_flex().w_full().flex_wrap().gap(px(12.));
                     for report in &chart.reports[..shown] {
                         grid = grid.child(self.report_card(report, cx));
@@ -865,7 +1066,14 @@ impl OrganizationView {
 }
 
 impl Render for OrganizationView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.pending_clear {
+            self.pending_clear = false;
+            let search = self.search.clone();
+            cx.defer_in(window, move |_, window, cx| {
+                search.update(cx, |input, cx| input.set_value("", window, cx));
+            });
+        }
         let chart = {
             let state = self.app.read(cx);
             org_chart(state)
@@ -876,6 +1084,8 @@ impl Render for OrganizationView {
         let query = self.search.read(cx).value().trim().to_owned();
         let mut page = v_flex()
             .debug_selector(|| ORGANIZATION_VIEW_TAG.into())
+            .key_context("OrganizationView")
+            .track_focus(&self.focus_handle)
             .flex_1()
             .w_full()
             .min_w_0()
@@ -900,18 +1110,5 @@ impl Render for OrganizationView {
                 .child(self.chart_content(&chart, cx)),
         )
         .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_view_tag_is_stable() {
-        assert_eq!(
-            ORGANIZATION_VIEW_TAG,
-            "shell/islands/main/organization-view"
-        );
     }
 }

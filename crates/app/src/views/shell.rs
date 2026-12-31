@@ -796,7 +796,7 @@ impl AppShell {
             cx.new(|cx| InAppNotifications::new(center, cx))
         };
         let user_input = cx.global::<UserInputHandle>().0.clone();
-        let escape_observation = cx.observe_keystrokes(|this, event, _, cx| {
+        let escape_observation = cx.observe_keystrokes(|this, event, window, cx| {
             this.user_input.touch();
             if event.keystroke.key == "escape" && event.action.is_none() {
                 // The page takes Escape itself while it has the keyboard; this covers the frame.
@@ -805,6 +805,10 @@ impl AppShell {
                 this.close_rail_flyout(cx);
                 this.state
                     .update(cx, |state, cx| state.escape_call_fullscreen(cx));
+                if !this.covers_calendar(window, cx) && this.state.read(cx).organization.is_some() {
+                    this.state
+                        .update(cx, |state, cx| state.close_organization(cx));
+                }
             }
         });
         let appearance_observation = cx.observe_window_appearance(window, |_, window, cx| {
@@ -1951,6 +1955,7 @@ impl AppShell {
             || state.manage_team.is_some()
             || state.join_teams.is_some()
             || state.search_page.is_some()
+            || state.organization.is_some()
             || state.document.is_some();
         !hides_conversation && self.conversation.read(cx).picks_cloud_files(cx)
     }
@@ -2001,6 +2006,10 @@ impl AppShell {
             Some(lightbox) => {
                 let handle = lightbox.focus_handle(cx);
                 window.focus(&handle, cx)
+            }
+            None if self.state.read(cx).organization.is_some() => {
+                let handle = self.organization_view.read(cx).focus_handle();
+                handle.focus(window, cx);
             }
             // The search page can cover it while its tab stays chosen.
             None if self.sidebar.read(cx).tab() == SidebarTab::Calendar
@@ -2552,6 +2561,7 @@ impl Render for AppShell {
                 this.state.update(cx, |state, cx| {
                     state.close_quick_view(cx);
                     state.close_search_page(cx);
+                    state.close_organization(cx);
                     state.close_document(cx);
                 });
                 this.conversation

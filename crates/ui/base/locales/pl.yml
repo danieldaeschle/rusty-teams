@@ -3559,6 +3559,7 @@ post_card:
   post: "Wpis"
   post_in_channel: "Opublikuj w kanale"
 org_view:
+  home: "Strona główna"
   people_reporting_to: "Osoby raportujące do: %{name}"
   search_placeholder: "Wyszukaj osobę"
   show_less: "Pokaż mniej"

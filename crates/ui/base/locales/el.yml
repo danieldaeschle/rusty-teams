@@ -3559,6 +3559,7 @@ post_card:
   post: "Δημοσίευση"
   post_in_channel: "Δημοσίευση στο κανάλι"
 org_view:
+  home: "Αρχική"
   people_reporting_to: "Άτομα που αναφέρουν σε %{name}"
   search_placeholder: "Αναζήτηση ατόμου"
   show_less: "Λιγότερα"

@@ -3559,6 +3559,7 @@ post_card:
   post: "Bài đăng"
   post_in_channel: "Đăng trong kênh"
 org_view:
+  home: "Trang chủ"
   people_reporting_to: "Những người báo cáo cho %{name}"
   search_placeholder: "Tìm kiếm một người"
   show_less: "Hiển thị ít hơn"

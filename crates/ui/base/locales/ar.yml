@@ -3559,6 +3559,7 @@ post_card:
   post: "منشور"
   post_in_channel: "النشر في القناة"
 org_view:
+  home: "الرئيسية"
   people_reporting_to: "الأشخاص الذين يقدمون تقارير إلى %{name}"
   search_placeholder: "البحث عن شخص"
   show_less: "عرض أقل"

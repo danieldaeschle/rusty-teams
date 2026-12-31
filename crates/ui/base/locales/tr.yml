@@ -3559,6 +3559,7 @@ post_card:
   post: Gönder
   post_in_channel: "Kanala gönder"
 org_view:
+  home: "Giriş"
   people_reporting_to: "%{name} kişisine bağlı kişiler"
   search_placeholder: "Kişi ara"
   show_less: "Daha az göster"

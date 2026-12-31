@@ -3559,6 +3559,7 @@ post_card:
   post: "貼文"
   post_in_channel: "在頻道中張貼"
 org_view:
+  home: "首頁"
   people_reporting_to: "向 %{name} 報告的人員"
   search_placeholder: "搜尋人員"
   show_less: "顯示較少"

@@ -71,11 +71,8 @@ pub fn manager_chain(profiles: &ProfileCache, focus: &str) -> Vec<OrgPerson> {
         if !seen.insert(manager.id.clone()) {
             break;
         }
+        current = manager.id.clone();
         chain.push(manager.clone());
-        current = chain
-            .last()
-            .map(|manager| manager.id.clone())
-            .unwrap_or_default();
     }
     chain.reverse();
     chain
@@ -93,6 +90,8 @@ pub struct OrgCard {
     pub is_you: bool,
     /// Direct reports count when the person's profile is loaded.
     pub direct_reports: Option<usize>,
+    /// Loading this person's profile failed; the card comes from the manager's or parent's list.
+    pub failed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,6 +174,10 @@ fn card_for(state: &AppState, user_id: &str, fallback: Option<&OrgPerson>) -> Or
         presence: presence_for(state, user_id, profile),
         is_you: is_you(state, user_id),
         direct_reports: profile.map(|profile| profile.direct_reports.len()),
+        failed: state
+            .profiles
+            .get(user_id)
+            .is_some_and(|entry| entry.failed && entry.profile.is_none()),
     }
 }
 
@@ -230,12 +233,14 @@ pub fn org_chart(state: &AppState) -> Option<OrgChart> {
 mod tests {
     use std::sync::Arc;
 
+    use gpui_kit::{AppContext as _, TestAppContext};
     use teams_core::PersonProfile;
 
     use super::*;
+    use crate::app_state::Mode;
     use crate::profile_state::ProfileEntry;
 
-    fn person(id: &str, name: &str, manager: Option<&str>) -> OrgPerson {
+    fn person(id: &str, name: &str) -> OrgPerson {
         OrgPerson {
             id: id.to_owned(),
             display_name: Some(name.to_owned()),
@@ -248,7 +253,7 @@ mod tests {
     fn person_in(id: &str, name: &str, department: &str) -> OrgPerson {
         OrgPerson {
             department: Some(department.to_owned()),
-            ..person(id, name, None)
+            ..person(id, name)
         }
     }
 
@@ -256,7 +261,7 @@ mod tests {
         let mut entry = ProfileEntry::default();
         entry.profile = Some(Arc::new(PersonProfile {
             user_id: id.to_owned(),
-            display_name: Some(id.to_owned()),
+            display_name: None,
             job_title: None,
             department: None,
             company: None,
@@ -297,19 +302,15 @@ mod tests {
         let mut profiles = ProfileCache::new();
         profiles.insert(
             "me".into(),
-            profile("me", Some(person("lead", "Lead", None)), Vec::new()),
+            profile("me", Some(person("lead", "Lead")), Vec::new()),
         );
         profiles.insert(
             "lead".into(),
-            profile(
-                "lead",
-                Some(person("vp", "VP", None)),
-                vec![person("me", "Me", None)],
-            ),
+            profile("lead", Some(person("vp", "VP")), vec![person("me", "Me")]),
         );
         profiles.insert(
             "vp".into(),
-            profile("vp", None, vec![person("lead", "Lead", None)]),
+            profile("vp", None, vec![person("lead", "Lead")]),
         );
         let ids: Vec<String> = manager_chain(&profiles, "me")
             .into_iter()
@@ -323,7 +324,7 @@ mod tests {
         let mut profiles = ProfileCache::new();
         profiles.insert(
             "me".into(),
-            profile("me", Some(person("lead", "Lead", None)), Vec::new()),
+            profile("me", Some(person("lead", "Lead")), Vec::new()),
         );
         let chain = manager_chain(&profiles, "me");
         assert_eq!(chain.len(), 1);
@@ -333,14 +334,8 @@ mod tests {
     #[test]
     fn manager_chain_ignores_a_loop() {
         let mut profiles = ProfileCache::new();
-        profiles.insert(
-            "a".into(),
-            profile("a", Some(person("b", "B", None)), Vec::new()),
-        );
-        profiles.insert(
-            "b".into(),
-            profile("b", Some(person("a", "A", None)), Vec::new()),
-        );
+        profiles.insert("a".into(), profile("a", Some(person("b", "B")), Vec::new()));
+        profiles.insert("b".into(), profile("b", Some(person("a", "A")), Vec::new()));
         let ids: Vec<String> = manager_chain(&profiles, "a")
             .into_iter()
             .map(|person| person.id)
@@ -355,20 +350,13 @@ mod tests {
             vec![
                 (
                     "me",
-                    profile("me", Some(person("lead", "Lead", None)), Vec::new()),
+                    profile("me", Some(person("lead", "Lead")), Vec::new()),
                 ),
                 (
                     "lead",
-                    profile(
-                        "lead",
-                        Some(person("vp", "VP", None)),
-                        vec![person("me", "Me", None)],
-                    ),
+                    profile("lead", Some(person("vp", "VP")), vec![person("me", "Me")]),
                 ),
-                (
-                    "vp",
-                    profile("vp", None, vec![person("lead", "Lead", None)]),
-                ),
+                ("vp", profile("vp", None, vec![person("lead", "Lead")])),
             ],
         );
         let chart = org_chart(&state).unwrap();
@@ -394,11 +382,7 @@ mod tests {
                 ),
                 (
                     "ann",
-                    profile(
-                        "ann",
-                        Some(person("me", "Me", None)),
-                        vec![person("bob", "Bob", None)],
-                    ),
+                    profile("ann", Some(person("me", "Me")), vec![person("bob", "Bob")]),
                 ),
             ],
         );
@@ -429,5 +413,23 @@ mod tests {
             org_chart(&state).unwrap().focus,
             FocusState::Failed { ref user_id } if user_id == "me"
         ));
+    }
+
+    #[gpui_kit::test]
+    fn personal_account_has_no_organization_view(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| {
+            AppState::new(
+                store,
+                Mode {
+                    context: TeamsContext::Personal,
+                    ..Default::default()
+                },
+            )
+        });
+        app.update(cx, |state, cx| state.open_organization("me", cx));
+        assert!(app.read(cx).organization.is_none());
+        assert!(!app.read(cx).supports_organization());
     }
 }

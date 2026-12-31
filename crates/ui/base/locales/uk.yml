@@ -3559,6 +3559,7 @@ post_card:
   post: "Допис"
   post_in_channel: "Опублікувати в каналі"
 org_view:
+  home: "Головна"
   people_reporting_to: "Люди, які підпорядковуються %{name}"
   search_placeholder: "Пошук людини"
   show_less: "Показати менше"

@@ -3559,6 +3559,7 @@ post_card:
   post: "게시"
   post_in_channel: "채널에 게시"
 org_view:
+  home: "홈"
   people_reporting_to: "%{name}에게 보고하는 사람"
   search_placeholder: "사람 검색"
   show_less: "접기"

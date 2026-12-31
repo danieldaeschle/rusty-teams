@@ -3559,6 +3559,7 @@ post_card:
   post: "Postagem"
   post_in_channel: "Postar no canal"
 org_view:
+  home: "Início"
   people_reporting_to: "Pessoas que se reportam a %{name}"
   search_placeholder: "Pesquisar uma pessoa"
   show_less: "Mostrar menos"

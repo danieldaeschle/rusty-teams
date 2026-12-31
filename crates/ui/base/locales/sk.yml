@@ -3559,6 +3559,7 @@ post_card:
   post: "Príspevok"
   post_in_channel: "Uverejniť v kanáli"
 org_view:
+  home: "Domov"
   people_reporting_to: "Osoby, ktoré hlásia %{name}"
   search_placeholder: "Hľadať osobu"
   show_less: "Zobraziť menej"

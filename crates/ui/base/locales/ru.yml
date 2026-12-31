@@ -3559,6 +3559,7 @@ post_card:
   post: "Опубликовать"
   post_in_channel: "Опубликовать в канале"
 org_view:
+  home: "Главная"
   people_reporting_to: "Сотрудники, подчиняющиеся %{name}"
   search_placeholder: "Поиск человека"
   show_less: "Показать меньше"

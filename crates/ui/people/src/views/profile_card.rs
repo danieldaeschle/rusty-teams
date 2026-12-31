@@ -427,8 +427,8 @@ impl ProfileCard {
         let followed = self.app.read(cx).is_presence_followed(&user_id);
         let (follow_id, follow_name) = (user_id.clone(), name.clone());
         let org_id = user_id.clone();
-        let organization_action = self
-            .icon_action(
+        let organization_action = self.app.read(cx).supports_organization().then(|| {
+            self.icon_action(
                 "profile-organization",
                 IconName::Network,
                 tr("profile_card.organization"),
@@ -439,7 +439,8 @@ impl ProfileCard {
                 this.app
                     .update(cx, |state, cx| state.open_organization(&org_id, cx));
                 this.close(cx);
-            }));
+            }))
+        });
         h_flex()
             .flex_wrap()
             .gap(px(8.))
@@ -459,7 +460,9 @@ impl ProfileCard {
                     })),
                 )
             })
-            .child(organization_action)
+            .when_some(organization_action, |row, organization_action| {
+                row.child(organization_action)
+            })
             .when(!is_me, |row| {
                 row.child(
                     self.icon_action(
@@ -997,7 +1000,10 @@ fn icon_action(id: &'static str, glyph: IconName, label: String) -> Stateful<Div
 }
 
 fn action_hint(id: &'static str, label: String) -> Div {
-    let starts_left = matches!(id, "profile-video-call" | "profile-audio-call");
+    let starts_left = matches!(
+        id,
+        "profile-video-call" | "profile-audio-call" | "profile-organization"
+    );
     div()
         .debug_selector(|| "profile-action-hint".into())
         .absolute()
