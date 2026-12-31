@@ -1,7 +1,7 @@
 //! The full view's actions for an invited person, in the order of Outlook's meeting toolbar.
 
 use app_base::print_page::PrintRow;
-use app_ui_kit::spoken::read_text;
+use app_ui_kit::spoken::{joined, read_text};
 use chatsvc::{
     CalendarEvent, CalendarSource, EventAttendee, EventChange, EventReminder, Reply, ResponseType,
     ShowAs,
@@ -534,6 +534,10 @@ impl EventPeek {
             .disabled(busy)
             .label(show_as_label(current))
             .tooltip(tr("calls.meeting.show_as"))
+            .accessibility_label(joined([
+                tr("calls.meeting.show_as"),
+                show_as_label(current),
+            ]))
             .dropdown_caret(true)
             .dropdown_menu(move |menu, _, _| {
                 ShowAs::ALL.into_iter().fold(menu, |menu, show_as| {
@@ -550,20 +554,16 @@ impl EventPeek {
     fn reminder_button(&self, busy: bool, cx: &mut Context<Self>) -> AnyElement {
         let (peek, current) = (cx.entity(), self.event.reminder);
         let choices = reminder_choices(current);
+        let chosen = current.map(choice_label).unwrap_or_default();
         Button::new("calendar-peek-reminder")
             .ghost()
             .disabled(busy)
             .icon(IconName::AlarmClock)
             .tooltip(tr("calendar.actions.reminder"))
+            .accessibility_label(joined([tr("calendar.actions.reminder"), chosen]))
             .dropdown_menu(move |menu, _, _| {
                 choices.iter().fold(menu, |menu, reminder| {
-                    let label = match reminder {
-                        EventReminder::Off => tr("calendar.actions.reminder_off"),
-                        EventReminder::MinutesBefore(WEEK_MINUTES) => {
-                            tr("calendar.actions.week_before")
-                        }
-                        EventReminder::MinutesBefore(minutes) => reminder_label(*minutes),
-                    };
+                    let label = choice_label(*reminder);
                     menu.item(Self::change_item(
                         &peek,
                         PopupMenuItem::new(label).checked(Some(*reminder) == current),
@@ -583,8 +583,10 @@ impl EventPeek {
             return None;
         }
         let peek = cx.entity();
+        let spoken = [vec![tr("calendar.actions.categorize")], current.clone()].concat();
         Some(
             Button::new("calendar-peek-categories")
+                .accessibility_label(joined(spoken))
                 .ghost()
                 .disabled(busy)
                 .icon(IconName::Tag)
@@ -624,6 +626,14 @@ impl EventPeek {
                 })
                 .into_any_element(),
         )
+    }
+}
+
+fn choice_label(reminder: EventReminder) -> String {
+    match reminder {
+        EventReminder::Off => tr("calendar.actions.reminder_off"),
+        EventReminder::MinutesBefore(WEEK_MINUTES) => tr("calendar.actions.week_before"),
+        EventReminder::MinutesBefore(minutes) => reminder_label(minutes),
     }
 }
 

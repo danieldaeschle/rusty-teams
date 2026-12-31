@@ -1753,7 +1753,7 @@ impl AppShell {
             window,
             |this, _, _: &StartDialogEvent, window, cx| {
                 this.agent_dialog = None;
-                window.focus(&this.focus_handle, cx);
+                this.restore_focus(window, cx);
                 cx.notify();
             },
         )
@@ -2012,11 +2012,25 @@ impl AppShell {
         }
     }
 
+    /// The card of a meeting, unless one of the windows drawn over it is open.
+    fn uncovered_meeting(&self) -> Option<&Entity<EventPeek>> {
+        let covered = self.shortcuts_dialog.is_some()
+            || self.agent_dialog.is_some()
+            || self.settings_dialog.is_some()
+            || self.profile_card.is_some()
+            || self.citation_card.is_some();
+        self.calendar_event_peek.as_ref().filter(|_| !covered)
+    }
+
     pub(crate) fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.lightbox {
             Some(lightbox) => {
                 let handle = lightbox.focus_handle(cx);
                 window.focus(&handle, cx)
+            }
+            // Its buttons wait for the answer to a change, and a button that waits has no focus.
+            None if let Some(meeting) = self.uncovered_meeting() => {
+                window.focus(&meeting.focus_handle(cx), cx)
             }
             None if self.state.read(cx).organization.is_some() => {
                 let handle = self.organization_view.read(cx).focus_handle();
