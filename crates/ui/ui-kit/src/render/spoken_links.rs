@@ -32,13 +32,22 @@ pub fn hidden_addresses(blocks: &[Block]) -> Vec<String> {
 
 /// Words often leave out how an address starts.
 fn shows_address(link: &SpokenLink) -> bool {
-    let words = link.words.trim_end_matches('/');
-    let url = link.url.trim_end_matches('/');
+    let words = without_root_slash(&link.words);
+    let url = without_root_slash(&link.url);
     let usual_start = match words.contains('@') {
         true => "mailto:",
         false => "https://",
     };
     words == url || url.strip_prefix(usual_start) == Some(words)
+}
+
+/// Only a whole site has the same address with and without its last slash.
+fn without_root_slash(address: &str) -> &str {
+    let site = address.split_once("://").map_or(address, |(_, site)| site);
+    match site.strip_suffix('/') {
+        Some(host) if !host.contains(['/', '?', '#']) => &address[..address.len() - 1],
+        _ => address,
+    }
 }
 
 /// The links that open something. One with a bold word or code in it comes in several segments.
@@ -252,6 +261,13 @@ mod tests {
         assert_eq!(longer.len(), 1);
         assert_eq!(hidden("https://bank.test", "http://bank.test").len(), 1);
         assert_eq!(hidden("ann@bank.test", "https://ann@bank.test").len(), 1);
+        for end in ["/?id=1", "/a", "/#top"] {
+            let (words, url) = (
+                format!("bank.test{end}"),
+                format!("https://bank.test{end}/"),
+            );
+            assert_eq!(hidden(&words, &url).len(), 1, "{words}");
+        }
         for shown in ["https://bank.test", "bank.test/", "https://bank.test/"] {
             assert_eq!(hidden(shown, "https://bank.test/"), [""; 0], "{shown}");
         }
