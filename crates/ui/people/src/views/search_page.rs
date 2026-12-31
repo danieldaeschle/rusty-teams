@@ -89,10 +89,9 @@ pub struct SearchPageView {
     status: Status,
     session: SearchSession,
     generation: u64,
-    /// What this computer has is still being looked up.
-    cache_pending: bool,
-    /// Requests for found chats that are in none of the lists on the left.
-    hidden_lookups: usize,
+    /// Lookups of this search that can still bring results: in what this computer has, and for
+    /// found chats that are in none of the lists on the left.
+    pending_lookups: usize,
     scroll: ScrollHandle,
     _subscriptions: [Subscription; 2],
 }
@@ -151,8 +150,7 @@ impl SearchPageView {
             status: Status::Ready,
             session: SearchSession::new(),
             generation: 0,
-            cache_pending: false,
-            hidden_lookups: 0,
+            pending_lookups: 0,
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
@@ -292,8 +290,7 @@ impl SearchPageView {
         self.more_available = false;
         self.scroll.set_offset(Default::default());
         self.status = Status::Ready;
-        self.cache_pending = false;
-        self.hidden_lookups = 0;
+        self.pending_lookups = 0;
         cx.notify();
         if self.search_known(cx) {
             self.ask_teams(cx);
@@ -332,7 +329,7 @@ impl SearchPageView {
         let generation = self.generation;
         let filters = self.filters_in_use();
         let conversations = self.conversations.clone();
-        self.cache_pending = true;
+        self.pending_lookups += 1;
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn(async move {
@@ -341,7 +338,7 @@ impl SearchPageView {
                 .await;
             this.update(cx, |view, cx| {
                 if view.generation == generation {
-                    view.cache_pending = false;
+                    view.pending_lookups -= 1;
                     // The labels of the dates depend on settings of the main thread.
                     view.local_messages = message_results(
                         found,
@@ -579,14 +576,14 @@ impl SearchPageView {
         if unknown.is_empty() {
             return;
         }
-        self.hidden_lookups += 1;
+        self.pending_lookups += 1;
         let generation = self.generation;
         let receiver = runtime::spawn(async move { engine.chats_outside_the_list(unknown).await });
         cx.spawn(async move |this, cx| {
             let chats = receiver.await.unwrap_or_default();
             this.update(cx, |view, cx| {
                 if view.generation == generation {
-                    view.hidden_lookups -= 1;
+                    view.pending_lookups -= 1;
                 }
                 view.add_hidden_chats(chats, cx)
             })
@@ -1089,7 +1086,7 @@ impl SearchPageView {
 
     /// False while a lookup can still bring the first results.
     fn is_settled(&self) -> bool {
-        self.status != Status::Ready || !(self.cache_pending || self.hidden_lookups > 0)
+        self.status != Status::Ready || self.pending_lookups == 0
     }
 
     /// Said once for each search, and again when more results came. The All tab shows only the
@@ -1481,11 +1478,26 @@ mod tests {
         assert!(!settled(cx), "the messages of this computer are missing");
         cx.run_until_parked();
         assert!(settled(cx));
-        view.update(cx, |view, _| view.hidden_lookups = 1);
+        view.update(cx, |view, _| view.pending_lookups = 1);
         assert!(!settled(cx), "a found chat is still unknown");
         view.update(cx, |view, cx| view.search(cx));
         cx.run_until_parked();
         assert!(settled(cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_new_language_during_a_search_waits_for_both_lookups(cx: &mut TestAppContext) {
+        let (_, view) = open_page(cx);
+        view.update(cx, |view, cx| {
+            view.search_cache("nowhere".into(), cx);
+            view.search_cache("nowhere".into(), cx);
+        });
+        let mut settled = Vec::new();
+        while cx.executor().tick() {
+            settled.push(view.read_with(cx, |view, _| (view.pending_lookups, view.is_settled())));
+        }
+        assert!(settled.contains(&(1, false)), "{settled:?}");
+        assert_eq!(settled.last(), Some(&(0, true)));
     }
 
     #[gpui_kit::test]
