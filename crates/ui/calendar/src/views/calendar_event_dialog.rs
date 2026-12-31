@@ -6,7 +6,10 @@ use std::sync::Arc;
 use app_base::format::Zone;
 use app_ui_kit::layout::{COMFY_RUNWAY_WIDTH, SIDEBAR_WIDTH};
 use app_ui_kit::render::hooks::open_link;
-use app_ui_kit::render::{Block, layout_blocks, render_blocks, strip_image_placeholders};
+use app_ui_kit::render::{
+    Block, blocks_words, layout_blocks, render_blocks, strip_image_placeholders,
+};
+use app_ui_kit::spoken::{SpokenControl as _, joined, open_words, read_heading, read_text};
 use chatsvc::{
     CalendarEvent, CalendarSource, DialIn, EventAttendee, Reply, ResponseType, join_info_text,
 };
@@ -68,7 +71,10 @@ pub enum EventPeekEvent {
 }
 
 enum AgendaPart {
-    Blocks(Vec<Block>),
+    Text {
+        blocks: Vec<Block>,
+        spoken: SharedString,
+    },
     Image {
         url: String,
         link: Option<String>,
@@ -97,6 +103,12 @@ pub struct EventPeek {
 }
 
 impl EventEmitter<EventPeekEvent> for EventPeek {}
+
+impl Focusable for EventPeek {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
 
 impl EventPeek {
     pub fn new(
@@ -249,7 +261,8 @@ impl EventPeek {
                 CalendarBodyPart::Content(spans) => {
                     let blocks = strip_image_placeholders(layout_blocks(&spans));
                     if !blocks.is_empty() {
-                        parts.push(AgendaPart::Blocks(blocks));
+                        let spoken = without_drawn_lines(&blocks_words(&blocks)).into();
+                        parts.push(AgendaPart::Text { blocks, spoken });
                     }
                 }
                 CalendarBodyPart::Image {
@@ -304,8 +317,13 @@ impl EventPeek {
                 .iter()
                 .enumerate()
                 .map(|(index, part)| match part {
-                    AgendaPart::Blocks(blocks) => {
-                        render_blocks(blocks, &format!("calendar-peek-agenda-{index}"), false, cx)
+                    AgendaPart::Text { blocks, spoken } => {
+                        let id = format!("calendar-peek-agenda-{index}");
+                        div()
+                            .id(SharedString::from(format!("{id}-text")))
+                            .when(!spoken.is_empty(), |text| text.text_reading(spoken.clone()))
+                            .child(render_blocks(blocks, &id, false, cx))
+                            .into_any_element()
                     }
                     AgendaPart::Image {
                         url,
@@ -341,8 +359,11 @@ impl EventPeek {
             .body_preview
             .clone()
             .filter(|value| !value.is_empty())?;
+        let spoken = without_drawn_lines(&preview);
         Some(
             div()
+                .id("calendar-peek-preview")
+                .when(!spoken.is_empty(), |text| text.text_reading(spoken))
                 .w_full()
                 .min_w(px(0.))
                 .whitespace_normal()
@@ -375,20 +396,19 @@ impl EventPeek {
         } else if let Some(source) = prepared {
             (source.clone(), None)
         } else if loads && !failed {
-            return agenda_image_loading(index);
+            let loading = agenda_image_loading(index);
+            return image_control(loading, link, alt).into_any_element();
         } else {
-            return agenda_image_fallback(link, alt, index);
+            return missing_agenda_image(link, alt, index);
         };
         let (width, height) = agenda_image_size(declared_width, declared_height, natural);
-        let fallback_link = link.map(str::to_owned);
-        let fallback_alt = alt.map(str::to_owned);
+        let words = picture_words(link, alt);
+        let has_link = link.is_some();
         let image = img(bounded(source))
             .size_full()
             .object_fit(ObjectFit::Contain)
-            .with_loading(move || agenda_image_loading(index))
-            .with_fallback(move || {
-                agenda_image_fallback(fallback_link.as_deref(), fallback_alt.as_deref(), index)
-            });
+            .with_loading(move || agenda_image_loading(index).into_any_element())
+            .with_fallback(move || picture_caption(words.clone(), has_link).into_any_element());
         let frame = div()
             .id(ElementId::Name(
                 format!("calendar-agenda-image-{index}").into(),
@@ -401,19 +421,13 @@ impl EventPeek {
             .overflow_hidden()
             .bg(theme::code_surface())
             .child(image);
-        let frame = if let Some(link) = link {
-            frame.cursor_pointer().on_click({
-                let link = link.to_owned();
-                move |_, _, cx| open_link(&link, cx)
-            })
-        } else {
-            frame
-        };
-        frame.into_any_element()
+        image_control(frame, link, alt).into_any_element()
     }
 
-    fn toggle_expand(&mut self, cx: &mut Context<Self>) {
+    fn toggle_expand(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.expanded = !self.expanded;
+        // The button that was pressed is drawn anew, and would lose the keyboard.
+        window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 
@@ -488,7 +502,9 @@ impl EventPeek {
             } else {
                 IconName::Expand
             })
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_expand(cx)))
+            .accessibility_label(tr("settings.calendar.open_expanded"))
+            .toggled(self.expanded)
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_expand(window, cx)))
     }
 
     /// Google and the other Outlook calendars: which calendar owns the event.
@@ -510,10 +526,9 @@ impl EventPeek {
                 .items_center()
                 .child(icon(IconName::Calendar, theme::text_muted()))
                 .child(
-                    div()
+                    read_text("calendar-peek-calendar", name)
                         .text_size(theme::text_body())
-                        .text_color(theme::text())
-                        .child(name),
+                        .text_color(theme::text()),
                 ),
         )
     }
@@ -530,19 +545,26 @@ impl EventPeek {
                 .child(
                     v_flex()
                         .gap(px(2.))
-                        .children(self.event.reminders.iter().map(|minutes| {
-                            div()
-                                .text_size(theme::text_body())
-                                .text_color(theme::text())
-                                .child(reminder_label(*minutes))
-                        })),
+                        .children(self.event.reminders.iter().enumerate().map(
+                            |(index, minutes)| {
+                                let label = reminder_label(*minutes);
+                                let spoken = [tr("calendar.actions.reminder"), label.clone()];
+                                div()
+                                    .id(("calendar-peek-reminder-set", index))
+                                    .text_reading(joined(spoken))
+                                    .text_size(theme::text_body())
+                                    .text_color(theme::text())
+                                    .child(label)
+                            },
+                        )),
                 ),
         )
     }
 
     fn source_row(&self, _cx: &mut Context<Self>) -> Option<AnyElement> {
         let (title, url) = self.event.source_link.clone()?;
-        let open = url.clone();
+        let view = tr("calendar.peek.view_source");
+        let spoken = joined([view.clone(), title.clone()]);
         Some(
             h_flex()
                 .gap(px(ROW_GAP))
@@ -553,20 +575,21 @@ impl EventPeek {
                         .gap(px(2.))
                         .min_w(px(0.))
                         .child(
-                            div()
+                            read_text("calendar-peek-source", title)
                                 .text_size(theme::text_body())
                                 .text_color(theme::text())
-                                .whitespace_normal()
-                                .child(title),
+                                .whitespace_normal(),
                         )
                         .child(
                             div()
                                 .id("calendar-peek-view-source")
+                                .role(Role::Link)
+                                .aria_label(spoken)
                                 .text_size(theme::text_small())
                                 .text_color(theme::accent_text())
                                 .cursor_pointer()
-                                .child(tr("calendar.peek.view_source"))
-                                .on_click(move |_, _, cx| open_link(&open, cx)),
+                                .child(view)
+                                .on_press(move |_, _, cx| open_link(&url, cx)),
                         ),
                 )
                 .into_any_element(),
@@ -604,11 +627,10 @@ impl EventPeek {
             .justify_between()
             .gap(px(8.))
             .child(
-                div()
+                read_text("calendar-peek-calendar", calendar)
                     .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_muted())
-                    .child(calendar),
+                    .text_color(theme::text_muted()),
             )
             .child(self.expand_button(cx));
 
@@ -619,13 +641,12 @@ impl EventPeek {
             .gap(px(6.))
             .child(title_row)
             .child(
-                div()
+                read_heading("calendar-peek-subject", self.subject_label())
                     .w_full()
                     .whitespace_normal()
                     .text_size(theme::text_title())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(self.subject_label()),
+                    .text_color(theme::text()),
             )
             .child(self.when_line())
             .children(self.location_line())
@@ -633,19 +654,14 @@ impl EventPeek {
 
         if !organizer.is_empty() {
             let face = self.small_face(&organizer, event.organizer_address.as_deref(), cx);
-            let line = match self.accepted_of() {
-                Some(accepted) => format!("{organizer}, {accepted}"),
-                None => organizer,
-            };
             header = header.child(
                 h_flex().gap(px(6.)).items_center().child(face).child(
-                    div()
+                    read_text("calendar-peek-organizer", self.organizer_line())
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_size(theme::text_body())
-                        .text_color(theme::text_soft())
-                        .child(line),
+                        .text_color(theme::text_soft()),
                 ),
             );
         }
@@ -664,6 +680,30 @@ impl EventPeek {
         )
     }
 
+    fn organizer_line(&self) -> String {
+        joined([
+            self.organizer_label(),
+            self.accepted_of().unwrap_or_default(),
+        ])
+    }
+
+    fn spoken_series(&self) -> Option<String> {
+        self.event.series.then(|| tr("calendar.peek.series"))
+    }
+
+    /// What a screen reader says after the subject when the card opens.
+    fn spoken_summary(&self) -> String {
+        let shared = self.event.source == CalendarSource::OutlookOther;
+        let whose = shared.then(|| self.event.calendar_name.clone()).flatten();
+        joined([
+            whose.unwrap_or_default(),
+            with_pauses(&peek_when_label(&self.event)),
+            self.spoken_series().unwrap_or_default(),
+            location_label(&self.event),
+            self.organizer_line(),
+        ])
+    }
+
     /// "3 of 5 accepted", as Teams shows under the subject.
     fn accepted_of(&self) -> Option<String> {
         let (accepted, total) = accepted_count(&self.event)?;
@@ -677,8 +717,14 @@ impl EventPeek {
         self.face_sized(name, address, SMALL_AVATAR_SIZE, cx)
     }
 
-    fn when_line(&self) -> Div {
+    fn when_line(&self) -> Stateful<Div> {
+        let spoken = [
+            with_pauses(&peek_when_label(&self.event)),
+            self.spoken_series().unwrap_or_default(),
+        ];
         h_flex()
+            .id("calendar-peek-when")
+            .text_reading(joined(spoken))
             .gap(px(8.))
             .items_center()
             .child(
@@ -703,20 +749,19 @@ impl EventPeek {
             })
     }
 
-    fn location_line(&self) -> Option<Div> {
+    fn location_line(&self) -> Option<Stateful<Div>> {
         let location = location_label(&self.event);
         (!location.is_empty()).then(|| {
-            div()
+            read_text("calendar-peek-location", location)
                 .w_full()
                 .whitespace_normal()
                 .text_size(theme::text_body())
                 .text_color(theme::text_soft())
-                .child(location)
         })
     }
 
     /// The label of the organization, once its name is known.
-    fn sensitivity_line(&self, cx: &App) -> Option<Div> {
+    fn sensitivity_line(&self, cx: &App) -> Option<Stateful<Div>> {
         let state = self.state.read(cx);
         let label = state
             .sensitivity_labels
@@ -725,13 +770,13 @@ impl EventPeek {
             Some(parent) => format!("{parent} / {}", label.name),
             None => label.name.clone(),
         };
+        let line = format!("{}: {name}", tr("calendar.peek.sensitivity"));
         Some(
-            div()
+            read_text("calendar-peek-sensitivity", line)
                 .w_full()
                 .whitespace_normal()
                 .text_size(theme::text_body())
-                .text_color(theme::text_soft())
-                .child(format!("{}: {name}", tr("calendar.peek.sensitivity"))),
+                .text_color(theme::text_soft()),
         )
     }
 
@@ -742,11 +787,16 @@ impl EventPeek {
             return None;
         }
         let response = self.event.response;
-        let label = match response {
-            ResponseType::Accepted => tr("calendar.peek.accepted"),
-            ResponseType::Tentative => tr("calendar.peek.tentative"),
-            ResponseType::Declined => tr("calendar.peek.declined"),
-            _ => tr("calendar.peek.rsvp"),
+        let answered = matches!(
+            response,
+            ResponseType::Accepted | ResponseType::Tentative | ResponseType::Declined
+        );
+        let rsvp = tr("calendar.peek.rsvp");
+        let (label, spoken) = if answered {
+            let answer = group_label(response);
+            (answer.clone(), joined([rsvp, answer]))
+        } else {
+            (rsvp.clone(), rsvp)
         };
         let series = self.event.series;
         let has_master = self.event.series_master_id.is_some();
@@ -754,7 +804,7 @@ impl EventPeek {
         let send_response = (!self.expanded).then(|| self.calendar.read(cx).rsvp_send_response);
         let peek = cx.entity();
         // Beside Accept and Decline, Teams has only an arrow for the other answers.
-        let button = Button::new("calendar-peek-rsvp");
+        let button = Button::new("calendar-peek-rsvp").accessibility_label(spoken);
         let button = if self.expanded && self.has_quick_replies() {
             button.ghost().icon(IconName::ChevronDown).tooltip(label)
         } else {
@@ -764,13 +814,14 @@ impl EventPeek {
             button
                 .dropdown_menu(move |menu, _, _| {
                     let mut menu = menu;
-                    if series {
-                        menu = menu.item(PopupMenuItem::label(tr("calendar.peek.this_occurrence")));
+                    let occurrence = series.then(|| tr("calendar.peek.this_occurrence"));
+                    if let Some(occurrence) = &occurrence {
+                        menu = menu.item(PopupMenuItem::label(occurrence.clone()));
                     }
                     for (reply, chosen) in REPLIES {
                         let peek = peek.clone();
                         let item =
-                            PopupMenuItem::new(reply_label(reply)).checked(response == chosen);
+                            reply_item(reply, occurrence.clone()).checked(response == chosen);
                         // The answer already given is not sent again.
                         menu = menu.item(if response == chosen {
                             item
@@ -781,22 +832,24 @@ impl EventPeek {
                         });
                     }
                     if series && has_master {
+                        let entire_series = tr("calendar.peek.entire_series");
                         menu = menu
                             .separator()
-                            .item(PopupMenuItem::label(tr("calendar.peek.entire_series")));
+                            .item(PopupMenuItem::label(entire_series.clone()));
                         // The whole series takes accept or decline, as the buttons did.
                         for (reply, _) in REPLIES
                             .into_iter()
                             .filter(|(reply, _)| *reply != Reply::Tentative)
                         {
                             let peek = peek.clone();
-                            menu = menu.item(PopupMenuItem::new(reply_label(reply)).on_click(
-                                move |_, _, cx| {
-                                    peek.update(cx, |peek, cx| {
-                                        peek.respond_series_master(reply, cx)
-                                    });
-                                },
-                            ));
+                            menu =
+                                menu.item(reply_item(reply, Some(entire_series.clone())).on_click(
+                                    move |_, _, cx| {
+                                        peek.update(cx, |peek, cx| {
+                                            peek.respond_series_master(reply, cx)
+                                        });
+                                    },
+                                ));
                         }
                     }
                     if let Some(send_response) = send_response {
@@ -954,6 +1007,7 @@ impl EventPeek {
             if let Some(info) = clipboard {
                 buttons.push(
                     Button::new("calendar-peek-join-menu")
+                        .accessibility_label(joined([tr("card.more_actions"), tr("common.join")]))
                         .outline()
                         .icon(IconName::ChevronDown)
                         .dropdown_menu(move |menu, _, _| {
@@ -1014,6 +1068,7 @@ impl EventPeek {
                     .ghost()
                     .small()
                     .icon(IconName::X)
+                    .accessibility_label(tr("common.close"))
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             );
 
@@ -1023,16 +1078,17 @@ impl EventPeek {
             .gap(px(SECTION_GAP))
             .child(fact_row(
                 IconName::Calendar,
-                div()
+                read_heading("calendar-peek-subject", self.subject_label())
                     .text_size(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(self.subject_label()),
+                    .text_color(theme::text()),
             ))
             .children(self.attendee_names_line().map(|names| {
                 fact_row(
                     IconName::Users,
                     div()
+                        .id("calendar-peek-names")
+                        .text_reading(joined([tr("calendar.peek.attendees"), names.clone()]))
                         .text_size(theme::text_body())
                         .text_color(theme::text())
                         .child(names),
@@ -1091,7 +1147,7 @@ impl EventPeek {
         let location = location_label(&self.event);
         (!location.is_empty()).then(|| {
             h_flex().min_w(px(0.)).child(
-                div()
+                read_text("calendar-peek-location", location)
                     .min_w(px(0.))
                     .max_w_full()
                     .truncate()
@@ -1100,8 +1156,7 @@ impl EventPeek {
                     .rounded_full()
                     .bg(theme::surface_raised())
                     .text_size(theme::text_label())
-                    .text_color(theme::text())
-                    .child(location),
+                    .text_color(theme::text()),
             )
         })
     }
@@ -1133,17 +1188,16 @@ impl EventPeek {
             .h_full()
             .gap(px(SECTION_GAP))
             .child(
-                div()
+                read_heading("calendar-peek-tracking-title", tr("calendar.peek.tracking"))
                     .text_size(theme::text_heading())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(tr("calendar.peek.tracking")),
+                    .text_color(theme::text()),
             );
         if !organizer.is_empty() {
             let face = self.face(&organizer, self.event.organizer_address.as_deref(), cx);
             panel = panel
-                .child(section_heading(tr("calendar.peek.organizer")))
-                .child(person_row(face, &organizer, None));
+                .child(section_heading("organizer", tr("calendar.peek.organizer")))
+                .child(person_row("organizer-row", face, &organizer, None));
         }
 
         let roster: Vec<&EventAttendee> = self
@@ -1152,13 +1206,12 @@ impl EventPeek {
             .iter()
             .filter(|attendee| !self.event.is_organizer(attendee))
             .collect();
-        panel = panel.child(section_heading(tr("calendar.peek.attendees")));
+        panel = panel.child(section_heading("attendees", tr("calendar.peek.attendees")));
         if let Some(reply) = self.your_reply() {
             panel = panel.child(
-                div()
+                read_text("calendar-peek-your-reply", reply)
                     .text_size(theme::text_label())
-                    .text_color(theme::text_muted())
-                    .child(reply),
+                    .text_color(theme::text_muted()),
             );
         }
         if roster.is_empty() {
@@ -1166,10 +1219,9 @@ impl EventPeek {
                 .unwrap_or_else(|| tr("calendar.peek.attendees_unknown"));
             return panel
                 .child(
-                    div()
+                    read_text("calendar-peek-attendees-note", note)
                         .text_size(theme::text_label())
-                        .text_color(theme::text_muted())
-                        .child(note),
+                        .text_color(theme::text_muted()),
                 )
                 .overflow_y_scrollbar();
         }
@@ -1183,13 +1235,24 @@ impl EventPeek {
                 continue;
             }
             let collapsed = self.collapsed.contains(&group);
+            let title = format!("{}: {}", group_label(group), members.len());
+            let peek = cx.weak_entity();
+            let is_open = move |cx: &App| {
+                let folded = |peek: &EventPeek, _: &App| peek.collapsed.contains(&group);
+                !peek.read_with(cx, folded).unwrap_or(false)
+            };
             let mut section = v_flex().gap(px(ROW_GAP)).child(
                 h_flex()
                     .id(SharedString::from(format!("calendar-peek-group-{index}")))
                     .gap(px(4.))
                     .items_center()
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_group(group, cx)))
+                    .button_named(joined([title.clone(), open_words(!collapsed)]))
+                    .on_fold(
+                        !collapsed,
+                        is_open,
+                        cx.listener(move |this, _, _, cx| this.toggle_group(group, cx)),
+                    )
                     .child(icon(
                         if collapsed {
                             IconName::ChevronRight
@@ -1202,19 +1265,21 @@ impl EventPeek {
                         div()
                             .text_size(theme::text_label())
                             .text_color(theme::text_soft())
-                            .child(format!("{}: {}", group_label(group), members.len())),
+                            .child(title),
                     ),
             );
             if !collapsed {
-                section = section.children(members.into_iter().map(|attendee| {
-                    let role = if attendee.required {
-                        tr("calendar.peek.required")
-                    } else {
-                        tr("calendar.peek.optional")
-                    };
-                    let face = self.face(&attendee.name, attendee.address.as_deref(), cx);
-                    person_row(face, &attendee.name, Some(role))
-                }));
+                section =
+                    section.children(members.into_iter().enumerate().map(|(row, attendee)| {
+                        let role = if attendee.required {
+                            tr("calendar.peek.required")
+                        } else {
+                            tr("calendar.peek.optional")
+                        };
+                        let face = self.face(&attendee.name, attendee.address.as_deref(), cx);
+                        let id = format!("person-{index}-{row}");
+                        person_row(id, face, &attendee.name, Some(role))
+                    }));
             }
             panel = panel.child(section);
         }
@@ -1283,12 +1348,11 @@ fn fact_row(name: IconName, content: impl IntoElement) -> Div {
         )
 }
 
-fn section_heading(text: String) -> Div {
-    div()
+fn section_heading(id: &'static str, text: String) -> Stateful<Div> {
+    read_heading(id, text)
         .text_size(theme::text_body())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_soft())
-        .child(text)
 }
 
 fn reply_label(reply: Reply) -> String {
@@ -1297,6 +1361,16 @@ fn reply_label(reply: Reply) -> String {
         Reply::Tentative => tr("calendar.peek.tentative_action"),
         Reply::Decline => tr("calendar.peek.decline"),
     }
+}
+
+/// A series lists the same answers twice, so each says what it answers.
+fn reply_item(reply: Reply, scope: Option<String>) -> PopupMenuItem {
+    let label = reply_label(reply);
+    let Some(scope) = scope else {
+        return PopupMenuItem::new(label);
+    };
+    let spoken = joined([label.clone(), scope]);
+    PopupMenuItem::element(move |_, _| label.clone()).aria_label(spoken)
 }
 
 fn avatar(initials: String, size: f32) -> Div {
@@ -1314,25 +1388,37 @@ fn avatar(initials: String, size: f32) -> Div {
         .child(initials)
 }
 
-fn person_row(face: AnyElement, name: &str, role: Option<String>) -> Div {
-    h_flex().gap(px(ROW_GAP)).items_center().child(face).child(
-        v_flex()
-            .flex_1()
-            .min_w(px(0.))
-            .child(
-                div()
-                    .text_size(theme::text_body())
-                    .text_color(theme::text())
-                    .truncate()
-                    .child(name.to_owned()),
-            )
-            .children(role.map(|role| {
-                div()
-                    .text_size(theme::text_small())
-                    .text_color(theme::text_muted())
-                    .child(role)
-            })),
-    )
+fn person_row(
+    id: impl Into<SharedString>,
+    face: AnyElement,
+    name: &str,
+    role: Option<String>,
+) -> Stateful<Div> {
+    let spoken = joined([name.to_owned(), role.clone().unwrap_or_default()]);
+    h_flex()
+        .id(id.into())
+        .text_reading(spoken)
+        .gap(px(ROW_GAP))
+        .items_center()
+        .child(face)
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w(px(0.))
+                .child(
+                    div()
+                        .text_size(theme::text_body())
+                        .text_color(theme::text())
+                        .truncate()
+                        .child(name.to_owned()),
+                )
+                .children(role.map(|role| {
+                    div()
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_muted())
+                        .child(role)
+                })),
+        )
 }
 
 fn group_label(group: ResponseType) -> String {
@@ -1521,6 +1607,11 @@ pub(super) fn event_tooltip(
     }
 }
 
+/// A drawn dot between two parts is a pause.
+pub(super) fn with_pauses(line: &str) -> String {
+    line.replace(" · ", ", ")
+}
+
 fn peek_when_label(event: &CalendarEvent) -> String {
     let start = Zone::Local.at(event.start);
     let end = Zone::Local.at(event.end);
@@ -1646,6 +1737,19 @@ const MAX_DATA_URL_LENGTH: usize = 512 * 1024;
 const MAX_DATA_IMAGE_SIDE: u32 = 4096;
 const MAX_DATA_IMAGE_PIXELS: u64 = 4_000_000;
 
+/// Invites draw lines with signs, as the underscores above the join block of Teams. They would be
+/// read one by one.
+fn without_drawn_lines(text: &str) -> String {
+    let is_sign = |sign: char| "_-=*~:.#•・—―─━═＝＿".contains(sign);
+    let is_drawn = |line: &str| line.chars().count() > 2 && line.chars().all(is_sign);
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !is_drawn(line))
+        .collect();
+    lines.join("\n")
+}
+
 fn agenda_image_size(
     width: Option<u32>,
     height: Option<u32>,
@@ -1717,39 +1821,62 @@ fn data_url_source(url: &str) -> Option<ImageSource> {
     ))))
 }
 
-fn agenda_image_loading(index: usize) -> AnyElement {
+fn agenda_image_loading(index: usize) -> Stateful<Div> {
     div()
         .id(ElementId::Name(
             format!("calendar-agenda-loading-{index}").into(),
         ))
         .size_full()
         .bg(theme::surface_raised())
-        .into_any_element()
 }
 
-fn agenda_image_fallback(link: Option<&str>, alt: Option<&str>, index: usize) -> AnyElement {
-    let label = alt.filter(|value| !value.is_empty()).or(link);
-    let Some(label) = label else {
-        return div().into_any_element();
-    };
-    if let Some(link) = link {
-        let link = link.to_owned();
-        let id = ElementId::Name(format!("calendar-agenda-link-{index}").into());
-        return div()
-            .id(id)
-            .w_full()
-            .cursor_pointer()
-            .text_size(theme::text_label())
+/// The description of a picture, or the address that it opens.
+fn picture_words(link: Option<&str>, alt: Option<&str>) -> String {
+    let alt = alt.filter(|value| !value.is_empty());
+    alt.or(link).unwrap_or_default().to_owned()
+}
+
+fn picture_caption(words: String, has_link: bool) -> Div {
+    let drawn = div().w_full().text_size(theme::text_label());
+    if has_link {
+        return drawn
             .text_color(theme::accent_text())
-            .child(div().underline().child(label.to_owned()))
-            .on_click(move |_, _, cx| open_link(&link, cx))
-            .into_any_element();
+            .child(div().underline().child(words));
     }
-    div()
-        .w_full()
-        .text_size(theme::text_label())
-        .text_color(theme::text_muted())
-        .child(label.to_owned())
+    drawn.text_color(theme::text_muted()).child(words)
+}
+
+/// Links in invites can be hundreds of signs long, so a picture without words says its site.
+fn spoken_picture(link: Option<&str>, alt: Option<&str>) -> String {
+    if let Some(alt) = alt.filter(|alt| !alt.is_empty()) {
+        return alt.to_owned();
+    }
+    let site = link
+        .and_then(|link| url::Url::parse(link).ok())
+        .and_then(|link| link.host_str().map(str::to_owned));
+    joined([tr("attachments.kind_image"), site.unwrap_or_default()])
+}
+
+/// A picture that is read, and opens its link.
+fn image_control(frame: Stateful<Div>, link: Option<&str>, alt: Option<&str>) -> Stateful<Div> {
+    let frame = frame.aria_label(spoken_picture(link, alt));
+    let Some(link) = link.map(str::to_owned) else {
+        return frame.role(Role::Image);
+    };
+    frame
+        .role(Role::Link)
+        .cursor_pointer()
+        .on_press(move |_, _, cx| open_link(&link, cx))
+}
+
+fn missing_agenda_image(link: Option<&str>, alt: Option<&str>, index: usize) -> AnyElement {
+    let words = picture_words(link, alt);
+    if words.is_empty() {
+        return div().into_any_element();
+    }
+    let id = ElementId::Name(format!("calendar-agenda-link-{index}").into());
+    image_control(div().id(id).w_full(), link, alt)
+        .child(picture_caption(words, link.is_some()))
         .into_any_element()
 }
 
@@ -1804,7 +1931,10 @@ impl Render for EventPeek {
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             )
             .child(
-                card.m(px(CARD_MARGIN))
+                card.role(Role::Dialog)
+                    .aria_label(self.subject_label())
+                    .aria_description(self.spoken_summary())
+                    .m(px(CARD_MARGIN))
                     .p(px(CARD_PADDING))
                     .gap(px(SECTION_GAP))
                     .rounded(px(CARD_RADIUS))

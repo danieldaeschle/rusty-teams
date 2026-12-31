@@ -41,7 +41,7 @@ fn press(visual: &mut VisualTestContext, keys: &str) {
 }
 
 /// The main window does this when the focused element goes.
-fn focus_shell(visual: &mut VisualTestContext) {
+pub(super) fn focus_shell(visual: &mut VisualTestContext) {
     visual.update(|window, cx| {
         let root = window.root::<Root>().flatten().expect("a mounted window");
         let shell = root.read(cx).view().clone().downcast::<AppShell>();

@@ -8,7 +8,7 @@ use chrono::NaiveDate;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::calendar_event_dialog::{hover_lines, open_calendar_event};
+use super::calendar_event_dialog::{hover_lines, open_calendar_event, with_pauses};
 use super::calendar_view::source_label;
 use super::new_meeting_dialog::show_as_label;
 use crate::CalendarState;
@@ -85,7 +85,7 @@ fn spoken_event(event: &CalendarEvent, whose: Option<String>) -> String {
     let series = event.series.then(|| tr("calls.meeting.recurring"));
     let details = hover_lines(event)
         .into_iter()
-        .map(|line| line.replace(" · ", ", "))
+        .map(|line| with_pauses(&line))
         .chain([source_label(event)])
         .chain(show_as)
         .chain(series);

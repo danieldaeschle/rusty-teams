@@ -11,9 +11,9 @@ use super::call_notice::expiry_words;
 use super::message_row::{deleted_text, policy_texts};
 use super::translation_line::translation_words;
 use crate::data::Directory;
-use crate::i18n::{tr, tr_with};
+use crate::i18n::tr;
 use crate::reaction_model::chip_tooltip;
-use crate::render::blocks::Block;
+use crate::render::{Block, blocks_words};
 use crate::rows::{
     CallCard, Delivery, MessageRow, ReactionChip, RecapCard, Receipt, RepliedIn, ScheduledState,
     ThreadSummary, reaction_text,
@@ -127,68 +127,6 @@ fn importance_words(importance: MessageImportance) -> String {
         MessageImportance::High => tr("state.delivery.important"),
         MessageImportance::Urgent => tr("state.delivery.urgent"),
     }
-}
-
-fn blocks_words(blocks: &[Block]) -> String {
-    lines(blocks.iter().map(block_words), "\n")
-}
-
-fn block_words(block: &Block) -> String {
-    match block {
-        Block::Paragraph(inline) | Block::Heading { inline, .. } => inline.spoken_text(),
-        Block::Code { code, .. } | Block::CodeLine { code } => code.clone(),
-        Block::Quote(children) | Block::Indent { children, .. } => blocks_words(children),
-        Block::Reply { children, .. } => quoted_message(children),
-        Block::List {
-            ordered,
-            start,
-            items,
-        } => {
-            let items = items.iter().zip(*start..).map(|(item, number)| {
-                let words = blocks_words(item);
-                if *ordered {
-                    format!("{number}. {words}")
-                } else {
-                    words
-                }
-            });
-            lines(items, "\n")
-        }
-        Block::Table { rows, .. } => {
-            let rows = rows
-                .iter()
-                .map(|row| lines(row.iter().map(|cell| cell.inline.spoken_text()), ", "));
-            lines(rows, "\n")
-        }
-        Block::Rule | Block::Image { .. } => String::new(),
-    }
-}
-
-/// Teams puts the author of the quoted message in bold on its first line.
-fn quoted_message(children: &[Block]) -> String {
-    let words = blocks_words(children);
-    if !starts_bold(children) {
-        return words;
-    }
-    let (author, message) = words.split_once('\n').unwrap_or((&words, ""));
-    let intro = tr_with("composer.render.replying_to", &[("name", author)]);
-    joined([intro, message.to_owned()])
-}
-
-fn starts_bold(blocks: &[Block]) -> bool {
-    let Some(Block::Paragraph(first_line)) = blocks.first() else {
-        return false;
-    };
-    let name = first_line.segments.first();
-    name.is_some_and(|segment| segment.style.bold)
-}
-
-fn lines(lines: impl Iterator<Item = String>, between: &str) -> String {
-    let lines: Vec<String> = lines
-        .map(|line| line.trim().to_owned())
-        .filter(|line| !line.is_empty())
-        .collect();
-    lines.join(between)
 }
 
 fn attachments(row: &MessageRow, cards: Vec<String>, directory: &Directory) -> String {

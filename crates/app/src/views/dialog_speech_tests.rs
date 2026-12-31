@@ -69,11 +69,11 @@ fn view_text(app: &Entity<AppState>, window: &mut Window, cx: &mut App) {
     open_text_viewer(app.clone(), card, DownloadSource::Share, save, window, cx);
 }
 
-/// What a screen reader starts to read.
-fn focused(visual: &mut VisualTestContext) -> Value {
+/// What a screen reader starts to read, or null for an element that says nothing.
+pub(super) fn focused(visual: &mut VisualTestContext) -> Value {
     let tree = visual.update(|window, _| window.debug_a11y_tree_json());
     let tree: Value = serde_json::from_str(&tree.expect("an accessibility tree")).unwrap();
-    let id = tree["gpui_focus"].as_str().expect("a focused node");
+    let id = tree["gpui_focus"].as_str().unwrap_or_default();
     tree["nodes"][id]["aria"].clone()
 }
 

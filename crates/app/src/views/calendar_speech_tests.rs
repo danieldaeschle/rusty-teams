@@ -15,7 +15,7 @@ use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::collect;
 use app_base::regional::{ClockPreference, Region, RegionalPrefs};
 
-fn change_calendar(
+pub(super) fn change_calendar(
     visual: &mut VisualTestContext,
     app: &Entity<AppState>,
     change: impl FnOnce(&mut CalendarState, &mut Context<CalendarState>),
@@ -30,7 +30,7 @@ fn november(day: u32) -> NaiveDate {
 }
 
 /// The page with the work week of Monday, November 16, 2026.
-fn calendar_page(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+pub(super) fn calendar_page(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
     let (mut visual, app) = opened(cx, Selection::Chat(RELEASE_CHAT.into()), 1400.);
     let american = RegionalPrefs {
         region: Some(Region::UnitedStates),
@@ -54,7 +54,7 @@ fn show(visual: &mut VisualTestContext, app: &Entity<AppState>, span: CalendarSp
 }
 
 /// A press without a listener of its own would still click there with the mouse.
-fn click(visual: &mut VisualTestContext, name: &str) {
+pub(super) fn click(visual: &mut VisualTestContext, name: &str) {
     let named = tree(visual).into_values().map(|node| node["aria"].clone());
     let named: Vec<Value> = named.filter(|aria| aria["label"] == name).collect();
     assert_eq!(named.len(), 1, "{name}: {named:?}");
@@ -69,7 +69,7 @@ fn is_ticked(visual: &mut VisualTestContext, calendar: &str) -> Value {
 }
 
 /// The answer on the card of an open meeting.
-const OPEN_CARD: &str = "Accepted";
+const OPEN_CARD: &str = "RSVP, Accepted";
 /// The name of the meeting on this Monday of November 2026.
 fn standup(day: u32) -> String {
     let time = "9:30 AM - 9:45 AM, Mara Lindqvist, Microsoft Teams meeting";
