@@ -246,7 +246,7 @@ teams call react applause
 teams device list
 ```
 
-`call transfer` gives a call of two to a person you have a chat with, `call react` sends `like`, `heart`, `applause`, `laugh` or `surprised`, or the emoji of it. Both wait on a card and are `stale` when the call has ended by then. `device list` shows the microphones, speakers and cameras of this computer and which ones are chosen for calls.
+`call transfer` gives a call of two to a person you have a chat with, `call react` sends `like`, `heart`, `applause`, `laugh` or `surprised`, or the emoji of it. Both wait on a card and are `stale` when the call has ended by then. As with the participants, `done` means that the call has got the request. `device list` shows the microphones, speakers and cameras of this computer and which ones are chosen for calls.
 
 ## Agents and their runs
 
