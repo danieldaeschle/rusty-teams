@@ -68,6 +68,8 @@ mod notice_speech_tests;
 pub mod notice_toast;
 #[cfg(test)]
 mod notifications_dialog_tests;
+#[cfg(test)]
+mod org_emoji_tests;
 mod page_news;
 #[cfg(test)]
 mod people_speech_tests;

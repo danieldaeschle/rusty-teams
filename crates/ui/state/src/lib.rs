@@ -67,6 +67,7 @@ pub mod message_actions;
 pub mod notice;
 pub mod notify;
 pub mod org_actions;
+pub mod org_emoji;
 pub mod org_watch;
 pub mod organization;
 pub mod out_of_office;

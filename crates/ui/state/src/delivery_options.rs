@@ -247,6 +247,8 @@ impl AppState {
                 state.allow_video_messages = policy.allow_video_messages;
                 state.allow_channel_email = policy.allow_channel_email;
                 state.student = policy.student;
+                state.may_add_emoji = policy.create_custom_emoji;
+                state.may_delete_emoji = policy.delete_custom_emoji;
                 let suggests = policy.suggests_replies && !state.suggests_replies;
                 state.suggests_replies = policy.suggests_replies;
                 if suggests && let Some(Selection::Chat(chat_id)) = state.selection.clone() {

@@ -13,7 +13,8 @@ pub fn messaging_policy_body() -> Value {
 
 /// With what else the app asks once at the start.
 pub fn account_policy_body() -> Value {
-    json!({"messagingPolicy": true, "clientSettings": true, "userResourcesSettings": true})
+    json!({"messagingPolicy": true, "clientSettings": true, "userResourcesSettings": true,
+        "teamsMessagingConfiguration": true})
 }
 
 pub fn storyline_policy_body() -> Value {
@@ -34,6 +35,9 @@ pub struct MessagingPolicy {
     pub student: bool,
     /// Teams suggests answers to the latest message of a chat.
     pub suggests_replies: bool,
+    /// Adding an emoji for everyone in the organization.
+    pub create_custom_emoji: bool,
+    pub delete_custom_emoji: bool,
 }
 
 /// Without an answer Teams web allows urgent messages, no video clips and no email into channels.
@@ -50,6 +54,8 @@ pub fn parse_messaging_policy(body: &Value) -> MessagingPolicy {
     let is_on = |value: Value| value == true || value.as_str() == Some("true");
     let licence = told("userResourcesSettings", "licenseType");
     let licence = licence.as_ref().and_then(Value::as_str);
+    // Teams web has these on unless the organization says otherwise.
+    let custom_emoji = told("teamsMessagingConfiguration", "customEmojis") != Some(false.into());
     MessagingPolicy {
         allow_priority_messages: flag("allowPriorityMessages").unwrap_or(true),
         allow_video_messages: flag("allowVideoMessages").unwrap_or(false),
@@ -57,6 +63,10 @@ pub fn parse_messaging_policy(body: &Value) -> MessagingPolicy {
         student: licence == Some("Student"),
         suggests_replies: flag("allowSmartReply").unwrap_or(false)
             && !matches!(licence, Some("Student" | "Teacher")),
+        create_custom_emoji: custom_emoji && flag("createCustomEmojis").unwrap_or(true),
+        delete_custom_emoji: custom_emoji
+            && (flag("deleteCustomEmojis").unwrap_or(true)
+                || told("userResourcesSettings", "isTenantAdmin").is_some_and(is_on)),
     }
 }
 
@@ -110,6 +120,19 @@ mod tests {
         assert!(turned.allow_video_messages);
         assert!(policy(json!({"allowSmartReply": true})).suggests_replies);
         assert!(!turned.suggests_replies);
+        assert!(turned.create_custom_emoji && turned.delete_custom_emoji);
+        let locked = json!({"createCustomEmojis": false, "deleteCustomEmojis": false});
+        let locked_policy = policy(locked.clone());
+        assert!(!locked_policy.create_custom_emoji && !locked_policy.delete_custom_emoji);
+        let admin = parse_messaging_policy(&json!({
+            "messagingPolicy": {"value": locked},
+            "userResourcesSettings": {"value": {"isTenantAdmin": true}},
+        }));
+        assert!(!admin.create_custom_emoji && admin.delete_custom_emoji);
+        let off = parse_messaging_policy(&json!({
+            "teamsMessagingConfiguration": {"value": {"customEmojis": false}},
+        }));
+        assert!(!off.create_custom_emoji && !off.delete_custom_emoji);
         let silent = policy(json!({}));
         assert!(silent.allow_priority_messages);
         assert!(!silent.allow_video_messages);

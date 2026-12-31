@@ -44,7 +44,7 @@ pub mod voice_note;
 pub(crate) use app_cards::views::adaptive_card;
 pub(crate) use app_composer::views::{
     announcement_banner, attachment_tray, composer, drive_entry, emoji_popup, link_preview,
-    skin_tone_choices,
+    org_emoji, skin_tone_choices,
 };
 pub(crate) use app_people::views::{
     add_people_dialog, channel_admin_dialogs, channel_menu, chat_menu, chat_target, new_chat,

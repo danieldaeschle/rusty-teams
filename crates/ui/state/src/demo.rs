@@ -1531,6 +1531,28 @@ pub const CUSTOM_REACTIONS: [&str; 3] = [
     "team-wave;demo-wave",
 ];
 
+/// Who added the org emoji of the demo.
+pub(crate) fn custom_emoji_origins() -> Vec<chatsvc::custom_emojis::OrgEmoji> {
+    let origin = |key: &str| chatsvc::custom_emojis::OrgEmoji {
+        key: key.to_owned(),
+        creator: Some(MARA_ID.to_owned()),
+        created_at: Some(at(20, 9, 0)),
+    };
+    CUSTOM_REACTIONS.into_iter().map(origin).collect()
+}
+
+/// The key of the new emoji, whose picture is written to a file like a fetched one.
+pub(crate) fn add_custom_emoji(state: &mut AppState, name: &str, picture: &[u8]) -> String {
+    let key = format!("{name};demo-{name}");
+    let folder = std::env::temp_dir().join(format!("teams-demo-emoji-{}", std::process::id()));
+    let path = folder.join(name);
+    let written = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, picture));
+    if let Some(emoji) = chatsvc::custom_emoji(&key).filter(|_| written.is_ok()) {
+        state.directory.set_image(&emoji.image_url(), &path);
+    }
+    key
+}
+
 /// An org emoji typed inline in a message, as Teams sends it.
 fn inline_custom_emoji(key: &str) -> String {
     let emoji = chatsvc::custom_emoji(key).expect("demo custom emoji");
@@ -1687,6 +1709,7 @@ pub fn seed_directory(state: &mut AppState) {
             }
         }
         let _ = SEARCHABLE_GIFS.set(demo_gifs::generate(&directory_path));
+        state.keep_emoji_origins(custom_emoji_origins());
         for key in CUSTOM_REACTIONS {
             let emoji = chatsvc::custom_emoji(key).unwrap();
             let name = emoji.object_id.trim_start_matches("demo-");

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak, atomic::AtomicBool};
 use std::time::Instant;
 
+use chatsvc::custom_emojis::CustomEmojis;
 use chatsvc::{
     Confirmed, PresenceUpdate, Realtime, RealtimeConfig, RealtimeEvent, StatusKind, TypingEvent,
 };
@@ -335,6 +336,10 @@ pub struct AppState {
     offering_saved_custom_emoji: bool,
     /// False after the custom emoji list failed to save, so the next fetch saves it even unchanged.
     custom_emoji_saved: bool,
+    /// Who added the emoji of the organization and when, by key.
+    pub(crate) emoji_origins: std::collections::HashMap<String, crate::org_emoji::EmojiOrigin>,
+    pub(crate) may_add_emoji: bool,
+    pub(crate) may_delete_emoji: bool,
     presence_refresh_task: Option<Task<()>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
@@ -985,6 +990,9 @@ impl AppState {
             custom_emoji_deferred: false,
             offering_saved_custom_emoji: false,
             custom_emoji_saved: true,
+            emoji_origins: std::collections::HashMap::new(),
+            may_add_emoji: false,
+            may_delete_emoji: false,
             presence_refresh_task: None,
             personal_session: None,
             personal_chat_settings_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
@@ -2106,6 +2114,27 @@ impl AppState {
         self.engine.clone()
     }
 
+    /// After an emoji was added or deleted. A list still on its way may be older, so it is read again.
+    pub(crate) fn change_custom_emoji(
+        &mut self,
+        change: impl FnOnce(&mut Vec<String>),
+        cx: &mut Context<Self>,
+    ) {
+        let mut keys = self.custom_emoji.clone();
+        change(&mut keys);
+        if self.mode.demo {
+            self.custom_emoji = keys;
+        } else {
+            let was_loading = self.custom_emoji_task.is_some();
+            self.finish_custom_emoji(Some(keys), Instant::now());
+            if was_loading {
+                self.custom_emoji_next_request = None;
+                self.load_custom_emoji(cx);
+            }
+        }
+        cx.emit(AppEvent::CustomEmoji);
+    }
+
     fn finish_custom_emoji(&mut self, keys: Option<Vec<String>>, now: Instant) {
         use std::time::Duration;
         self.custom_emoji_task = None;
@@ -2140,11 +2169,12 @@ impl AppState {
             return;
         };
         let receiver = crate::runtime::spawn(async move {
-            chatsvc::custom_emojis::reaction_keys(engine.remote().session()).await
+            CustomEmojis::new(engine.remote().session()).catalog().await
         });
         self.custom_emoji_task = Some(cx.spawn(async move |this, cx| {
-            let keys = receiver.await.ok().and_then(Result::ok);
+            let emojis = receiver.await.ok().and_then(Result::ok);
             this.update(cx, |this, cx| {
+                let keys = emojis.map(|emojis| this.keep_emoji_origins(emojis));
                 this.finish_custom_emoji(keys, Instant::now());
                 cx.emit(AppEvent::CustomEmoji);
             })

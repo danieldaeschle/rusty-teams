@@ -6,6 +6,7 @@ pub mod emoji_popup;
 pub mod format_toolbar;
 pub mod fun_picker;
 pub mod link_preview;
+pub mod org_emoji;
 pub mod skin_tone_choices;
 mod sticker_editor;
 

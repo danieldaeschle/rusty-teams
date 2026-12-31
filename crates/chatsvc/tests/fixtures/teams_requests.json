@@ -250,6 +250,23 @@
         "callAccessibilitySettings": "<string>"
       }
     },
+    "add an emoji for the organization": {
+      "source": "Teams web, worker chunk `inner~4`: `createMetadata` after the picture went to AMS with the permission `*:tid:{tenant}`",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "customemoji/metadata",
+      "body": {
+        "shortcuts": ["team-party"],
+        "documentId": "0-weu-d1-abc"
+      }
+    },
+    "delete an emoji of the organization": {
+      "source": "Teams web, worker chunk `inner~4`: `deleteMetadata`",
+      "service": "chat list service",
+      "method": "DELETE",
+      "path": "customemoji/metadata/team-party;0-weu-d1-abc",
+      "body": null
+    },
     "switch suggested replies": {
       "source": "Teams web, settings-app section General: `updateUserPreferences` with the category `suggestedRepliesSettings` and `{\"suggestionsEnabled\": ...}`",
       "method": "PUT",
