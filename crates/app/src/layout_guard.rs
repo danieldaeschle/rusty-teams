@@ -5895,7 +5895,7 @@ pub(crate) mod frames {
 
     pub(crate) struct MenuRow {
         pub(crate) index: usize,
-        item: Bounds<Pixels>,
+        pub(crate) item: Bounds<Pixels>,
         icon: Option<Bounds<Pixels>>,
         label: Option<Bounds<Pixels>>,
     }

@@ -23,7 +23,7 @@ const HIDDEN_TEAM_CHANNEL: &str = "demo-channel-4-1";
 const MENTIONED_CHANNEL: &str = "demo-channel-4-2";
 
 /// The demo with teams below the chats and every folder open, in a window tall enough for all.
-fn combined_list(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+pub(super) fn combined_list(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
     let (handle, app) = mount(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1280.), px(3000.)));
@@ -331,7 +331,7 @@ fn a_team_listed_twice_is_reported_twice(cx: &mut TestAppContext) {
 }
 
 /// The row a screen reader is on, as id and name.
-fn row_with_the_keyboard(visual: &mut VisualTestContext) -> (String, String) {
+pub(super) fn row_with_the_keyboard(visual: &mut VisualTestContext) -> (String, String) {
     visual.run_until_parked();
     let tree = visual
         .update(|window, _| window.debug_a11y_tree_json())
@@ -344,7 +344,10 @@ fn row_with_the_keyboard(visual: &mut VisualTestContext) -> (String, String) {
 }
 
 /// Presses the key until it has no further effect.
-fn rows_until_the_end(visual: &mut VisualTestContext, key: &str) -> Vec<(String, String)> {
+pub(super) fn rows_until_the_end(
+    visual: &mut VisualTestContext,
+    key: &str,
+) -> Vec<(String, String)> {
     let mut rows = vec![row_with_the_keyboard(visual)];
     loop {
         visual.simulate_keystrokes(key);
