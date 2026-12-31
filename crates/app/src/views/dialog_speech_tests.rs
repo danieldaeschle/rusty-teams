@@ -23,13 +23,13 @@ use crate::demo::RELEASE_CHAT;
 use crate::i18n::{locale_test_lock, tr};
 use crate::layout_guard::frames::collect;
 
-type Open = fn(&Entity<AppState>, &mut Window, &mut App);
+pub(super) type Open = fn(&Entity<AppState>, &mut Window, &mut App);
 
-fn chat(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+pub(super) fn chat(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
     opened(cx, Selection::Chat(RELEASE_CHAT.into()), 1280.)
 }
 
-fn show(visual: &mut VisualTestContext, app: &Entity<AppState>, open: Open) {
+pub(super) fn show(visual: &mut VisualTestContext, app: &Entity<AppState>, open: Open) {
     visual.update(|window, cx| open(app, window, cx));
     visual.run_until_parked();
     collect(visual, None);
