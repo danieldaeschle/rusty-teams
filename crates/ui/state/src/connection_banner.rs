@@ -378,10 +378,8 @@ impl AppState {
         if let Some(detail) = sign_in_page_detail(kind, self.sign_in_host.as_deref()) {
             banner.detail = Some(detail);
         }
-        // Teams Free, and a work account before its first connection, only retry on their own.
-        if matches!(kind, BannerKind::Offline | BannerKind::BrowserLost)
-            && self.live_retry.is_none()
-        {
+        // Offline, Teams Free and a work account before its first connection only retry on their own.
+        if kind == BannerKind::Offline && self.live_retry.is_none() {
             banner.action = None;
         }
         banner.leave = leave_label(kind, &self.orgs);
@@ -522,13 +520,14 @@ impl AppState {
 
     /// Reconnects now. An offline banner says Connecting until the try is answered.
     pub fn retry_live(&mut self, cx: &mut Context<Self>) {
-        let Some(retry) = &self.live_retry else {
+        let browser_lost = self.connection_banner.visible() == Some(BannerKind::BrowserLost);
+        if self.live_retry.is_none() && !browser_lost {
             return;
-        };
-        retry.notify_one();
-        if self.connection_banner.visible() == Some(BannerKind::BrowserLost)
-            && let Some(browser) = &self.browser
-        {
+        }
+        if let Some(retry) = &self.live_retry {
+            retry.notify_one();
+        }
+        if browser_lost && let Some(browser) = &self.browser {
             browser.restart_unresponsive();
         }
         self.connection_banner.try_requested = true;
@@ -900,6 +899,13 @@ mod tests {
             state.apply(firefox_restarts_in(30), cx);
             state.retry_live(cx);
             assert_eq!(restarts(), 1);
+
+            // A personal account has no live retry.
+            state.live_retry = None;
+            let banner = state.connection_banner_text().unwrap();
+            assert!(banner.action.is_some());
+            state.retry_live(cx);
+            assert_eq!(restarts(), 2);
         });
     }
 

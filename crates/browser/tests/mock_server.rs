@@ -879,6 +879,39 @@ async fn watchdog_pauses_after_a_restart_that_did_not_come_up() {
 }
 
 #[tokio::test]
+async fn a_retry_during_a_slow_start_asks_for_no_other_start() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    let config = WatchdogConfig {
+        probe_interval: Duration::from_millis(500),
+        ..fast_watchdog()
+    };
+    let mut watchdog = Watchdog::spawn(harness.browser.clone(), config);
+    *harness.launcher.fail.lock().unwrap() = true;
+    harness.mock.stop_answering(false);
+    while next_event(&mut watchdog.events).await != BrowserEvent::Died {}
+
+    harness.launcher.silent.store(true, Ordering::SeqCst);
+    *harness.launcher.fail.lock().unwrap() = false;
+    let starts = || harness.launcher.requests.lock().unwrap().len();
+    let before = starts();
+    harness.browser.ask_restart();
+    while starts() == before {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let mut due = harness.browser.restart_due();
+    let now = tokio::time::Instant::now();
+    assert!(due.borrow().unwrap() <= now, "the try runs already");
+
+    harness.browser.ask_restart();
+    let paused = due.wait_for(|due| due.is_some_and(|due| due > tokio::time::Instant::now()));
+    let paused = tokio::time::timeout(Duration::from_secs(30), paused).await;
+    assert!(paused.unwrap().is_ok());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(starts(), before + 1);
+}
+
+#[tokio::test]
 async fn a_restart_that_is_not_due_yet_is_announced_and_can_be_asked_for() {
     let harness = harness().await;
     harness.browser.ensure_running().await.unwrap();
