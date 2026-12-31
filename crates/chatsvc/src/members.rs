@@ -197,6 +197,16 @@ pub fn picture_request(region: &str, thread_id: &str, picture_url: &str) -> Requ
     )
 }
 
+/// Teams removes a group chat's picture ("Restore default avatar") by deleting the thread
+/// property `picture` on the middle tier, with no body; captured in Teams web with a work
+/// account and a test chat, 2026-12-31.
+pub fn remove_picture_request(mt_region: &str, thread_id: &str) -> Request {
+    Request::delete(format!(
+        "https://teams.cloud.microsoft/api/mt/{mt_region}/beta/threads/{}/properties/{PICTURE_PROPERTY}",
+        encode(thread_id)
+    ))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopicProblem {
     TooLong,
@@ -425,6 +435,17 @@ mod tests {
             request.body,
             Some(json!({"picture": format!("URL@{picture}")}))
         );
+    }
+
+    #[test]
+    fn removing_the_picture_deletes_the_thread_property_on_the_middle_tier() {
+        let request = remove_picture_request("emea", THREAD);
+        assert_eq!(request.method, Method::Delete);
+        assert_eq!(
+            request.url,
+            "https://teams.cloud.microsoft/api/mt/emea/beta/threads/19%3Aabc%40thread.v2/properties/picture"
+        );
+        assert_eq!(request.body, None);
     }
 
     #[test]

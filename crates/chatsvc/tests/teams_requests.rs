@@ -526,6 +526,11 @@ async fn an_agent_is_removed_and_a_status_followed_as_teams_does() {
     cards.remove_bot_app(CHAT, "28:helper").await.unwrap();
     check("remove an agent from a chat", &recorder.write());
 
+    let recorder = Recorder::default();
+    let cards = CardActions::with_transport(&recorder, "emea", "emea");
+    cards.remove_chat_picture(CHAT).await.unwrap();
+    check("remove the picture of a chat", &recorder.only());
+
     let contact = json!({"value": [{
         "id": "contact", "mri": format!("8:orgid:{PERSON}"), "defaultEmail": "ada@example.com",
         "systemTags": [{"displayName": "SfbFavorites"}],

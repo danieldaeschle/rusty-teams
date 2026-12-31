@@ -2309,6 +2309,7 @@ video_viewer:
   failed: "Video oynatılamadı: %{detail}"
 group_picture:
   change_picture: Resmi değiştir
+  remove_picture: "Resmi kaldır"
   wrong_type: PNG veya JPEG bir resim seçin.
   too_large: 4 MB'tan küçük bir resim seçin.
   unreadable: Bu resim kullanılamıyor. Başka bir tane seçin.

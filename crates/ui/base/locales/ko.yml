@@ -2309,6 +2309,7 @@ video_viewer:
   failed: "동영상을 재생하지 못했습니다: %{detail}"
 group_picture:
   change_picture: "사진 변경"
+  remove_picture: "사진 제거"
   wrong_type: "PNG 또는 JPEG 사진을 선택하세요."
   too_large: "4 MB보다 작은 사진을 선택하세요."
   unreadable: "이 사진은 사용할 수 없습니다. 다른 사진을 선택하세요."

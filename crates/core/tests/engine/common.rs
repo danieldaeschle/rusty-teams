@@ -972,6 +972,11 @@ impl Remote for Handle {
         )
     }
 
+    async fn remove_chat_picture(&self, chat_id: &str) -> Result<()> {
+        self.record(format!("remove chat picture {chat_id}"));
+        Ok(())
+    }
+
     async fn remove_chat_member(&self, chat_id: &str, user_id: &str) -> Result<()> {
         self.record(format!("remove member {chat_id} {user_id}"));
         Ok(())

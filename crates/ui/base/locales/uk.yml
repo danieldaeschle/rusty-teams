@@ -2309,6 +2309,7 @@ video_viewer:
   failed: "Не вдалося відтворити відео: %{detail}"
 group_picture:
   change_picture: Змінити зображення
+  remove_picture: "Видалити зображення"
   wrong_type: Виберіть зображення PNG або JPEG.
   too_large: Виберіть зображення розміром до 4 МБ.
   unreadable: "Це зображення не можна використати. Виберіть інше."

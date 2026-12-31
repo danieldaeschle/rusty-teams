@@ -485,6 +485,13 @@
       "path": "teams/group/channels/OID:private@tenant/restore",
       "body": null
     },
+    "remove the picture of a chat": {
+      "source": "captured in Teams web with a work account and a test chat, 2026-12-31",
+      "service": "middle tier",
+      "method": "DELETE",
+      "path": "beta/threads/{conversation}/properties/picture",
+      "body": null
+    },
     "remove an agent from a chat": {
       "source": "captured in Teams web with a work account and a test chat, see pull request 1830",
       "service": "middle tier",

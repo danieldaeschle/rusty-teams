@@ -2309,6 +2309,7 @@ video_viewer:
   failed: "無法播放影片：%{detail}"
 group_picture:
   change_picture: 變更圖片
+  remove_picture: "移除圖片"
   wrong_type: 請選擇 PNG 或 JPEG 圖片。
   too_large: 請選擇小於 4 MB 的圖片。
   unreadable: "無法使用這張圖片，請選擇其他圖片。"

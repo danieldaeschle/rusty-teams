@@ -2309,6 +2309,7 @@ video_viewer:
   failed: "Impossible de lire la vidéo : %{detail}"
 group_picture:
   change_picture: Changer la photo
+  remove_picture: "Supprimer l'image"
   wrong_type: Choisissez une image PNG ou JPEG.
   too_large: Choisissez une image de moins de 4 Mo.
   unreadable: Cette image ne peut pas être utilisée. Choisissez-en une autre.

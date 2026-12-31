@@ -2309,6 +2309,7 @@ video_viewer:
   failed: "Video sa nepodarilo prehrať: %{detail}"
 group_picture:
   change_picture: Zmeniť obrázok
+  remove_picture: "Odstrániť obrázok"
   wrong_type: Vyberte obrázok PNG alebo JPEG.
   too_large: Vyberte obrázok menší ako 4 MB.
   unreadable: "Tento obrázok nemožno použiť. Vyberte iný."

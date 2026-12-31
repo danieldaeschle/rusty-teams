@@ -2309,6 +2309,7 @@ video_viewer:
   failed: "Das Video konnte nicht wiedergegeben werden: %{detail}"
 group_picture:
   change_picture: Bild ändern
+  remove_picture: "Bild entfernen"
   wrong_type: Wählen Sie ein PNG- oder JPEG-Bild.
   too_large: Wählen Sie ein Bild unter 4 MB.
   unreadable: Dieses Bild kann nicht verwendet werden. Wählen Sie ein anderes.

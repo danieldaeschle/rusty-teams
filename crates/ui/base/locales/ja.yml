@@ -2014,6 +2014,7 @@ video_viewer:
   failed: "ビデオを再生できませんでした: %{detail}"
 group_picture:
   change_picture: 画像を変更
+  remove_picture: "画像を削除"
   wrong_type: PNG または JPEG の画像を選んでください。
   too_large: 4 MB 未満の画像を選んでください。
   unreadable: "この画像は使用できません。別の画像を選んでください。"

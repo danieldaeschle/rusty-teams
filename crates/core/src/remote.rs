@@ -220,6 +220,10 @@ pub trait Remote {
     async fn set_chat_picture(&self, _chat_id: &str, _jpeg: &[u8]) -> Result<String> {
         Err(Error::Unsupported("changing a chat picture"))
     }
+    /// Removes a group chat's picture, back to the default avatar.
+    async fn remove_chat_picture(&self, _chat_id: &str) -> Result<()> {
+        Err(Error::Unsupported("removing a chat picture"))
+    }
     async fn set_chat_muted(&self, chat_id: &str, muted: bool) -> Result<()>;
     async fn set_read_horizon(&self, conversation_id: &str, horizon: &str) -> Result<()>;
     async fn set_read_bookmark(&self, _conversation_id: &str, _bookmark: &str) -> Result<()> {
@@ -1448,6 +1452,12 @@ impl Remote for Graph {
             .set_picture(chat_id, &picture.url)
             .await?;
         Ok(picture.url)
+    }
+
+    async fn remove_chat_picture(&self, chat_id: &str) -> Result<()> {
+        Ok(CardActions::new(self.session())
+            .remove_chat_picture(chat_id)
+            .await?)
     }
 
     async fn set_chat_muted(&self, chat_id: &str, muted: bool) -> Result<()> {
