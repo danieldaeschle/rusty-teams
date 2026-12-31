@@ -371,10 +371,12 @@ impl MessageCache {
         self.pending.is_some() && !self.rereading
     }
 
-    /// A larger read takes the place of a read of the window that is shown.
+    /// A larger read takes the place of a read of the window that is shown. If it fails, the
+    /// window is still read again.
     fn drop_reread(&mut self) {
         if self.rereading {
             self.invalidate_pending();
+            self.dirty = true;
         }
     }
 
@@ -8283,8 +8285,10 @@ mod tests {
         assert!(cache.loading_more());
         cache.rereading = true;
         assert!(!cache.expandable() && !cache.loading_more() && cache.can_grow());
+        assert!(!cache.dirty);
         cache.drop_reread();
         assert!(cache.expandable() && !cache.rereading);
+        assert!(cache.dirty, "the dropped read is made up for later");
         cache.limit = super::MAX_SHARED_CACHE_LIMIT;
         assert!(!cache.expandable());
     }
