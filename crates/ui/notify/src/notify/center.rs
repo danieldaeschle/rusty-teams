@@ -48,7 +48,7 @@ use super::stack::{
 use super::taskbar::taskbar_badge_count;
 use super::text::{DrawnPreview, ToastText, describe};
 use super::tick_report::TickReport;
-use super::toast::{PillView, ToastView, target_name};
+use super::toast::{PillView, ToastView};
 use super::urgent_repeat::UrgentRepeats;
 use crate::active_appearance::{self, ActiveAppearance};
 use crate::active_locale::ActiveLocale;
@@ -3636,7 +3636,7 @@ impl NotificationCenter {
         let (conversation_id, message_id) =
             (toast.conversation_id.clone(), toast.message_id.clone());
         // A newer message can take the card before the reaction is sent.
-        let target = target_name(toast);
+        let target = toast.sender_name.clone();
         let state = source.read(cx);
         let store = state.store.clone();
         let (engine, session) = (state.engine.clone(), state.personal_session.clone());
@@ -5438,6 +5438,8 @@ mod tests {
         for newer_post in [false, true] {
             let id = center.update(window, |center, cx| {
                 let id = push_post_in(center, &format!("chat {newer_post}"), "first");
+                // A group has a name of its own.
+                center.stack.get_mut(id).unwrap().kind = ChatKind::Group { member_count: 3 };
                 center.react(id, "👍".into(), cx);
                 if newer_post {
                     let toast = center.stack.get_mut(id).unwrap();

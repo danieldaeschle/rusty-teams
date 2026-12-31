@@ -866,7 +866,7 @@ fn reaction_picture(glyph: &str, size: f32, directory: &Directory) -> AnyElement
     }
 }
 
-pub(super) fn target_name(model: &ToastModel) -> String {
+fn target_name(model: &ToastModel) -> String {
     match &model.kind {
         ChatKind::Group { .. } => model.chat_title.clone(),
         _ => model.sender_name.clone(),
