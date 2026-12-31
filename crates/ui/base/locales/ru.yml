@@ -3571,6 +3571,14 @@ post_card:
   announcement: "Объявление"
   post: "Опубликовать"
   post_in_channel: "Опубликовать в канале"
+org_view:
+  home: "Главная"
+  people_reporting_to: "Сотрудники, подчиняющиеся %{name}"
+  search_placeholder: "Поиск человека"
+  show_less: "Показать меньше"
+  show_more_managers: "Показать ещё %{count}"
+  show_more_reports: "Показать больше подчинённых"
+  view_profile: "Просмотреть профиль"
 profile_card:
   audio_call_with: "Начать голосовой звонок с пользователем %{name}"
   contact: "Контакт"

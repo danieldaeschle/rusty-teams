@@ -3571,6 +3571,14 @@ post_card:
   announcement: "Ανακοίνωση"
   post: "Δημοσίευση"
   post_in_channel: "Δημοσίευση στο κανάλι"
+org_view:
+  home: "Αρχική"
+  people_reporting_to: "Άτομα που αναφέρουν σε %{name}"
+  search_placeholder: "Αναζήτηση ατόμου"
+  show_less: "Λιγότερα"
+  show_more_managers: "Εμφάνιση %{count} περισσότερων"
+  show_more_reports: "Εμφάνιση περισσότερων αναφορών"
+  view_profile: "Προβολή προφίλ"
 profile_card:
   audio_call_with: "Έναρξη κλήσης ήχου με %{name}"
   contact: "Στοιχεία επικοινωνίας"

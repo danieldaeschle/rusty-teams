@@ -3571,6 +3571,14 @@ post_card:
   announcement: "Thông báo"
   post: "Bài đăng"
   post_in_channel: "Đăng trong kênh"
+org_view:
+  home: "Trang chủ"
+  people_reporting_to: "Những người báo cáo cho %{name}"
+  search_placeholder: "Tìm kiếm một người"
+  show_less: "Hiển thị ít hơn"
+  show_more_managers: "Hiển thị thêm %{count}"
+  show_more_reports: "Hiển thị thêm nhân viên trực thuộc"
+  view_profile: "Xem hồ sơ"
 profile_card:
   audio_call_with: "Bắt đầu cuộc gọi thoại với %{name}"
   contact: "Liên hệ"

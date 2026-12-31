@@ -55,6 +55,7 @@ impl AppState {
     pub fn open_join_teams(&mut self, cx: &mut Context<Self>) {
         self.quick_view = None;
         self.search_page = None;
+        self.organization = None;
         self.document = None;
         self.manage_team = None;
         self.join_teams = Some(JoinTeams {

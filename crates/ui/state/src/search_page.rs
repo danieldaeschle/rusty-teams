@@ -95,6 +95,7 @@ impl AppState {
         self.manage_team = None;
         self.join_teams = None;
         self.document = None;
+        self.organization = None;
         self.search_page = Some(page);
         cx.emit(AppEvent::Sidebar);
         cx.notify();

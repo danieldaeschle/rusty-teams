@@ -3571,6 +3571,14 @@ post_card:
   announcement: "公告"
   post: "帖子"
   post_in_channel: "在频道中发布"
+org_view:
+  home: "主页"
+  people_reporting_to: "向 %{name} 汇报的人员"
+  search_placeholder: "搜索人员"
+  show_less: "显示更少"
+  show_more_managers: "再显示 %{count} 个"
+  show_more_reports: "显示更多下属"
+  view_profile: "查看个人资料"
 profile_card:
   audio_call_with: "开始与 %{name} 进行音频通话"
   contact: "联系方式"

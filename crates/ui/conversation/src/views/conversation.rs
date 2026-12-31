@@ -1583,6 +1583,7 @@ impl ConversationView {
             | AppEvent::PersonalSessionChanged
             | AppEvent::ShowConversation
             | AppEvent::Document
+            | AppEvent::Organization
             | AppEvent::LocalPreviews
             | AppEvent::Forward
             | AppEvent::MediaViewer { .. }

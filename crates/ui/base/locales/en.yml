@@ -3571,6 +3571,14 @@ post_card:
   announcement: "Announcement"
   post: "Post"
   post_in_channel: "Post in channel"
+org_view:
+  home: "Home"
+  people_reporting_to: "People reporting to %{name}"
+  search_placeholder: "Search for a person"
+  show_less: "Show less"
+  show_more_managers: "Show %{count} more"
+  show_more_reports: "Show more reports"
+  view_profile: "View profile"
 profile_card:
   audio_call_with: "Start an audio call with %{name}"
   contact: "Contact"

@@ -3571,6 +3571,14 @@ post_card:
   announcement: "Ogłoszenie"
   post: "Wpis"
   post_in_channel: "Opublikuj w kanale"
+org_view:
+  home: "Strona główna"
+  people_reporting_to: "Osoby raportujące do: %{name}"
+  search_placeholder: "Wyszukaj osobę"
+  show_less: "Pokaż mniej"
+  show_more_managers: "Pokaż jeszcze %{count}"
+  show_more_reports: "Pokaż więcej podwładnych"
+  view_profile: "Wyświetl profil"
 profile_card:
   audio_call_with: "Rozpocznij rozmowę głosową z użytkownikiem %{name}"
   contact: "Kontakt"

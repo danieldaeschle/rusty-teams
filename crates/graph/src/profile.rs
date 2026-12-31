@@ -31,6 +31,8 @@ pub struct OrgPerson {
     pub id: String,
     pub display_name: Option<String>,
     pub job_title: Option<String>,
+    pub department: Option<String>,
+    pub office_location: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,7 +184,13 @@ mod tests {
             "businessPhones": ["+49 1"],
             "mobilePhone": null
         });
-        let manager = json!({"id": "m1", "displayName": "Grace", "jobTitle": "Lead"});
+        let manager = json!({
+            "id": "m1",
+            "displayName": "Grace",
+            "jobTitle": "Lead",
+            "department": "Engineering",
+            "officeLocation": "Berlin"
+        });
         let reports = json!({"value": [{"@odata.type": "#microsoft.graph.user", "id": "r1", "displayName": "Bob"}]});
         let details = parse_profile_details(
             "u",
@@ -194,7 +202,10 @@ mod tests {
         assert_eq!(details.user.display_name.as_deref(), Some("Ada Lovelace"));
         assert_eq!(details.user.department, None);
         assert_eq!(details.user.business_phones, vec!["+49 1"]);
-        assert_eq!(details.manager.unwrap().id, "m1");
+        let manager = details.manager.unwrap();
+        assert_eq!(manager.id, "m1");
+        assert_eq!(manager.department.as_deref(), Some("Engineering"));
+        assert_eq!(manager.office_location.as_deref(), Some("Berlin"));
         assert_eq!(
             details.direct_reports[0].display_name.as_deref(),
             Some("Bob")

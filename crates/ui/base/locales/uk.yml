@@ -3571,6 +3571,14 @@ post_card:
   announcement: "Оголошення"
   post: "Допис"
   post_in_channel: "Опублікувати в каналі"
+org_view:
+  home: "Головна"
+  people_reporting_to: "Люди, які підпорядковуються %{name}"
+  search_placeholder: "Пошук людини"
+  show_less: "Показати менше"
+  show_more_managers: "Показати ще %{count}"
+  show_more_reports: "Показати більше підлеглих"
+  view_profile: "Переглянути профіль"
 profile_card:
   audio_call_with: "Розпочати голосовий виклик із користувачем %{name}"
   contact: "Контакт"

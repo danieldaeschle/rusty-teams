@@ -55,6 +55,7 @@ impl AppShell {
             || state.new_chat
             || state.manage_team.is_some()
             || state.search_page.is_some()
+            || state.organization.is_some()
             || state.document.is_some()
         {
             return None;
@@ -190,6 +191,7 @@ impl AppShell {
             || state.new_chat
             || state.manage_team.is_some()
             || state.search_page.is_some()
+            || state.organization.is_some()
             || state.document.is_some()
     }
 
@@ -199,6 +201,7 @@ impl AppShell {
         !covers_conversation(self.sidebar.read(cx).tab())
             && state.manage_team.is_none()
             && state.search_page.is_none()
+            && state.organization.is_none()
             && state.document.is_none()
     }
 
@@ -213,6 +216,7 @@ impl AppShell {
             state.close_new_chat(cx);
             state.close_manage_team(cx);
             state.close_search_page(cx);
+            state.close_organization(cx);
         });
     }
 
