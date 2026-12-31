@@ -39,10 +39,11 @@ use super::shortcuts::{
     ClearChatFilters, CollapseAllSections, DeclineCall, FilterMeetingChats, FilterMutedChats,
     FilterNonMeetingChats, FilterUnreadChats, FindInChat, GoBack, GoForward, HangUpCall,
     JoinMeetingFromToast, JumpToLastReadOrNewest, MarkAllRead, NextConversation, OpenActivity,
-    OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab,
-    OpenLobbyList, OpenSaved, OpenSettings, PopOutSelectedChat, PreviousConversation, PushToTalk,
-    Scope, ShowShortcuts, StartAudioCall, StartVideoCall, ToggleCallCamera, ToggleCallHand,
-    ToggleCallShare, ZoomIn, ZoomOut, ZoomReset, ends_push_to_talk, push_to_talk_modifier_held,
+    OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatFromReminder,
+    OpenChatsTab, OpenLobbyList, OpenSaved, OpenSettings, PopOutSelectedChat, PreviousConversation,
+    PushToTalk, Scope, ShowShortcuts, StartAudioCall, StartVideoCall, ToggleCallCamera,
+    ToggleCallHand, ToggleCallShare, ZoomIn, ZoomOut, ZoomReset, ends_push_to_talk,
+    push_to_talk_modifier_held,
 };
 use super::shortcuts_dialog::{ShortcutsDialog, ShortcutsDialogEvent};
 use super::sidebar::{SidebarEvent, SidebarTab, SidebarView};
@@ -2612,6 +2613,14 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &JoinMeetingFromToast, _, cx| {
                 this.state
                     .update(cx, |state, cx| state.join_latest_meeting_toast(cx));
+            }))
+            .on_action(cx.listener(|this, _: &OpenChatFromReminder, window, cx| {
+                if this.state.read(cx).meeting_toasts.is_empty() {
+                    return;
+                }
+                this.close_lightbox(window, cx);
+                this.state
+                    .update(cx, |state, cx| state.open_chat_of_latest_reminder(cx));
             }))
             .on_action(cx.listener(|this, _: &HangUpCall, _, cx| {
                 this.state.update(cx, |state, cx| state.leave_call(cx));

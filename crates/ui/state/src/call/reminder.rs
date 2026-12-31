@@ -616,6 +616,19 @@ impl AppState {
         }
     }
 
+    /// The reminder stays, so that the user can still join from it.
+    pub fn open_chat_of_latest_reminder(&mut self, cx: &mut Context<Self>) {
+        let Some(toast) = self.meeting_toasts.latest() else {
+            return;
+        };
+        let thread_id = self
+            .calendar_event(&toast.event_id)
+            .and_then(|event| event.thread_id.clone())
+            // An unknown chat raises the notice that there is none.
+            .unwrap_or_default();
+        self.open_meeting_chat(Some(&thread_id), cx);
+    }
+
     pub fn snooze_meeting_toast(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(toast) = self.meeting_toasts.snooze(id) {
             if self.outlook_reminder_event(&toast.event_id) {
@@ -636,11 +649,15 @@ impl AppState {
         }
     }
 
-    fn outlook_reminder_event(&self, event_id: &str) -> bool {
+    fn calendar_event(&self, event_id: &str) -> Option<&CalendarEvent> {
         self.calendar_events
             .iter()
             .chain(self.grid_events.events.iter())
             .find(|event| event.object_id == event_id)
+    }
+
+    fn outlook_reminder_event(&self, event_id: &str) -> bool {
+        self.calendar_event(event_id)
             .is_some_and(|event| event.source == chatsvc::CalendarSource::Outlook)
     }
 }
@@ -733,6 +750,49 @@ mod tests {
             mentions: Default::default(),
         });
         state
+    }
+
+    #[gpui_kit::test]
+    fn the_chat_opens_from_the_latest_reminder_which_stays(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = crate::app_state::Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, mode)));
+        app.update(cx, |state, cx| {
+            state.selection = None;
+            state.open_chat_of_latest_reminder(cx);
+            assert!(state.selection.is_none() && state.notice.is_none());
+
+            let now = Utc::now();
+            let event = |id: &str, thread_id: Option<&str>| CalendarEvent {
+                object_id: id.into(),
+                subject: id.into(),
+                start: now + Duration::minutes(2),
+                end: now + Duration::minutes(32),
+                online: true,
+                join_url: Some("https://example.test/join".into()),
+                thread_id: thread_id.map(String::from),
+                response: ResponseType::Accepted,
+                ..Default::default()
+            };
+            let chat = "demo-chat-meeting-standup";
+            for (id, thread_id) in [("with chat", Some(chat)), ("without chat", None)] {
+                state.calendar_events = vec![event(id, thread_id)];
+                let events = [&state.calendar_events[0]];
+                (state.meeting_toasts).update(&events, &Default::default(), now, true);
+                state.open_chat_of_latest_reminder(cx);
+                let open = state.selection.as_ref().map(|open| open.conversation_id());
+                assert_eq!(open, Some(chat), "{id}");
+                assert_eq!(state.notice.is_some(), thread_id.is_none(), "{id}");
+                assert!(!state.meeting_toasts.is_empty(), "{id}");
+            }
+        });
     }
 
     #[test]
