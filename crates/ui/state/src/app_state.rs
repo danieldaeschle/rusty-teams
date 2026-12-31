@@ -5932,6 +5932,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_request_keeps_its_mark_until_teams_has_accepted_it(cx: &mut TestAppContext) {
+        // The request answers from the network thread.
+        cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         let mut asked = chat("asked", "First", true);
