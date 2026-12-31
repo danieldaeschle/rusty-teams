@@ -1,8 +1,7 @@
 //! The keyboard's place in the chat list and in the list of teams. The list draws only the rows
 //! near the window, so the focus lies on the list and a ring marks the row.
 
-use app_ui_kit::long_press::right_click_at;
-use gpui_kit::component::ElementExt as _;
+use app_ui_kit::list_cursor::{RowSpot, opens_a_menu};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::SidebarTeam;
@@ -15,13 +14,9 @@ use super::{
 use crate::app_state::{QuickView, Selection};
 use crate::channel_filter::ChannelFilter;
 use crate::sidebar_model::{Step, team_channel_rows, team_hoisted};
-use crate::theme;
 
 pub const LIST_CURSOR_TAG: &str = "shell/islands/sidebar/list-cursor";
 pub(super) const PINNED_GROUP: &str = "pinned";
-const RING_INSET: f32 = 6.;
-const RING_WIDTH: f32 = 2.;
-const RING_RADIUS: f32 = 8.;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Row {
@@ -308,7 +303,7 @@ impl SidebarView {
             return;
         };
         self.cursor = Some(row.place.clone());
-        self.cursor_unseen.set(true);
+        self.cursor_ring.reveal(true);
         window.focus(&self.list_focus, cx);
         cx.notify();
     }
@@ -329,7 +324,7 @@ impl SidebarView {
             .unwrap_or(0);
         if let Some(row) = rows.get(at) {
             self.cursor = Some(row.place.clone());
-            self.cursor_unseen.set(pushed_out.is_none());
+            self.cursor_ring.reveal(pushed_out.is_none());
         }
     }
 
@@ -358,7 +353,7 @@ impl SidebarView {
             return;
         }
         // The menu can still wait to be drawn: this key came after it and goes first.
-        self.cursor_menu_wanted.set(false);
+        self.cursor_ring.cancel_menu();
         if event.keystroke.modifiers.modified() {
             return;
         }
@@ -398,7 +393,7 @@ impl SidebarView {
         let rows = self.key_rows(cx);
         if let Some(at) = self.current_row(&rows, window, cx) {
             self.put_cursor(&rows, at, window, cx);
-            self.cursor_menu_wanted.set(true);
+            self.cursor_ring.open_menu();
         }
     }
 
@@ -495,52 +490,8 @@ impl SidebarView {
         scroll: &ScrollHandle,
         cx: &mut Context<Self>,
     ) -> Div {
-        let list = list.relative();
-        let Some((top, height)) = spot else {
-            self.cursor_menu_wanted.set(false);
-            return list;
-        };
-        let moves = self.reveal_cursor(top, height, scroll, cx);
-        let ring = cursor_ring(top, height);
-        list.child(if !moves && self.cursor_menu_wanted.get() {
-            let wanted = self.cursor_menu_wanted.clone();
-            ring.on_prepaint(move |row, window, cx| {
-                window.defer(cx, move |window, cx| {
-                    if wanted.take() {
-                        open_menu_in(row, window, cx);
-                    }
-                });
-            })
-            .into_any_element()
-        } else {
-            ring.into_any_element()
-        })
-    }
-
-    /// Brings the row into view once after the cursor moved. Whether the list has to scroll for it.
-    fn reveal_cursor(
-        &self,
-        top: f32,
-        height: f32,
-        scroll: &ScrollHandle,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.cursor_unseen.replace(false) {
-            return false;
-        }
-        let shown = -f32::from(scroll.offset().y);
-        let room = f32::from(scroll.bounds().size.height);
-        let wanted = if top < shown {
-            top
-        } else if room > 1. && top + height > shown + room {
-            top + height - room
-        } else {
-            return false;
-        };
-        scroll.set_offset(point(px(0.), px(-wanted)));
-        let view = cx.entity();
-        cx.defer(move |cx| view.update(cx, |_, cx| cx.notify()));
-        true
+        let spot = spot.map(|(top, height)| RowSpot { top, height });
+        (self.cursor_ring).mark(list, spot, scroll, cx.entity_id(), cx)
     }
 }
 
@@ -570,31 +521,4 @@ fn section_beside(rows: &[KeyRow], current: Option<usize>, step: Step) -> Option
         (None, Step::Next) => headers.first().copied(),
         (None, Step::Previous) => headers.last().copied(),
     }
-}
-
-/// Shift+F10, or the key that keyboards for Windows and Linux have for this.
-fn opens_a_menu(keys: &Keystroke) -> bool {
-    match keys.key.as_str() {
-        "f10" => keys.modifiers == Modifiers::shift(),
-        "menu" => !keys.modifiers.modified(),
-        _ => false,
-    }
-}
-
-/// Lies over the row, so that no row has to know about it.
-fn cursor_ring(top: f32, height: f32) -> Div {
-    div()
-        .debug_selector(|| LIST_CURSOR_TAG.into())
-        .absolute()
-        .top(px(top))
-        .left(px(RING_INSET))
-        .right(px(RING_INSET))
-        .h(px(height))
-        .rounded(px(RING_RADIUS))
-        .border(px(RING_WIDTH))
-        .border_color(theme::accent())
-}
-
-fn open_menu_in(row: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-    window.send_mouse_events_for_a_key(|window| right_click_at(row.center(), window, cx));
 }

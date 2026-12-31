@@ -41,7 +41,10 @@ fn opened(cx: &mut TestAppContext, width: f32) -> (VisualTestContext, Entity<App
     (visual, app)
 }
 
-fn calls_page(cx: &mut TestAppContext, width: f32) -> (VisualTestContext, Entity<AppState>) {
+pub(super) fn calls_page(
+    cx: &mut TestAppContext,
+    width: f32,
+) -> (VisualTestContext, Entity<AppState>) {
     let (mut visual, app) = opened(cx, width);
     visual.dispatch_action(OpenCallsTab);
     change(&mut visual, &app, |state, cx| {

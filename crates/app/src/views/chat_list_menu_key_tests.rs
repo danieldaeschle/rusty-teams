@@ -18,7 +18,7 @@ use crate::layout_guard::frames::{collect, menu_rows, mount};
 
 const MENU_KEY: &str = "shift-f10";
 
-fn menu(visual: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn menu(visual: &mut VisualTestContext) -> Vec<String> {
     visual.run_until_parked();
     let entries = ["MenuItem", "MenuItemCheckBox", "MenuItemRadio"]
         .into_iter()
@@ -28,7 +28,7 @@ fn menu(visual: &mut VisualTestContext) -> Vec<String> {
     names
 }
 
-fn menu_of_key(visual: &mut VisualTestContext, key: &str) -> Vec<String> {
+pub(super) fn menu_of_key(visual: &mut VisualTestContext, key: &str) -> Vec<String> {
     visual.simulate_keystrokes(key);
     menu(visual)
 }
@@ -40,7 +40,7 @@ fn right_click_the_ring(visual: &mut VisualTestContext) -> Vec<String> {
     menu(visual)
 }
 
-fn close_menu(visual: &mut VisualTestContext) {
+pub(super) fn close_menu(visual: &mut VisualTestContext) {
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
 }
@@ -63,7 +63,7 @@ fn to_the_first_menu(visual: &mut VisualTestContext) -> Vec<String> {
     }
 }
 
-fn pick(visual: &mut VisualTestContext, entry: &str) {
+pub(super) fn pick(visual: &mut VisualTestContext, entry: &str) {
     for _ in 0..30 {
         visual.simulate_keystrokes("down");
         if row_with_the_keyboard(visual).1 == entry {
