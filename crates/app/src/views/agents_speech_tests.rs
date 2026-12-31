@@ -147,8 +147,17 @@ fn the_second_of_two_actions_with_one_id_moves(cx: &mut TestAppContext) {
     update_settings(&mut visual, |settings| {
         settings.actions[1].id = settings.actions[0].id.clone()
     });
-    click(&mut visual, "Move up, Build this");
+    const UP: &str = "Move up, Build this";
+    let before = id_of(&mut visual, UP);
+    // Two presses before the page is drawn again.
+    visual.update(|window, cx| {
+        for _ in 0..2 {
+            window.request_a11y_action_for_test(UP, AccessibleAction::Click, cx);
+        }
+    });
+    collect(&mut visual, None);
     assert_eq!(actions(&mut visual), ["Build this", "Answer this"]);
+    assert_eq!(id_of(&mut visual, UP), before);
 }
 
 /// A settings file that was edited by hand.
