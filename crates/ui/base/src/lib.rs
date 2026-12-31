@@ -17,6 +17,8 @@ pub mod inline_image;
 pub mod installed_app;
 pub mod link_handler;
 #[cfg(target_os = "linux")]
+pub mod linux_certificates;
+#[cfg(target_os = "linux")]
 pub mod linux_desktop;
 #[cfg(target_os = "linux")]
 pub mod linux_fonts;

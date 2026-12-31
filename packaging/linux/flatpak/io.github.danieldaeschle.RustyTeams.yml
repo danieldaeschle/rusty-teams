@@ -45,6 +45,11 @@ finish-args:
   - --talk-name=org.gnome.Mutter.IdleMonitor
   # Meeting rooms close by, found over Bluetooth.
   - --system-talk-name=org.bluez
+  # The certificates the computer trusts, for networks whose proxy reads the traffic
+  # (crates/ui/base/src/linux_certificates.rs).
+  - --filesystem=host-etc:ro
+  # openSUSE links from /etc to here.
+  - --filesystem=/var/lib/ca-certificates:ro
   # Downloaded files and attachments.
   - --filesystem=xdg-download
   # Snap Firefox keeps the session profile in ~/snap/<name>/common, which the snap can write
