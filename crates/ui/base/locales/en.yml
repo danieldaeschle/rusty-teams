@@ -3337,7 +3337,6 @@ attachments:
   sent_as_file: "%{size}, sent as file"
   share_failed: "Sharing failed."
   too_large: "%{name} is larger than %{size} MB."
-  personal_upload_unsupported: "Not available for personal Teams Free accounts yet."
   upload_failed: "Upload failed."
   uploading: "Uploading %{percent} %"
 card:

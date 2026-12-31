@@ -3337,7 +3337,6 @@ attachments:
   sent_as_file: "%{size}, надіслано як файл"
   share_failed: "Не вдалося надати спільний доступ."
   too_large: "Файл %{name} більший за %{size} МБ."
-  personal_upload_unsupported: "Поки що недоступно для особистих облікових записів Teams Free."
   upload_failed: "Помилка передавання."
   uploading: "Вивантаження %{percent} %"
 card:

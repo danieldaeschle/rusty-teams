@@ -3337,7 +3337,6 @@ attachments:
   sent_as_file: "%{size}, gửi dưới dạng tệp"
   share_failed: "Chia sẻ không thành công."
   too_large: "%{name} lớn hơn %{size} MB."
-  personal_upload_unsupported: "Chưa khả dụng cho tài khoản Teams Free cá nhân."
   upload_failed: "Tải lên không thành công."
   uploading: "Đang tải lên %{percent} %"
 card:

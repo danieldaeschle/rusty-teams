@@ -3337,7 +3337,6 @@ attachments:
   sent_as_file: "%{size}, отправлено как файл"
   share_failed: "Не удалось поделиться."
   too_large: "%{name} больше %{size} МБ."
-  personal_upload_unsupported: "Пока недоступно для личных аккаунтов Teams Free."
   upload_failed: "Сбой отправки."
   uploading: "Загрузка %{percent} %"
 card:

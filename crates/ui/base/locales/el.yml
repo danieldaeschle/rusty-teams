@@ -3337,7 +3337,6 @@ attachments:
   sent_as_file: "%{size}, θα σταλεί ως αρχείο"
   share_failed: "Η κοινή χρήση απέτυχε."
   too_large: "Το %{name} υπερβαίνει τα %{size} MB."
-  personal_upload_unsupported: "Δεν υποστηρίζεται ακόμη για προσωπικούς λογαριασμούς Teams Free."
   upload_failed: "Η αποστολή απέτυχε."
   uploading: "Αποστολή αρχείου %{percent}%"
 card:

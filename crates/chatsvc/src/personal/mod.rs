@@ -1,13 +1,14 @@
 //! Personal Teams Free protocol adapter (ADR 0031 / #169).
 //!
 //! Hosts and paths come from a sanitised `teams.live.com` capture in
-//! `docs/research/internal-endpoints.md`. List/read/send and inline images are researched; other
+//! `docs/research/internal-endpoints.md`. List/read/send and inline images and files are researched; other
 //! operations still return [`PersonalError::NotResearched`].
 
 pub mod calendar;
 pub mod calling;
 pub mod chat;
 mod cookie_fetch;
+pub mod files;
 pub mod hosts;
 pub mod media;
 mod own_status;
@@ -25,6 +26,9 @@ pub use chat::{
 };
 pub(crate) use cookie_fetch::PERSONAL_COOKIE_FETCH;
 pub use cookie_fetch::PersonalCookieTransport;
+pub use files::{
+    PersonalFile, PersonalShareLink, delete_file, goes_in_one_request, share_file, upload_file,
+};
 pub use hosts::{
     CHATSVC_CONVERSATIONS, CHATSVC_THREADS, CHATSVC_USER_PROPERTIES, CSA_FOLDERS_URL, CSA_UPDATES,
     CSA_UPDATES_BASE, NOTES_CONVERSATION_ID, PEOPLE_SEARCH_USERS, PERSONAL_ORIGIN,

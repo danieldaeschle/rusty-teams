@@ -2950,7 +2950,6 @@ attachments:
   sent_as_file: "%{size}、ファイルとして送信"
   share_failed: "共有に失敗しました。"
   too_large: "%{name} は %{size} MB を超えています。"
-  personal_upload_unsupported: "個人用 Teams Free アカウントではまだ利用できません。"
   upload_failed: "アップロードに失敗しました。"
   uploading: "アップロード中 %{percent} %"
 card:

@@ -60,6 +60,7 @@ impl PersonalOperation {
                 | Self::Presence
                 | Self::RealtimeConnect
                 | Self::UploadChatMedia
+                | Self::UploadDocument
         )
     }
 }

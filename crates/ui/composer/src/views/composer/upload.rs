@@ -22,6 +22,25 @@ use teams_core::{
     has_markdown,
 };
 
+pub(super) fn done_personal_file(file: chatsvc::personal::PersonalFile) -> UploadResult {
+    UploadResult::Done(DoneFile {
+        reference: FileReference {
+            attachment_id: file.unique_id,
+            content_url: file.url.clone(),
+            name: file.name.clone(),
+        },
+        uploaded: Some(UploadedFile {
+            drive_id: file.drive_id,
+            item_id: file.item_id,
+            name: file.name,
+            web_url: file.url,
+            web_dav_url: None,
+            etag: String::new(),
+            home_drive: false,
+        }),
+    })
+}
+
 #[cfg(not(test))]
 fn clipboard_html() -> Option<String> {
     arboard::Clipboard::new().ok()?.get().html().ok()
@@ -55,7 +74,8 @@ impl Composer {
         self.carry_images_into = Some(conversation_id);
     }
     pub(super) fn discard_uploaded(&self, files: Vec<UploadedFile>, cx: &App) {
-        discard_uploaded(self.app.read(cx).engine.clone(), files);
+        let state = self.app.read(cx);
+        discard_uploaded(state.engine.clone(), state.personal_session.clone(), files);
     }
     pub(super) fn live_image_ids(&self, cx: &App) -> Vec<u64> {
         self.input
@@ -618,16 +638,15 @@ impl Composer {
         let (demo, engine, personal) = (
             state.mode.demo,
             state.engine.clone(),
-            state.personal_session.is_some(),
+            state.personal_session.clone(),
         );
         if demo {
             self.simulate_upload(job, cx);
             return;
         }
         let Some(engine) = engine else {
-            if personal {
-                self.tray_of(job.id)
-                    .fail_reading(job.id, tr("attachments.personal_upload_unsupported"));
+            if let Some(session) = personal {
+                self.start_personal_upload(session, job, cx);
             } else {
                 self.tray_of(job.id)
                     .finish_upload(job.id, UploadResult::Failed);
@@ -637,8 +656,7 @@ impl Composer {
         };
         let id = job.id;
         let chat = conversation_id.clone();
-        let (event_sender, mut event_receiver) =
-            tokio::sync::mpsc::unbounded_channel::<UploadEvent>();
+        let (event_sender, event_receiver) = tokio::sync::mpsc::unbounded_channel::<UploadEvent>();
         let finished_sender = event_sender.clone();
         let log = self.app.read(cx).diagnostics.clone();
         let (_, handle) = runtime::spawn_abortable(async move {
@@ -697,6 +715,16 @@ impl Composer {
             let _ = finished_sender.send(UploadEvent::Finished(result));
         });
         self.uploads.insert(id, UploadHandle::Network(handle));
+        self.follow_upload(id, chat, event_receiver, cx);
+    }
+
+    fn follow_upload(
+        &self,
+        id: u64,
+        chat: String,
+        mut event_receiver: tokio::sync::mpsc::UnboundedReceiver<UploadEvent>,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             while let Some(event) = event_receiver.recv().await {
                 let updated = this.update(cx, |this, cx| {
@@ -725,6 +753,43 @@ impl Composer {
         })
         .detach();
     }
+
+    /// The file is shared when the message goes out, so an upload is all there is to do.
+    fn start_personal_upload(
+        &mut self,
+        session: session::Session,
+        job: UploadJob,
+        cx: &mut Context<Self>,
+    ) {
+        let id = job.id;
+        // Teams lets the people of the chat edit the file and offers nothing else.
+        self.tray_of(id).set_access(id, None);
+        let (event_sender, event_receiver) = tokio::sync::mpsc::unbounded_channel::<UploadEvent>();
+        let log = self.app.read(cx).diagnostics.clone();
+        let may_stop = !chatsvc::personal::goes_in_one_request(&job.bytes);
+        let (_, handle) = runtime::spawn_abortable(async move {
+            let progress = |percent| {
+                let _ = event_sender.send(UploadEvent::Progress(percent));
+            };
+            let result =
+                match chatsvc::personal::upload_file(&session, &job.name, &job.bytes, progress)
+                    .await
+                {
+                    Ok(file) => done_personal_file(file),
+                    Err(error) => {
+                        log.record(format!("attachments: personal upload failed: {error}"));
+                        UploadResult::Failed
+                    }
+                };
+            let _ = event_sender.send(UploadEvent::Finished(result));
+        });
+        // The end of an upload that cannot stop is awaited, so a file nobody wants is deleted.
+        if may_stop {
+            self.uploads.insert(id, UploadHandle::Network(handle));
+        }
+        self.follow_upload(id, String::new(), event_receiver, cx);
+    }
+
     pub(super) fn simulate_upload(&mut self, job: UploadJob, cx: &mut Context<Self>) {
         let id = job.id;
         let fails = job.name.to_lowercase().contains("fail") && self.demo_failed.insert(id);

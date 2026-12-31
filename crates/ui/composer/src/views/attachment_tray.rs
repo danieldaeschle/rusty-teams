@@ -907,8 +907,21 @@ pub fn display_name(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-pub fn discard_uploaded(engine: Option<Arc<crate::backend::Engine>>, files: Vec<UploadedFile>) {
+pub fn discard_uploaded(
+    engine: Option<Arc<crate::backend::Engine>>,
+    personal: Option<session::Session>,
+    files: Vec<UploadedFile>,
+) {
     let Some(engine) = engine else {
+        let Some(session) = personal else {
+            return;
+        };
+        for file in files {
+            let session = session.clone();
+            drop(crate::runtime::spawn(async move {
+                let _ = chatsvc::personal::delete_file(&session, &file.item_id).await;
+            }));
+        }
         return;
     };
     for file in files {
