@@ -27,7 +27,7 @@ fn press(visual: &mut VisualTestContext, keys: &str) {
 }
 
 fn saved(visual: &mut VisualTestContext, app: &Entity<AppState>) -> (String, Vec<String>) {
-    press(visual, "ctrl-enter");
+    press(visual, "secondary-enter");
     app.read_with(visual, |state, _| {
         let note = state.own_status.note.clone().expect("a status message");
         (
@@ -80,7 +80,7 @@ fn a_name_stays_with_its_place_while_the_text_changes(cx: &mut TestAppContext) {
     press(&mut visual, "home");
     visual.simulate_input("Hi, ");
     collect(&mut visual, None);
-    press(&mut visual, "ctrl-enter");
+    press(&mut visual, "secondary-enter");
     app.read_with(&visual, |state, _| {
         let note = state.own_status.note.clone().expect("a status message");
         assert_eq!(note.text, "Hi, Jonas Ortega: ask Jonas Ortega");
