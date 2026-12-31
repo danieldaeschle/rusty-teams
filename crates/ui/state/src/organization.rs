@@ -33,6 +33,7 @@ impl AppState {
         self.quick_view = None;
         self.manage_team = None;
         self.join_teams = None;
+        self.all_teams = None;
         self.document = None;
         self.search_page = None;
         self.contacts.open = false;

@@ -95,6 +95,7 @@ mod stored;
 mod table;
 mod team_admin;
 mod team_tags;
+mod teams_about;
 mod teams_quote;
 mod time_zone;
 mod translate_sync;
@@ -197,7 +198,10 @@ pub use chatsvc::{
     DialogLength, MANAGE_WORKFLOWS_URL, WORKFLOWS_APPS, WorkflowPlace, WorkflowTemplate,
     WorkflowTemplates, workflow_web_link,
 };
-pub use chatsvc::{GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange, TeamSettings};
+pub use chatsvc::{
+    GiphyRating, JoinCodeRequest, TeamAbout, TeamPermission, TeamRole, TeamSettingChange,
+    TeamSettings,
+};
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,
     TranslationStatus, TranslationTrigger, authoring_patch, behavior_patch, language_code,
@@ -320,6 +324,7 @@ pub use table::{
 pub use team_admin::{
     MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH, MAX_TEAM_NAME_LENGTH,
 };
+pub use teams_about::{TeamsAbout, save_teams_about, teams_about};
 pub use teams_quote::chatsvc_kept_html;
 pub use time_zone::{local_time, utc_from_zone};
 pub use translation::{

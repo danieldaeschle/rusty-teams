@@ -1403,6 +1403,7 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_channels(&channels);
     let _ = store.set_channel_shares("demo-team-1", &[DEMO_SHARED_CHANNEL.to_owned()]);
     let _ = store.replace_team_layout(&demo_team_layout(&channels));
+    let _ = teams_core::save_teams_about(store, &demo_teams_about());
     let _ = store.replace_channel_mentions(
         &DEMO_CHANNEL_MENTIONS
             .iter()
@@ -3196,6 +3197,34 @@ fn demo_access(channel: &ChannelRecord) -> store::ChannelAccess {
         post_lock: lock,
         reply_lock: lock,
     }
+}
+
+fn demo_teams_about() -> teams_core::TeamsAbout {
+    use teams_core::TeamRole::{Guest, Member, Owner};
+    [
+        ("demo-team-1", "Runs the shared services", false, 24, Owner),
+        ("demo-team-2", "Plans what is built next", true, 11, Member),
+        ("demo-team-3", "On call and runbooks", true, 8, Member),
+        (
+            "demo-team-4",
+            "Projects that ended in 2025",
+            false,
+            37,
+            Guest,
+        ),
+    ]
+    .into_iter()
+    .map(|(id, description, private, people, role)| {
+        let about = teams_core::TeamAbout {
+            description: description.to_owned(),
+            private: Some(private),
+            people,
+            role,
+            archived: false,
+        };
+        (id.to_owned(), about)
+    })
+    .collect()
 }
 
 fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {

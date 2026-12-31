@@ -55,6 +55,7 @@ impl AppShell {
             || state.app_page.is_some()
             || state.new_chat
             || state.manage_team.is_some()
+            || state.all_teams.is_some()
             || state.search_page.is_some()
             || state.organization.is_some()
             || state.document.is_some()
@@ -192,6 +193,7 @@ impl AppShell {
             || state.app_page.is_some()
             || state.new_chat
             || state.manage_team.is_some()
+            || state.all_teams.is_some()
             || state.search_page.is_some()
             || state.organization.is_some()
             || state.document.is_some()
@@ -202,11 +204,21 @@ impl AppShell {
         let state = self.state.read(cx);
         !covers_conversation(self.sidebar.read(cx).tab())
             && state.manage_team.is_none()
+            && state.all_teams.is_none()
             && state.search_page.is_none()
             && state.organization.is_none()
             && !state.contacts.open
             && state.document.is_none()
             && state.app_page.is_none()
+    }
+
+    /// The page of a team that was opened from the page with all of them.
+    fn team_over_all_teams(&self, cx: &App) -> bool {
+        let state = self.state.read(cx);
+        state.manage_team.is_some()
+            && state.all_teams.is_some()
+            && state.document.is_none()
+            && state.search_page.is_none()
     }
 
     /// Closes what is open on top of the place.
@@ -220,6 +232,7 @@ impl AppShell {
             state.close_app_page(cx);
             state.close_new_chat(cx);
             state.close_manage_team(cx);
+            state.close_all_teams(cx);
             state.close_search_page(cx);
             state.close_organization(cx);
             state.close_contacts(cx);
@@ -228,6 +241,11 @@ impl AppShell {
 
     pub(super) fn go(&mut self, direction: Direction, window: &mut Window, cx: &mut Context<Self>) {
         if self.stepping || window.has_active_dialog(cx) || self.overlay_open(cx) {
+            return;
+        }
+        if direction == Direction::Back && self.team_over_all_teams(cx) {
+            self.state
+                .update(cx, |state, cx| state.close_manage_team(cx));
             return;
         }
         if self.transient_open(cx) {

@@ -1,6 +1,7 @@
 pub mod absence_notice;
 pub mod account_context;
 pub mod activity;
+pub mod all_teams;
 pub mod app_commands;
 pub mod app_page;
 pub mod app_state;
@@ -70,8 +71,8 @@ pub mod out_of_office;
 pub mod outbox;
 pub mod outgoing;
 pub mod own_status;
-pub mod pending_rows;
 pub mod page_news;
+pub mod pending_rows;
 pub mod people;
 pub mod personal_sync;
 pub mod post_follow;

@@ -1,5 +1,6 @@
 //! The rail, the chat and channel list, the activity panel and the status menu.
 
+mod all_teams;
 pub mod channel_filter;
 pub mod chat_filter;
 pub mod views;

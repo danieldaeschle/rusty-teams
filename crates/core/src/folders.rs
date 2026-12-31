@@ -26,6 +26,7 @@ use crate::engine::SyncEngine;
 use crate::error::{Error, Result};
 use crate::events::CoreEvent;
 use crate::remote::Remote;
+use crate::teams_about::{TeamsAbout, about_teams, knows_teams_about, save_teams_about};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -107,8 +108,13 @@ pub enum FolderChange {
     },
 }
 
-/// The teams, and of the chats in the same answer whether Teams forbids copying out of them.
-pub type TeamLayoutAnswer = (Vec<TeamLayoutRecord>, Vec<(String, bool)>);
+#[derive(Debug, Clone, Default)]
+pub struct TeamLayoutAnswer {
+    pub teams: Vec<TeamLayoutRecord>,
+    /// Of the chats in the same answer, whether Teams forbids copying out of them.
+    pub copy_blocks: Vec<(String, bool)>,
+    pub about: TeamsAbout,
+}
 
 pub trait FolderSource: Send + Sync {
     fn folders(&self) -> BoxFuture<'_, Result<Vec<ChatFolder>>>;
@@ -706,11 +712,16 @@ impl FolderSource for ChatsvcFolderSource {
                     .await
                     .unwrap_or_default()
             };
+            let about = about_teams(&layout);
             let teams = layout
                 .into_iter()
                 .map(|team| layout_record(team, &fallback))
                 .collect();
-            Ok((teams, copy_blocks))
+            Ok(TeamLayoutAnswer {
+                teams,
+                copy_blocks,
+                about,
+            })
         })
     }
 
@@ -1291,8 +1302,9 @@ impl<R: Remote> SyncEngine<R> {
         force: bool,
     ) -> Result<()> {
         let last = self.store.meta_time(META_TEAM_LAYOUT_AT)?;
-        let fresh =
-            last.is_some_and(|last| Utc::now() - last < self.config.team_layout_refresh_interval);
+        let fresh = knows_teams_about(&self.store)
+            && last
+                .is_some_and(|last| Utc::now() - last < self.config.team_layout_refresh_interval);
         if !force && fresh {
             return Ok(());
         }
@@ -1317,7 +1329,8 @@ impl<R: Remote> SyncEngine<R> {
     /// that change, so it is dropped, and the next refresh reads again.
     async fn store_team_layout(&self, source: &Arc<dyn FolderSource>) -> Result<bool> {
         let mark = self.layout_writes.mark();
-        let (mut layout, copy_blocks) = source.team_layout().await?;
+        let answer = source.team_layout().await?;
+        let mut layout = answer.teams;
         let before = self.store.sidebar()?.teams;
         let order = match source.teams_order().await {
             Ok(order) => order,
@@ -1333,9 +1346,10 @@ impl<R: Remote> SyncEngine<R> {
         }
         self.store.replace_team_layout(&layout)?;
         crate::copy_restriction::save_blocked_channels(&self.store, &layout)?;
-        crate::copy_restriction::save_blocked_chats(&self.store, &copy_blocks)?;
+        crate::copy_restriction::save_blocked_chats(&self.store, &answer.copy_blocks)?;
+        let about_changed = save_teams_about(&self.store, &answer.about)?;
         self.store.set_meta_time(META_TEAM_LAYOUT_AT, Utc::now())?;
-        if self.store.sidebar()?.teams != before {
+        if about_changed || self.store.sidebar()?.teams != before {
             let _ = self.events.send(CoreEvent::SidebarChanged);
         }
         Ok(true)
@@ -1482,6 +1496,7 @@ mod tests {
             group_id: None,
             hidden: false,
             rights: Default::default(),
+            about: Default::default(),
             channels: vec![threads, channel(None, false)],
         };
         let record = layout_record(team, &HashMap::new());

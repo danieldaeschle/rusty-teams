@@ -1,4 +1,5 @@
 use percent_encoding::percent_decode_str;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use session::Request;
 
@@ -13,6 +14,7 @@ const WIKI_DEFINITION_ID: &str = "com.microsoft.teamspace.tab.wiki";
 const TAB_URL_KEYS: [&str; 3] = ["websiteUrl", "componentUrl", "url"];
 const OWNER_ROLE: i64 = 2;
 const GUEST_ROLE: i64 = 3;
+const PUBLIC_TEAM: i64 = 3;
 const PRIVATE_CHANNEL: i64 = 1;
 const OWNERS_POST: i64 = 2;
 const MODERATORS_POST: i64 = 1;
@@ -61,6 +63,26 @@ pub struct ChannelAccess {
     pub reply_lock: Option<ChannelLock>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TeamRole {
+    #[default]
+    Member,
+    Owner,
+    Guest,
+}
+
+/// What Teams' list of all teams shows about one.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TeamAbout {
+    pub description: String,
+    /// None when the answer does not tell.
+    pub private: Option<bool>,
+    pub people: u32,
+    pub role: TeamRole,
+    pub archived: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TeamRights {
     pub owner: bool,
@@ -102,6 +124,7 @@ pub struct TeamLayout {
     pub hidden: bool,
     pub copy_blocked: bool,
     pub rights: TeamRights,
+    pub about: TeamAbout,
     pub channels: Vec<ChannelLayout>,
 }
 
@@ -390,6 +413,31 @@ fn parse_access(team: &Value, channel: &Value, general: bool) -> ChannelAccess {
     }
 }
 
+fn parse_about(team: &Value) -> TeamAbout {
+    let count = |key: &str| {
+        let count = team["membershipSummary"][key].as_u64().unwrap_or(0);
+        u32::try_from(count).unwrap_or(u32::MAX)
+    };
+    let everybody = ["adminRoleCount", "userRoleCount", "guestRoleCount"]
+        .into_iter()
+        .fold(0, |sum: u32, key| sum.saturating_add(count(key)));
+    let channel_only = flag(team, "channelOnlyMember") == Some(true);
+    TeamAbout {
+        description: text(team, "description").unwrap_or_default(),
+        private: team["accessType"]
+            .as_i64()
+            .filter(|access| *access > 0)
+            .map(|access| access != PUBLIC_TEAM),
+        people: everybody.saturating_sub(count("botCount")),
+        role: match team["memberRole"].as_i64() {
+            Some(OWNER_ROLE) if !channel_only => TeamRole::Owner,
+            Some(GUEST_ROLE) => TeamRole::Guest,
+            _ => TeamRole::Member,
+        },
+        archived: flag(team, "isArchived") == Some(true),
+    }
+}
+
 fn parse_team(team: &Value) -> Option<TeamLayout> {
     if flag(team, "isDeleted") == Some(true) {
         return None;
@@ -452,6 +500,7 @@ fn parse_team(team: &Value) -> Option<TeamLayout> {
         hidden: flag(team, "isFavorite") == Some(false),
         copy_blocked: crate::copy_restriction::copy_blocked(team),
         rights: parse_team_rights(team),
+        about: parse_about(team),
         channels,
     })
 }
@@ -860,6 +909,31 @@ mod tests {
             [("19:a".to_owned(), true), ("19:b".to_owned(), false)]
         );
         assert!(parse_copy_blocks(&json!({"teams": []})).is_empty());
+    }
+
+    #[test]
+    fn a_team_tells_who_is_in_it_and_who_can_join() {
+        let about = parse_about(&json!({
+            "description": "Rides",
+            "accessType": 3,
+            "memberRole": 2,
+            "membershipSummary": {
+                "adminRoleCount": 2, "userRoleCount": 10, "guestRoleCount": 1, "botCount": 3
+            },
+        }));
+        let expected = TeamAbout {
+            description: "Rides".into(),
+            private: Some(false),
+            people: 10,
+            role: TeamRole::Owner,
+            archived: false,
+        };
+        assert_eq!(about, expected);
+        let private = parse_about(&json!({"accessType": 1, "memberRole": 3, "isArchived": true}));
+        assert_eq!(private.private, Some(true));
+        assert_eq!(private.role, TeamRole::Guest);
+        assert!(private.archived);
+        assert_eq!(parse_about(&json!({})), TeamAbout::default());
     }
 
     #[test]

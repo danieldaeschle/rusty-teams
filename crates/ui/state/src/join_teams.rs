@@ -68,6 +68,7 @@ impl AppState {
         self.search_page = None;
         self.contacts.open = false;
         self.organization = None;
+        self.all_teams = None;
         self.document = None;
         self.app_page = None;
         self.manage_team = None;

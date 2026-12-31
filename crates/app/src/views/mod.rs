@@ -6,6 +6,8 @@ mod agent_cards_speech_tests;
 #[cfg(test)]
 mod agents_speech_tests;
 #[cfg(test)]
+mod all_teams_tests;
+#[cfg(test)]
 mod app_page_tests;
 #[cfg(test)]
 mod button_speech_tests;
@@ -114,8 +116,8 @@ pub(crate) use app_people::views::{
 #[cfg(test)]
 pub(crate) use app_sidebar::views::org_activity;
 pub(crate) use app_sidebar::views::{
-    activity_panel, downloads_dialog, rail, sidebar, status_menu, status_message_dialog,
-    window_zoom,
+    activity_panel, all_teams_view, downloads_dialog, rail, sidebar, status_menu,
+    status_message_dialog, window_zoom,
 };
 pub(crate) use app_ui_kit::widgets;
 #[cfg(test)]
