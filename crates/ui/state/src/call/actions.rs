@@ -1624,6 +1624,10 @@ impl AppState {
 
     pub fn start_call_share(&mut self, source: ShareSource, _cx: &mut Context<Self>) {
         self.send_share_sound_after_once();
+        let camera_on = (self.call.as_ref()).is_some_and(|call| call.model.camera_on);
+        if source.kind == ShareKind::Camera && camera_on {
+            self.send_call_command(CallCommand::SetCamera(false));
+        }
         self.send_call_command(CallCommand::StartShare(source));
     }
 
@@ -6279,6 +6283,7 @@ mod tests {
             id: 1,
             title: "Main display".into(),
             kind: calling::ShareKind::Screen,
+            camera: None,
         };
         cx.update(|cx| {
             app.update(cx, |state, cx| {
@@ -6547,6 +6552,7 @@ mod tests {
             id: 1,
             title: "Main display".into(),
             kind: calling::ShareKind::Screen,
+            camera: None,
         };
         cx.update(|cx| {
             home.update(cx, |state, cx| {

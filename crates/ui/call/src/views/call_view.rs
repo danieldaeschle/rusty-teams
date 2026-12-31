@@ -54,6 +54,7 @@ use super::camera_menu::{CameraMenu, MENU_WIDTH};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::interpretation::interpretation_banner;
+use super::share_camera::{self, share_camera_page};
 use super::share_panel::share_panel;
 use super::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
 use super::title_bar::TITLE_BAR_HEIGHT;
@@ -1005,12 +1006,16 @@ fn portal_share_items(app: &Entity<AppState>) -> Vec<PopupMenuItem> {
         PopupMenuItem::new(tr(label))
             .on_click(move |_, window, cx| start_share(&app, ShareStart::Portal(kind), window, cx))
     };
+    let camera_app = app.clone();
+    let from_camera = PopupMenuItem::new(tr("calls.share.camera"))
+        .on_click(move |_, _, cx| share_camera::open_page(&camera_app, cx));
     share_switch_items(app)
         .into_iter()
         .chain([
             PopupMenuItem::separator(),
             start("calls.chrome.share_entire_screen", ShareKind::Screen),
             start("calls.chrome.share_window", ShareKind::Window),
+            from_camera,
         ])
         .collect()
 }
@@ -2063,6 +2068,7 @@ pub fn render_call_view(
         // Dialogs cover the whole call, the toolbar included.
         .children(state.transfer_picker.clone())
         .children(share_panel(app, call, call_width))
+        .children(share_camera_page(app, call))
         .children(options_dialog(app, call))
         .children(consent_overlay(app, model))
         .children(alone_overlay(app, call));

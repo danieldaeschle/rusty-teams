@@ -382,6 +382,20 @@ impl AppState {
         cx.notify();
     }
 
+    /// Opens or closes the page that shares a whiteboard or a document with the camera. The own
+    /// video ends first, as in Teams: most cameras only work for one thing at a time.
+    pub fn set_call_share_camera(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.set_call_share_menu(false, cx);
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        call.share_camera_open = open;
+        if open && call.model.camera_on {
+            self.send_call_command(CallCommand::SetCamera(false));
+        }
+        cx.notify();
+    }
+
     pub fn set_call_lobby_list(&mut self, open: bool, cx: &mut Context<Self>) {
         if let Some(call) = self.call.as_mut() {
             call.lobby_list_open = open;
@@ -507,6 +521,7 @@ mod share_menu_tests {
                     id: 1,
                     kind: calling::ShareKind::Screen,
                     title: String::new(),
+                    camera: None,
                 }];
             })
         });

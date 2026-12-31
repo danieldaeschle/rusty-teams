@@ -1,5 +1,7 @@
 //! What the accessibility tree says about the agents: their settings page and the list of runs.
 
+use std::time::Duration;
+
 use agents::{AgentProfile, AgentSettings};
 use gpui_kit::{AccessibleAction, Entity, TestAppContext, VisualTestContext};
 use serde_json::Value;
@@ -7,6 +9,7 @@ use serde_json::Value;
 use super::button_speech_tests::mute_controls;
 use super::chat_list_speech_tests::{change, node, nodes, offers, press, tree};
 use super::message_speech_tests::opened;
+use crate::agents::runs::{AgentRunsEvent, StartRequest};
 use crate::agents::runs_handle;
 use crate::app_state::{AppState, Selection};
 use crate::demo::RELEASE_CHAT;
@@ -147,8 +150,17 @@ fn the_second_of_two_actions_with_one_id_moves(cx: &mut TestAppContext) {
     update_settings(&mut visual, |settings| {
         settings.actions[1].id = settings.actions[0].id.clone()
     });
-    click(&mut visual, "Move up, Build this");
+    const UP: &str = "Move up, Build this";
+    let before = id_of(&mut visual, UP);
+    // Two presses before the page is drawn again.
+    visual.update(|window, cx| {
+        for _ in 0..2 {
+            window.request_a11y_action_for_test(UP, AccessibleAction::Click, cx);
+        }
+    });
+    collect(&mut visual, None);
     assert_eq!(actions(&mut visual), ["Build this", "Answer this"]);
+    assert_eq!(id_of(&mut visual, UP), before);
 }
 
 /// A settings file that was edited by hand.
@@ -246,4 +258,112 @@ fn the_list_of_runs_is_read(cx: &mut TestAppContext) {
         "Build this - Release, Failed, claude exited 1",
     );
     assert_eq!(mute_controls(&mut visual), Vec::<Value>::new());
+}
+
+/// The dialog that asks before an agent starts, for a message of the open chat.
+fn start_dialog(cx: &mut TestAppContext, agent: AgentProfile) -> VisualTestContext {
+    let (mut visual, _) = opened(cx, Selection::Chat(RELEASE_CHAT.into()), 1280.);
+    update_settings(&mut visual, |settings| {
+        settings.actions[0].agent_id = agent.id.clone();
+        settings.agents = vec![agent];
+    });
+    visual.update(|_, cx| {
+        let runs = runs_handle(cx).expect("the agents");
+        let request = StartRequest {
+            action_id: "answer-this".into(),
+            conversation_id: RELEASE_CHAT.into(),
+            message_id: "m1".into(),
+        };
+        runs.update(cx, |_, cx| cx.emit(AgentRunsEvent::StartRequested(request)));
+    });
+    visual.run_until_parked();
+    collect(&mut visual, None);
+    visual
+}
+
+fn number_of_runs(visual: &mut VisualTestContext) -> usize {
+    visual.update(|_, cx| {
+        let runs = runs_handle(cx).expect("the agents").read(cx);
+        runs.recent(usize::MAX).len()
+    })
+}
+
+#[gpui_kit::test]
+fn the_dialog_that_starts_an_agent_is_read(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut visual = start_dialog(cx, AgentProfile::claude_host());
+    let dialog = node(&mut visual, "Dialog", "Answer this");
+    let about = dialog["description"].as_str().unwrap();
+    assert!(about.starts_with("Claude Code, "), "{about}");
+    node(&mut visual, "Heading", "Answer this");
+    node(
+        &mut visual,
+        "MultilineTextInput",
+        "Extra instructions (optional)",
+    );
+    node(&mut visual, "Button", "Working dir, ~/.rusty-teams/answer");
+    assert_eq!(mute_controls(&mut visual), Vec::<Value>::new());
+
+    click(&mut visual, "Session, New session");
+    let new = node(&mut visual, "MenuItemCheckBox", "New session");
+    assert_eq!(new["toggled"], "True");
+}
+
+#[gpui_kit::test]
+fn the_prompt_of_an_agent_opens_and_closes_with_a_press(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut visual = start_dialog(cx, AgentProfile::claude_host());
+    let prompts = |visual: &mut VisualTestContext| {
+        let texts = tree(visual).into_values();
+        texts
+            .filter(|node| {
+                node["element_id"]
+                    .to_string()
+                    .contains("agent-dialog-prompt\\")
+            })
+            .filter(|node| !node["aria"]["value"].as_str().unwrap_or("").is_empty())
+            .count()
+    };
+    let expanded =
+        |visual: &mut VisualTestContext| node(visual, "Button", "Show prompt")["expanded"].clone();
+    assert_eq!(
+        (prompts(&mut visual), expanded(&mut visual)),
+        (0, false.into())
+    );
+    click(&mut visual, "Show prompt");
+    assert_eq!(
+        (prompts(&mut visual), expanded(&mut visual)),
+        (1, true.into())
+    );
+    // Asked twice to collapse, it stays closed.
+    visual.update(|window, cx| {
+        for _ in 0..2 {
+            window.request_a11y_action_for_test("Show prompt", AccessibleAction::Collapse, cx);
+        }
+    });
+    collect(&mut visual, None);
+    assert_eq!(
+        (prompts(&mut visual), expanded(&mut visual)),
+        (0, false.into())
+    );
+    click(&mut visual, "Cancel");
+    assert!(nodes(&mut visual, "Dialog", "").is_empty());
+}
+
+#[gpui_kit::test]
+fn two_presses_at_once_start_one_agent(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut visual = start_dialog(cx, AgentProfile::default());
+    let before = number_of_runs(&mut visual);
+    visual.update(|window, cx| {
+        for _ in 0..2 {
+            window.request_a11y_action_for_test("Allow and start", AccessibleAction::Click, cx);
+        }
+    });
+    // A run waits for the MCP server, which the test does not have, and then starts without it.
+    for _ in 0..6 {
+        visual.executor().advance_clock(Duration::from_secs(1));
+        visual.run_until_parked();
+    }
+    assert_eq!(number_of_runs(&mut visual), before + 1);
 }

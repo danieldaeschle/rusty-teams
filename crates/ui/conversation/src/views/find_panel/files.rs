@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use app_base::format::Zone;
 use app_ui_kit::search_filters::file_kind_name;
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use chrono::{DateTime, NaiveDate, Utc};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{h_flex, v_flex};
@@ -11,7 +12,7 @@ use gpui_kit::*;
 use store::Store;
 use teams_core::substrate_search::{FileFilter, FileKind, QueryRequest, QueryScope, SearchFile};
 
-use super::{FindPanel, FindPost, Status, chip_button, today_and_offset};
+use super::{FindPanel, FindPost, Status, chip_button, spoken_time, today_and_offset};
 use crate::app_state::Selection;
 use crate::channel_files::{
     INITIAL_SHARED_CACHE_LIMIT, SharedContent, SharedItem, shared_cache_window, shared_items,
@@ -220,6 +221,7 @@ impl FindPanel {
                 if panel.generation == generation {
                     panel.files.add(found);
                     panel.status = panel.files.status();
+                    panel.say_outcome(cx);
                     cx.notify();
                 }
             })
@@ -230,7 +232,7 @@ impl FindPanel {
 
     pub(super) fn tab_chip(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (panel, shown) = (cx.weak_entity(), self.tab);
-        chip_button("find-tab", shown.label(), false).dropdown_menu(move |menu, _, _| {
+        chip_button("find-tab", shown.label(), None).dropdown_menu(move |menu, _, _| {
             let tabs = [FindTab::Messages, FindTab::Files].into_iter();
             tabs.fold(menu, |menu, tab| {
                 let panel = panel.clone();
@@ -247,8 +249,12 @@ impl FindPanel {
 
     pub(super) fn kind_chip(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (panel, chosen) = (cx.weak_entity(), self.files.kind);
-        let label = chosen.map_or_else(|| tr("search_page.file_type"), file_kind_name);
-        chip_button("find-file-type", label, chosen.is_some()).dropdown_menu(move |menu, _, _| {
+        let chip = chip_button(
+            "find-file-type",
+            tr("search_page.file_type"),
+            chosen.map(file_kind_name),
+        );
+        chip.dropdown_menu(move |menu, _, _| {
             FileKind::ALL.into_iter().fold(menu, |menu, kind| {
                 let (panel, checked) = (panel.clone(), chosen == Some(kind));
                 menu.item(
@@ -273,23 +279,31 @@ impl FindPanel {
         let (today, zone) = today_and_offset();
         let mut month = None;
         let mut rows = Vec::new();
-        for (index, file) in self.files.shown.iter().enumerate() {
+        for file in &self.files.shown {
             let label = (file.changed_at).map(|at| month_label(zone.at(at).date_naive(), today));
             if label != month {
                 rows.extend(label.clone().map(super::month_heading));
                 month = label;
             }
-            rows.push(file_row(file, index, today, zone).into_any_element());
+            rows.push(file_row(file, today, zone).into_any_element());
         }
         rows
     }
 }
 
-fn file_row(file: &FindFile, index: usize, today: NaiveDate, zone: Zone) -> impl IntoElement {
+fn file_row(file: &FindFile, today: NaiveDate, zone: Zone) -> impl IntoElement {
     let (url, name) = (file.url.clone(), file.name.clone());
     let date = (file.changed_at).map(|at| format::list_time_label(at, today, zone));
+    let spoken = [
+        name.clone(),
+        file.author.clone().unwrap_or_default(),
+        (file.changed_at)
+            .map(|at| spoken_time(at, today, zone))
+            .unwrap_or_default(),
+    ];
     h_flex()
-        .id(ElementId::NamedInteger("find-file".into(), index as u64))
+        .id(format!("find-file-{}", address(&url)))
+        .button_named(joined(spoken))
         .debug_selector(|| format!("find-file/{name}"))
         .mx(px(8.))
         .p(px(8.))
@@ -327,7 +341,7 @@ fn file_row(file: &FindFile, index: usize, today: NaiveDate, zone: Zone) -> impl
                         .children(date.map(|date| div().flex_none().child(date))),
                 ),
         )
-        .on_click(move |_, _, cx| open_file(&url, &name, cx))
+        .on_press(move |_, _, cx| open_file(&url, &name, cx))
 }
 
 #[cfg(test)]

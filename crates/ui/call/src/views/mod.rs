@@ -29,6 +29,7 @@ pub mod interpretation;
 mod prejoin_nearby;
 pub mod prejoin_view;
 pub mod share_bar;
+pub mod share_camera;
 pub mod share_panel;
 pub mod spoken_language;
 mod together_scenes;

@@ -899,32 +899,32 @@ fn list_row(
 }
 
 /// Finds an action or its row again after others moved. A settings file edited by hand can have
-/// the same id twice.
+/// the same id twice, so the whole action counts.
 #[derive(Clone)]
 struct ActionKey {
-    id: String,
+    action: AgentAction,
     earlier: usize,
 }
 
 impl ActionKey {
     fn of(actions: &[AgentAction], index: usize) -> Self {
-        let id = &actions[index].id;
-        let earlier = actions[..index].iter().filter(|action| &action.id == id);
+        let action = &actions[index];
+        let earlier = actions[..index].iter().filter(|other| *other == action);
         Self {
-            id: id.clone(),
+            action: action.clone(),
             earlier: earlier.count(),
         }
     }
 
     fn index_in(&self, actions: &[AgentAction]) -> Option<usize> {
-        let mut same = (0..actions.len()).filter(|index| actions[*index].id == self.id);
+        let mut same = (0..actions.len()).filter(|index| actions[*index] == self.action);
         same.nth(self.earlier)
     }
 
     fn row_id(&self) -> ElementId {
         (
             ElementId::from(("action-row", self.earlier)),
-            self.id.clone(),
+            format!("{:?}", self.action),
         )
             .into()
     }

@@ -309,12 +309,14 @@ fn demo_share_sources() -> Vec<ShareSource> {
         id,
         kind: ShareKind::Window,
         title: title.to_owned(),
+        camera: None,
     };
     vec![
         ShareSource {
             id: 1,
             kind: ShareKind::Screen,
             title: String::new(),
+            camera: None,
         },
         window(2, "Release notes - Docs"),
         window(3, DEMO_SHARED_WINDOW),

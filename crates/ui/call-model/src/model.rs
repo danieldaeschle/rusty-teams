@@ -82,6 +82,8 @@ pub struct ActiveCall {
     pub share_stage: ShareStage,
     pub bubbles: Vec<ChatBubble>,
     pub share_menu_open: bool,
+    /// The page that sets up a share from the camera is open.
+    pub share_camera_open: bool,
     pub lobby_list_open: bool,
     pub chat_open: bool,
     pub transcript_open: bool,
@@ -206,6 +208,7 @@ impl ActiveCall {
             notifications_muted: None,
             bubbles: Vec::new(),
             share_menu_open: false,
+            share_camera_open: false,
             lobby_list_open: false,
             chat_open: false,
             transcript_open: false,
@@ -2847,6 +2850,7 @@ mod tests {
             id: 2,
             kind: calling::ShareKind::Screen,
             title: String::new(),
+            camera: None,
         };
         model.apply(CallUpdate::LocalShare(Some(selected.clone())));
         assert_eq!(model.local_share_source.as_ref(), Some(&selected));
@@ -3676,6 +3680,7 @@ mod tests {
             id: 1,
             kind: calling::ShareKind::Screen,
             title: "Screen".into(),
+            camera: None,
         })));
         assert_eq!(
             model.presenter_to_replace(),

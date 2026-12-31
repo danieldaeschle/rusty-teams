@@ -414,6 +414,7 @@ pub fn share_geometry(kind: ShareKind, id: u64) -> Option<ShareGeometry> {
     let target = match kind {
         ShareKind::Screen => screen_frame(u32::try_from(id).ok()?)?,
         ShareKind::Window => visible_frame(hwnd(id as NativeHandle))?,
+        ShareKind::Camera => return None,
     };
     geometry_around(target)
 }

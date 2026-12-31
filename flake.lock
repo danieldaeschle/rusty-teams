@@ -3,40 +3,40 @@
     "libwebrtc-aarch64-darwin": {
       "flake": false,
       "locked": {
-        "lastModified": 1787128834,
-        "narHash": "sha256-nzDtNK1/r8byWPPgIhPKqS/0+s2sLvAB9PVKaGCms4I=",
+        "lastModified": 1792711523,
+        "narHash": "sha256-6OanOFg/g4weVCHvkw3eQfuJgME9AViixNc8OQFu5kw=",
         "type": "tarball",
-        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-mac-arm64-release.zip"
+        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-mac-arm64-release.zip"
       },
       "original": {
         "type": "tarball",
-        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-mac-arm64-release.zip"
+        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-mac-arm64-release.zip"
       }
     },
     "libwebrtc-aarch64-linux": {
       "flake": false,
       "locked": {
-        "lastModified": 1787145746,
-        "narHash": "sha256-NhYjT6W7Ae1VbrX3il2skUwr4u0MfXzJFf5CKloSI0M=",
+        "lastModified": 1792711783,
+        "narHash": "sha256-PVbV9skF5oNyIMsQss31agHF6GGDHEsRkLPpO6UR5v0=",
         "type": "tarball",
-        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-linux-arm64-release.zip"
+        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-linux-arm64-release.zip"
       },
       "original": {
         "type": "tarball",
-        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-linux-arm64-release.zip"
+        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-linux-arm64-release.zip"
       }
     },
     "libwebrtc-x86_64-linux": {
       "flake": false,
       "locked": {
-        "lastModified": 1787129058,
-        "narHash": "sha256-qsjhLygyCqIJrk0PMxoP2aoUdd3DPvtFtYrlIOBLpx0=",
+        "lastModified": 1792711748,
+        "narHash": "sha256-vPpThrBeJVzcnRWxAqZTWBPz3wOAzaZZJFG6bvKPN64=",
         "type": "tarball",
-        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-linux-x64-release.zip"
+        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-linux-x64-release.zip"
       },
       "original": {
         "type": "tarball",
-        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-linux-x64-release.zip"
+        "url": "https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-linux-x64-release.zip"
       }
     },
     "nixpkgs": {

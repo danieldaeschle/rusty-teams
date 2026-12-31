@@ -551,7 +551,7 @@ async fn run() {
                         }
                     }
                     if arguments.share {
-                        let source = ShareSource { id: 0, kind: ShareKind::Screen, title: String::new() };
+                        let source = ShareSource { id: 0, kind: ShareKind::Screen, title: String::new(), camera: None, };
                         let _ = handle.commands.send(CallCommand::StartShare(source));
                     }
                 }

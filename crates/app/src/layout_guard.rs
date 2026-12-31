@@ -242,6 +242,9 @@ pub(crate) mod frames {
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
     use crate::views::settings_rows::select_selector;
+    use crate::views::share_camera::{
+        SHARE_CAMERA_CONFIRM_TAG, SHARE_CAMERA_PICTURE_TAG, SHARE_CAMERA_TAG,
+    };
     use crate::views::share_panel::{
         SHARE_CONFIRM_TAG, SHARE_LIST_VIEW_TAG, SHARE_PANEL_TAG, SHARE_PREVIEW_TAG,
     };
@@ -8516,6 +8519,7 @@ pub(crate) mod frames {
             id,
             kind,
             title: title.into(),
+            camera: None,
         };
         call_window.simulate_resize(size(px(1280.), px(800.)));
         call_window.update(|_, cx| {
@@ -8571,6 +8575,55 @@ pub(crate) mod frames {
         let open = call_window.update(|_, cx| app.read(cx).call.as_ref().unwrap().share_menu_open);
         assert!(!open);
         assert_eq!(started_share(&mut control), None);
+    }
+
+    /// The own video goes off first, then the page sends the camera as the shared content.
+    #[gpui_kit::test]
+    fn a_document_in_front_of_the_camera_is_shared(cx: &mut TestAppContext) {
+        let (mut call_window, app, mut control) = open_share_panel(cx);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, _| {
+                state.call.as_mut().unwrap().model.camera_on = true;
+            })
+        });
+        let entry = row(&mut call_window, "call-share-panel/content-camera");
+        call_window.simulate_click(entry.center(), Default::default());
+        collect(&mut call_window, Some(SHARE_CAMERA_CONFIRM_TAG));
+        let off = std::iter::from_fn(|| control.try_recv_command())
+            .any(|command| command == calling::CallCommand::SetCamera(false));
+        assert!(off);
+        for (width, height) in [(640., 480.), (900., 600.), (1280., 800.)] {
+            call_window.simulate_resize(size(px(width), px(height)));
+            collect(&mut call_window, Some(SHARE_CAMERA_CONFIRM_TAG));
+            let page = row(&mut call_window, SHARE_CAMERA_TAG);
+            assert!(page.left() >= px(0.) && page.right() <= px(width));
+            assert!(
+                page.top() >= px(0.) && page.bottom() <= px(height),
+                "{page:?}"
+            );
+            let share = row(&mut call_window, SHARE_CAMERA_CONFIRM_TAG);
+            assert!(share.bottom() <= page.bottom(), "{width}: {share:?}");
+            let picture = row(&mut call_window, SHARE_CAMERA_PICTURE_TAG);
+            assert!(picture.size.height >= px(100.), "{width}: {picture:?}");
+        }
+        for tag in ["calls.share.camera_document", "call-share-camera/rotate"] {
+            let control = row(&mut call_window, tag);
+            call_window.simulate_click(control.center(), Default::default());
+            collect(&mut call_window, Some(SHARE_CAMERA_CONFIRM_TAG));
+        }
+        let share = row(&mut call_window, SHARE_CAMERA_CONFIRM_TAG);
+        call_window.simulate_click(share.center(), Default::default());
+        let content =
+            std::iter::from_fn(|| control.try_recv_command()).find_map(|command| match command {
+                calling::CallCommand::StartShare(source) => source.camera,
+                _ => None,
+            });
+        let content = content.expect("the camera is shared");
+        assert_eq!(content.look, calling::ContentLook::Document);
+        assert_eq!(content.quarter_turns, 1);
+        let open =
+            call_window.update(|_, cx| app.read(cx).call.as_ref().unwrap().share_camera_open);
+        assert!(!open);
     }
 
     /// A window that was closed after it was picked must not turn into the screen.
@@ -8634,6 +8687,7 @@ pub(crate) mod frames {
                 id: 1,
                 kind: calling::ShareKind::Window,
                 title: "Quarterly numbers and what they mean ".repeat(12),
+                camera: None,
             })));
             model.health.apply(calling::CallHealth {
                 level: calling::NetworkLevel::Bad,

@@ -7,11 +7,15 @@ use std::time::{Duration, Instant};
 use calling::background::BackgroundPicture;
 use calling::blur::BlurSettings;
 use calling::camera::{CameraBinding, CameraSelection};
+use calling::content_camera::I420Buffer;
 use calling::green_screen::{CameraColors, ScreenColor};
 use calling::running_camera::RunningCamera;
 use calling::video_frame::surface_from_i420;
 use calling::video_pattern::{PatternKind, pattern_frame};
-use calling::{BackgroundChoice, CallUpdate, CameraEffects, VideoHub, VideoKey};
+use calling::{
+    BackgroundChoice, CallUpdate, CameraEffects, ContentCamera, VideoHub, VideoKey,
+    open_content_camera,
+};
 use gpui_kit::*;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
@@ -70,6 +74,7 @@ pub struct CameraPreview {
     /// The newest colours while the user picks one, see `set_picking`.
     colors: Arc<Mutex<Option<CameraColors>>>,
     picking: Arc<AtomicBool>,
+    edges: Arc<AtomicBool>,
 }
 
 impl CameraPreview {
@@ -92,6 +97,7 @@ impl CameraPreview {
             last_background_failed: false,
             colors: Arc::default(),
             picking: Arc::default(),
+            edges: Arc::default(),
         };
         (preview, receiver)
     }
@@ -144,15 +150,9 @@ impl CameraPreview {
     }
 
     pub fn start(&mut self, choice: impl Into<CameraSelection>, quality: calling::VideoQuality) {
-        self.capture.take();
-        self.binding = Arc::default();
+        self.forget_capture();
         let binding = self.binding.clone();
-        self.failure = Arc::default();
-        self.frames = Arc::default();
-        self.counted = (Instant::now(), 0);
-        self.fps = None;
-        let hub = self.hub.clone();
-        let frames = Arc::downgrade(&self.frames);
+        let mut show = self.shown_pictures();
         let failure = self.failure.clone();
         let mirror = self.blur.clone();
         let (picking, colors) = (self.picking.clone(), self.colors.clone());
@@ -165,15 +165,7 @@ impl CameraPreview {
                 if picking.load(Ordering::Relaxed) {
                     *colors.lock().expect("colors lock") = Some(CameraColors::of(&buffer));
                 }
-                if let Some(surface) = surface_from_i420(buffer, PREVIEW_MAX_WIDTH, flipped) {
-                    hub.publish_surface_if(VideoKey::LocalCamera, surface, || {
-                        let Some(current) = frames.upgrade() else {
-                            return false;
-                        };
-                        current.fetch_add(1, Ordering::Relaxed);
-                        true
-                    });
-                }
+                show(buffer, flipped);
             },
             move |reason| *failure.lock().expect("preview failure lock") = Some(reason),
             move |check| {
@@ -182,7 +174,60 @@ impl CameraPreview {
                 }
             },
         );
-        match started {
+        self.started(started);
+    }
+
+    /// Shows what a share of this whiteboard or document sends.
+    pub fn start_content(&mut self, content: &ContentCamera) {
+        self.forget_capture();
+        self.edges = Arc::default();
+        let edges = self.edges.clone();
+        let mut show = self.shown_pictures();
+        let failure = self.failure.clone();
+        let started = open_content_camera(
+            content,
+            move |picture, found| {
+                edges.store(found, Ordering::Relaxed);
+                show(picture, false);
+            },
+            move |reason| *failure.lock().expect("preview failure lock") = Some(reason),
+        );
+        self.started(started);
+    }
+
+    /// Whether the edges of the whiteboard or document are known.
+    pub fn edges_found(&self) -> bool {
+        self.edges.load(Ordering::Relaxed)
+    }
+
+    fn forget_capture(&mut self) {
+        self.capture.take();
+        self.binding = Arc::default();
+        self.failure = Arc::default();
+        self.frames = Arc::default();
+        self.counted = (Instant::now(), 0);
+        self.fps = None;
+    }
+
+    fn shown_pictures(&self) -> impl FnMut(I420Buffer, bool) + Send + 'static {
+        let hub = self.hub.clone();
+        let frames = Arc::downgrade(&self.frames);
+        move |buffer, flipped| {
+            let Some(surface) = surface_from_i420(buffer, PREVIEW_MAX_WIDTH, flipped) else {
+                return;
+            };
+            hub.publish_surface_if(VideoKey::LocalCamera, surface, || {
+                let Some(current) = frames.upgrade() else {
+                    return false;
+                };
+                current.fetch_add(1, Ordering::Relaxed);
+                true
+            });
+        }
+    }
+
+    fn started(&self, camera: calling::Result<RunningCamera>) {
+        match camera {
             Ok(capture) => *self.capture.borrow_mut() = Some(capture),
             Err(error) => {
                 *self.failure.lock().expect("preview failure lock") = Some(error.to_string())

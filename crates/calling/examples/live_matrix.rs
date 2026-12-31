@@ -353,6 +353,7 @@ impl Matrix {
                 id: 0,
                 kind: ShareKind::Screen,
                 title: String::new(),
+                camera: None,
             })],
             "share" => vec![CallCommand::StopShare],
             "self-mute" => vec![CallCommand::Mute(if on(rest) {
