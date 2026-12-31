@@ -355,6 +355,14 @@ pub fn incoming_channels(team_id: &str) -> String {
     format!("{GRAPH}/v1.0/teams/{}/incomingChannels", segment(team_id))
 }
 
+pub fn channel(team_id: &str, channel_id: &str) -> String {
+    format!(
+        "{GRAPH}/v1.0/teams/{}/channels/{}",
+        segment(team_id),
+        segment(channel_id)
+    )
+}
+
 pub fn channel_description(team_id: &str, channel_id: &str) -> String {
     format!(
         "{GRAPH}/v1.0/teams/{}/channels/{}?$select=description",

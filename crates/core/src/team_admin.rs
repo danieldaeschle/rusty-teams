@@ -98,6 +98,36 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
+    pub async fn channel_details(&self, channel_id: &str) -> Result<graph::ChannelDetails> {
+        let channel = self
+            .store
+            .channel(channel_id)?
+            .ok_or_else(|| Error::UnknownConversation(channel_id.to_owned()))?;
+        let host = self.store.channel_host(channel_id)?;
+        self.remote
+            .channel_details(host.as_deref().unwrap_or(&channel.team_id), channel_id)
+            .await
+    }
+
+    pub async fn update_channel_moderation(
+        &self,
+        channel_id: &str,
+        settings: &graph::ChannelModerationSettings,
+    ) -> Result<()> {
+        let channel = self
+            .store
+            .channel(channel_id)?
+            .ok_or_else(|| Error::UnknownConversation(channel_id.to_owned()))?;
+        let host = self.store.channel_host(channel_id)?;
+        self.remote
+            .update_channel_moderation(
+                host.as_deref().unwrap_or(&channel.team_id),
+                channel_id,
+                settings,
+            )
+            .await
+    }
+
     /// Repair missing directory or layout data before opening the editor.
     /// No server writes until the user explicitly saves.
     pub async fn refresh_channel_layout(&self, id: &str) -> Result<()> {

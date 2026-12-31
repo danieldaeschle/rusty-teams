@@ -40,6 +40,7 @@ use graph::{
     MessageTarget, OutgoingMention, Photo, Presence, QuickSite, Recipient, ShareLinkScope,
     ShareLinkType, ShareRole, SharedFile, Tag, Team, UploadDestination, UploadedFile, User,
 };
+use graph::{ChannelDetails, ChannelModerationSettings};
 
 use crate::error::{Error, Result};
 use crate::library::FolderDownloadApiError;
@@ -354,6 +355,19 @@ pub trait Remote {
 
     async fn channel_description(&self, _team_id: &str, _channel_id: &str) -> Result<String> {
         Err(Error::Unsupported("channel description"))
+    }
+
+    async fn channel_details(&self, _team_id: &str, _channel_id: &str) -> Result<ChannelDetails> {
+        Err(Error::Unsupported("channel details"))
+    }
+
+    async fn update_channel_moderation(
+        &self,
+        _team_id: &str,
+        _channel_id: &str,
+        _settings: &ChannelModerationSettings,
+    ) -> Result<()> {
+        Err(Error::Unsupported("updating channel moderation"))
     }
 
     async fn channel_files_folder(&self, _team_id: &str, _channel_id: &str) -> Result<DriveFolder> {
@@ -1954,6 +1968,19 @@ impl Remote for Graph {
 
     async fn channel_description(&self, team_id: &str, channel_id: &str) -> Result<String> {
         Ok(Graph::channel_description(self, team_id, channel_id).await?)
+    }
+
+    async fn channel_details(&self, team_id: &str, channel_id: &str) -> Result<ChannelDetails> {
+        Ok(Graph::channel_details(self, team_id, channel_id).await?)
+    }
+
+    async fn update_channel_moderation(
+        &self,
+        team_id: &str,
+        channel_id: &str,
+        settings: &ChannelModerationSettings,
+    ) -> Result<()> {
+        Ok(Graph::update_channel_moderation(self, team_id, channel_id, settings).await?)
     }
 
     async fn channel_files_folder(&self, team_id: &str, channel_id: &str) -> Result<DriveFolder> {

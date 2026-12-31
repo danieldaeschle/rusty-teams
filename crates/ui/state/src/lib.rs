@@ -63,6 +63,7 @@ pub mod join_teams;
 mod live_backoff;
 pub mod local_previews;
 pub mod loop_content;
+pub mod manage_channel;
 pub mod manage_team;
 pub mod manage_team_channels;
 pub mod manage_team_requests;
