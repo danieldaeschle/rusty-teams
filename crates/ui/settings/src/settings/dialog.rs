@@ -229,7 +229,11 @@ impl SettingsDialog {
                 // A drive can come back or go away while Settings is open.
                 Some(form) => form.update(cx, |form, cx| form.refresh_availability(window, cx)),
                 None => {
-                    self.sign_in_browser = Some(cx.new(|cx| SignInBrowserForm::new(window, cx)));
+                    let state = self.app.read(cx);
+                    let profile = state.mode.context.chrome_profile_name();
+                    let profile = state.account.scoped(profile).into_owned();
+                    self.sign_in_browser =
+                        Some(cx.new(|cx| SignInBrowserForm::new(profile, window, cx)));
                 }
             }
         }

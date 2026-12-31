@@ -324,6 +324,7 @@ settings:
     sign_in_browser: Teams oturum tarayıcısı
     sign_in_browser_detail: Teams bu tarayıcının kendi profilinde çalışır ve oturum açtıktan sonra gizlenir. Otomatik, varsayılan tarayıcınız Chromium veya Firefox tabanlıysa onu kullanır. Değiştirmek uygulamayı yeniden başlatır.
     sign_in_browser_port_note: "Bu tarayıcı yerel bir hata ayıklama bağlantı noktasını açık tutar. Bu bilgisayardaki diğer programlar bu bağlantı noktasını kullanarak Teams oturumunuzu denetleyebilir. Chromium tabanlı bir tarayıcı kullanarak bunu önleyebilirsiniz."
+    sign_in_browser_no_keyring: "Anahtarlık bulunamadı, bu nedenle kayıtlı oturum yalnızca zayıf korunuyor. GNOME Keyring veya KWallet gibi bir anahtarlık onu daha iyi korur."
     sign_in_browser_automatic: Otomatik
     sign_in_browser_in_app: "Uygulamanın içinde (WebKit)"
     sign_in_browser_other: Diğer tarayıcı…

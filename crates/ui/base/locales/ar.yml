@@ -324,6 +324,7 @@ settings:
     sign_in_browser: متصفح جلسة Teams
     sign_in_browser_detail: "يعمل Teams في ملف خاص به في هذا المتصفح، مخفي بعد تسجيل الدخول. التلقائي يأخذ متصفحك الافتراضي إذا كان مبنيًا على Chromium أو Firefox. تغييره يعيد تشغيل التطبيق."
     sign_in_browser_port_note: "يحافظ هذا المتصفح على منفذ تصحيح محلي مفتوح، يمكن لبرامج أخرى على هذا الحاسوب استخدامه للتحكم في جلسة Teams الخاصة بك. متصفح مبني على Chromium يتجنب ذلك."
+    sign_in_browser_no_keyring: "لم يتم العثور على حلقة مفاتيح، لذلك فإن تسجيل الدخول المحفوظ محمي بشكل ضعيف فقط. توفر حلقة مفاتيح مثل GNOME Keyring أو KWallet حماية أفضل."
     sign_in_browser_automatic: تلقائي
     sign_in_browser_in_app: "داخل التطبيق (WebKit)"
     sign_in_browser_other: متصفح آخر…

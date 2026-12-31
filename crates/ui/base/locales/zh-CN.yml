@@ -324,6 +324,7 @@ settings:
     sign_in_browser: Teams 会话浏览器
     sign_in_browser_detail: "Teams 使用此浏览器的独立配置文件运行，登录后浏览器会隐藏。选择“自动”时，如果默认浏览器基于 Chromium 或 Firefox，就会使用该浏览器。更改此设置将重启应用。"
     sign_in_browser_port_note: "此浏览器会持续开放本地调试端口，此计算机上的其他程序可通过该端口控制你的 Teams 会话。使用基于 Chromium 的浏览器可避免这一情况。"
+    sign_in_browser_no_keyring: "未找到密钥环，因此保存的登录信息仅受到较弱的保护。GNOME Keyring 或 KWallet 等密钥环可提供更好的保护。"
     sign_in_browser_automatic: 自动
     sign_in_browser_in_app: "在应用内 (WebKit)"
     sign_in_browser_other: "其他浏览器…"

@@ -324,6 +324,7 @@ settings:
     sign_in_browser: Teams session browser
     sign_in_browser_detail: "Teams runs in its own profile of this browser, hidden after sign-in. Automatic takes your default browser if it is Chromium- or Firefox-based. Changing it restarts the app."
     sign_in_browser_port_note: "This browser keeps a local debugging port open, which other programs on this computer can use to control your Teams session. A Chromium-based browser avoids that."
+    sign_in_browser_no_keyring: "No keyring was found, so the saved sign-in has only weak protection. A keyring such as GNOME Keyring or KWallet protects it better."
     sign_in_browser_automatic: Automatic
     sign_in_browser_in_app: "In the app (WebKit)"
     sign_in_browser_other: Other browser…

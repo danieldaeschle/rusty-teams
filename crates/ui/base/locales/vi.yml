@@ -324,6 +324,7 @@ settings:
     sign_in_browser: "Trình duyệt cho phiên Teams"
     sign_in_browser_detail: "Teams chạy trong hồ sơ riêng của trình duyệt này và được ẩn sau khi đăng nhập. Tự động sẽ dùng trình duyệt mặc định của bạn nếu trình duyệt đó dựa trên Chromium hoặc Firefox. Thay đổi mục này sẽ khởi động lại ứng dụng."
     sign_in_browser_port_note: "Trình duyệt này để mở một cổng gỡ lỗi cục bộ, các chương trình khác trên máy tính này có thể dùng cổng đó để điều khiển phiên Teams của bạn. Trình duyệt dựa trên Chromium sẽ tránh được điều này."
+    sign_in_browser_no_keyring: "Không tìm thấy kho khóa nên thông tin đăng nhập đã lưu chỉ được bảo vệ yếu. Một kho khóa như GNOME Keyring hoặc KWallet sẽ bảo vệ tốt hơn."
     sign_in_browser_automatic: "Tự động"
     sign_in_browser_in_app: "Trong ứng dụng (WebKit)"
     sign_in_browser_other: "Trình duyệt khác…"

@@ -84,13 +84,16 @@ pub struct SignInBrowserForm {
     /// wait on `flatpak-spawn`, so they are read once here instead of on every redraw.
     saved: SignInBrowser,
     saved_usable: bool,
+    without_keyring: bool,
+    /// The profile the account of this window signs in with.
+    chrome_profile: String,
     /// Bumped per availability check, so an older background answer does not overwrite a newer one.
     availability_generation: u64,
     _subscriptions: [Subscription; 2],
 }
 
 impl SignInBrowserForm {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(chrome_profile: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let saved = SignInBrowser::load();
         let saved_custom = custom_program(&saved);
         let input = localized_input(
@@ -117,7 +120,9 @@ impl SignInBrowserForm {
             cx.subscribe_in(&input, window, Self::on_input_event),
             cx.subscribe_in(&user_agent_input, window, Self::on_user_agent_event),
         ];
+        Self::check_keyring(chrome_profile.clone(), cx);
         SignInBrowserForm {
+            chrome_profile,
             input,
             custom_open: saved_custom.is_some(),
             error: None,
@@ -128,6 +133,7 @@ impl SignInBrowserForm {
             user_agent_error: restart_pending.then_some(UserAgentFormError::Restart),
             saved: saved.clone(),
             saved_usable: saved.is_usable(),
+            without_keyring: false,
             availability_generation: 0,
             _subscriptions: subscriptions,
         }
@@ -141,9 +147,25 @@ impl SignInBrowserForm {
         self.availability_generation += 1;
     }
 
+    fn check_keyring(chrome_profile: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let without_keyring = cx
+                .background_executor()
+                .spawn(async move { browser::saved_without_keyring(&chrome_profile) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.without_keyring = without_keyring;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Checks whether the saved browser can still run, off the UI thread: on Flatpak the host
     /// checks are subprocesses, and the drive can be back or gone while Settings is open.
     pub(super) fn refresh_availability(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Self::check_keyring(self.chrome_profile.clone(), cx);
         let new_ua = load_saved_user_agent();
         if new_ua != self.saved_user_agent {
             let current = self.user_agent_input.read(cx).value().to_string();
@@ -435,6 +457,12 @@ impl Render for SignInBrowserForm {
             detail = format!(
                 "{detail} {}",
                 tr("settings.general.sign_in_browser_port_note")
+            );
+        }
+        if self.without_keyring {
+            detail = format!(
+                "{detail} {}",
+                tr("settings.general.sign_in_browser_no_keyring")
             );
         }
         v_flex()

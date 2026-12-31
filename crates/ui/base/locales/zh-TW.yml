@@ -324,6 +324,7 @@ settings:
     sign_in_browser: Teams 工作階段瀏覽器
     sign_in_browser_detail: "Teams 會在這個瀏覽器的獨立設定檔中執行，登入後會隱藏。選「自動」會使用您的預設瀏覽器（需為 Chromium 或 Firefox 核心）。變更後會重新啟動應用程式。"
     sign_in_browser_port_note: "此瀏覽器會保留本機偵錯連接埠開啟，這台電腦上的其他程式可能藉此控制您的 Teams 工作階段。改用 Chromium 核心瀏覽器可避免此情況。"
+    sign_in_browser_no_keyring: "找不到金鑰圈，因此儲存的登入資訊僅受到較弱的保護。GNOME Keyring 或 KWallet 等金鑰圈可提供更好的保護。"
     sign_in_browser_automatic: 自動
     sign_in_browser_in_app: "在應用程式內 (WebKit)"
     sign_in_browser_other: 其他瀏覽器…

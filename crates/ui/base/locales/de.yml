@@ -324,6 +324,7 @@ settings:
     sign_in_browser: Browser der Teams-Sitzung
     sign_in_browser_detail: "Teams läuft in einem eigenen Profil dieses Browsers, nach der Anmeldung verborgen. Automatisch nimmt Ihren Standardbrowser, wenn er auf Chromium oder Firefox basiert. Eine Änderung startet die App neu."
     sign_in_browser_port_note: "Dieser Browser hält einen lokalen Debugging-Port offen, über den andere Programme auf diesem Computer Ihre Teams-Sitzung steuern können. Ein Chromium-basierter Browser vermeidet das."
+    sign_in_browser_no_keyring: "Es wurde kein Schlüsselbund gefunden, die gespeicherte Anmeldung ist deshalb nur schwach geschützt. Ein Schlüsselbund wie GNOME Keyring oder KWallet schützt sie besser."
     sign_in_browser_automatic: Automatisch
     sign_in_browser_in_app: "In der App (WebKit)"
     sign_in_browser_other: Anderer Browser…
