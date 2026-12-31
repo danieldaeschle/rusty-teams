@@ -17,7 +17,6 @@ use super::manage_team_channels::channels_body;
 use super::manage_team_requests::{answer_all_buttons, requests_body};
 use super::manage_team_settings::settings_body;
 use super::manage_team_tags::tags_body;
-use super::page_news::page_news;
 use super::tag_dialog::open_create_tag;
 use super::widgets::icon;
 use crate::app_state::AppState;
@@ -638,7 +637,6 @@ impl Render for ManageTeamPage {
                 directory,
                 cx,
             ))
-            .children(page_news(state))
             .child(div().w_full().h(px(1.)).flex_none().bg(theme::border()))
             .child(with_top_edge(
                 v_flex()

@@ -15,7 +15,6 @@ use gpui_kit::*;
 use teams_core::JoinableTeam;
 
 use super::avatar::team_avatar;
-use super::page_news::page_news;
 use super::widgets::icon;
 use crate::active_locale::localized_input;
 use crate::app_state::AppState;
@@ -418,8 +417,7 @@ impl Render for JoinTeamPage {
                             .children(cards),
                     )
                     .children(text.map(notice))
-                    .children(list_news(suggested, &open.teams))
-                    .children(page_news(self.app.read(cx))),
+                    .children(list_news(suggested, &open.teams)),
             )
             .into_any_element()
     }

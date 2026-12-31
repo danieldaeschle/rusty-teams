@@ -310,6 +310,7 @@ fn a_team_is_joined_without_a_pointer(cx: &mut TestAppContext) {
     press(&mut visual, &format!("Join team: {name}"), Click);
     assert!(says(&mut visual, &format!("{name}: Joined")));
     wait_for_news_to_end(&mut visual);
+    assert!(!says(&mut visual, &format!("{name}: Joined")));
     change(&mut visual, &app, |state, cx| {
         let open = state.join_teams.as_mut().unwrap();
         open.steps.insert(group_id, JoinStep::Failed);
@@ -320,4 +321,29 @@ fn a_team_is_joined_without_a_pointer(cx: &mut TestAppContext) {
         &mut visual,
         "Something didn't work. Please try joining the team later."
     ));
+}
+
+/// Joining with a code opens the channel of the team, which closes the page.
+#[gpui_kit::test]
+fn a_joined_team_is_said_after_its_page_closed(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, Selection::Chat(CHAT.into()), 1280.);
+    let name = visual.update(|_, cx| {
+        app.update(cx, |state, cx| {
+            state.open_join_teams(cx);
+            let TeamsLoad::Loaded(teams) = &state.join_teams.as_ref().unwrap().teams else {
+                panic!("the demo has teams");
+            };
+            let team = teams[0].clone();
+            state.join_public_team(&team.group_id, cx);
+            let channel = own_team(state).channels[0].id.clone();
+            state.select(Selection::Channel(channel), cx);
+            assert!(state.join_teams.is_none());
+            team.name
+        })
+    });
+    collect(&mut visual, None);
+    assert!(says(&mut visual, &format!("{name}: Joined")));
+    wait_for_news_to_end(&mut visual);
+    assert!(!says(&mut visual, &format!("{name}: Joined")));
 }
