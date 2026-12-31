@@ -359,6 +359,10 @@ impl Render for CallWindowView {
             state
                 .call
                 .as_ref()
+                .is_some_and(super::share_camera::is_open),
+            state
+                .call
+                .as_ref()
                 .is_some_and(|call| call.model.consent_required || call.alone_minutes.is_some()),
         ]
         .into_iter()

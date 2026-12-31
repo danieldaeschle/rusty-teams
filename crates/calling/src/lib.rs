@@ -23,6 +23,7 @@ pub mod captions;
 pub mod capture;
 mod co_organizers;
 pub mod composite;
+pub mod content_camera;
 pub mod control;
 pub mod data_channel;
 pub mod device_watch;
@@ -131,6 +132,7 @@ pub use captions::{
     CaptionEntry, CaptionState, LanguageDetection, SPOKEN_LANGUAGES, spoken_language,
 };
 pub use co_organizers::{CoOrganizers, OptionPerson};
+pub use content_camera::{ContentCamera, ContentLook, open_content_camera};
 pub use control::{
     CallCommand, CallControl, CallHandle, CallUpdate, MicStatus, Progress, call_channel,
 };

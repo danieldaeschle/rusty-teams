@@ -697,6 +697,7 @@ mod tests {
             id,
             kind: crate::screen::ShareKind::Screen,
             title: String::new(),
+            camera: None,
         };
         let (handle, mut control) = call_channel();
         control.defer(CallCommand::StartShare(source(1)));

@@ -10,6 +10,7 @@ use libwebrtc::native::yuv_helper::{argb_scale, argb_to_i420};
 use libwebrtc::video_frame::I420Buffer;
 
 use crate::capture::Capture;
+use crate::content_camera::{ContentCamera, capture_content};
 use crate::error::{Error, Result};
 use crate::notices::STOP_REASON_NO_PICTURE;
 use crate::video_frame::VideoPicture;
@@ -19,13 +20,16 @@ use crate::win_timer::HighResSleep;
 pub enum ShareKind {
     Screen,
     Window,
+    /// A whiteboard or a document in front of the camera.
+    Camera,
 }
 
 impl ShareKind {
-    fn source_type(self) -> DesktopCaptureSourceType {
+    fn source_type(self) -> Option<DesktopCaptureSourceType> {
         match self {
-            ShareKind::Screen => DesktopCaptureSourceType::Screen,
-            ShareKind::Window => DesktopCaptureSourceType::Window,
+            ShareKind::Screen => Some(DesktopCaptureSourceType::Screen),
+            ShareKind::Window => Some(DesktopCaptureSourceType::Window),
+            ShareKind::Camera => None,
         }
     }
 }
@@ -35,9 +39,20 @@ pub struct ShareSource {
     pub id: u64,
     pub kind: ShareKind,
     pub title: String,
+    /// Which camera shows it, for `ShareKind::Camera`.
+    pub camera: Option<ContentCamera>,
 }
 
 impl ShareSource {
+    pub fn of_camera(content: ContentCamera, title: String) -> Self {
+        ShareSource {
+            id: 0,
+            kind: ShareKind::Camera,
+            title,
+            camera: Some(content),
+        }
+    }
+
     pub fn label(&self) -> String {
         match (self.kind, self.title.trim()) {
             (ShareKind::Screen, "") => "Entire screen".to_owned(),
@@ -52,7 +67,7 @@ fn capturer(kind: ShareKind) -> Option<DesktopCapturer> {
 }
 
 fn capturer_for(kind: ShareKind, way: CaptureWay) -> Option<DesktopCapturer> {
-    let mut options = DesktopCapturerOptions::new(kind.source_type());
+    let mut options = DesktopCapturerOptions::new(kind.source_type()?);
     options.set_include_cursor(true);
     options.set_allow_wgc(way == CaptureWay::Usual);
     DesktopCapturer::new(options)
@@ -126,6 +141,7 @@ fn sources_of(kind: ShareKind) -> Vec<(ShareSource, CaptureSource)> {
                     id: source.id(),
                     kind,
                     title: source.title(),
+                    camera: None,
                 },
                 source,
             )
@@ -587,6 +603,14 @@ pub(crate) fn start_screen_capture_frames(
     report: impl Fn(String) + Send + Sync + 'static,
     ended: impl FnOnce(Option<String>) + Send + 'static,
 ) -> Result<Capture> {
+    if let Some(content) = &wanted.camera {
+        let mut deliver = deliver;
+        return capture_content(
+            content,
+            move |picture| deliver(ScreenFrame::I420(picture)),
+            ended,
+        );
+    }
     if current_share_picker() == SharePicker::Portal {
         let ended = Arc::new(Mutex::new(Some(ended)));
         let failed = ended.clone();
@@ -969,6 +993,7 @@ pub(crate) fn start_portal_capture_frames(
                 id: 0,
                 kind,
                 title: String::new(),
+                camera: None,
             })
         } else {
             None
@@ -1253,12 +1278,14 @@ mod tests {
             id: 1,
             kind: ShareKind::Screen,
             title: String::new(),
+            camera: None,
         };
         assert_eq!(screen.label(), "Entire screen");
         let window = ShareSource {
             id: 2,
             kind: ShareKind::Window,
             title: " Notes ".into(),
+            camera: None,
         };
         assert_eq!(window.label(), "Notes");
     }
@@ -1378,6 +1405,7 @@ mod portal_mode_tests {
             id: 1,
             kind: ShareKind::Screen,
             title: "Desk".into(),
+            camera: None,
         }];
         assert!(share_sources_for_menu(SharePicker::Portal, sources.clone()).is_empty());
         assert_eq!(
@@ -1401,6 +1429,7 @@ mod portal_share_tests {
             id: 7,
             kind: ShareKind::Screen,
             title: "Desk".into(),
+            camera: None,
         };
         assert!(matches!(
             portal_follow_up(PortalPickerEvent::Selected, Some(source.clone())),

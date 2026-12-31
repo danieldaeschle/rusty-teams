@@ -1647,6 +1647,7 @@ mod tests {
                 id: 1,
                 kind: crate::screen::ShareKind::Screen,
                 title: "Synthetic screen".into(),
+                camera: None,
             })
             .unwrap();
 
@@ -1799,6 +1800,7 @@ mod tests {
                 id: 2,
                 kind: crate::screen::ShareKind::Screen,
                 title: "Synthetic local screen".into(),
+                camera: None,
             })
             .unwrap();
         let local_share_mid = local_video.share_mid().unwrap();

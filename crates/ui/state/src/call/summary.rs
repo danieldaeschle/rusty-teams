@@ -43,6 +43,7 @@ fn share_word(kind: ShareKind) -> &'static str {
     match kind {
         ShareKind::Screen => "screen",
         ShareKind::Window => "window",
+        ShareKind::Camera => "camera",
     }
 }
 
@@ -327,6 +328,7 @@ mod tests {
             id: 77,
             kind: ShareKind::Window,
             title: "Editor".to_owned(),
+            camera: None,
         };
         app.update(cx, |state, cx| {
             state.call = Some(ActiveCall::new(
