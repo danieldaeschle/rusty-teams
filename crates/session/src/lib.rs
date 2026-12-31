@@ -31,7 +31,10 @@ pub use app::{
     is_mcas_url, is_provider_url, unproxied_host,
 };
 pub use approval::ApprovalTransport;
-pub use error::{Error, Result, text_asks_for_sign_in, text_network_failed, text_sign_in_pending};
+pub use error::{
+    Error, Result, text_asks_for_sign_in, text_network_failed, text_sign_in_pending,
+    text_wants_the_user,
+};
 pub use events::{CallReason, TabChannel, TabCommand, TabControl, TabEvent, TabEvents};
 pub use forget_sign_in::{AfterForget, forget_sign_in_script, sign_in_again_script};
 pub use native::ensure_crypto_provider;

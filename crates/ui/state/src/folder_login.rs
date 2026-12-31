@@ -4,13 +4,15 @@
 
 use tokio::time::Instant;
 
-use crate::renewal_wait::WAIT;
+use crate::renewal_wait::{WAIT, WAIT_FOR_THE_USER};
 
 /// Whether to ask for a sign-in because of refused chat folders. Its own wait: `RenewalWait`
 /// restarts with every live connection, also one on a chat token that still works.
 #[derive(Debug, Default)]
 pub(crate) struct FolderLogin {
     refused_since: Option<Instant>,
+    /// Since when Microsoft wants the user, see `renewal_wait`.
+    user_wanted: Option<Instant>,
     asked: bool,
 }
 
@@ -48,6 +50,11 @@ impl FolderLogin {
             self.sync_failed(error);
             return FolderRead::default();
         }
+        if session::text_wants_the_user(error) {
+            self.user_wanted.get_or_insert(now);
+        } else if !self.asked {
+            self.user_wanted = None;
+        }
         let Some(since) = self.refused_since else {
             self.refused_since = Some(now);
             return FolderRead {
@@ -55,7 +62,9 @@ impl FolderLogin {
                 line: Some("session: chat folders refused, Teams web asks to sign in again".into()),
             };
         };
-        if now.duration_since(since) < WAIT {
+        let user_waited = (self.user_wanted)
+            .is_some_and(|wanted| now.duration_since(wanted) >= WAIT_FOR_THE_USER);
+        if !user_waited && now.duration_since(since) < WAIT {
             return FolderRead::default();
         }
         let first = !std::mem::replace(&mut self.asked, true);
@@ -70,6 +79,7 @@ impl FolderLogin {
     pub(crate) fn sync_failed(&mut self, error: &str) {
         if !self.asked && session::text_network_failed(error) {
             self.refused_since = None;
+            self.user_wanted = None;
         }
     }
 
@@ -77,6 +87,7 @@ impl FolderLogin {
         let FolderLogin {
             refused_since,
             asked,
+            ..
         } = std::mem::take(self);
         FolderRead {
             login: asked.then_some(FolderAnswer::Works),
@@ -137,6 +148,25 @@ mod tests {
         assert!(!login.asks());
         let refused_again = login.read_ended(REFUSED, start + WAIT * 4);
         assert_eq!(refused_again.login, None, "a new refusal waits again");
+    }
+
+    #[test]
+    fn folders_ask_half_a_minute_after_microsoft_wants_the_user() {
+        let wanted = REFUSED
+            .unwrap()
+            .replace("again)", "again, Microsoft wants the user)");
+        let second = Duration::from_secs(1);
+        let start = Instant::now();
+        let mut login = FolderLogin::default();
+        login.read_ended(REFUSED, start);
+        let recorded = start + second * 60;
+        assert_eq!(login.read_ended(Some(&wanted), recorded).login, None);
+        let ends = recorded + WAIT_FOR_THE_USER;
+        assert_eq!(login.read_ended(Some(&wanted), ends - second).login, None);
+        let asking = login.read_ended(Some(&wanted), ends);
+        assert_eq!(asking.login, Some(FolderAnswer::SignIn));
+        let again = login.read_ended(REFUSED, ends + second);
+        assert_eq!(again.login, Some(FolderAnswer::SignIn), "it goes on asking");
     }
 
     #[test]

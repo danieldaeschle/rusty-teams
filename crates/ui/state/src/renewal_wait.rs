@@ -2,7 +2,8 @@
 //! expired, Teams flags a sign-in but keeps renewing in a hidden frame through the sign-in cookie
 //! of login.microsoftonline.com, and that can work minutes later (after a suspend, the first try
 //! may fail on the network). So the app shows "Connecting" for a while and asks to sign in only
-//! when Teams did not renew the session by then. A refusal by Microsoft itself (e.g. MFA) does
+//! when Teams did not renew the session by then. When Teams recorded `InteractionRequired`, that
+//! is as soon as Teams web shows its own banner. A refusal by Microsoft itself (e.g. MFA) does
 //! not wait: Teams cannot heal it.
 //!
 //! The diagnostics log gets one line when the wait starts, one when it runs out, and one when the
@@ -17,9 +18,14 @@ use app_base::diagnostics::SessionDiagnostics;
 /// How long Teams web gets to renew an expired session before the app asks to sign in.
 pub const WAIT: Duration = Duration::from_secs(2 * 60);
 
+/// `interactionRequiredBannerDelay` of Teams web.
+pub const WAIT_FOR_THE_USER: Duration = Duration::from_secs(30);
+
 #[derive(Debug, Default)]
 struct Expiry {
     since: Option<Instant>,
+    /// Since when Microsoft wants the user, as Teams web recorded it.
+    user_wanted: Option<Instant>,
     asked: bool,
     /// The chat folders already waited for Teams and asked, see `folder_login`.
     folders_ask: bool,
@@ -41,7 +47,12 @@ impl Expiry {
             ));
             now
         });
-        if now.duration_since(since) < WAIT {
+        if session::text_wants_the_user(reason) {
+            self.user_wanted.get_or_insert(now);
+        } else if !reason.is_empty() && !self.asked {
+            self.user_wanted = None;
+        }
+        if !self.waited_out(now) {
             let state = if self.folders_ask {
                 ConnectionState::LoginRequired
             } else {
@@ -51,15 +62,23 @@ impl Expiry {
         }
         if !std::mem::replace(&mut self.asked, true) {
             line = Some(format!(
-                "session: Teams did not renew the session within {} min: asking to sign in",
-                WAIT.as_secs() / 60
+                "session: Teams did not renew the session within {} s: asking to sign in",
+                now.duration_since(since).as_secs()
             ));
         }
         (ConnectionState::LoginRequired, line)
     }
 
+    fn waited_out(&self, now: Instant) -> bool {
+        let past = |since: Option<Instant>, wait| {
+            since.is_some_and(|since| now.duration_since(since) >= wait)
+        };
+        self.since.is_none() || past(self.since, WAIT) || past(self.user_wanted, WAIT_FOR_THE_USER)
+    }
+
     /// The session works again; a line for the log when it had expired.
     fn renewed(&mut self, now: Instant) -> Option<String> {
+        self.user_wanted = None;
         let since = self.since.take()?;
         let asked = std::mem::replace(&mut self.asked, false);
         let seconds = now.duration_since(since).as_secs();
@@ -131,15 +150,14 @@ impl RenewalWait {
     pub fn abort(&self) {
         if let Ok(mut expiry) = self.expiry.lock() {
             expiry.since = None;
+            expiry.user_wanted = None;
             expiry.asked = false;
         }
     }
 
     /// Whether Teams had its time to renew this session itself, whatever the folders say.
     pub fn waited_out(&self) -> bool {
-        self.expiry.lock().map_or(true, |expiry| {
-            expiry.since.is_none_or(|since| since.elapsed() >= WAIT)
-        })
+        (self.expiry.lock()).map_or(true, |expiry| expiry.waited_out(Instant::now()))
     }
 
     /// While the folders ask for a sign-in, an expired session shows that instead of `Connecting`.
@@ -182,6 +200,39 @@ mod tests {
         let (state, line) = expiry.expired(start + WAIT * 2, "");
         assert_eq!(state, ConnectionState::LoginRequired);
         assert_eq!(line, None);
+    }
+
+    #[test]
+    fn teams_gets_only_its_own_half_minute_when_microsoft_wants_the_user() {
+        let wanted = "no fresh token for x (token refresh failed in teams: interaction_required: \
+                      Teams web asks to sign in again, Microsoft wants the user)";
+        let second = Duration::from_secs(1);
+        let start = Instant::now();
+        let mut expiry = Expiry::default();
+        let mut state = |now, reason| expiry.expired(now, reason).0;
+        assert_eq!(state(start, ""), ConnectionState::Connecting);
+        let recorded = start + second * 20;
+        assert_eq!(state(recorded, wanted), ConnectionState::Connecting);
+        let ends = recorded + WAIT_FOR_THE_USER;
+        assert_eq!(state(ends - second, ""), ConnectionState::Connecting);
+        assert_eq!(state(ends, ""), ConnectionState::LoginRequired);
+        assert!(expiry.waited_out(ends));
+
+        let failed = "no fresh token for x (token refresh failed in teams: interaction_required: \
+                      Teams web asks to sign in again)";
+        let (state, _) = expiry.expired(ends + second, failed);
+        assert_eq!(state, ConnectionState::LoginRequired, "it goes on asking");
+
+        expiry.renewed(ends);
+        let (state, _) = expiry.expired(ends + second, "");
+        assert_eq!(state, ConnectionState::Connecting);
+        assert!(!expiry.waited_out(ends + WAIT_FOR_THE_USER + second));
+
+        let mut expiry = Expiry::default();
+        expiry.expired(start, wanted);
+        expiry.expired(start + second * 15, failed);
+        let (state, _) = expiry.expired(start + second * 45, failed);
+        assert_eq!(state, ConnectionState::Connecting, "Teams took it back");
     }
 
     #[test]
