@@ -145,7 +145,8 @@ impl PeopleIndex {
             .filter(|hit| hit.member.is_some())
             .map(|hit| hit.score)
             .max();
-        hits.sort_by_key(|hit| {
+        // Folding a title is slow, and one letter finds almost every chat.
+        hits.sort_by_cached_key(|hit| {
             let is_typed_title = folded_name(&hit.candidate.title) == query.trim();
             (
                 !is_typed_title,
@@ -524,6 +525,17 @@ pub(super) mod tests {
         chats.push(chat("group", "PR", &["Ada Lovelace", "Grace Hopper"]));
         assert_eq!(titles("pr", &chats, 5)[0], "PR");
         assert_eq!(titles("pri", &chats, 5)[0], "Priya");
+    }
+
+    #[test]
+    fn equal_matches_stay_newest_first_below_the_typed_title() {
+        let mut chats: Vec<ChatRecord> = (10..60)
+            .map(|number| chat("group", &format!("Plan {number}"), &["Grace Hopper"]))
+            .collect();
+        let mut expected: Vec<String> = chats.iter().map(|chat| chat.title.clone()).collect();
+        chats.push(chat("group", "Plän", &["Grace Hopper"]));
+        expected.insert(0, "Plän".to_owned());
+        assert_eq!(titles("plan", &chats, usize::MAX), expected);
     }
 
     #[test]

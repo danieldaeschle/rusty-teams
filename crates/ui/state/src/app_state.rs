@@ -1365,13 +1365,7 @@ impl AppState {
             .filter(|chat| chat.unread)
             .map(|chat| chat.id.clone())
             .collect();
-        let mut changed = false;
-        for conversation_id in unread {
-            changed |= self.read_chat(&conversation_id, cx);
-        }
-        if changed {
-            self.reload_sidebar(cx);
-        }
+        self.read_chats(&unread, cx);
     }
 
     pub fn older_chats(&self) -> (bool, bool) {
@@ -3238,12 +3232,30 @@ impl AppState {
     }
 
     pub fn mark_chat_read(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        if self.read_chat(conversation_id, cx) {
+        self.read_chats(&[conversation_id.to_owned()], cx);
+    }
+
+    fn read_chats(&mut self, conversation_ids: &[String], cx: &mut Context<Self>) {
+        let personal = self.personal_session.is_some()
+            || self.mode.context == crate::account_context::TeamsContext::Personal;
+        if !self.mode.demo && !self.mode.read_only && !personal {
+            for conversation_id in conversation_ids {
+                self.stop_keeping_unread(conversation_id);
+            }
+            self.send_work_read_marks(conversation_ids, cx);
+            return;
+        }
+        let mut changed = false;
+        for conversation_id in conversation_ids {
+            changed |= self.read_chat(conversation_id, cx);
+        }
+        if changed {
             self.reload_sidebar(cx);
         }
     }
 
-    /// Clears the badge in the store and sends the receipt. True when the sidebar must reload.
+    /// In demo mode and for a personal account: clears the badge in the store and sends the
+    /// receipt. True when the sidebar must reload.
     fn read_chat(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
         self.stop_keeping_unread(conversation_id);
         if self.mode.demo {
@@ -3261,12 +3273,6 @@ impl AppState {
             return true;
         }
         if self.mode.read_only {
-            return false;
-        }
-        let personal = self.personal_session.is_some()
-            || self.mode.context == crate::account_context::TeamsContext::Personal;
-        if !personal {
-            self.send_work_read_mark(conversation_id, cx);
             return false;
         }
         // Personal Teams Free lists no read state, so the local mark is all the badge has; the
@@ -3333,13 +3339,26 @@ impl AppState {
         true
     }
 
+    /// Clearing the badges walks the whole list, so it happens once for all marks.
+    fn send_work_read_marks(&mut self, conversation_ids: &[String], cx: &mut Context<Self>) {
+        let mut sent = false;
+        for conversation_id in conversation_ids {
+            sent |= self.send_work_read_mark(conversation_id, cx);
+        }
+        if sent {
+            self.clear_badges_of_read_marks_on_their_way();
+            cx.emit(AppEvent::Sidebar);
+            cx.notify();
+        }
+    }
+
     /// The badge goes at once, as in Teams, but the store keeps the conversation unread until
     /// Teams has the read mark (`mark_read` stores it then), so a failed one brings the badge
     /// back. Without a connection nothing is sent; the open conversation is read again when it
-    /// is back.
-    fn send_work_read_mark(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+    /// is back. True when the mark is on its way.
+    fn send_work_read_mark(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
         let Some(engine) = self.engine.clone() else {
-            return;
+            return false;
         };
         if matches!(
             self.connection,
@@ -3348,11 +3367,8 @@ impl AppState {
             .work_read_marks
             .begin(conversation_id, std::time::Instant::now())
         {
-            return;
+            return false;
         }
-        self.clear_badges_of_read_marks_on_their_way();
-        cx.emit(AppEvent::Sidebar);
-        cx.notify();
         let conversation_id = conversation_id.to_owned();
         let request_id = conversation_id.clone();
         let reader = engine.clone();
@@ -3394,6 +3410,7 @@ impl AppState {
             .ok();
         })
         .detach();
+        true
     }
 
     fn clear_badges_of_read_marks_on_their_way(&mut self) {
@@ -3447,15 +3464,21 @@ impl AppState {
     }
 
     pub fn mark_channel_read(&mut self, channel_id: &str, cx: &mut Context<Self>) {
-        if self.mode.read_only {
+        self.read_channels(&[channel_id.to_owned()], cx);
+    }
+
+    fn read_channels(&mut self, channel_ids: &[String], cx: &mut Context<Self>) {
+        if self.mode.read_only || channel_ids.is_empty() {
             return;
         }
-        if !self.mode.demo {
-            self.send_work_read_mark(channel_id, cx);
+        if self.mode.demo {
+            for channel_id in channel_ids {
+                let _ = self.store.mark_channel_read(channel_id);
+            }
+            self.reload_sidebar(cx);
             return;
         }
-        let _ = self.store.mark_channel_read(channel_id);
-        self.reload_sidebar(cx);
+        self.send_work_read_marks(channel_ids, cx);
     }
 
     /// Reads the channels that sit in a chat folder, such as the favorite ones.
@@ -3471,9 +3494,7 @@ impl AppState {
             })
             .map(|channel| channel.id.clone())
             .collect();
-        for channel_id in unread {
-            self.mark_channel_read(&channel_id, cx);
-        }
+        self.read_channels(&unread, cx);
     }
 
     pub fn mark_all_channels_read(&mut self, cx: &mut Context<Self>) {
@@ -6098,6 +6119,41 @@ mod tests {
             })
         });
         assert_eq!(badges(cx), (true, true));
+    }
+
+    #[gpui_kit::test]
+    fn marking_all_chats_read_clears_every_badge_in_one_update(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .upsert_chats(&[
+                chat("c1", "First", true),
+                chat("c2", "Second", true),
+                chat("c3", "Third", false),
+            ])
+            .unwrap();
+        let engine = super::test_engine(store.clone());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let sidebar_events = Arc::new(AtomicUsize::new(0));
+        let counter = sidebar_events.clone();
+        cx.update(|cx| {
+            cx.subscribe(&app, move |_, event: &AppEvent, _| {
+                if matches!(event, AppEvent::Sidebar) {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+            .detach();
+            app.update(cx, |state, cx| {
+                state.engine = Some(engine);
+                state.connection = crate::backend::ConnectionState::Online;
+                state.mark_all_chats_read(cx);
+                assert!(state.sidebar.chats.iter().all(|chat| !chat.unread));
+                for (id, sent) in [("c1", true), ("c2", true), ("c3", false)] {
+                    assert_eq!(state.work_read_marks.is_on_its_way(id), sent, "{id}");
+                }
+            });
+        });
+        assert_eq!(sidebar_events.load(Ordering::SeqCst), 1);
     }
 
     #[gpui_kit::test]
