@@ -319,6 +319,10 @@ struct MessageCache {
     more: bool,
     failed: bool,
     pending: Option<Arc<()>>,
+    /// The limit of the window that is shown.
+    read_limit: usize,
+    /// The pending read is for the window that is already shown.
+    rereading: bool,
     dirty: bool,
     expanded_items: Option<Rc<Vec<SharedItem>>>,
     failed_limit: Option<usize>,
@@ -337,6 +341,8 @@ impl Default for MessageCache {
             more: false,
             failed: false,
             pending: None,
+            read_limit: 0,
+            rereading: false,
             dirty: false,
             expanded_items: None,
             failed_limit: None,
@@ -357,7 +363,19 @@ impl MessageCache {
 
     fn invalidate_pending(&mut self) {
         self.pending = None;
+        self.rereading = false;
         self.dirty = false;
+    }
+
+    fn loading_more(&self) -> bool {
+        self.pending.is_some() && !self.rereading
+    }
+
+    /// A larger read takes the place of a read of the window that is shown.
+    fn drop_reread(&mut self) {
+        if self.rereading {
+            self.invalidate_pending();
+        }
     }
 
     /// A failed extension must not freeze the window that is already visible.
@@ -367,7 +385,11 @@ impl MessageCache {
     }
 
     fn expandable(&self) -> bool {
-        self.more && self.limit < MAX_SHARED_CACHE_LIMIT && self.pending.is_none() && !self.failed
+        self.can_grow() && self.pending.is_none()
+    }
+
+    fn can_grow(&self) -> bool {
+        self.more && self.limit < MAX_SHARED_CACHE_LIMIT && !self.failed
     }
 
     /// Messages past the limit would be loaded and never shown.
@@ -648,6 +670,7 @@ impl SharedState {
             .failed_extension()
             .filter(|&limit| limit > window.scan_limit);
         self.message_cache.limit = window.scan_limit;
+        self.message_cache.read_limit = window.scan_limit;
         self.message_cache.scanned = window.scanned_messages;
         self.message_cache.more = window.has_more_cached;
         self.message_cache.failed = failed_extension.is_some();
@@ -1357,6 +1380,7 @@ impl ConversationView {
         let store = self.app.read(cx).store.clone();
         let marker = Arc::new(());
         self.shared.message_cache.pending = Some(marker.clone());
+        self.shared.message_cache.rereading = limit == self.shared.message_cache.read_limit;
         // Preserve the explicit retry target while refreshing the successful
         // window. A retry of that target, or a new context, clears it instead.
         if self
@@ -1470,6 +1494,15 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         if !self.current_message_cache(cx) {
+            return;
+        }
+        if self.new_messages.read_aloud {
+            scroll_all_rows(
+                &self.shared.message_list.spoken_scroll,
+                scroll,
+                page_overlap,
+            );
+            cx.notify();
             return;
         }
         let list = self.shared.message_list.scroll();
@@ -1706,6 +1739,10 @@ impl ConversationView {
             }
             SharedScope::Messages => {
                 let current = self.current_message_cache(cx);
+                let read_aloud = self.new_messages.read_aloud;
+                let cache = &self.shared.message_cache;
+                // A reader hears of loading only when it brings more, not at each new message.
+                let cache_loading = cache.loading_more() || (cache.rereading && !read_aloud);
                 let conversation = self.conversation_id().unwrap_or_default();
                 let app = self.app.clone();
                 render_messages(
@@ -1716,6 +1753,7 @@ impl ConversationView {
                             Rc::new(Vec::new())
                         },
                         generation: self.shared.message_generation,
+                        read_aloud,
                         filter: self.shared.filter,
                         query: &self.shared.query,
                         search: self.shared.search.as_ref().map(|(input, _)| input),
@@ -1734,17 +1772,16 @@ impl ConversationView {
                         can_add_tab: self.tabs_to_change(cx).is_some(),
                         uploading: self.chat_upload_running,
                         list: &self.shared.message_list,
-                        cache_can_expand: current && self.shared.message_cache.expandable(),
-                        cache_loading: current && self.shared.message_cache.pending.is_some(),
-                        cache_failed: current
-                            && self.shared.message_cache.failed
-                            && self.shared.message_cache.pending.is_none(),
+                        cache_can_expand: current && cache.can_grow() && !cache_loading,
+                        cache_loading: current && cache_loading,
+                        cache_failed: current && cache.failed && !cache_loading,
                         server_can_load_older: self.can_load_older_shared_history(cx),
                         server_loading: current
                             && self.shared.message_cache.server_history_loading.is_some(),
                         server_failed: current && self.shared.message_cache.server_history_failed,
                     },
                     &run,
+                    cx,
                 )
             }
         }
@@ -1827,8 +1864,10 @@ impl ConversationView {
             SharedCommand::ExpandMessageCache(generation) => {
                 if self.current_message_cache(cx)
                     && generation == self.shared.message_generation
-                    && self.shared.message_cache.expandable()
+                    && self.shared.message_cache.can_grow()
+                    && !self.shared.message_cache.loading_more()
                 {
+                    self.shared.message_cache.drop_reread();
                     let limit = (self.shared.message_cache.limit + SHARED_CACHE_STEP)
                         .min(MAX_SHARED_CACHE_LIMIT);
                     self.read_expanded_shared_cache(limit, cx);
@@ -1837,9 +1876,10 @@ impl ConversationView {
             SharedCommand::RetryMessageCache(generation) => {
                 if self.current_message_cache(cx)
                     && generation == self.shared.message_generation
-                    && self.shared.message_cache.pending.is_none()
+                    && !self.shared.message_cache.loading_more()
                     && self.shared.message_cache.failed
                 {
+                    self.shared.message_cache.drop_reread();
                     let failed = self
                         .shared
                         .message_cache
@@ -5184,6 +5224,18 @@ impl ConversationView {
     }
 }
 
+fn scroll_all_rows(rows: &ScrollHandle, scroll: MessageScroll, page_overlap: Pixels) {
+    let step = (rows.bounds().size.height - page_overlap).max(px(0.));
+    let (top, end) = (rows.offset().y, -rows.max_offset().y);
+    let target = match scroll {
+        MessageScroll::PageUp => top + step,
+        MessageScroll::PageDown => top - step,
+        MessageScroll::Top => px(0.),
+        MessageScroll::Bottom => end,
+    };
+    rows.set_offset(point(px(0.), target.max(end).min(px(0.))));
+}
+
 fn is_storyline(tab: &ChannelTabRecord) -> bool {
     tab.definition_id
         .eq_ignore_ascii_case(state::storyline::STORYLINE_APP_ID)
@@ -8155,6 +8207,9 @@ mod tests {
                         importance: Default::default(), shared_in_main: false,
                     }]).unwrap();
                     view.refresh_shared_items(cx);
+                    let cache = &view.shared.message_cache;
+                    assert_eq!(cache.rereading, cache.pending.is_some());
+                    assert!(!cache.loading_more(), "the same window is only read again");
                 });
             });
             visual.run_until_parked();
@@ -8225,8 +8280,11 @@ mod tests {
         cache.failed = false;
         cache.pending = Some(Arc::new(()));
         assert!(!cache.expandable());
-        cache.invalidate_pending();
-        assert!(cache.expandable());
+        assert!(cache.loading_more());
+        cache.rereading = true;
+        assert!(!cache.expandable() && !cache.loading_more() && cache.can_grow());
+        cache.drop_reread();
+        assert!(cache.expandable() && !cache.rereading);
         cache.limit = super::MAX_SHARED_CACHE_LIMIT;
         assert!(!cache.expandable());
     }

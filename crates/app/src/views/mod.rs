@@ -64,6 +64,8 @@ mod profile_hint_tests;
 mod search_speech_tests;
 #[cfg(test)]
 mod settings_speech_tests;
+#[cfg(test)]
+mod shared_speech_tests;
 pub mod shell;
 pub mod shortcuts_dialog;
 #[cfg(test)]
