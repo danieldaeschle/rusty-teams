@@ -166,7 +166,8 @@ pub use chatsvc::substrate_search;
 pub use chatsvc::{
     ActivityAlert, ChatAccountSettings, ChatNotificationMode, ChatSettingChange,
     ChatSettingsDocument, DesktopNotifications, EnterKeyBehavior, MeetingChatNotifications,
-    MessageDensity, NotificationAccountSettings, NotificationPreset, UpArrowBehavior,
+    MessageDensity, MissedActivityEmails, NotificationAccountSettings, NotificationPreset,
+    UpArrowBehavior,
 };
 pub use chatsvc::{ActivityHorizons, ActivityItem, ActivitySnapshot};
 pub use chatsvc::{

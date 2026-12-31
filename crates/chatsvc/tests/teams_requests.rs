@@ -22,8 +22,8 @@ use chatsvc::sounds::AlertSound;
 use chatsvc::workplace::{CheckIn, WifiNetwork, WorkplaceService};
 use chatsvc::{
     ActivityFeed, ChatRequests, ChatSettingChange, ChatSettingsClient, Conversations,
-    CreateTeamOutcome, HistoryShare, NewTeam, Result, ScheduledDrafts, TeamAdmin, TeamPrivacy,
-    ThreadMembers, UserSettings,
+    CreateTeamOutcome, HistoryShare, MissedActivityEmails, NewTeam, Result, ScheduledDrafts,
+    TeamAdmin, TeamPrivacy, ThreadMembers, UserSettings,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -281,6 +281,35 @@ async fn the_profanity_filter_is_saved_beside_the_other_accessibility_settings()
     assert_eq!(
         written,
         json!({"startCaptionsAutomatically": true, "profanityFilterEnabled": false})
+    );
+}
+
+#[tokio::test]
+async fn missed_activity_emails_are_saved_beside_the_other_personal_settings() {
+    let stored = json!({
+        "toastSettings": {"Like": true},
+        "emailSettings": {"EmailNotificationDelay": "Hourly", "EmailDigestDelay": "Daily"},
+    });
+    let recorder = Recorder::answering(json!({"userPersonalSettings": stored.to_string()}));
+    let settings =
+        ChatSettingsClient::with_settings(UserSettings::with_transport(&recorder, "emea"));
+    settings
+        .write(ChatSettingChange::MissedActivityEmails(
+            MissedActivityEmails::Never,
+        ))
+        .await
+        .unwrap();
+    let request = recorder.write();
+    check("choose when to be mailed about missed activity", &request);
+    let body = request.body.unwrap();
+    let written: Value =
+        serde_json::from_str(body["userPersonalSettings"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        written,
+        json!({
+            "toastSettings": {"Like": true},
+            "emailSettings": {"EmailNotificationDelay": "Never", "EmailDigestDelay": "Daily"},
+        })
     );
 }
 

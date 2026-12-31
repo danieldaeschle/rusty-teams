@@ -194,6 +194,7 @@ settings:
     chat_list: "CHATLISTE"
     chats: "CHATS"
     diagnostics: "DIAGNOSE"
+    email: "E-MAIL"
     install: "INSTALLATION"
     meetings_and_calls: "BESPRECHUNGEN UND ANRUFE"
     out_of_office: "NICHT IM BÜRO"
@@ -416,6 +417,7 @@ settings:
     open_meetings: "Besprechungschat-Benachrichtigungen für Besprechungen, die als mit Vorbehalt oder ohne Antwort markiert sind"
     event_invites: "Neue Einladungen, Updates und Stornierungen, die an mich gesendet werden"
     event_forwards: "Wenn Personen Besprechungen weiterleiten, die ich organisiert habe"
+    missed_activity_emails: "E-Mails zu verpassten Aktivitäten"
     likes_reactions: Likes und Reaktionen
     teams_channels: Teams und Kanäle
     show_preview: Nachrichtenvorschau anzeigen
@@ -530,6 +532,11 @@ settings:
     alert_feed_banner: "In Aktivität und Banner anzeigen"
     density_comfy: "Komfortabel"
     density_compact: "Kompakt"
+    emails_immediately: "Sobald wie möglich"
+    emails_10_minutes: "Einmal alle 10 Minuten"
+    emails_hourly: "Einmal stündlich"
+    emails_8_hours: "Einmal alle 8 Stunden"
+    emails_daily: "Täglich"
     enter_new_line: "Neue Zeile beginnen (zum Senden «Senden» wählen oder Strg+Enter verwenden)."
     enter_send: "Nachricht senden"
     meeting_mute: "Stummschalten"

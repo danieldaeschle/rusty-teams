@@ -248,6 +248,14 @@
         "callAccessibilitySettings": "<string>"
       }
     },
+    "choose when to be mailed about missed activity": {
+      "source": "Teams web, worker chunk `data-resolvers-activity-settings`: `emailNotificationDelay` sets `emailSettings.EmailNotificationDelay` and saves the whole `userPersonalSettings` with `setUserPreference`",
+      "method": "PUT",
+      "path": "v1/users/ME/properties?name=userPersonalSettings",
+      "body": {
+        "userPersonalSettings": "<string>"
+      }
+    },
     "choose a sound on a personal account": {
       "source": "Teams web, `userPersonalSettings` with `toastSettings.alertSoundType`; a personal account keeps its settings in the same property of its own service",
       "service": "personal",

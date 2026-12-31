@@ -194,6 +194,7 @@ settings:
     chat_list: SOHBET LİSTESİ
     chats: SOHBETLER
     diagnostics: TANILAMA
+    email: "E-POSTA"
     install: YÜKLEME
     meetings_and_calls: TOPLANTILAR VE ARAMALAR
     out_of_office: "OFİS DIŞINDA"
@@ -414,6 +415,7 @@ settings:
     open_meetings: "Kesin olmayan veya yanıt yok olarak işaretlenen toplantılar için toplantı sohbet bildirimleri"
     event_invites: "Bana gönderilen yeni davetler, güncelleştirmeler ve iptaller"
     event_forwards: "Kişiler düzenlediğim toplantıları ilettiğinde"
+    missed_activity_emails: "Görüntülenmeyen etkinlik e-postaları"
     likes_reactions: Beğeniler ve tepkiler
     teams_channels: Ekipler ve kanallar
     show_preview: İleti önizlemesini göster
@@ -530,6 +532,11 @@ settings:
     alert_feed_banner: "Etkinlikte ve başlıkta göster"
     density_comfy: Rahat
     density_compact: Sıkışık
+    emails_immediately: "Hemen"
+    emails_10_minutes: "10 dakikada bir"
+    emails_hourly: "Saatte bir"
+    emails_8_hours: "8 saatte bir"
+    emails_daily: "Her gün"
     enter_new_line: Yeni satır başlat (göndermek için Gönder'i seçin veya Ctrl+Enter kullanın).
     enter_send: "İleti gönder"
     meeting_mute: Sessize al

@@ -6,10 +6,11 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use teams_core::ChatSettingChange;
+use teams_core::{ChatSettingChange, MissedActivityEmails};
 
 use super::account::{
-    ACTIVITY_OR_OFF, CHAT_MESSAGES, MEETING_CHATS, MENTIONS, PRESETS, account_select, preset_detail,
+    ACTIVITY_OR_OFF, CHAT_MESSAGES, MEETING_CHATS, MENTIONS, PRESETS, account_select,
+    missed_activity_emails, preset_detail,
 };
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -121,6 +122,10 @@ pub fn render(
     cx: &App,
 ) -> Div {
     let account = app.read(cx).account_chat_settings().notifications;
+    let personal_account = app.read(cx).personal_session.is_some();
+    let emails = account
+        .missed_activity_emails
+        .unwrap_or_else(|| MissedActivityEmails::default_for(personal_account));
     let mut current = center.read(cx).settings().clone();
     let (corner, stay, size) = (current.corner, current.stay, current.size);
     let sounds = current.sounds.clone();
@@ -146,6 +151,18 @@ pub fn render(
         .w_full()
         .child(all_off)
         .child(in_app_only)
+        .child(caption(tr("settings.caption.email")))
+        .child(account_select(
+            app,
+            (
+                "settings-missed-activity-emails",
+                tr("settings.notifications.missed_activity_emails"),
+                "",
+            ),
+            missed_activity_emails(personal_account, emails),
+            emails,
+            ChatSettingChange::MissedActivityEmails,
+        ))
         .child(caption(tr("settings.caption.appearance_and_sound")))
         .when(offer_system, |page| {
             page.child(toggle(&SYSTEM_NOTIFICATIONS))

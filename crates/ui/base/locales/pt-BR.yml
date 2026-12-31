@@ -194,6 +194,7 @@ settings:
     chat_list: "LISTA DE CHATS"
     chats: "CHATS"
     diagnostics: "DIAGNÓSTICO"
+    email: "EMAIL"
     install: "INSTALAR"
     meetings_and_calls: "REUNIÕES E CHAMADAS"
     out_of_office: "AUSÊNCIA TEMPORÁRIA"
@@ -414,6 +415,7 @@ settings:
     open_meetings: "Notificações de chat da reunião para reuniões marcadas como provisórias ou sem resposta"
     event_invites: "Novos convites, atualizações e cancelamentos enviados para mim"
     event_forwards: "Ao encaminhar reuniões que eu organizei"
+    missed_activity_emails: "Emails de atividade ausentes"
     likes_reactions: Curtidas e reações
     teams_channels: Teams e canais
     show_preview: "Exibir pré-visualização da mensagem"
@@ -530,6 +532,11 @@ settings:
     alert_feed_banner: "Mostrar em Atividade e faixa"
     density_comfy: "Confortável"
     density_compact: "Compacta"
+    emails_immediately: "O mais rápido possível"
+    emails_10_minutes: "Uma vez a cada dez minutos"
+    emails_hourly: "Uma vez a cada hora"
+    emails_8_hours: "Uma vez a cada oito horas"
+    emails_daily: "Diariamente"
     enter_new_line: "Iniciar uma nova linha (para enviar, selecione Enviar ou use Ctrl+Enter)."
     enter_send: "Enviar a mensagem"
     meeting_mute: "Desativar notificações"

@@ -99,6 +99,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
         ],
         SettingsSection::Notifications => vec![
             tr("settings.notifications.weekly_pause"),
+            tr("settings.notifications.missed_activity_emails"),
             tr("settings.notifications.chat_messages"),
             tr("settings.notifications.personal_mentions"),
             tr("settings.notifications.everyone_mentions"),
@@ -578,6 +579,7 @@ mod tests {
             ],
             SettingsSection::Notifications => &[
                 "settings.notifications.weekly_pause",
+                "settings.notifications.missed_activity_emails",
                 "settings.notifications.chat_messages",
                 "settings.notifications.personal_mentions",
                 "settings.notifications.everyone_mentions",

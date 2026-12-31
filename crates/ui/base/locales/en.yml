@@ -194,6 +194,7 @@ settings:
     chat_list: "CHAT LIST"
     chats: "CHATS"
     diagnostics: "DIAGNOSTICS"
+    email: "EMAIL"
     install: "INSTALL"
     meetings_and_calls: "MEETINGS AND CALLS"
     out_of_office: "OUT OF OFFICE"
@@ -416,6 +417,7 @@ settings:
     open_meetings: "Meeting chat notifications for meetings marked as tentative or no response"
     event_invites: "New invites, updates and cancellations sent to me"
     event_forwards: "When people forward meetings I've organized"
+    missed_activity_emails: "Missed activity emails"
     likes_reactions: Likes and reactions
     teams_channels: Teams and channels
     show_preview: Show message preview
@@ -530,6 +532,11 @@ settings:
     alert_feed_banner: "Show in Activity and banner"
     density_comfy: "Comfy"
     density_compact: "Compact"
+    emails_immediately: "As soon as possible"
+    emails_10_minutes: "Once every 10 mins"
+    emails_hourly: "Once every hour"
+    emails_8_hours: "Once every 8 hours"
+    emails_daily: "Daily"
     enter_new_line: "Start a new line (to send, select Send or use Ctrl+Enter)."
     enter_send: "Send the message"
     meeting_mute: "Mute"

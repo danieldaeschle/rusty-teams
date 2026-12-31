@@ -107,6 +107,7 @@ settings:
     theme: THEMA
     appearance_and_sound: UITERLIJK EN GELUID
     sound: GELUID
+    email: "E-MAIL"
   calendar:
     section_google: GOOGLE
     section_caldav: CALDAV
@@ -263,6 +264,7 @@ settings:
     open_meetings: "Chatmeldingen voor vergaderingen die zijn gemarkeerd als voorlopig of geen antwoord"
     event_invites: "Nieuwe uitnodigingen, updates en annuleringen die naar mij zijn verzonden"
     event_forwards: "Wanneer mensen vergaderingen doorsturen die ik heb bijgewoond"
+    missed_activity_emails: "E-mailberichten over gemiste activiteiten"
     likes_reactions: Vind-ik-leuks en reacties
     teams_channels: Teams en kanalen
     show_preview: "Voorbeeld van bericht weergeven"
@@ -317,6 +319,12 @@ settings:
     second_call_busy: "Een ingesprektoon afspelen"
     second_call_ring: "Laat nieuwe oproepen overgaan"
     second_call_redirect: "Omleiden alsof oproep onbeantwoord is"
+  account:
+    emails_immediately: "Zo snel mogelijk"
+    emails_10_minutes: "Elke 10 minuten"
+    emails_hourly: "Elk uur"
+    emails_8_hours: "Elke 8 uur"
+    emails_daily: "Dagelijks"
 rail:
   activity: Activiteit
   chat: "Chatten"
