@@ -45,6 +45,7 @@ const MODIFIED_BY_WIDTH: f32 = 160.;
 const SIZE_WIDTH: f32 = 90.;
 const SKELETON_ROWS: usize = 6;
 const NEW_FOLDER_WIDTH: f32 = 220.;
+const RING_WIDTH: f32 = 2.;
 pub const CHAT_UPLOAD_TAG: &str = "shared-tab/upload-to-chat";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2201,8 +2202,11 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
 pub(super) fn filter_chip(id: impl Into<ElementId>, label: String, active: bool) -> Stateful<Div> {
     div()
         .id(id)
-        .px(px(12.))
-        .py(px(4.))
+        .tab_index(0)
+        .px(px(12. - RING_WIDTH))
+        .py(px(4. - RING_WIDTH))
+        .border(px(RING_WIDTH))
+        .focus_visible(|chip| chip.border_color(theme::text()))
         .rounded_full()
         .cursor_pointer()
         .text_size(theme::text_small())

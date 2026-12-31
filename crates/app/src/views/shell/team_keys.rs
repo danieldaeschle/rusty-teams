@@ -112,6 +112,10 @@ impl AppShell {
                     return;
                 }
                 this.close_lightbox(window, cx);
+                if this.quick_view_shown(cx) {
+                    (this.quick_pane).update(cx, |pane, cx| pane.focus_list(window, cx));
+                    return;
+                }
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.focus_messages(window, cx)
                 });

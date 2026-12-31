@@ -10724,6 +10724,16 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
         "state signal (the row the keyboard is on), as in Teams",
     ),
     (
+        "views/quick_view_pane.rs",
+        "theme::accent()",
+        "state signal (the row or button the keyboard is on), as in Teams",
+    ),
+    (
+        "views/shared_tab.rs",
+        "theme::text()",
+        "state signal (the filter the keyboard is on), not a resting outline",
+    ),
+    (
         "notify/ring_view.rs",
         "theme::green()",
         "state signal (pulsing ring around the caller while it rings), not a resting outline",
