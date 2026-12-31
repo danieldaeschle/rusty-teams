@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
 use app_ui_kit::render::elements::emoji_text;
+use app_ui_kit::render::{blocks_words, hidden_addresses};
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_heading, read_text};
 use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Input, InputState};
@@ -14,7 +16,7 @@ use crate::agent_api::{ProposalEntry, ProposalPicture, ProposalStatus, agent_lab
 use crate::emoji;
 use crate::i18n::{tr, tr_with};
 use crate::remote_image::{RemoteImage, RemoteKind, capped, image_source};
-use crate::render::render_blocks_in_full;
+use crate::render::{Block, render_blocks_in_full};
 use crate::theme;
 use crate::views::attachment_tray::{
     Classification, Destination, OutgoingImage, classify, inline_image,
@@ -111,7 +113,7 @@ pub fn free_writing_choices(asked: u32) -> Vec<u32> {
 }
 
 struct FreeWritingOffer {
-    asked: Option<Div>,
+    asked: Option<Stateful<Div>>,
     chips: Div,
 }
 
@@ -130,8 +132,10 @@ fn free_writing_offer(
     });
     let chips = choices.into_iter().map(|minutes| {
         let allow = allow.clone();
+        let duration = duration_label(minutes);
         div()
             .id(ElementId::Name(format!("proposal-allow-{minutes}").into()))
+            .button_named(format!("{} {duration}", tr("proposal.send_and_allow")))
             .h(px(BUTTON_HEIGHT))
             .px(px(10.))
             .flex()
@@ -142,8 +146,8 @@ fn free_writing_offer(
             .bg(theme::surface_raised())
             .text_color(theme::text())
             .hover(|chip| chip.opacity(0.85))
-            .child(duration_label(minutes))
-            .on_click(move |_, window, cx| allow(minutes, window, cx))
+            .child(duration)
+            .on_press(move |_, window, cx| allow(minutes, window, cx))
     });
     let asked = ask.map(|ask| {
         let duration = duration_label(ask.minutes);
@@ -162,13 +166,12 @@ fn free_writing_offer(
                 ],
             )
         };
-        div()
+        read_text("proposal-asked", text)
             .w_full()
             .text_size(theme::text_small())
             .line_height(px(ASKED_LINE_HEIGHT))
             .text_color(theme::text_muted())
             .debug_selector(|| PROPOSAL_ASKED_TEXT.into())
-            .child(text)
     });
     Some(FreeWritingOffer {
         asked,
@@ -201,32 +204,39 @@ fn slim_bar(selector: &'static str, text: String) -> Div {
         .bg(theme::row_hover())
         .debug_selector(move || selector.into())
         .child(
-            div()
+            read_text(selector, text)
                 .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_size(theme::text_small())
-                .text_color(theme::text_muted())
-                .child(text),
+                .text_color(theme::text_muted()),
         )
 }
 
 pub fn free_writing_bar(agent: &str, until: DateTime<Utc>, stop: CardAction) -> Div {
-    let until = crate::format::clock_label(&until.with_timezone(&chrono::Local));
-    slim_bar(
-        FREE_WRITING_BAR,
-        tr_with(
-            "proposal.free_writing",
-            &[("agent", agent), ("time", &until)],
-        ),
-    )
-    .child(card_button(
+    slim_bar(FREE_WRITING_BAR, free_writing_words(agent, until)).child(card_button(
         "free-writing-stop",
         tr("common.stop"),
         theme::surface_raised(),
         theme::text(),
         stop,
     ))
+}
+
+pub fn free_writing_words(agent: &str, until: DateTime<Utc>) -> String {
+    let until = crate::format::clock_label(&until.with_timezone(&chrono::Local));
+    tr_with(
+        "proposal.free_writing",
+        &[("agent", agent), ("time", &until)],
+    )
+}
+
+pub fn revision_words(agent: &str, feedback: &str, reaches_agent: bool) -> String {
+    let status_key = match reaches_agent {
+        true => "proposal.revision_waiting",
+        false => "proposal.revision_unheard",
+    };
+    tr_with(status_key, &[("agent", agent), ("feedback", feedback)])
 }
 
 pub fn revision_bar(
@@ -236,11 +246,7 @@ pub fn revision_bar(
     take_over: Option<CardAction>,
     dismiss: CardAction,
 ) -> Div {
-    let original = original.to_owned();
-    let status_key = match take_over {
-        Some(_) => "proposal.revision_unheard",
-        None => "proposal.revision_waiting",
-    };
+    let status = revision_words(agent, feedback, take_over.is_none());
     v_flex()
         .flex_none()
         .mx(px(CARD_MARGIN_X))
@@ -256,16 +262,12 @@ pub fn revision_bar(
                 .items_center()
                 .gap(px(CARD_GAP))
                 .child(
-                    div()
+                    read_text("revision-status", status)
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_size(theme::text_small())
-                        .text_color(theme::text_muted())
-                        .child(tr_with(
-                            status_key,
-                            &[("agent", agent), ("feedback", feedback)],
-                        )),
+                        .text_color(theme::text_muted()),
                 )
                 .children(take_over.map(|take_over| {
                     card_button(
@@ -279,20 +281,20 @@ pub fn revision_bar(
                 .child(dismiss_button(dismiss)),
         )
         .child(
-            div()
+            read_text("revision-original", original.to_owned())
                 .w_full()
                 .max_h(px(REVISION_ORIGINAL_MAX_HEIGHT))
                 .overflow_hidden()
                 .text_size(theme::text_body())
                 .text_color(theme::text())
-                .opacity(0.6)
-                .child(original),
+                .opacity(0.6),
         )
 }
 
 fn dismiss_button(dismiss: CardAction) -> Stateful<Div> {
     div()
         .id("revision-dismiss")
+        .button_named(tr("calls.model.dismiss"))
         .size(px(BUTTON_HEIGHT))
         .flex_none()
         .flex()
@@ -302,7 +304,7 @@ fn dismiss_button(dismiss: CardAction) -> Stateful<Div> {
         .cursor_pointer()
         .hover(|button| button.bg(theme::surface_raised()))
         .child(icon(IconName::Close, 14., theme::text_muted()))
-        .on_click(move |_, window, cx| dismiss(window, cx))
+        .on_press(move |_, window, cx| dismiss(window, cx))
 }
 
 fn feedback_row(field: &FeedbackField, agent: &str) -> Div {
@@ -311,7 +313,12 @@ fn feedback_row(field: &FeedbackField, agent: &str) -> Div {
         .items_center()
         .gap(px(8.))
         .debug_selector(|| PROPOSAL_BUTTONS.into())
-        .child(div().flex_1().min_w_0().child(Input::new(&field.input)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(&field.input).aria_label(tr("proposal.request_changes"))),
+        )
         .child(card_button(
             "proposal-feedback-send",
             tr_with("proposal.send_feedback", &[("agent", agent)]),
@@ -368,9 +375,9 @@ pub(crate) fn remote_gif(gif: &store::GifRecord) -> RemoteImage {
     }
 }
 
-fn gif_preview(gif: &store::GifRecord) -> Div {
+fn gif_preview(gif: &store::GifRecord) -> Stateful<Div> {
     let width = GIF_HEIGHT * gif.width as f32 / gif.height.max(1) as f32;
-    div().child(
+    div().id("proposal-gif").picture_named(&gif.title).child(
         img(image_source(&gif.url))
             .w(px(width.min(GIF_MAX_WIDTH)))
             .h(px(GIF_HEIGHT))
@@ -433,6 +440,18 @@ fn thumbnail_size(dimensions: Option<(u32, u32)>) -> (f32, f32) {
     )
 }
 
+trait NamedPicture: StatefulInteractiveElement + Sized {
+    fn picture_named(self, name: &str) -> Self {
+        let name = match name {
+            "" => tr("attachments.kind_image"),
+            name => name.to_owned(),
+        };
+        self.role(Role::Image).aria_label(name)
+    }
+}
+
+impl NamedPicture for Stateful<Div> {}
+
 fn thumbnail_box(picture: &ProposalPicture) -> Div {
     let thumbnail = picture.thumbnail.as_ref();
     let (width, height) = thumbnail_size(thumbnail.map(|thumbnail| thumbnail.dimensions));
@@ -450,7 +469,7 @@ fn thumbnail_box(picture: &ProposalPicture) -> Div {
         }))
 }
 
-fn picture_row(index: usize, picture: &ProposalPicture, path: &str) -> Div {
+fn picture_row(index: usize, picture: &ProposalPicture, path: &str) -> Stateful<Div> {
     let file_name = path.rsplit_once(['/', '\\']).map_or(path, |(_, name)| name);
     let size = crate::format::file_size_label(picture.bytes.len() as u64);
     let tooltip = path.to_owned();
@@ -468,6 +487,8 @@ fn picture_row(index: usize, picture: &ProposalPicture, path: &str) -> Div {
                 .child(folder.to_owned())
         });
     h_flex()
+        .id(("proposal-image-row", index))
+        .text_reading(joined([path.to_owned(), size.clone()]))
         .w_full()
         .items_center()
         .gap(px(8.))
@@ -501,7 +522,7 @@ fn picture_row(index: usize, picture: &ProposalPicture, path: &str) -> Div {
 /// Pictures read from a path of this computer. They come first in the card: nothing the agent
 /// writes, such as a long subject or text, may hide them from the user who sends them.
 fn picture_rows(pictures: &[ProposalPicture]) -> Option<Div> {
-    let rows: Vec<Div> = pictures
+    let rows: Vec<Stateful<Div>> = pictures
         .iter()
         .enumerate()
         .filter_map(|(index, picture)| Some(picture_row(index, picture, picture.path.as_deref()?)))
@@ -517,10 +538,15 @@ fn picture_rows(pictures: &[ProposalPicture]) -> Option<Div> {
 
 /// Pictures that came with the message itself.
 fn thumbnails(pictures: &[ProposalPicture]) -> Option<Div> {
-    let boxes: Vec<Div> = pictures
+    let boxes: Vec<Stateful<Div>> = pictures
         .iter()
-        .filter(|picture| picture.path.is_none())
-        .map(thumbnail_box)
+        .enumerate()
+        .filter(|(_, picture)| picture.path.is_none())
+        .map(|(index, picture)| {
+            thumbnail_box(picture)
+                .id(("proposal-thumbnail", index))
+                .picture_named(&picture.name)
+        })
         .collect();
     (!boxes.is_empty()).then(|| {
         h_flex()
@@ -530,6 +556,11 @@ fn thumbnails(pictures: &[ProposalPicture]) -> Option<Div> {
             .debug_selector(|| PROPOSAL_THUMBNAILS.into())
             .children(boxes)
     })
+}
+
+/// What the card says over its draft, without its age.
+pub fn title_words(entry: &ProposalEntry) -> String {
+    header_text(entry, Utc::now()).0
 }
 
 fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Option<String>) {
@@ -581,6 +612,25 @@ fn header_text(entry: &ProposalEntry, now: DateTime<Utc>) -> (String, Hsla, Opti
     }
 }
 
+/// One message of the draft, which is read as a whole.
+fn body_part(blocks: &[Block], index: usize) -> Stateful<Div> {
+    let addresses = hidden_addresses(blocks);
+    let lines = [vec![blocks_words(blocks)], addresses].concat();
+    v_flex()
+        .id(("proposal-body-part", index))
+        .w_full()
+        .text_reading(lines.join("\n"))
+}
+
+/// Who is really mentioned, which a mouse finds in the tooltip of the draft.
+fn mentions_reading(mentioned: &str) -> Stateful<Div> {
+    div()
+        .id("proposal-mentions")
+        .absolute()
+        .size(px(1.))
+        .text_reading(mentioned.to_owned())
+}
+
 /// How much of the content a card of this height shows at once.
 fn view_height(card: f32) -> f32 {
     let buttons = BUTTON_ROWS_KEPT * (BUTTON_HEIGHT + BUTTON_GAP);
@@ -592,12 +642,17 @@ fn view_height(card: f32) -> f32 {
 
 /// Scrolls from one edge of the card to the other, so that its lines and its scrollbar meet them.
 /// The parent takes the padding of the card back with `mx(-CARD_PADDING)`.
-fn edge_to_edge(id: SharedString, tags: EdgeTags, content: Div) -> ScrollWithEdges {
+fn edge_to_edge(id: SharedString, tags: EdgeTags, content: impl IntoElement) -> ScrollWithEdges {
     scroll_with_edges(id, tags, div().w_full().px(px(CARD_PADDING)).child(content))
 }
 
 /// A part of the card as high as its content, which scrolls beyond `max_height`.
-fn scrolling_part(id: SharedString, tags: EdgeTags, max_height: f32, content: Div) -> Div {
+fn scrolling_part(
+    id: SharedString,
+    tags: EdgeTags,
+    max_height: f32,
+    content: impl IntoElement,
+) -> Div {
     v_flex()
         .flex_none()
         .mx(px(-CARD_PADDING))
@@ -627,6 +682,8 @@ pub fn render(
         .gap(px(4.))
         .child(
             h_flex()
+                .id("proposal-title")
+                .heading_reading(format!("{title}{}", age.as_deref().unwrap_or_default()))
                 .flex_1()
                 .min_w_0()
                 .items_baseline()
@@ -646,6 +703,7 @@ pub fn render(
         .child(
             div()
                 .id("proposal-close")
+                .button_named(tr("proposal.discard"))
                 .size(px(BUTTON_HEIGHT))
                 .flex_none()
                 .flex()
@@ -655,10 +713,12 @@ pub fn render(
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::surface_raised()))
                 .child(icon(IconName::Close, 14., theme::text_muted()))
-                .on_click(move |_, window, cx| close(window, cx)),
+                .on_press(move |_, window, cx| close(window, cx)),
         );
     let quote = quote.map(|quote| {
         div()
+            .id("proposal-quote")
+            .text_reading(quote.clone())
             .w_full()
             .truncate()
             .pl(px(8.))
@@ -669,77 +729,88 @@ pub fn render(
             .child(emoji_text(quote))
     });
     let subject = entry.proposal.subject.clone().map(|subject| {
-        div()
+        read_heading("proposal-subject", subject)
             .w_full()
             .text_size(theme::text_heading())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_strong())
-            .child(subject)
     });
     let scheduled = entry.proposal.send_at.map(|send_at| {
-        div()
-            .w_full()
-            .text_size(theme::text_small())
-            .text_color(theme::text_muted())
-            .child(tr_with(
-                "state.scheduled.row_time",
-                &[(
-                    "when",
-                    &crate::scheduled_rows::scheduled_label(send_at, now),
-                )],
-            ))
+        let when = crate::scheduled_rows::scheduled_label(send_at, now);
+        read_text(
+            "proposal-scheduled",
+            tr_with("state.scheduled.row_time", &[("when", &when)]),
+        )
+        .w_full()
+        .text_size(theme::text_small())
+        .text_color(theme::text_muted())
     });
+    let importance =
+        super::message_row::importance_header(entry.proposal.importance, true).map(|header| {
+            let label = crate::importance::importance_label(entry.proposal.importance);
+            header
+                .id("proposal-importance")
+                .text_reading(label.unwrap_or_default())
+        });
     let labels = entry.mention_labels.clone();
-    let documents = entry.proposal.files.iter().map(|file| {
-        let name = file.name.clone();
-        let size = crate::format::file_size_label(file.bytes.len() as u64);
-        let tooltip = file.path.as_ref().unwrap_or(&file.name).clone();
-        let folder = file
-            .path
-            .as_ref()
-            .and_then(|path| path.strip_suffix(name.as_str()))
-            .map(|folder| {
-                div()
-                    .w_full()
-                    .truncate()
-                    .text_ellipsis_start()
-                    .text_size(theme::text_small())
-                    .line_height(px(16.))
-                    .text_color(theme::text_muted())
-                    .child(folder.to_owned())
-            });
-        h_flex()
-            .w_full()
-            .items_center()
-            .gap(px(8.))
-            .py(px(2.))
-            .child(super::file_badge::file_badge(
-                teams_core::FileKind::from_name(&name),
-                22.,
-            ))
-            .child(
-                div()
-                    .id(ElementId::Name(format!("proposal-file-{name}").into()))
-                    .min_w_0()
-                    .flex_1()
-                    .child(
-                        div()
-                            .w_full()
-                            .truncate()
-                            .text_color(theme::text())
-                            .child(name),
-                    )
-                    .children(folder)
-                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(theme::text_small())
-                    .text_color(theme::text_muted())
-                    .child(size),
-            )
-    });
+    let mentioned = tr_with("proposal.mentions", &[("names", &labels.join(", "))]);
+    let documents = entry
+        .proposal
+        .files
+        .iter()
+        .enumerate()
+        .map(|(index, file)| {
+            let name = file.name.clone();
+            let size = crate::format::file_size_label(file.bytes.len() as u64);
+            let tooltip = file.path.as_ref().unwrap_or(&file.name).clone();
+            let folder = file
+                .path
+                .as_ref()
+                .and_then(|path| path.strip_suffix(name.as_str()))
+                .map(|folder| {
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_ellipsis_start()
+                        .text_size(theme::text_small())
+                        .line_height(px(16.))
+                        .text_color(theme::text_muted())
+                        .child(folder.to_owned())
+                });
+            h_flex()
+                .id(("proposal-file-row", index))
+                .text_reading(joined([tooltip.clone(), size.clone()]))
+                .w_full()
+                .items_center()
+                .gap(px(8.))
+                .py(px(2.))
+                .child(super::file_badge::file_badge(
+                    teams_core::FileKind::from_name(&name),
+                    22.,
+                ))
+                .child(
+                    div()
+                        .id(ElementId::Name(format!("proposal-file-{name}").into()))
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .w_full()
+                                .truncate()
+                                .text_color(theme::text())
+                                .child(name),
+                        )
+                        .children(folder)
+                        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_muted())
+                        .child(size),
+                )
+        });
     let draft = v_flex()
         .id("proposal-draft")
         .w_full()
@@ -747,10 +818,7 @@ pub fn render(
         .text_size(theme::text_body())
         .line_height(px(BODY_LINE_HEIGHT))
         .when(stale, |draft| draft.opacity(0.6))
-        .children(super::message_row::importance_header(
-            entry.proposal.importance,
-            true,
-        ))
+        .children(importance)
         .children(subject)
         .children(documents)
         .when(!entry.message_bodies.is_empty(), |draft| {
@@ -761,8 +829,7 @@ pub fn render(
                     .enumerate()
                     .map(|(index, blocks)| {
                         let id = format!("proposal-body-{index}");
-                        v_flex()
-                            .w_full()
+                        body_part(blocks, index)
                             .when(index > 0, |part| {
                                 part.pt(px(CARD_GAP))
                                     .border_t_1()
@@ -774,17 +841,16 @@ pub fn render(
         })
         .when(
             entry.message_bodies.is_empty() && !entry.proposal.text.is_empty(),
-            |draft| draft.child(render_blocks_in_full(&entry.body, "proposal-body", cx)),
+            |draft| {
+                let body = render_blocks_in_full(&entry.body, "proposal-body", cx);
+                draft.child(body_part(&entry.body, 0).child(body))
+            },
         )
         .children(entry.proposal.gif.as_ref().map(gif_preview))
         .when(!labels.is_empty(), |draft| {
-            draft.tooltip(move |window, cx| {
-                Tooltip::new(tr_with(
-                    "proposal.mentions",
-                    &[("names", &labels.join(", "))],
-                ))
-                .build(window, cx)
-            })
+            draft
+                .child(mentions_reading(&mentioned))
+                .tooltip(move |window, cx| Tooltip::new(mentioned.clone()).build(window, cx))
         });
     let images = thumbnails(&entry.images);
     let read_pictures =
@@ -870,12 +936,13 @@ pub fn render(
         .children(session.map(|session_id| {
             div()
                 .id("proposal-open-session")
+                .button_named(tr("agents.run.open_session"))
                 .when(!chips_shown, |link| link.ml_auto())
                 .cursor_pointer()
                 .text_size(theme::text_small())
                 .text_color(theme::accent_text())
                 .child(tr("agents.run.open_session"))
-                .on_click(move |_, window, cx| open_session(&session_id, window, cx))
+                .on_press(move |_, window, cx| open_session(&session_id, window, cx))
         }));
     // A draft that replaces another one starts at its first line.
     let scroll_id = |part: &str| SharedString::from(format!("{part}-{}", entry.proposal.id));

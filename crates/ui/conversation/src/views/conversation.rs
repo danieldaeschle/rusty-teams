@@ -51,6 +51,7 @@ mod absence;
 mod activity_read;
 #[cfg(test)]
 mod agent_menu_tests;
+mod agent_news;
 mod appear_tracker;
 #[cfg(test)]
 mod chat_call_tests;
@@ -493,6 +494,9 @@ pub struct ConversationView {
     rebuild_generation: u64,
     window_active: bool,
     covered: bool,
+    /// What agents ask here that a screen reader already said.
+    heard_from_agents: Vec<String>,
+    reads_agent_cards: bool,
     /// The chat request whose messages are shown before an answer.
     previewed_request: Option<String>,
     /// The conversation opened without an engine, like the one reopened at start. Personal
@@ -1202,6 +1206,7 @@ impl ConversationView {
         if let Some(api) = crate::agent_api::handle(cx) {
             subscriptions.push(cx.observe(&api, |this, _, cx| {
                 this.sync_reaction_pills(cx);
+                this.say_what_agents_ask(cx);
                 cx.notify();
             }));
         }
@@ -1333,6 +1338,8 @@ impl ConversationView {
             rebuild_generation: 0,
             window_active: window.is_window_active(),
             covered: false,
+            heard_from_agents: Vec::new(),
+            reads_agent_cards: false,
             previewed_request: None,
             opened_offline: false,
             pane: ChannelPane::Posts,
@@ -1397,6 +1404,7 @@ impl ConversationView {
 
     fn on_window_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.window_active = window.is_window_active();
+        self.say_what_agents_ask(cx);
         self.mark_read(ReadTrigger::Activation, cx);
         // The same chat can be open in another window, with the same draft.
         if self.window_active {
@@ -1438,6 +1446,7 @@ impl ConversationView {
                         this.refresh_shared_items(cx);
                     }
                     this.mark_read(ReadTrigger::Open, cx);
+                    this.say_what_agents_ask(cx);
                     cx.notify();
                 })
                 .ok();
@@ -2651,7 +2660,7 @@ impl Render for ConversationView {
             self.appear_tracker
                 .take_over_room(TYPING_ROOM - COMPOSER_TOP_GAP, Instant::now());
         }
-        self.new_messages.read_aloud = window.is_a11y_active();
+        self.start_reading_aloud(window, cx);
         self.forget_texts_that_left();
         let rows = self.rows.clone();
         let rows_seen = self.feed_rows_seen.clone();

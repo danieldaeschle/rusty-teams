@@ -15,6 +15,7 @@ use crate::app_state::AppState;
 use crate::data::{account_card_images, public_card_images};
 use crate::forward_selection::block_reason;
 use crate::message_actions::SharedRecap;
+use crate::notice::truncated;
 use crate::rows::{Delivery, MessageRow, PostRow, ReactionChip, RecordingCard};
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
 use crate::sidebar_model::ChannelKind;
@@ -33,9 +34,12 @@ use crate::views::message_row::{
 use crate::views::post_card::{PostAction, PostActions};
 use crate::views::post_fold::{PostFold, PostFolds};
 use crate::views::reaction_proposal_pill::ReactionPill;
+use crate::views::spoken::own_words;
 use crate::views::toolbar_placement::{PostMessageBounds, TimelineBounds};
 use crate::views::translation_line::{LineAction, TranslationActions};
 use crate::views::voice_note::voice_note_card;
+
+const MESSAGE_NAME_CHARS: usize = 60;
 
 /// The thread a post of a Threads feed opens: its own, and for a reply that is also a post of the
 /// channel the one of its root.
@@ -206,6 +210,7 @@ impl RenderEnv {
             agent: agent_label(proposal.agent.as_deref()),
             label,
             new_text,
+            message: truncated(&own_words(message), MESSAGE_NAME_CHARS),
             accept: Rc::new(move |window, cx| {
                 accept_view
                     .update(cx, |this, cx| {

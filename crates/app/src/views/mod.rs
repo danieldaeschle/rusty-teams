@@ -1,5 +1,7 @@
 pub mod add_team_members_dialog;
 #[cfg(test)]
+mod agent_cards_speech_tests;
+#[cfg(test)]
 mod agents_speech_tests;
 #[cfg(test)]
 mod button_speech_tests;

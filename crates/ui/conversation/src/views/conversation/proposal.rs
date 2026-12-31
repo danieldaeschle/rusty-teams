@@ -303,7 +303,7 @@ impl ConversationView {
     }
 
     /// Agents work with the home org only, and the notes chat of every org has the same id.
-    fn agents_conversation(&self, cx: &App) -> Option<String> {
+    pub(super) fn agents_conversation(&self, cx: &App) -> Option<String> {
         self.conversation_id()
             .filter(|_| agent_api::owns_store(&self.app.read(cx).store, cx))
     }
@@ -347,7 +347,7 @@ impl ConversationView {
             None
         };
         if let Some(reason) = refusal {
-            agent_api::fail_proposal(&conversation_id, reason, cx);
+            self.fail_draft(&entry, reason, cx);
             return false;
         }
         if needs_upload(&entry, destination) {
@@ -360,14 +360,15 @@ impl ConversationView {
             .send_at
             .is_some_and(|send_at| send_at <= Utc::now())
         {
-            agent_api::fail_proposal(&conversation_id, tr("base.schedule.past"), cx);
+            self.fail_draft(&entry, tr("base.schedule.past"), cx);
             return false;
         }
         if let Some(reason) = urgent_refusal(self.app.read(cx), &entry.proposal) {
-            agent_api::fail_proposal(&conversation_id, reason, cx);
+            self.fail_draft(&entry, reason, cx);
             return false;
         }
         if !entry.proposal.files.is_empty() || entry.proposal.goes_as_it_is() {
+            self.say_next_failure(&entry);
             return crate::agent_direct::send_message(&self.app, entry, cx);
         }
         let target = entry

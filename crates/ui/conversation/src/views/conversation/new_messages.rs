@@ -123,7 +123,7 @@ impl ConversationView {
     }
 
     /// The conversation says what arrives, not the pane beside it.
-    fn says_messages_of(&self, conversation_id: &str) -> bool {
+    pub(super) fn says_messages_of(&self, conversation_id: &str) -> bool {
         self.is_heard()
             && !self.in_pane
             && self.conversation_id().as_deref() == Some(conversation_id)

@@ -622,11 +622,10 @@ pub fn emoji_urls(blocks: &[Block]) -> Vec<String> {
     urls
 }
 
-/// Every text in the blocks and in what they hold.
+/// Every text in the blocks and in what they hold, as they are read.
 pub(super) fn inlines(blocks: &[Block]) -> Vec<&Inline> {
     let mut found = Vec::new();
-    let mut pending: Vec<&Block> = blocks.iter().collect();
-    while let Some(block) = pending.pop() {
+    for block in blocks {
         match block {
             Block::Paragraph(inline) | Block::Heading { inline, .. } => found.push(inline),
             Block::Table { rows, .. } => {
@@ -634,8 +633,10 @@ pub(super) fn inlines(blocks: &[Block]) -> Vec<&Inline> {
             }
             Block::Reply { children, .. }
             | Block::Quote(children)
-            | Block::Indent { children, .. } => pending.extend(children),
-            Block::List { items, .. } => pending.extend(items.iter().flatten()),
+            | Block::Indent { children, .. } => found.extend(inlines(children)),
+            Block::List { items, .. } => {
+                found.extend(items.iter().flat_map(|item| inlines(item)));
+            }
             Block::Code { .. } | Block::CodeLine { .. } | Block::Rule | Block::Image { .. } => {}
         }
     }
