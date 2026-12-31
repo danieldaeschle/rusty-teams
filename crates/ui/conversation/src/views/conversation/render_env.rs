@@ -7,6 +7,7 @@ use gpui_kit::*;
 use mcp::{MessageAction, ReactionProposal};
 use teams_core::{AnnouncementBanner, FileCard, ImageRef, LinkPreview};
 
+use super::channel_lock::WriteLock;
 use super::forward_select::SelectionSnapshot;
 use super::{ConversationView, HoverSlot, PENDING_KEY_PREFIX};
 use crate::agent_api::agent_label;
@@ -394,6 +395,9 @@ impl RenderEnv {
                         view.update(cx, |this, cx| this.open_thread(key.clone(), window, cx))
                             .ok();
                     }));
+                }
+                if this.answer_lock(message, cx).is_some() {
+                    menu.reply = None;
                 }
                 let (closing, outside) = (view.clone(), view.clone());
                 Some((menu, open, closing, outside))
@@ -789,7 +793,10 @@ impl RenderEnv {
             .as_ref()
             .filter(|(open_root, _)| *open_root == root_key)
             .map(|(_, composer)| self.inline_reply_editor(composer));
-        let reply_lock = self.reply_lock(cx);
+        let post_lock = (self.view.upgrade())
+            .and_then(|view| view.read(cx).post_lock(&post.root, cx))
+            .map(WriteLock::text);
+        let reply_lock = self.reply_lock(cx).or(post_lock);
         let mut root = self.message_actions(&post.root, window, cx);
         root.new_post = post.is_new;
         let mut replies: Vec<RowActions> = post
@@ -801,6 +808,14 @@ impl RenderEnv {
             for actions in std::iter::once(&mut root).chain(replies.iter_mut()) {
                 if actions.reply.is_some() {
                     actions.reply = Some(self.reply_in_thread(root_key.clone(), window));
+                }
+            }
+        }
+        if reply_lock.is_some() {
+            for actions in std::iter::once(&mut root).chain(replies.iter_mut()) {
+                actions.reply = None;
+                if let Some(menu) = actions.menu.as_mut() {
+                    menu.reply = None;
                 }
             }
         }

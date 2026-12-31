@@ -12,6 +12,7 @@ use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
 use crate::mentions::{MentionInput, ensure_allowed_in_chat};
 use crate::remote::Remote;
+use crate::reply_limit::{AUTHOR_AND_OWNERS, REPLY_PERMISSION};
 use crate::teams_quote::{stored_quotes, teams_quote};
 
 pub const NOTES_CHAT_ID: &str = "48:notes";
@@ -25,6 +26,8 @@ pub struct ScheduledExtras<'a> {
     /// In the order of their `../hostedContents/{n}/$value` places in the text.
     pub images: &'a [HostedImage],
     pub cards: &'a [OutgoingCard],
+    /// Only the author and the moderators answer the post.
+    pub limit_replies: bool,
 }
 
 const REPLY_ITEMTYPE: &str = "http://schema.skype.com/Reply";
@@ -205,6 +208,9 @@ impl<R: Remote> SyncEngine<R> {
         if let Some(files) = draft.properties.get("files") {
             content.properties["files"] = files.clone();
         }
+        if let Some(permission) = draft.properties.get(REPLY_PERMISSION) {
+            content.properties[REPLY_PERMISSION] = permission.clone();
+        }
         if let Some(cards) = draft.properties.get("cards") {
             content.html.push_str(&stored_card_marks(cards));
             content.properties["cards"] = cards.clone();
@@ -280,6 +286,7 @@ impl<R: Remote> SyncEngine<R> {
             quoted_ids,
             files,
             cards,
+            limit_replies,
             ..
         }: ScheduledExtras<'_>,
         saved_html: &str,
@@ -312,6 +319,9 @@ impl<R: Remote> SyncEngine<R> {
                     "a team or tag mention in a scheduled message",
                 ))?;
         put_cards(&mut content.html, &mut content.properties, cards);
+        if limit_replies {
+            content.properties[REPLY_PERMISSION] = AUTHOR_AND_OWNERS.into();
+        }
         Ok(content)
     }
 

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::Duration;
@@ -30,6 +31,44 @@ async fn channel_posts_are_published_while_the_initial_delta_is_pending() {
 
     gate.notify_one();
     assert!(!fetch.await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn posts_learn_from_the_chat_service_what_graph_does_not_tell() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let posts = vec![thread(30, 30, 0), thread(20, 20, 0), thread(10, 10, 0)];
+    *fake.channel_pages.lock().unwrap() = vec![posts.clone()];
+    let limited = json!({"replyPermission": "AuthorAndOwners"});
+    let email = json!({"emaildetails": {"to": [{"name": "Incidents"}]}});
+    *fake.emotion_pages.lock().unwrap() = HashMap::from([
+        (
+            "m0030".to_owned(),
+            json!({"messages": [{"id": "m0030", "properties": limited}]}),
+        ),
+        (
+            "m0020".to_owned(),
+            json!({"messages": [{"id": "m0020"}, {"id": "m0010", "properties": email}]}),
+        ),
+    ]);
+    let marks = |engine: &SyncEngine<Handle>| -> Vec<(bool, bool)> {
+        (engine.open_conversation(CHANNEL).unwrap().iter())
+            .map(teams_core::attachments)
+            .map(|found| {
+                let email = teams_core::EmailDetails::from_attachments(&found);
+                (teams_core::replies_are_limited(&found), email.is_some())
+            })
+            .collect()
+    };
+    let expected = [(false, true), (false, false), (true, false)];
+
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(marks(&engine), expected);
+
+    fake.emotion_pages.lock().unwrap().clear();
+    engine.refresh_message(CHANNEL, "m0030").await.ok();
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(marks(&engine), expected);
 }
 
 #[tokio::test]
@@ -733,6 +772,32 @@ async fn a_refused_banner_card_still_keeps_the_post() {
     assert_eq!(tries, 3);
     let cached = engine.store().messages(CHANNEL, None, 10).unwrap();
     assert!(cached.iter().any(|record| record.message_id == "m9001"));
+}
+#[tokio::test]
+async fn a_post_with_limited_replies_goes_through_the_chat_service() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let extras = MessageExtras {
+        limit_replies: true,
+        ..Default::default()
+    };
+    let record = engine
+        .post_to_channel_with_extras(CHANNEL, "<p>hi</p>", Some("Topic"), &[], &extras)
+        .await
+        .unwrap();
+    assert_eq!(record.subject.as_deref(), Some("Topic"));
+    assert_eq!(record.reply_to_id, None);
+    let posts = fake.chatsvc_posts.lock().unwrap();
+    let [(conversation, html, _, properties)] = &posts[..] else {
+        panic!("one post");
+    };
+    assert_eq!(
+        (conversation.as_str(), html.as_str()),
+        (CHANNEL, "<p>hi</p>")
+    );
+    assert_eq!(properties["replyPermission"], "AuthorAndOwners");
+    assert_eq!(properties["subject"], "Topic");
+    assert!(!fake.calls().iter().any(|call| call.starts_with("post ")));
 }
 #[tokio::test]
 async fn channel_sends_post_and_reply_through_graph() {

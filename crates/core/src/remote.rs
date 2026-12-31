@@ -664,6 +664,11 @@ pub trait Remote {
         Err(Error::Unsupported("suggested send times"))
     }
 
+    /// The text of the chat's `quickReplyAugmentation`.
+    async fn suggested_replies(&self, _chat_id: &str) -> Result<Option<String>> {
+        Err(Error::Unsupported("suggested replies"))
+    }
+
     async fn bot_profiles(&self, _bot_ids: &[String]) -> Result<Vec<BotProfile>> {
         Err(Error::Unsupported("bot profiles"))
     }
@@ -2198,6 +2203,12 @@ impl Remote for Graph {
         Ok(Conversations::new(self.session())
             .quiet_send_suggestion(chat_id, until)
             .await?)
+    }
+
+    async fn suggested_replies(&self, chat_id: &str) -> Result<Option<String>> {
+        let listing = chatsvc::ChatListing::new(self.session());
+        let chat = listing.conversation(chat_id).await?;
+        Ok(chatsvc::suggested_replies_of(&chat).map(str::to_owned))
     }
 
     async fn bot_profiles(&self, bot_ids: &[String]) -> Result<Vec<BotProfile>> {

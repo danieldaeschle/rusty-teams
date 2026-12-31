@@ -31,9 +31,11 @@ pub fn teams_about(store: &Store) -> TeamsAbout {
         .unwrap_or_default()
 }
 
-/// False until the first answer: a version before this one kept the layout without it.
+/// False until the first answer: a version before this one kept the layout without it, or without
+/// the moderated channels, and would lock an owner out of a post with limited replies.
 pub(crate) fn knows_teams_about(store: &Store) -> bool {
-    matches!(store.meta(META_TEAMS_ABOUT), Ok(Some(_)))
+    let stored = store.meta(META_TEAMS_ABOUT).ok().flatten();
+    stored.is_some_and(|text| text == "{}" || text.contains("\"moderated_channels\""))
 }
 
 /// Whether something changed.
@@ -65,7 +67,11 @@ mod tests {
             };
             TeamsAbout::from([("team".to_owned(), team)])
         };
-        assert!(save_teams_about(&store, &about(3)).unwrap());
+        let older = r#"{"team":{"people":3,"private":true}}"#;
+        store.set_meta(META_TEAMS_ABOUT, older).unwrap();
+        assert!(!knows_teams_about(&store));
+        save_teams_about(&store, &about(3)).unwrap();
+        assert!(knows_teams_about(&store));
         assert!(!save_teams_about(&store, &about(3)).unwrap());
         assert!(save_teams_about(&store, &about(4)).unwrap());
         assert_eq!(teams_about(&store), about(4));

@@ -4,8 +4,8 @@ use chatsvc::ConversationRef;
 use graph::MessageExtras;
 use store::MessageRecord;
 
-use crate::actions::outgoing;
 use crate::announcement::{AnnouncementBanner, BannerBackground, TeamsBannerImage};
+use crate::chat_send::ChatsvcSent;
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
 use crate::mentions::MentionInput;
@@ -51,10 +51,11 @@ impl<R: Remote> SyncEngine<R> {
             }
             _ => None,
         };
-        let (html, mentions) = outgoing(&conversation, html, mentions)?;
-        let mut sent = self
-            .remote
-            .send_channel_message(team_id, channel_id, &html, subject, &mentions, extras)
+        let ChatsvcSent {
+            message: mut sent,
+            html,
+        } = self
+            .send_post((team_id, channel_id), html, subject, mentions, extras)
             .await?;
         let cards = banner.teams_cards(image.as_ref());
         let target = ConversationRef::ChannelRoot {

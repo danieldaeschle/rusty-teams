@@ -1126,6 +1126,7 @@ impl ConversationView {
             link_preview: None,
             importance: record.importance,
             share_in_main: false,
+            limit_replies: false,
             cards: Vec::new(),
         };
         self.show_main_composer(cx);
@@ -1167,6 +1168,7 @@ impl ConversationView {
             link_preview: None,
             importance: Default::default(),
             share_in_main: false,
+            limit_replies: false,
             cards: Vec::new(),
         })
     }

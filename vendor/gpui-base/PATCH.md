@@ -59,6 +59,8 @@ Upstream: crates.io `gpui-base 0.7.1` (git `87d10ae5`, `crates/base`). Wired in 
 | `src/calendar.rs` | the days, months, years and arrows are `Role::Button`, and the chosen one is pressed | without a role a screen reader saw nothing in an opened calendar |
 | `src/text_selection.rs` | the wrapper of `text_selection_scope` passes on the role, name and state of its element | the profile card is such an element, and a screen reader did not notice that it opened |
 | `src/focus_trap.rs`, `src/dialog.rs`, `src/alert_dialog.rs`, `src/lib.rs` | the wrapper of `focus_trap` passes on the role, name and state of its element; a dialog takes an `accessibility_label` and an `accessibility_description`; the text of a `DialogTitle` or `DialogDescription` that is only text (`plain_text`) is a heading or a label, one of each per dialog | the wrapper hid from a screen reader that a dialog had opened, and nothing told it what the dialog asked |
+| `src/dialog.rs`, `src/button.rs` | a button with an `on_click` has the key context `Button`, and in a dialog Enter presses it instead of confirming the dialog | Enter on a button reached with Tab did nothing, and on "Cancel" of a form it sent the form (#1909) |
+| `src/select.rs` | Enter on a select or a combobox ends there | in a dialog it opened the list and sent the form at once (#1909) |
 | `src/popup.rs`, `src/slider.rs`, `src/toolbar.rs`, `src/time_field.rs`, `src/text/inline.rs`, `src/input/base/movement.rs`, `src/input/base/element.rs` | follow `gpui::mirrored()`: an empty text starts at the right, popups open at the other corner, sliders grow from the right, the time stays left to right | the interface is mirrored for Arabic (#2075) |
 
 ## Limits

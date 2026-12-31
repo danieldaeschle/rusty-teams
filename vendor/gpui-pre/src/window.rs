@@ -3329,6 +3329,18 @@ impl Window {
         self.last_input_modality == InputModality::Touch
     }
 
+    /// Sends mouse events for a key. The pointer stays where it is, and nothing counts as hovered.
+    pub fn send_mouse_events_for_a_key(&mut self, send: impl FnOnce(&mut Self)) {
+        let pointer = self.mouse_position;
+        let modality = self.last_input_modality;
+        let modifiers = self.modifiers;
+        send(self);
+        self.mouse_position = pointer;
+        self.last_input_modality = modality;
+        self.modifiers = modifiers;
+        self.refresh();
+    }
+
     /// The current state of the keyboard's capslock
     pub fn capslock(&self) -> Capslock {
         self.capslock

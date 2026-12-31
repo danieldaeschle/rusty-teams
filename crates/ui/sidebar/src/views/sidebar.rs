@@ -72,8 +72,9 @@ pub mod list_cursor;
 pub(super) mod spoken;
 pub mod sync_line;
 
+use app_ui_kit::list_cursor::RowRing;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
-use list_cursor::{PINNED_GROUP, Place, Row, cursor_ring, team_group};
+use list_cursor::{LIST_CURSOR_TAG, PINNED_GROUP, Place, Row, team_group};
 use spoken::{
     CHANNEL_LEVEL, Fold, ROW_LEVEL, SECTION_LEVEL, SpokenRow as _, channel_label, chat_label,
     group_label, live_words,
@@ -664,7 +665,7 @@ pub struct SidebarView {
     hidden_teams_open: bool,
     list_focus: FocusHandle,
     cursor: Option<Place>,
-    cursor_unseen: Cell<bool>,
+    cursor_ring: RowRing,
     /// The list has no row for the cursor any more.
     cursor_lost: Cell<bool>,
     chats_scroll: ScrollHandle,
@@ -838,7 +839,7 @@ impl SidebarView {
             hidden_teams_open: false,
             list_focus: cx.focus_handle(),
             cursor: None,
-            cursor_unseen: Cell::new(false),
+            cursor_ring: RowRing::new(LIST_CURSOR_TAG),
             cursor_lost: Cell::new(false),
             chats_scroll: ScrollHandle::new(),
             older_chats_trigger_top: Cell::new(None),
@@ -2319,8 +2320,7 @@ impl SidebarView {
         drop(cached_guard);
         self.cursor_lost
             .set(cursor.is_some() && cursor_spot.is_none());
-        self.reveal_cursor(cursor_spot, &self.chats_scroll, cx);
-        let list = cursor_ring(cursor_spot, list);
+        let list = self.with_cursor_ring(list, cursor_spot, &self.chats_scroll, cx);
         let scroll_area =
             self.takes_list_keys(cursor.is_some(), cx)
                 .id("chats-scroll")
@@ -2956,8 +2956,8 @@ impl SidebarView {
         self.append_channels(&mut band, false, &self.channel_filter, cx);
         self.cursor_lost
             .set(cursor.is_some() && band.cursor_spot.is_none());
-        self.reveal_cursor(band.cursor_spot, &self.channels_scroll, cx);
-        let list = cursor_ring(band.cursor_spot, with_spacer(band.list, &mut band.skipped));
+        let list = with_spacer(band.list, &mut band.skipped);
+        let list = self.with_cursor_ring(list, band.cursor_spot, &self.channels_scroll, cx);
         let scroll_area = self
             .takes_list_keys(cursor.is_some(), cx)
             .id("channels-scroll")

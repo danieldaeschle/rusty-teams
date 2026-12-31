@@ -457,7 +457,7 @@ pub(crate) fn edit_body(message_id: &str, html: &str, mut properties: Map<String
 
 /// What a client writes into a message. The service makes the others itself, such as the
 /// reactions and the language.
-const KEPT_ON_EDIT: [&str; 11] = [
+const KEPT_ON_EDIT: [&str; 12] = [
     "importance",
     "subject",
     "title",
@@ -469,6 +469,7 @@ const KEPT_ON_EDIT: [&str; 11] = [
     "isSharedInMain",
     "additionalMessageContext",
     "forwardTemplateId",
+    "replyPermission",
 ];
 /// Where a forwarded message comes from. Several have a number behind the name.
 const FORWARD_CONTEXT: &str = "originalMessageContext";

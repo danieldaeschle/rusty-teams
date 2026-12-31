@@ -10,6 +10,7 @@ use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use app_ui_kit::list_cursor::{ListCursor, ListKey, RowSpot, TabStop as _};
 use app_ui_kit::spoken::{SpokenControl as _, joined, read_heading, read_text};
 
 use super::avatar::person_avatar;
@@ -36,6 +37,8 @@ pub const CALLS_HISTORY_SEARCH_TAG: &str = "shell/islands/main/calls-history/sea
 const HISTORY_SEARCH_WIDTH: f32 = 220.;
 pub const CALLS_HISTORY_FILTERS_TAG: &str = "shell/islands/main/calls-history/filters";
 const CALL_BACK_TAG: &str = "calls-row-call-back";
+pub const HISTORY_CURSOR_TAG: &str = "shell/islands/main/calls-history/cursor";
+pub const SPEED_DIAL_CURSOR_TAG: &str = "shell/islands/main/calls-speed-dial/cursor";
 const DETAILS_BACK_TAG: &str = "calls-details-back";
 const CALLS_SCROLL_DIVIDER: &str = "shell/islands/main/calls-history/divider-scroll";
 const SPEED_DIAL_WIDTH: f32 = 340.;
@@ -64,6 +67,7 @@ const VIEWPORT_MARGIN: f32 = 300.;
 const AVATAR_SIZE: f32 = 36.;
 const DETAILS_AVATAR_SIZE: f32 = 64.;
 const ROW_CALL_SIZE: f32 = 28.;
+const LIST_PADDING: f32 = 8.;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
 fn meeting_avatar(size: f32) -> Div {
@@ -100,6 +104,7 @@ fn call_row(
     can_open_chat: bool,
     on_speed_dial: bool,
     selected: bool,
+    has_keys: bool,
     directory: &crate::data::Directory,
     show_details: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -119,6 +124,7 @@ fn call_row(
     h_flex()
         .id(group.clone())
         .button_named(row_words(row))
+        .when(has_keys, |row| row.aria_active_descendant())
         .debug_selector({
             let group = group.clone();
             move || group.to_string()
@@ -266,11 +272,11 @@ fn call_row(
         .into_any_element()
 }
 
-fn history_filters(state: &Entity<AppState>, current: HistoryFilter) -> AnyElement {
+fn history_filters(page: &WeakEntity<CallsPage>, current: HistoryFilter) -> AnyElement {
     let filters = HistoryFilter::ALL.into_iter().enumerate();
     let pills = filters.map(|(index, filter)| {
         let selected = filter == current;
-        let state = state.clone();
+        let page = page.clone();
         div()
             .id(SharedString::from(format!(
                 "calls-filter-{}",
@@ -280,7 +286,8 @@ fn history_filters(state: &Entity<AppState>, current: HistoryFilter) -> AnyEleme
             .aria_toggled(selected.into())
             .debug_selector(move || history_filter_selector(index))
             .h(px(HISTORY_FILTER_HEIGHT))
-            .px(px(10.))
+            .px(px(8.))
+            .tab_stop_with_ring()
             .flex()
             .flex_none()
             .items_center()
@@ -297,7 +304,7 @@ fn history_filters(state: &Entity<AppState>, current: HistoryFilter) -> AnyEleme
             })
             .child(filter.label())
             .on_press(move |_, _, cx| {
-                state.update(cx, |state, cx| state.set_call_history_filter(filter, cx))
+                page.update(cx, |page, cx| page.set_filter(filter, cx)).ok();
             })
     });
     // Filters that together are wider than History wrap onto a second line.
@@ -328,6 +335,22 @@ fn empty_row(text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
+/// The menu of a row gives the keyboard back to the list, which then goes on from that row.
+fn after_right_click(
+    row: AnyElement,
+    go_to: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .flex_none()
+        .capture_any_mouse_down(move |event, window, cx| {
+            if event.button == MouseButton::Right {
+                go_to(event, window, cx);
+            }
+        })
+        .child(row)
+        .into_any_element()
+}
+
 fn expired_row() -> AnyElement {
     div()
         .h(px(EMPTY_HEIGHT))
@@ -347,6 +370,7 @@ fn expired_row() -> AnyElement {
 fn speed_dial_row(
     state: &Entity<AppState>,
     entry: &SpeedDialEntry,
+    has_keys: bool,
     directory: &crate::data::Directory,
 ) -> AnyElement {
     let click_state = state.clone();
@@ -356,6 +380,7 @@ fn speed_dial_row(
     h_flex()
         .id(SharedString::from(format!("speed-dial-{}", entry.user_id)))
         .button_named(audio_call_tooltip(&entry.name))
+        .when(has_keys, |row| row.aria_active_descendant())
         .h(px(CALL_ROW_HEIGHT))
         .flex_none()
         .px(px(10.))
@@ -438,6 +463,11 @@ pub struct CallsPage {
     details: Option<CallRow>,
     shown: bool,
     scroll: ScrollHandle,
+    speed_dial_scroll: ScrollHandle,
+    history_cursor: ListCursor,
+    speed_dial_cursor: ListCursor,
+    /// Around everything that the details take the place of.
+    speed_dial_focus: FocusHandle,
     search: Entity<InputState>,
     _observations: [Subscription; 4],
 }
@@ -475,6 +505,7 @@ impl CallsPage {
                 if matches!(event, InputEvent::Change) {
                     let query = search.read(cx).value();
                     this.scroll.set_offset(Point::default());
+                    this.history_cursor.reset();
                     (this.app).update(cx, |state, cx| state.set_call_history_query(&query, cx));
                 }
             }),
@@ -518,6 +549,10 @@ impl CallsPage {
             details: None,
             shown: false,
             scroll: ScrollHandle::new(),
+            speed_dial_scroll: ScrollHandle::new(),
+            history_cursor: ListCursor::new(HISTORY_CURSOR_TAG, cx),
+            speed_dial_cursor: ListCursor::new(SPEED_DIAL_CURSOR_TAG, cx),
+            speed_dial_focus: cx.focus_handle(),
             search,
             _observations: observations,
         }
@@ -535,8 +570,16 @@ impl CallsPage {
         }
         self.shown = shown;
         if shown {
+            self.history_cursor.reset();
+            self.speed_dial_cursor.reset();
             cx.notify();
         }
+    }
+
+    fn set_filter(&mut self, filter: HistoryFilter, cx: &mut Context<Self>) {
+        self.history_cursor.reset();
+        self.app
+            .update(cx, |state, cx| state.set_call_history_filter(filter, cx));
     }
 
     fn call_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -558,21 +601,34 @@ impl CallsPage {
         cx.notify();
     }
 
-    fn close_speed_dial_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn close_speed_dial_add(
+        &mut self,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.adding_speed_dial = false;
+        if event.is_keyboard() {
+            self.speed_dial_cursor.focus(window, cx);
+        }
         self.speed_dial_people
             .update(cx, |people, cx| people.reset(window, cx));
         cx.notify();
     }
 
-    fn confirm_speed_dial_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm_speed_dial_add(
+        &mut self,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let picked = self.speed_dial_people.read(cx).chips().to_vec();
         self.app.update(cx, |state, cx| {
             for person in &picked {
                 state.add_to_speed_dial(&person.user_id, &person.name, cx);
             }
         });
-        self.close_speed_dial_add(window, cx);
+        self.close_speed_dial_add(event, window, cx);
     }
 
     fn speed_dial_adder(&self, cx: &mut Context<Self>) -> Div {
@@ -587,8 +643,8 @@ impl CallsPage {
                     .child(
                         Button::new("speed-dial-cancel")
                             .label(tr("common.cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_speed_dial_add(window, cx)
+                            .on_click(cx.listener(|this, event, window, cx| {
+                                this.close_speed_dial_add(event, window, cx)
                             })),
                     )
                     .child(
@@ -596,8 +652,8 @@ impl CallsPage {
                             .label(tr("common.add"))
                             .when(picked, |button| button.primary())
                             .disabled(!picked)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.confirm_speed_dial_add(window, cx)
+                            .on_click(cx.listener(|this, event, window, cx| {
+                                this.confirm_speed_dial_add(event, window, cx)
                             })),
                     ),
             )
@@ -625,33 +681,110 @@ impl CallsPage {
             )
     }
 
-    fn speed_dial_column(&self, width: f32, cx: &mut Context<Self>) -> Div {
+    fn speed_dial_spots(&self, cx: &App) -> Vec<(SharedString, RowSpot)> {
+        let people = self.app.read(cx).speed_dial.iter().enumerate();
+        let spot = |(index, entry): (usize, &SpeedDialEntry)| {
+            let top = LIST_PADDING + index as f32 * CALL_ROW_HEIGHT;
+            let height = CALL_ROW_HEIGHT;
+            (entry.user_id.clone().into(), RowSpot { top, height })
+        };
+        people.map(spot).collect()
+    }
+
+    fn on_speed_dial_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.speed_dial_spots(cx);
+        let Some(key) = self.speed_dial_cursor.key(event, &rows, window) else {
+            return;
+        };
+        cx.stop_propagation();
+        cx.notify();
+        if let ListKey::Press(user_id) = key {
+            self.app
+                .update(cx, |state, cx| state.call_person(&user_id, false, cx));
+        }
+    }
+
+    fn speed_dial_list(
+        &self,
+        rows: Vec<AnyElement>,
+        spots: &[(SharedString, RowSpot)],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let is_empty = rows.is_empty();
+        let list = if is_empty {
+            self.speed_dial_empty(cx).size_full()
+        } else {
+            v_flex()
+                .px(px(PAGE_PADDING - 10.))
+                .py(px(LIST_PADDING))
+                .children(rows)
+        };
+        // Also without people: the keyboard stays here when the last one goes.
+        let list = self
+            .speed_dial_cursor
+            .hold(
+                list,
+                ("calls-speed-dial-rows", tr("calls.page.speed_dial")),
+                spots,
+                &self.speed_dial_scroll,
+                window,
+                cx,
+            )
+            .on_key_down(cx.listener(Self::on_speed_dial_key));
+        if is_empty {
+            return div().child(list);
+        }
+        div().child(
+            div()
+                .id("calls-speed-dial-scroll")
+                .size_full()
+                .overflow_y_scrollbar()
+                .track_scroll(&self.speed_dial_scroll)
+                .child(list),
+        )
+    }
+
+    fn speed_dial_column(
+        &mut self,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let spots = self.speed_dial_spots(cx);
+        self.speed_dial_cursor
+            .follow(&spots, &self.speed_dial_scroll, window);
         let state = self.app.read(cx);
         let rows = state
             .speed_dial
             .iter()
-            .map(|entry| speed_dial_row(&self.app, entry, &state.directory))
+            .map(|entry| {
+                let has_keys = self.speed_dial_cursor.is_on(&entry.user_id, window);
+                let row = speed_dial_row(&self.app, entry, has_keys, &state.directory);
+                let key = SharedString::from(entry.user_id.clone());
+                let go_to = move |page: &mut Self,
+                                  _: &MouseDownEvent,
+                                  _: &mut Window,
+                                  _: &mut Context<Self>| {
+                    page.speed_dial_cursor.go_to(key.clone())
+                };
+                after_right_click(row, cx.listener(go_to))
+            })
             .collect::<Vec<_>>();
         let body = if self.adding_speed_dial {
             div().p(px(PAGE_PADDING)).child(self.speed_dial_adder(cx))
-        } else if rows.is_empty() {
-            self.speed_dial_empty(cx)
         } else {
-            div().child(
-                div()
-                    .id("calls-speed-dial-scroll")
-                    .size_full()
-                    .overflow_y_scrollbar()
-                    .child(
-                        v_flex()
-                            .px(px(PAGE_PADDING - 10.))
-                            .py(px(8.))
-                            .children(rows),
-                    ),
-            )
+            self.speed_dial_list(rows, &spots, window, cx)
         };
         v_flex()
             .debug_selector(|| CALLS_SPEED_DIAL_TAG.into())
+            .track_focus(&self.speed_dial_focus)
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .w(px(width))
             .h_full()
             .flex_none()
@@ -680,6 +813,7 @@ impl CallsPage {
                             .cursor_pointer()
                             .hover(|button| button.bg(theme::row_hover()))
                             .icon_button_named(tr("calls.page.speed_dial_add"))
+                            .tab_stop_with_ring()
                             .child(symbol("person_add", 18., theme::text_soft()))
                             .on_press(cx.listener(|this, _, window, cx| {
                                 this.open_speed_dial_add(window, cx)
@@ -689,8 +823,22 @@ impl CallsPage {
             .child(body.flex_1().min_h_0())
     }
 
-    fn show_details(&mut self, row: Option<CallRow>, cx: &mut Context<Self>) {
-        self.details = row;
+    fn show_details(&mut self, row: CallRow, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_cursor.go_to(row.key.clone().into());
+        if self.speed_dial_focus.contains_focused(window, cx) {
+            self.history_cursor.focus(window, cx);
+        }
+        self.details = Some(row);
+        cx.notify();
+    }
+
+    fn leave_details(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.details.take()
+            && event.is_keyboard()
+        {
+            self.history_cursor.go_to(row.key.into());
+            self.history_cursor.focus(window, cx);
+        }
         cx.notify();
     }
 
@@ -730,8 +878,11 @@ impl CallsPage {
                             .cursor_pointer()
                             .hover(|button| button.bg(theme::row_hover()))
                             .icon_button_named(tr("calls.meeting.back_to_form"))
+                            .tab_stop_with_ring()
                             .child(icon(IconName::ArrowLeft, 16., theme::text_soft()))
-                            .on_press(cx.listener(|this, _, _, cx| this.show_details(None, cx))),
+                            .on_press(cx.listener(|this, event: &ClickEvent, window, cx| {
+                                this.leave_details(event, window, cx)
+                            })),
                     )
                     .child(
                         read_heading("call-details-title", tr("calls.page.details"))
@@ -836,7 +987,93 @@ impl CallsPage {
             )
     }
 
-    fn history_list(&self, window_height: f32, cx: &mut Context<Self>) -> Div {
+    fn history_spots(&self, cx: &App) -> Vec<(SharedString, RowSpot)> {
+        let calls = self.app.read(cx).calls_list.calls();
+        let spot = |(row, start, height): (&CallRow, f32, f32)| {
+            let top = LIST_PADDING + start;
+            (row.key.clone().into(), RowSpot { top, height })
+        };
+        calls.map(spot).collect()
+    }
+
+    fn call_with(&self, key: &str, cx: &App) -> Option<CallRow> {
+        let mut calls = self.app.read(cx).calls_list.calls();
+        calls.find_map(|(row, ..)| (row.key == key).then(|| row.clone()))
+    }
+
+    fn on_history_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.history_spots(cx);
+        let Some(key) = self.history_cursor.key(event, &rows, window) else {
+            return;
+        };
+        cx.stop_propagation();
+        cx.notify();
+        if let ListKey::Press(pressed) = key
+            && let Some(row) = self.call_with(&pressed, cx)
+        {
+            self.show_details(row, window, cx);
+        }
+    }
+
+    fn history_row(&self, row: &CallRow, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let state = self.app.read(cx);
+        let show_details = {
+            let (page, row) = (cx.weak_entity(), row.clone());
+            move |window: &mut Window, cx: &mut App| {
+                page.update(cx, |page, cx| page.show_details(row.clone(), window, cx))
+                    .ok();
+            }
+        };
+        let drawn = call_row(
+            &self.app,
+            row,
+            state.can_open_chat_of_call_row(row),
+            (row.user_id.as_deref()).is_some_and(|user_id| state.on_speed_dial(user_id)),
+            (self.details.as_ref()).is_some_and(|shown| shown.key == row.key),
+            self.history_cursor.is_on(&row.key, window),
+            &state.directory,
+            show_details,
+        );
+        let key = SharedString::from(row.key.clone());
+        after_right_click(
+            drawn,
+            cx.listener(move |page, _, _, _| page.history_cursor.go_to(key.clone())),
+        )
+    }
+
+    /// The row with the keyboard is drawn wherever it is: a screen reader is on it.
+    fn far_row_with_the_keys(
+        &self,
+        drawn: &[ListEntry],
+        spots: &[(SharedString, RowSpot)],
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        let key = self.history_cursor.row_with_the_keys(window)?;
+        let is_drawn =
+            |entry: &ListEntry| matches!(entry, ListEntry::Call(row) if row.key == **key);
+        if drawn.iter().any(is_drawn) {
+            return None;
+        }
+        let (_, spot) = spots.iter().find(|(row, _)| row == key)?;
+        let row = self.call_with(key, cx)?;
+        let place = div()
+            .absolute()
+            .top(px(spot.top))
+            .left(px(PAGE_PADDING - 10.))
+            .right(px(PAGE_PADDING - 10.));
+        Some(place.child(self.history_row(&row, window, cx)))
+    }
+
+    fn history_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let window_height = f32::from(window.viewport_size().height);
+        let spots = self.history_spots(cx);
+        self.history_cursor.follow(&spots, &self.scroll, window);
         let now = Utc::now();
         let offset = Local::now().offset().fix();
         if self.app.read(cx).calls_list.needs_rebuild(now, offset) {
@@ -850,45 +1087,42 @@ impl CallsPage {
         } else {
             window_height.max(FALLBACK_VIEWPORT)
         };
-        let page = cx.weak_entity();
         let state = self.app.read(cx);
         let visible = state
             .calls_list
             .window(top - VIEWPORT_MARGIN, top + height + VIEWPORT_MARGIN);
-        let mut list = v_flex().w_full().px(px(PAGE_PADDING - 10.)).py(px(8.));
+        let mut list = v_flex()
+            .w_full()
+            .px(px(PAGE_PADDING - 10.))
+            .py(px(LIST_PADDING));
         if visible.before > 0. {
             list = list.child(div().h(px(visible.before)).flex_none());
         }
-        for entry in &state.calls_list.entries()[visible.range.clone()] {
+        let entries = &state.calls_list.entries()[visible.range.clone()];
+        for entry in entries {
             list = list.child(match entry {
                 ListEntry::Empty(text) => empty_row(text),
                 ListEntry::Expired => expired_row(),
-                ListEntry::Call(row) => call_row(
-                    &self.app,
-                    row,
-                    state.can_open_chat_of_call_row(row),
-                    row.user_id
-                        .as_deref()
-                        .is_some_and(|user_id| state.on_speed_dial(user_id)),
-                    (self.details.as_ref()).is_some_and(|shown| shown.key == row.key),
-                    &state.directory,
-                    {
-                        let (page, row) = (page.clone(), row.clone());
-                        move |_, cx| {
-                            page.update(cx, |page, cx| page.show_details(Some(row.clone()), cx))
-                                .ok();
-                        }
-                    },
-                ),
+                ListEntry::Call(row) => self.history_row(row, window, cx),
             });
         }
         if visible.after > 0. {
             list = list.child(div().h(px(visible.after)).flex_none());
         }
-        list
+        list = list.children(self.far_row_with_the_keys(entries, &spots, window, cx));
+        self.history_cursor
+            .hold(
+                list,
+                ("calls-history-rows", tr("calls.page.history")),
+                &spots,
+                &self.scroll,
+                window,
+                cx,
+            )
+            .on_key_down(cx.listener(Self::on_history_key))
     }
 
-    fn history_column(&self, window_height: f32, cx: &mut Context<Self>) -> Div {
+    fn history_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let filter = self.app.read(cx).calls_list.filter();
         v_flex()
             .debug_selector(|| CALLS_HISTORY_TAG.into())
@@ -918,7 +1152,7 @@ impl CallsPage {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text()),
                     )
-                    .child(history_filters(&self.app, filter))
+                    .child(history_filters(&cx.weak_entity(), filter))
                     .child(history_search(&self.search)),
             )
             .child(with_top_edge(
@@ -928,7 +1162,7 @@ impl CallsPage {
                     .min_h_0()
                     .overflow_y_scrollbar()
                     .track_scroll(&self.scroll)
-                    .child(self.history_list(window_height, cx)),
+                    .child(self.history_list(window, cx)),
                 &self.scroll,
                 CALLS_SCROLL_DIVIDER,
             ))
@@ -937,7 +1171,6 @@ impl CallsPage {
 
 impl Render for CallsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let window_height = f32::from(window.viewport_size().height);
         let window_width = f32::from(window.viewport_size().width);
         let wide = shows_speed_dial(window_width);
         v_flex()
@@ -999,18 +1232,18 @@ impl Render for CallsPage {
                     .child(match self.details.as_ref().filter(|_| !wide) {
                         Some(row) => self.details_column(row, dial_width(window_width), cx),
                         None if !wide && self.speed_dial_open => {
-                            self.speed_dial_column(dial_width(window_width), cx)
+                            self.speed_dial_column(dial_width(window_width), window, cx)
                         }
                         None => self.dial_column(window_width, cx),
                     })
                     .child(div().w(px(1.)).h_full().flex_none().bg(theme::border()))
-                    .child(self.history_column(window_height, cx))
+                    .child(self.history_column(window, cx))
                     .when(wide, |columns| {
                         columns
                             .child(div().w(px(1.)).h_full().flex_none().bg(theme::border()))
                             .child(match self.details.as_ref() {
                                 Some(row) => self.details_column(row, SPEED_DIAL_WIDTH, cx),
-                                None => self.speed_dial_column(SPEED_DIAL_WIDTH, cx),
+                                None => self.speed_dial_column(SPEED_DIAL_WIDTH, window, cx),
                             })
                     }),
             )

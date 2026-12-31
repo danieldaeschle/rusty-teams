@@ -530,10 +530,7 @@ impl Composer {
                 Some(open) => open.app.name.clone(),
                 None => tr("composer.apps.title"),
             })
-            .absolute()
-            .bottom(relative(1.))
-            .right_0()
-            .mb(px(6.))
+            .map(|menu| self.beside_the_box(menu))
             .w(px(MENU_WIDTH))
             .max_w(relative(1.))
             .py(MENU_LIST_PADDING)

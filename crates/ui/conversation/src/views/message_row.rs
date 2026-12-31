@@ -1669,6 +1669,7 @@ pub(super) fn empty_row() -> MessageRow {
         forwarded: false,
         bot_notes: None,
         policy_mark: None,
+        replies_limited: false,
         email: None,
         translation: None,
         call: None,

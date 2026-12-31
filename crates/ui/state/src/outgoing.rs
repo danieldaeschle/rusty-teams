@@ -83,6 +83,8 @@ pub struct Outgoing {
     pub banner: Option<AnnouncementBanner>,
     /// A reply in a thread that goes to the chat as well.
     pub share_in_main: bool,
+    /// Only the author and the moderators answer the post.
+    pub limit_replies: bool,
     /// What apps made for the message.
     pub cards: Vec<OutgoingCard>,
 }
@@ -141,6 +143,7 @@ impl Outgoing {
             importance: MessageImportance::default(),
             banner: None,
             share_in_main: false,
+            limit_replies: false,
             cards: Vec::new(),
         }
     }
@@ -221,6 +224,7 @@ impl Outgoing {
             links_json: self.link_preview.as_ref().map(LinkPreview::links_json),
             cards: self.cards.clone(),
             share_in_main: self.share_in_main,
+            limit_replies: self.limit_replies,
             client_message_id: None,
         }
     }
@@ -265,6 +269,7 @@ mod tests {
             importance: MessageImportance::Normal,
             banner: None,
             share_in_main: false,
+            limit_replies: false,
             cards: Vec::new(),
         }
     }

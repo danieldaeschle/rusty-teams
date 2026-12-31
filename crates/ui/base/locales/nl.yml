@@ -297,6 +297,7 @@ settings:
       detail: Kalenderweken, maanden en datumkiezers beginnen op deze dag
       auto: "Automatisch (%{day})"
   chats:
+    suggested_replies_detail: "Voorgestelde antwoorden weergeven in chat"
     customize_view: "Weergave aanpassen"
     viewing_chats_channels: "Chats en kanalen weergeven"
     viewing_chats_channels_detail: "Kies hoe chats, teams en kanalen worden weergegeven in de zijbalk."
@@ -1215,6 +1216,8 @@ shared_tab:
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
 conversation:
+  suggested_replies: "Voorgestelde antwoorden"
+  suggested_file: "Een bestand delen"
   notice:
     message_too_large: "Bericht is te groot voor verzending."
 chat_pop_out:
@@ -1548,3 +1551,24 @@ channel_share:
   team_refused: "Het kanaal kan niet worden gedeeld met dit team"
   team_added: "Iedereen in het %{team}-team heeft nu toegang tot het kanaal."
   all_shared: "Het kanaal %{channel} wordt al gedeeld met alle teams waarvan u de eigenaar bent."
+custom_emoji:
+  add: "Emoji toevoegen"
+  add_own: "Uw eigen emoji toevoegen"
+  add_help: "Voeg uw eigen emoji toe die iedereen in uw organisatie kan gebruiken."
+  info: "De emoji die u toevoegt, is beschikbaar voor iedereen in uw organisatie. Uw identiteit is gekoppeld aan uw emoji en zichtbaar voor iedereen."
+  name: "Naam"
+  name_hint: "Voer een naam in voor uw emoji"
+  preview: "Preview"
+  taken: "Er bestaat al een emoji met die naam. Probeer een andere naam."
+  bad_name: "Namen moeten uit kleine letters bestaan en mogen geen speciale tekens of spaties bevatten."
+  failed: "Er is iets misgegaan. Probeer het opnieuw."
+  full: "Uw organisatie heeft de emojilimiet van %{count} bereikt."
+  added: "%{name} is toegevoegd"
+  sample: "Goede keuze voor de nieuwe emoji."
+  sample_reply: "Bedankt! Ik dacht dat u het leuk zou vinden."
+  delete: "Emoji voor organisatie verwijderen."
+  delete_button: "Verwijderen"
+  delete_check: "Weet u zeker dat u deze wilt verwijderen?"
+  deleted: "%{name} inzichten voor uw organisatie."
+  delete_failed: "Kan niet verwijderen. Probeer het opnieuw."
+  created_by: "Gemaakt door %{person} op %{date}"

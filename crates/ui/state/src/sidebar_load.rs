@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::*;
 use store::{ChatRecord, MessageImportance, Sidebar, Store};
@@ -29,6 +29,13 @@ pub struct Unread {
 pub struct LoadedSidebar {
     pub sidebar: Sidebar,
     pub unread: Unread,
+    pub moderated_channels: HashSet<String>,
+}
+
+pub fn moderated_channels(store: &Store) -> HashSet<String> {
+    (teams_core::teams_about(store).into_values())
+        .flat_map(|team| team.moderated_channels)
+        .collect()
 }
 
 pub fn unread_of(engine: Option<&Engine>, chats: &[ChatRecord]) -> Unread {
@@ -44,7 +51,11 @@ pub fn unread_of(engine: Option<&Engine>, chats: &[ChatRecord]) -> Unread {
 fn load(store: &Store, engine: Option<&Engine>) -> Option<LoadedSidebar> {
     let sidebar = store.sidebar().ok()?;
     let unread = unread_of(engine, &sidebar.chats);
-    Some(LoadedSidebar { sidebar, unread })
+    Some(LoadedSidebar {
+        sidebar,
+        unread,
+        moderated_channels: moderated_channels(store),
+    })
 }
 
 impl AppState {

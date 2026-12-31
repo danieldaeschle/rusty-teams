@@ -239,6 +239,7 @@ async fn an_edit_of_a_forward_sends_the_forwarded_messages_again() {
             "originalMessageContext": {"messageId": 42, "originalThreadId": "19:b", "threadType": "chat"},
             "originalMessageContext1": "{\"messageId\":\"43\"}",
             "additionalMessageContext": {},
+            "replyPermission": "AuthorAndOwners",
         },
     });
     messages(&mock)
@@ -258,6 +259,7 @@ async fn an_edit_of_a_forward_sends_the_forwarded_messages_again() {
         "originalMessageContext": {"messageId": 42, "originalThreadId": "19:b"},
         "originalMessageContext1": {"messageId": "43"},
         "additionalMessageContext": {},
+        "replyPermission": "AuthorAndOwners",
     });
     assert_eq!(properties, expected);
 }

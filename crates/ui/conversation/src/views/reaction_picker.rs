@@ -16,6 +16,9 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
 
 use super::customize_reactions::open_customize_reactions;
+use super::org_emoji::{
+    add_button, add_prompt, choose_org_emoji, confirm_delete, emoji_menu, has_emoji_menu,
+};
 use super::skin_tone_choices::{tone_badge, tone_choices};
 use super::widgets::icon;
 use crate::app_state::{AppEvent, AppState};
@@ -124,6 +127,8 @@ pub struct ReactionPicker {
     target: Option<PickTarget>,
     skin_tone: u8,
     tone_menu: Option<(String, Point<Pixels>)>,
+    /// The right click menu of an org emoji.
+    org_menu: Option<(String, Point<Pixels>)>,
     customizing: bool,
     offer: Offer,
     _subscriptions: [Subscription; 2],
@@ -142,9 +147,10 @@ impl ReactionPicker {
             if this.target.is_some() {
                 match event {
                     AppEvent::CustomEmoji => {
-                        this.custom_tab &= this.app.read(cx).has_offered_custom_emoji();
+                        this.custom_tab &= this.has_custom_tab(cx);
                         this.refresh_results(false, cx);
                     }
+                    AppEvent::Refresh if this.org_menu.is_some() => cx.notify(),
                     AppEvent::Images(_) if this.app.read(cx).has_offered_custom_emoji() => {
                         cx.notify()
                     }
@@ -167,6 +173,7 @@ impl ReactionPicker {
             target: None,
             skin_tone: 0,
             tone_menu: None,
+            org_menu: None,
             customizing: false,
             offer: Offer::Any,
             _subscriptions: [subscription, images],
@@ -206,6 +213,7 @@ impl ReactionPicker {
         let store = self.app.read(cx).store.clone();
         self.skin_tone = teams_core::skin_tone(&store);
         self.tone_menu = None;
+        self.org_menu = None;
         self.recent.update(cx, |recent, cx| {
             recent.reload(&store);
             cx.notify();
@@ -219,6 +227,15 @@ impl ReactionPicker {
             state.set_placeholder(tr("fun_picker.search_emoji"), window, cx);
             state.focus(window, cx);
         });
+    }
+
+    /// The dialog for the own quick reactions only offers what there is.
+    fn may_add(&self, cx: &App) -> bool {
+        !self.customizing && self.app.read(cx).may_add_org_emoji()
+    }
+
+    fn has_custom_tab(&self, cx: &App) -> bool {
+        self.app.read(cx).has_offered_custom_emoji() || self.may_add(cx)
     }
 
     fn custom(&self, cx: &App) -> Vec<String> {
@@ -361,7 +378,37 @@ impl ReactionPicker {
         self.pick(&emoticons::with_tone(glyph, tone), false, window, cx);
     }
 
+    fn org_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (key, position) = self.org_menu.clone()?;
+        let view = cx.entity().downgrade();
+        let deleted = key.clone();
+        let delete = cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
+            this.org_menu = None;
+            this.close(window, cx);
+            confirm_delete(this.app.clone(), deleted.clone(), window, cx);
+        });
+        let dismiss = Rc::new(move |_: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                this.org_menu = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        let app = self.app.read(cx);
+        Some(emoji_menu(&key, position, app, Box::new(delete), dismiss))
+    }
+
+    fn add_org_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(window, cx);
+        choose_org_emoji(self.app.clone(), window, cx);
+    }
+
     fn open_customize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(window, cx);
+        open_customize_reactions(self.app.clone(), window, cx);
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(target) = self.target.take() {
             target
                 .popover
@@ -369,7 +416,6 @@ impl ReactionPicker {
                 .ok();
             (target.on_done)(window, cx);
         }
-        open_customize_reactions(self.app.clone(), window, cx);
     }
 
     fn customize_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -433,6 +479,8 @@ impl ReactionPicker {
             glyph.clone()
         };
         let picked = shown.clone();
+        let org_key =
+            (!self.customizing && chatsvc::custom_emoji(&glyph).is_some()).then(|| glyph.clone());
         let selected = self
             .selected
             .contains(&emoticons::without_tone(&reaction_glyph(&glyph)));
@@ -483,6 +531,18 @@ impl ReactionPicker {
                         cx.stop_propagation();
                         this.tone_menu = Some((base.clone(), event.position));
                         cx.notify();
+                    }),
+                )
+            })
+            .when_some(org_key, |cell, key| {
+                cell.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        if has_emoji_menu(&key, &this.app, cx) {
+                            this.org_menu = Some((key.clone(), event.position));
+                            cx.notify();
+                        }
                     }),
                 )
             })
@@ -644,17 +704,29 @@ impl ReactionPicker {
             .gap(px(12.))
             .text_size(theme::text_caption())
             .text_color(theme::text_muted());
-        if self.query.is_empty() && self.app.read(cx).has_offered_custom_emoji() {
+        if self.query.is_empty() && self.has_custom_tab(cx) {
+            let press = cx.listener(|this, _, window, cx| this.add_org_emoji(window, cx));
+            let add = (self.may_add(cx)).then(|| add_button(self.app.read(cx), Box::new(press)));
             Some(
                 header
                     .child(self.category(false, cx))
-                    .child(self.category(true, cx)),
+                    .child(self.category(true, cx))
+                    .child(div().flex_1())
+                    .children(add),
             )
         } else if self.browsing() {
             None
         } else {
             Some(header.child(self.search_status(cx)))
         }
+    }
+
+    fn offers_first_emoji(&self, cx: &App) -> bool {
+        self.custom_tab
+            && self.query.is_empty()
+            && self.results.is_empty()
+            && self.may_add(cx)
+            && !self.app.read(cx).custom_emoji_loading()
     }
 
     fn search_status(&self, cx: &App) -> String {
@@ -758,9 +830,17 @@ impl Render for ReactionPicker {
             .child(self.quick_row(cx))
             .child(self.search_row(cx))
             .children(header)
-            .child(self.reaction_grid(list_height, cx))
+            .child(match self.offers_first_emoji(cx) {
+                true => {
+                    let press = cx.listener(|this, _, window, cx| this.add_org_emoji(window, cx));
+                    let prompt = add_prompt(Box::new(press)).h(px(list_height));
+                    prompt.into_any_element()
+                }
+                false => self.reaction_grid(list_height, cx).into_any_element(),
+            })
             .child(self.category_tabs(window, cx))
             .children(self.tone_menu(cx))
+            .children(self.org_menu(cx))
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::i18n::{tr, tr_shortcut, tr_with};
-use crate::views::image_memory::{bounded, cached_image, preview};
+use crate::views::image_memory::{bounded, cached_image, preview, trim_later};
 use app_ui_kit::spoken::{read_news, read_text};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -326,6 +326,8 @@ impl ImageViewer {
             focus_handle,
             _observation: observation,
         };
+        // Also runs when the whole window closes, unlike `on_release_in`.
+        cx.on_release(|_, cx| trim_later(cx)).detach();
         cx.on_release_in(window, |this, window, _| {
             this.release_rotated(window);
             if this.entered_fullscreen && window.is_fullscreen() {

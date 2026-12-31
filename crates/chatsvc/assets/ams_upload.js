@@ -4,7 +4,8 @@ const auth = {Authorization: 'skype_token ' + skypeCache.token, 'x-ms-client-ver
 const refused = (status) => {
   if (status === 401) delete skypeCache.token;
 };
-const mode = args.content === 'original' && args.create.sharingMode;
+const mode = args.create.sharingMode === 'Unknown' && args.create.sharingMode;
+const resumable = args.content === 'original';
 try {
   const created = await fetch(objects, {
     method: 'POST',
@@ -30,7 +31,7 @@ try {
   const bytes = decoded(args.base64);
   let status = 0;
   for (const [first, last] of args.parts) {
-    const range = {'Content-Range': `bytes ${first}-${last}/${bytes.length}`, ...(mode && {'X-AMS-Resumable-Upload-Supported': 'true'})};
+    const range = {'Content-Range': `bytes ${first}-${last}/${bytes.length}`, ...(resumable && {'X-AMS-Resumable-Upload-Supported': 'true'})};
     const stored = await put(args.content, range, bytes.slice(first, last + 1));
     refused(stored.status);
     if (!stored.ok) return {status: stored.status, body: 'put_' + (await stored.text()).slice(0, 300)};

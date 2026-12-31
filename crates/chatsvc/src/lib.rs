@@ -127,7 +127,9 @@ pub use chat_settings::{
     MissedActivityEmails, NotificationAccountSettings, NotificationPreset, SignLanguageSettings,
     UpArrowBehavior,
 };
-pub use conversations::{ConversationState, Conversations, send_suggestion_quiet_until};
+pub use conversations::{
+    ConversationState, Conversations, send_suggestion_quiet_until, suggested_replies_of,
+};
 pub use copy_restriction::copy_blocked;
 pub use deleted_channels::DeletedChannel;
 pub use drafts::{ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts};
@@ -185,8 +187,8 @@ pub use reactions::{
 pub use read_horizon::ReadHorizon;
 pub use realtime::{
     CallbackReplier, Confirmed, EventKind, InstanceNames, Liveness, MessageEvent, PresenceUpdate,
-    Realtime, RealtimeConfig, RealtimeEvent, StatusEvent, StatusKind, TrouterCallback,
-    TrouterEndpoint, TypingEvent,
+    Realtime, RealtimeConfig, RealtimeEvent, StatusEvent, StatusKind, SuggestedRepliesEvent,
+    TrouterCallback, TrouterEndpoint, TypingEvent,
 };
 pub use recap::{
     Attendance, AttendanceRecord, AttendanceReport, AttendanceVisit, Occurrence, Recap,

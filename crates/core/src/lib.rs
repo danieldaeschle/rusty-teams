@@ -84,6 +84,7 @@ mod rc_sync;
 mod receipts;
 mod recording_rights;
 mod remote;
+mod reply_limit;
 pub mod roster_event;
 mod scheduled;
 mod search;
@@ -94,6 +95,7 @@ mod sidebar_sync;
 mod skin_tone;
 mod spans;
 mod stored;
+mod suggested_replies;
 mod table;
 mod team_admin;
 mod team_tags;
@@ -299,6 +301,7 @@ pub use preview::{
 pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};
+pub use reply_limit::{REPLY_LIMIT_TYPE, replies_are_limited};
 pub use scheduled::{NOTES_CHAT_ID, ScheduledExtras, scheduled_pictures};
 pub use send_suggestion::{SendSuggestion, SendSuggestionAnswer};
 pub use server_search::needs_email_lookup;
@@ -323,6 +326,7 @@ pub use stored::{
     message_spans, preview_language, quote_html, quotes, reaction_summaries, reactions,
     readable_text, rename_quoted_senders, set_quote_time_formatter, translated_spans,
 };
+pub use suggested_replies::{SuggestedReplies, Suggestion};
 pub use table::{
     Cell, CellPlace, MergedCell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit,
 };

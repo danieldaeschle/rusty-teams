@@ -5,6 +5,7 @@ use gpui_kit::component::fluent::{
 };
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::MessageImportance;
 
@@ -70,7 +71,9 @@ impl Composer {
     pub(super) fn reset_delivery(&mut self) {
         self.importance = MessageImportance::Normal;
         self.share_in_main = false;
+        self.limit_replies = false;
         self.delivery_menu = false;
+        self.reply_limit_menu = false;
     }
 
     pub(super) fn choose_importance(
@@ -112,10 +115,7 @@ impl Composer {
             v_flex()
                 .id("delivery-menu")
                 .debug_selector(|| DELIVERY_MENU_TAG.into())
-                .absolute()
-                .bottom(relative(1.))
-                .right_0()
-                .mb(px(6.))
+                .map(|menu| self.beside_the_box(menu))
                 .w(px(MENU_WIDTH))
                 .max_w(relative(1.))
                 .p(MENU_LIST_PADDING)

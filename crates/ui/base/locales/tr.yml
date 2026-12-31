@@ -513,6 +513,7 @@ settings:
     markdown_detail: İletilerin yapısını ve görünümünü belirlemek için markdown dilini kullanın. Biçimlendirmeniz iletinizi gönderdiğinizde uygulanır. Bu açıkken biçimlendirme seçenekleri menüsü görünmez.
     density_detail: Sohbetlerinizi sıkıştırın ve daha fazla ileti görün
     enter_detail: Bu ayar ileti biçimlendirmesi etkinken uygulanmaz.
+    suggested_replies_detail: "Önerilen yanıtları sohbette göster"
     message_actions_detail: Tepkiler ve Diğer seçenekler, bir iletinin üzerine geldiğinizde değil sağ tıkladığınızda görünür.
     read_from_account: Teams hesabınızdan okunur
     read_receipts_detail: İletilerini gördüğünüzde kişilerin bunu bilmesini ve sizinkileri gördüklerinde bunu bilmenizi sağlar. Ayarın açık sohbet pencerelerinde geçerli olması için bu pencereleri kapatıp yeniden açın.
@@ -2510,6 +2511,8 @@ conversation:
   beginning: Konuşmanın başlangıcı burası
   locked_moderated_reply: "Sadece kanal moderatörleri cevap verebilir."
   suggested_by_bot: "Önerilen yanıtlar bot tarafından oluşturuldu"
+  suggested_replies: "Önerilen yanıtlar"
+  suggested_file: "Dosya paylaş"
   locked_chat_not_member: "Sohbetin bir üyesi olmadığınızdan ileti gönderemezsiniz."
   locked_chat_during_meeting: "Sohbet yalnızca toplantı sırasında kullanılabilir"
   locked_chat_off: "Sohbet bu toplantı için devre dışı"
@@ -2731,6 +2734,9 @@ composer:
   plus:
     schedule_meeting: "Toplantı zamanla"
     schedule_message: İleti zamanla
+    who_can_reply: "Kim cevaplayabilir:"
+    everyone_replies: "Herkes yanıt verebilir"
+    moderators_reply: "Siz ve moderatörler yanıtlayabilirsiniz"
     title: Eylemler ve uygulamalar
   post:
     announcement: Duyuru
@@ -4430,3 +4436,24 @@ channel_share:
   team_refused: "Kanal bu ekiple paylaşılamaz"
   team_added: "Artık %{team} ekibindeki herkesin kanala erişim izni var."
   all_shared: "%{channel} kanalı zaten sahip olduğunuz tün ekiplerle paylaşılıyor."
+custom_emoji:
+  add: "Emoji ekle"
+  add_own: "Kendi emojinizi ekleyin"
+  add_help: "Kuruluşunuzdaki herkesin kullanabileceği kendi emojinizi ekleyin."
+  info: "Eklediğiniz Emoji kuruluşunuzdaki herkesin kullanımına açık olacak. Kimliğiniz emojinize bağlıdır ve herkes tarafından görülebilir."
+  name: "Ad"
+  name_hint: "Emojiniz için ad girin"
+  preview: "Önizleme"
+  taken: "Bu ada sahip bir emoji zaten var. Başka ad deneyin."
+  bad_name: "Adlar küçük harf olmalıdır ve özel karakter veya boşluk içeremez."
+  failed: "Bir sorun oluştu. Lütfen yeniden deneyin."
+  full: "Kuruluşunuz %{count} olan emoji sınırına ulaştı."
+  added: "%{name} eklendi"
+  sample: "Yeni emojide harika seçim."
+  sample_reply: "Teşekkürler. Beğeneceğinizi düşündüm."
+  delete: "Kuruluş için emojiyi sil"
+  delete_button: "Sil"
+  delete_check: "Silmek istediğinizden emin misiniz?"
+  deleted: "%{name} kuruluşunuz için silindi."
+  delete_failed: "Silinemiyor. Lütfen yeniden deneyin."
+  created_by: "%{person} tarafından %{date} tarihinde oluşturuldu"

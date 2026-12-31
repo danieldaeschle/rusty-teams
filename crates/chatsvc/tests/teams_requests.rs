@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use chatsvc::cards::{CardActions, CardTransport, apps_in_answer};
+use chatsvc::custom_emojis::{CustomEmojis, EmojiCreation};
 use chatsvc::followed_people::FollowedPeople;
 use chatsvc::message_extensions::{CommandCaller, CommandPlace};
 use chatsvc::messages::{ConversationRef, EditChanges, MessageTransport, Messages};
@@ -205,6 +206,15 @@ async fn messages_are_written_as_teams_does() {
         &properties
     ));
     check("send a message", &request);
+    let mut limited = properties.clone();
+    limited["replyPermission"] = json!("AuthorAndOwners");
+    let request = sent!(posted(), |messages| messages.post_message(
+        &chat,
+        "<p>hi</p>",
+        "Ada",
+        &limited
+    ));
+    check("send a message", &request);
     let request = sent!(posted(), |messages| messages.post_message(
         &ConversationRef::channel_reply(CHANNEL, "99"),
         "<p>hi</p>",
@@ -282,6 +292,42 @@ async fn the_profanity_filter_is_saved_beside_the_other_accessibility_settings()
     assert_eq!(
         written,
         json!({"startCaptionsAutomatically": true, "profanityFilterEnabled": false})
+    );
+}
+
+#[tokio::test]
+async fn an_emoji_is_added_and_deleted_as_teams_does() {
+    let key = "team-party;0-weu-d1-abc";
+    let recorder = Recorder::answering(json!({"id": key, "shortcuts": ["team-party"]}));
+    let added = CustomEmojis::with_transport(&recorder)
+        .create("team-party", "0-weu-d1-abc")
+        .await
+        .unwrap();
+    assert!(matches!(added, EmojiCreation::Added(emoji) if emoji.key == key));
+    check("add an emoji for the organization", &recorder.only());
+    let recorder = Recorder::default();
+    let emojis = CustomEmojis::with_transport(&recorder);
+    emojis.delete(key).await.unwrap();
+    check("delete an emoji of the organization", &recorder.write());
+    assert!(emojis.delete("like").await.is_err());
+}
+
+#[tokio::test]
+async fn suggested_replies_are_switched_off() {
+    let recorder = Recorder::answering(json!({}));
+    let settings =
+        ChatSettingsClient::with_settings(UserSettings::with_transport(&recorder, "emea"));
+    let saved = settings
+        .write(ChatSettingChange::SuggestedReplies(false))
+        .await
+        .unwrap();
+    assert!(!saved.settings().suggested_replies);
+    let request = recorder.write();
+    check("switch suggested replies", &request);
+    let body = request.body.unwrap();
+    assert_eq!(
+        body["suggestedRepliesSettings"],
+        json!("{\"suggestionsEnabled\":false}")
     );
 }
 

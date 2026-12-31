@@ -16,6 +16,8 @@ mod calendar_speech_tests;
 #[cfg(test)]
 mod call_speech_tests;
 #[cfg(test)]
+mod calls_page_key_tests;
+#[cfg(test)]
 mod calls_page_speech_tests;
 #[cfg(test)]
 mod captions_settings_tests;
@@ -25,6 +27,8 @@ mod channel_archive_tests;
 mod channel_email_tests;
 #[cfg(test)]
 mod channel_share_tests;
+#[cfg(test)]
+mod chat_list_menu_key_tests;
 #[cfg(test)]
 mod chat_list_menu_tests;
 #[cfg(test)]
@@ -37,6 +41,8 @@ pub mod connection_banner;
 mod contacts_tests;
 #[cfg(test)]
 mod create_channel_dialog_tests;
+#[cfg(test)]
+mod dialog_enter_tests;
 #[cfg(test)]
 mod dialog_speech_tests;
 #[cfg(test)]
@@ -66,6 +72,8 @@ mod notice_speech_tests;
 pub mod notice_toast;
 #[cfg(test)]
 mod notifications_dialog_tests;
+#[cfg(test)]
+mod org_emoji_tests;
 mod page_news;
 #[cfg(test)]
 mod people_speech_tests;

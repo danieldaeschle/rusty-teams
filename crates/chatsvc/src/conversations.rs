@@ -18,6 +18,7 @@ const CLEAR_HISTORY_PROPERTY: &str = "clearHistoryTime";
 const RETENTION_PROPERTY: &str = "retentionHorizonV2";
 const HIDDEN_TIME_PROPERTY: &str = "unpinnedTime";
 const SUGGESTION_QUIET_PROPERTY: &str = "chatScheduleSuggestionSuppressUntil";
+const SUGGESTED_REPLIES_PROPERTY: &str = "quickReplyAugmentation";
 const HISTORY_HIDDEN_TIME_PROPERTY: &str = "historyHiddenTime";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -255,6 +256,11 @@ pub fn clear_history_request(
 pub fn send_suggestion_quiet_until(conversation: &Value) -> Option<DateTime<Utc>> {
     let until = conversation["properties"][SUGGESTION_QUIET_PROPERTY].as_str()?;
     until.parse().ok()
+}
+
+/// The answers Teams suggests in this chat, as the JSON text it keeps them in.
+pub fn suggested_replies_of(conversation: &Value) -> Option<&str> {
+    conversation["properties"][SUGGESTED_REPLIES_PROPERTY].as_str()
 }
 
 fn history_cleared_ms(conversation: &Value) -> Option<i64> {

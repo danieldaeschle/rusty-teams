@@ -513,6 +513,7 @@ settings:
     markdown_detail: "Usa il linguaggio Markdown per definire la struttura e l'aspetto dei messaggi. La formattazione verrà applicata dopo l'invio del messaggio. Quando questa opzione è attiva, il menu delle opzioni di formattazione non è visibile."
     density_detail: "Compatta le chat e visualizza altri messaggi"
     enter_detail: Questa impostazione non si applica quando la formattazione dei messaggi è attiva.
+    suggested_replies_detail: "Mostra risposte suggerite in chat"
     message_actions_detail: Le reazioni e Altre opzioni vengono visualizzate quando fai clic destro su un messaggio invece che al passaggio del mouse.
     read_from_account: Recuperato dal tuo account Teams
     read_receipts_detail: "Consenti agli altri di sapere quando hai visualizzato i loro messaggi e scopri quando hanno visualizzato i tuoi. Chiudi e riapri le finestre di chat affinché l'impostazione abbia effetto in tali chat."
@@ -2510,6 +2511,8 @@ conversation:
   beginning: "Questo è l'inizio della conversazione"
   locked_moderated_reply: "Solo i moderatori del canale possono rispondere."
   suggested_by_bot: "Le risposte suggerite sono state generate dal bot"
+  suggested_replies: "Risposte suggerite"
+  suggested_file: "Condividi un file"
   locked_chat_not_member: "Non puoi inviare messaggi perché non sei un membro della chat."
   locked_chat_during_meeting: "La chat è disponibile solo durante la riunione"
   locked_chat_off: "La chat è disattivata per questa riunione"
@@ -2731,6 +2734,9 @@ composer:
   plus:
     schedule_meeting: Pianifica riunione
     schedule_message: Pianifica messaggio
+    who_can_reply: "Chi può rispondere"
+    everyone_replies: "Tutti possono rispondere"
+    moderators_reply: "Tu e i moderatori potete rispondere"
     title: Azioni e app
   post:
     announcement: Annuncio
@@ -4430,3 +4436,24 @@ channel_share:
   team_refused: "Il canale non può essere condiviso con questo team"
   team_added: "Tutti i membri del team di %{team} hanno ora accesso al canale."
   all_shared: "Il canale di %{channel} è già condiviso con tutti i team di tua proprietà."
+custom_emoji:
+  add: "Aggiungi emoji"
+  add_own: "Aggiungi emoji personalizzate"
+  add_help: "Aggiungere emoji personalizzate che possono essere usate da tutti gli utenti dell'organizzazione."
+  info: "Le emoji aggiunte saranno disponibili per tutti gli utenti dell'organizzazione. La tua identità è collegata alla emoji ed è visibile a tutti gli utenti."
+  name: "Nome"
+  name_hint: "Immetti un nome per l'emoji"
+  preview: "Anteprima"
+  taken: "Esiste già un emoji con quel nome. Prova con un altro nome."
+  bad_name: "I nomi devono essere minuscoli e non possono contenere caratteri speciali o spazi."
+  failed: "Si è verificato un problema. Riprovare."
+  full: "L'organizzazione ha raggiunto il limite di %{count} emoji."
+  added: "%{name} è stato aggiunto"
+  sample: "Ottima scelta per la nuova emoji."
+  sample_reply: "Grazie! Ho pensato che ti piacerebbe."
+  delete: "Elimina l'emoji per l'organizzazione."
+  delete_button: "Elimina"
+  delete_check: "Procedere con l'eliminazione?"
+  deleted: "L'emoji %{name} è stata eliminata per l'organizzazione."
+  delete_failed: "Impossibile procedere con l'eliminazione. Riprova."
+  created_by: "Creato da %{person} il %{date}"

@@ -63,7 +63,7 @@
       }
     },
     "send a message": {
-      "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`; `isSharedInMain` in the worker of teams.cloud.microsoft, set from `shareToL1`",
+      "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`; `isSharedInMain` in the worker of teams.cloud.microsoft, set from `shareToL1`; `replyPermission` of a post in chunks 303984 and 290453",
       "method": "POST",
       "path": "v1/users/ME/conversations/{conversation}/messages",
       "body": {
@@ -89,7 +89,8 @@
           "interopType?": "<string>",
           "skipfanouttobots?": "<string>",
           "qtdMsgs?": "<string>",
-          "isSharedInMain?": true
+          "isSharedInMain?": true,
+          "replyPermission?": "AuthorAndOwners"
         }
       }
     },
@@ -138,7 +139,8 @@
           "mentions?": "<string>",
           "files?": "<string>",
           "qtdMsgs?": "<string>",
-          "isSharedInMain?": true
+          "isSharedInMain?": true,
+          "replyPermission?": "AuthorAndOwners"
         }
       },
       "differs": {
@@ -246,6 +248,31 @@
       "path": "v1/users/ME/properties?name=callAccessibilitySettings",
       "body": {
         "callAccessibilitySettings": "<string>"
+      }
+    },
+    "add an emoji for the organization": {
+      "source": "Teams web, worker chunk `inner~4`: `createMetadata` after the picture went to AMS with the permission `*:tid:{tenant}`",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "customemoji/metadata",
+      "body": {
+        "shortcuts": ["team-party"],
+        "documentId": "0-weu-d1-abc"
+      }
+    },
+    "delete an emoji of the organization": {
+      "source": "Teams web, worker chunk `inner~4`: `deleteMetadata`",
+      "service": "chat list service",
+      "method": "DELETE",
+      "path": "customemoji/metadata/team-party;0-weu-d1-abc",
+      "body": null
+    },
+    "switch suggested replies": {
+      "source": "Teams web, settings-app section General: `updateUserPreferences` with the category `suggestedRepliesSettings` and `{\"suggestionsEnabled\": ...}`",
+      "method": "PUT",
+      "path": "v1/users/ME/properties?name=suggestedRepliesSettings",
+      "body": {
+        "suggestedRepliesSettings": "<string>"
       }
     },
     "choose when to be mailed about missed activity": {

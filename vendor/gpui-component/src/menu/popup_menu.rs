@@ -1022,6 +1022,7 @@ impl PopupMenu {
                         handler, action, ..
                     }) => {
                         if let Some(handler) = handler {
+                            self.give_focus_back(window, cx);
                             handler(&ClickEvent::default(), window, cx);
                         } else if let Some(action) = action.as_ref() {
                             self.dispatch_confirm_action(action, window, cx);
@@ -1041,6 +1042,9 @@ impl PopupMenu {
                         );
                         let keep_open = *keep_open && handler.is_some();
                         if let Some(handler) = handler {
+                            if !keep_open {
+                                self.give_focus_back(window, cx);
+                            }
                             handler(&ClickEvent::default(), window, cx);
                         } else if let Some(action) = action.as_ref() {
                             self.dispatch_confirm_action(action, window, cx);
@@ -1056,6 +1060,7 @@ impl PopupMenu {
                         handler: Some(handler),
                         ..
                     }) => {
+                        self.give_focus_back(window, cx);
                         handler(&ClickEvent::default(), window, cx);
                         self.dismiss(&Cancel, window, cx)
                     }
@@ -1063,6 +1068,14 @@ impl PopupMenu {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Before an entry runs, so that a dialog it opens can return the focus there later.
+    fn give_focus_back(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.previous_focus_handle.as_ref();
+        if let Some(handle) = handle.or(self.action_context.as_ref()) {
+            window.focus(handle, cx);
         }
     }
 
@@ -1284,13 +1297,7 @@ impl PopupMenu {
         let focus_moved_away =
             window.focused(cx).is_some() && !self.focus_handle.contains_focused(window, cx);
         if !focus_moved_away {
-            if let Some(handle) = self
-                .previous_focus_handle
-                .as_ref()
-                .or(self.action_context.as_ref())
-            {
-                window.focus(handle, cx);
-            }
+            self.give_focus_back(window, cx);
         }
 
         let Some(parent_menu) = self.parent_menu.clone() else {

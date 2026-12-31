@@ -5,11 +5,14 @@ use chrono::{DateTime, Utc};
 use graph::{FileReference, HostedImage, MessageExtras, OutgoingCard, OutgoingMention};
 use serde_json::{Value, json};
 
+use crate::actions::outgoing;
 use crate::emoticon_tags::CUSTOM_ITEMTYPE;
-use crate::engine::SyncEngine;
+use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
 use crate::markdown::escape_html;
+use crate::mentions::MentionInput;
 use crate::remote::Remote;
+use crate::reply_limit::{AUTHOR_AND_OWNERS, REPLY_PERMISSION};
 use crate::teams_quote::{TeamsQuote, chatsvc_mention_html, message_properties};
 
 const AMS_IMAGE_ITEMTYPE: &str = "http://schema.skype.com/AMSImage";
@@ -51,6 +54,55 @@ impl<R: Remote> SyncEngine<R> {
         extras: &MessageExtras,
         quotes: &[TeamsQuote],
     ) -> Result<ChatsvcSent> {
+        self.send_with_subject(conversation, root_id, html, None, mentions, extras, quotes)
+            .await
+    }
+
+    /// A post of a channel. Graph takes it, unless the author limits the replies: only Teams' own
+    /// service knows that.
+    pub(crate) async fn send_post(
+        &self,
+        (team_id, channel_id): (&str, &str),
+        html: &str,
+        subject: Option<&str>,
+        mentions: &[MentionInput],
+        extras: &MessageExtras,
+    ) -> Result<ChatsvcSent> {
+        let conversation = Conversation::Channel {
+            team_id: team_id.to_owned(),
+        };
+        if !extras.limit_replies {
+            let (html, mentions) = outgoing(&conversation, html, mentions)?;
+            let message = self
+                .remote
+                .send_channel_message(team_id, channel_id, &html, subject, &mentions, extras)
+                .await?;
+            return Ok(ChatsvcSent { message, html });
+        }
+        let (html, mentions) = outgoing(&conversation, html, &self.with_chatsvc_ids(mentions)?)?;
+        self.send_with_subject(
+            &ConversationRef::channel_root(channel_id),
+            None,
+            &html,
+            subject,
+            &mentions,
+            extras,
+            &[],
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_with_subject(
+        &self,
+        conversation: &ConversationRef,
+        root_id: Option<&str>,
+        html: &str,
+        subject: Option<&str>,
+        mentions: &[OutgoingMention],
+        extras: &MessageExtras,
+        quotes: &[TeamsQuote],
+    ) -> Result<ChatsvcSent> {
         let mut properties = message_properties(
             quotes,
             mentions,
@@ -62,6 +114,12 @@ impl<R: Remote> SyncEngine<R> {
         ))?;
         if extras.share_in_main && root_id.is_some() {
             properties["isSharedInMain"] = json!(true);
+        }
+        if let Some(subject) = subject {
+            properties["subject"] = json!(subject);
+        }
+        if extras.limit_replies && root_id.is_none() {
+            properties[REPLY_PERMISSION] = json!(AUTHOR_AND_OWNERS);
         }
         self.ensure_display_name().await?;
         let me = self
@@ -109,6 +167,7 @@ impl<R: Remote> SyncEngine<R> {
             "replyToId": root_id,
             "sharedInMain": extras.share_in_main && root_id.is_some(),
             "importance": extras.importance,
+            "subject": subject,
             "from": {"user": {"id": me.user_id, "displayName": me.display_name}},
             "body": {"contentType": "html", "content": cached_html},
             "mentions": mentions.iter().map(OutgoingMention::to_json).collect::<Vec<_>>(),

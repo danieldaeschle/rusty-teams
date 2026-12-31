@@ -57,6 +57,11 @@ fn focused(visual: &mut VisualTestContext) -> String {
 
 fn focused_after(visual: &mut VisualTestContext, keys: &str) -> String {
     for key in keys.split(' ') {
+        // On a Mac, Ctrl+M is Return while the message box has the focus.
+        let key = match key {
+            "ctrl-m" if cfg!(target_os = "macos") => "cmd-p",
+            key => key,
+        };
         visual.simulate_keystrokes(key);
         let keystroke = Keystroke::parse(key).unwrap();
         visual.simulate_event(KeyUpEvent { keystroke });

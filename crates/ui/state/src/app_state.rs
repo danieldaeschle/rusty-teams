@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak, atomic::AtomicBool};
 use std::time::Instant;
 
+use chatsvc::custom_emojis::CustomEmojis;
 use chatsvc::{
     Confirmed, PresenceUpdate, Realtime, RealtimeConfig, RealtimeEvent, StatusKind, TypingEvent,
 };
@@ -178,6 +179,8 @@ pub enum AppEvent {
     },
     Scheduled,
     Pins(String),
+    /// Teams suggests other answers in this chat.
+    SuggestedReplies(String),
     Saved,
     /// A local message reminder was set, removed or came due.
     Reminders,
@@ -333,6 +336,10 @@ pub struct AppState {
     offering_saved_custom_emoji: bool,
     /// False after the custom emoji list failed to save, so the next fetch saves it even unchanged.
     custom_emoji_saved: bool,
+    /// Who added the emoji of the organization and when, by key.
+    pub(crate) emoji_origins: std::collections::HashMap<String, crate::org_emoji::EmojiOrigin>,
+    pub(crate) may_add_emoji: bool,
+    pub(crate) may_delete_emoji: bool,
     presence_refresh_task: Option<Task<()>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
@@ -359,6 +366,8 @@ pub struct AppState {
     pub(crate) work_read_marks: crate::read_receipt::WorkReadMarks,
     pub(crate) account_settings_failed: bool,
     pub sidebar: Sidebar,
+    /// Where the user is an owner or a moderator.
+    pub moderated_channels: HashSet<String>,
     pub selection: Option<Selection>,
     pub late_arrivals: LateArrivals,
     pub acked_urgent: std::collections::HashSet<String>,
@@ -594,6 +603,9 @@ pub struct AppState {
     pub allow_priority_messages: bool,
     pub allow_video_messages: bool,
     pub(crate) allow_channel_email: bool,
+    pub(crate) suggests_replies: bool,
+    /// By chat, what Teams last suggested there.
+    pub(crate) suggested_replies: HashMap<String, teams_core::SuggestedReplies>,
     pub(crate) student: bool,
     pub(crate) safe_links: crate::safe_links::SafeLinks,
     /// The user ids of the people who come through "Do not disturb".
@@ -928,6 +940,7 @@ impl AppState {
         let rail_order = store.meta(teams_core::META_RAIL_ORDER).ok().flatten();
         let mut sidebar = store.sidebar().unwrap_or_default();
         name_general_channels(&mut sidebar);
+        let moderated_channels = crate::sidebar_load::moderated_channels(&store);
         let speed_dial = crate::call::speed_dial::load(&store);
         let restorable_deletes = crate::restorable_deletes::RestorableDeletes::load(&store);
         let chat_list_width = crate::chat_list_width::ChatListWidth::load(&store);
@@ -977,6 +990,9 @@ impl AppState {
             custom_emoji_deferred: false,
             offering_saved_custom_emoji: false,
             custom_emoji_saved: true,
+            emoji_origins: std::collections::HashMap::new(),
+            may_add_emoji: false,
+            may_delete_emoji: false,
             presence_refresh_task: None,
             personal_session: None,
             personal_chat_settings_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
@@ -998,6 +1014,7 @@ impl AppState {
             work_read_marks: Default::default(),
             account_settings_failed: false,
             sidebar,
+            moderated_channels,
             selection: None,
             late_arrivals: LateArrivals::default(),
             acked_urgent: Default::default(),
@@ -1180,6 +1197,8 @@ impl AppState {
             allow_priority_messages: true,
             allow_video_messages: false,
             allow_channel_email: false,
+            suggests_replies: false,
+            suggested_replies: HashMap::new(),
             student: false,
             safe_links: Default::default(),
             priority_contacts: Default::default(),
@@ -2095,6 +2114,27 @@ impl AppState {
         self.engine.clone()
     }
 
+    /// After an emoji was added or deleted. A list still on its way may be older, so it is read again.
+    pub(crate) fn change_custom_emoji(
+        &mut self,
+        change: impl FnOnce(&mut Vec<String>),
+        cx: &mut Context<Self>,
+    ) {
+        let mut keys = self.custom_emoji.clone();
+        change(&mut keys);
+        if self.mode.demo {
+            self.custom_emoji = keys;
+        } else {
+            let was_loading = self.custom_emoji_task.is_some();
+            self.finish_custom_emoji(Some(keys), Instant::now());
+            if was_loading {
+                self.custom_emoji_next_request = None;
+                self.load_custom_emoji(cx);
+            }
+        }
+        cx.emit(AppEvent::CustomEmoji);
+    }
+
     fn finish_custom_emoji(&mut self, keys: Option<Vec<String>>, now: Instant) {
         use std::time::Duration;
         self.custom_emoji_task = None;
@@ -2129,11 +2169,12 @@ impl AppState {
             return;
         };
         let receiver = crate::runtime::spawn(async move {
-            chatsvc::custom_emojis::reaction_keys(engine.remote().session()).await
+            CustomEmojis::new(engine.remote().session()).catalog().await
         });
         self.custom_emoji_task = Some(cx.spawn(async move |this, cx| {
-            let keys = receiver.await.ok().and_then(Result::ok);
+            let emojis = receiver.await.ok().and_then(Result::ok);
             this.update(cx, |this, cx| {
+                let keys = emojis.map(|emojis| this.keep_emoji_origins(emojis));
                 this.finish_custom_emoji(keys, Instant::now());
                 cx.emit(AppEvent::CustomEmoji);
             })
@@ -3848,6 +3889,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.sidebar = loaded.sidebar;
+        self.moderated_channels = loaded.moderated_channels;
         self.refresh_all_teams();
         name_general_channels(&mut self.sidebar);
         self.clear_badges_of_read_marks_on_their_way();
@@ -4062,6 +4104,10 @@ impl AppState {
                 conversation_id,
                 message_ids,
             }) => self.late_arrivals.insert(&conversation_id, message_ids),
+            BackendEvent::Core(CoreEvent::SuggestedReplies {
+                conversation_id,
+                replies,
+            }) => self.keep_suggested_replies(&conversation_id, replies, cx),
             BackendEvent::Core(CoreEvent::DraftsChanged) => self.sync_drafts_soon(true, cx),
             BackendEvent::Core(CoreEvent::PinsChanged { conversation_id }) => {
                 self.refresh_pins(&conversation_id, cx);
@@ -4170,6 +4216,9 @@ impl AppState {
                 self.live = live;
                 if matches!(live, LiveState::Live | LiveState::MessageLoss) {
                     self.rediscover_meetings();
+                    if let Some(Selection::Chat(chat_id)) = self.selection.clone() {
+                        self.refresh_suggested_replies(&chat_id, cx);
+                    }
                 } else {
                     self.rediscover_sooner(Utc::now());
                 }
@@ -5866,6 +5915,7 @@ mod tests {
                     crate::sidebar_load::LoadedSidebar {
                         sidebar: Sidebar::default(),
                         unread: Default::default(),
+                        moderated_channels: Default::default(),
                     },
                     cx,
                 )

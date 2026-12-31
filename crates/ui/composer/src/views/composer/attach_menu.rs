@@ -153,6 +153,16 @@ impl Composer {
             .on_click(cx.listener(|this, _, window, cx| this.toggle_attach_menu(window, cx)))
     }
 
+    pub fn takes_files(&self, cx: &App) -> bool {
+        !self.files_refused(cx) && self.can_add_attachments(cx)
+    }
+
+    pub fn open_attach_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.attach_menu.open {
+            self.toggle_attach_menu(window, cx);
+        }
+    }
+
     fn toggle_attach_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.attach_menu.open {
             self.close_attach_menu(window, cx);
@@ -514,10 +524,7 @@ impl Composer {
             v_flex()
                 .id(ATTACH_MENU_TAG)
                 .debug_selector(|| ATTACH_MENU_TAG.into())
-                .absolute()
-                .bottom(relative(1.))
-                .right_0()
-                .mb(px(6.))
+                .map(|menu| self.beside_the_box(menu))
                 .w(px(MENU_WIDTH))
                 .max_w(relative(1.))
                 .py(MENU_LIST_PADDING)
