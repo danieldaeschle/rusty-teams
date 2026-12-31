@@ -174,13 +174,21 @@ impl FindPanel {
     ) {
         match event {
             InputEvent::Change => {
-                self.query = input.read(cx).value().trim().to_owned();
-                self.schedule_search(cx);
+                let text = input.read(cx).value();
+                self.look_for(text.trim(), cx);
             }
             InputEvent::PressEnter { shift, .. } if self.tab == FindTab::Messages => {
                 self.step(*shift, cx)
             }
             _ => {}
+        }
+    }
+
+    /// A space more at the end leaves the hits as they are.
+    fn look_for(&mut self, query: &str, cx: &mut Context<Self>) {
+        if self.query != query {
+            self.query = query.to_owned();
+            self.schedule_search(cx);
         }
     }
 
@@ -1075,13 +1083,21 @@ mod tests {
         });
         cx.run_until_parked();
         let mut events = cx.events(&panel);
-        panel.update(cx, |panel, cx| {
-            panel.query = "releasex".into();
-            panel.schedule_search(cx);
-            panel.step(false, cx);
-        });
-        assert!(
-            events.try_recv().is_err(),
+        let mut jumps_after = |query: &str| {
+            panel.update(cx, |panel, cx| {
+                panel.look_for(query, cx);
+                panel.step(false, cx);
+            });
+            let events = std::iter::from_fn(|| events.try_recv().ok());
+            events
+                .filter(|event| matches!(event, FindPanelEvent::Jump(_)))
+                .count()
+        };
+        // As after a space more at the end, which is no new text.
+        assert_eq!(jumps_after("release"), 1);
+        assert_eq!(
+            jumps_after("releasex"),
+            0,
             "a jump to a hit of the old text"
         );
     }
