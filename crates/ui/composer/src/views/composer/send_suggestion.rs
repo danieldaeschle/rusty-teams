@@ -15,6 +15,10 @@ const MIN_MESSAGE_CHARS: usize = 17;
 const BUTTON_HEIGHT: f32 = 28.;
 pub const SEND_SUGGESTION_TAG: &str = "composer/send-suggestion";
 
+fn has_min_message_chars(outgoing: &crate::outgoing::Outgoing) -> bool {
+    outgoing.draft.text().chars().count() >= MIN_MESSAGE_CHARS
+}
+
 /// The time that the button shows, and what takes the button away when it is reached.
 #[derive(Default)]
 pub(super) struct DrawnSuggestion {
@@ -79,7 +83,7 @@ impl Composer {
             return None;
         }
         let outgoing = self.compose(cx);
-        let long_enough = outgoing.html().chars().count() >= MIN_MESSAGE_CHARS;
+        let long_enough = has_min_message_chars(&outgoing);
         (long_enough || !outgoing.files.is_empty()).then_some(at)
     }
 
@@ -128,5 +132,32 @@ impl Composer {
                     .child(label),
             ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MIN_MESSAGE_CHARS, has_min_message_chars};
+    use crate::outgoing::Outgoing;
+
+    #[test]
+    fn suggestion_threshold_counts_draft_characters_not_html() {
+        let outgoing = |text: &str| Outgoing::from_markdown(text);
+        let ten = outgoing("1234567890");
+        assert_eq!(ten.text(), "1234567890");
+        assert_eq!(ten.html(), "<p>1234567890</p>");
+        assert_eq!(ten.html().chars().count(), MIN_MESSAGE_CHARS);
+        assert!(!has_min_message_chars(&ten));
+        assert!(!has_min_message_chars(&outgoing("1234567890123456")));
+        assert!(has_min_message_chars(&outgoing("12345678901234567")));
+
+        let mut draft = teams_core::Draft::plain("1234567890123456");
+        draft.toggle(0..draft.text().len(), teams_core::MarkKind::Bold);
+        let formatted = Outgoing {
+            draft,
+            ..Outgoing::from_markdown("")
+        };
+        assert!(formatted.html().contains("<b>"));
+        assert!(!has_min_message_chars(&formatted));
     }
 }
