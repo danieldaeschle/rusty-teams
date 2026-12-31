@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use calling::Progress;
 use chrono::{DateTime, Utc};
-use store::{ChannelNotificationLevel, ChannelNotifications, MessageImportance};
+use store::{ChannelNotificationLevel, ChannelNotifications, MeetingAnswer, MessageImportance};
 use teams_core::{
     ActivityAlert, DesktopNotifications, ImageRef, MeetingChatNotifications,
     NotificationAccountSettings, NotificationPreset, PreviewEmoji, TextPreview,
@@ -288,6 +288,8 @@ pub struct ChannelSignals {
 pub struct ChatSignals {
     pub meeting: bool,
     pub participated: bool,
+    /// How I answered the invitation of a meeting chat. `None`: not known yet.
+    pub meeting_answer: Option<MeetingAnswer>,
     pub desktop: DesktopNotifications,
     pub from_priority_contact: bool,
 }
@@ -463,11 +465,17 @@ fn account_toasts(account: &NotificationAccountSettings, incoming: &Incoming) ->
         let everyone = incoming.mentions_everyone && account.everyone_mentions.shows_banner();
         return personal || everyone;
     }
+    let quiet = |setting: MeetingChatNotifications| match setting {
+        MeetingChatNotifications::Mute => true,
+        MeetingChatNotifications::MuteUntilJoin => !chat.participated,
+        MeetingChatNotifications::Unmute => false,
+    };
     let meeting_muted = chat.meeting
-        && match account.meeting_chats {
-            MeetingChatNotifications::Mute => true,
-            MeetingChatNotifications::MuteUntilJoin => !chat.participated,
-            MeetingChatNotifications::Unmute => false,
+        && match chat.meeting_answer {
+            Some(MeetingAnswer::Unmuted) => false,
+            Some(MeetingAnswer::NotComing) => !chat.participated,
+            Some(MeetingAnswer::Accepted) => quiet(account.accepted_meetings),
+            Some(MeetingAnswer::Open) | None => quiet(account.open_meetings),
         };
     !meeting_muted
         && (chat.desktop == DesktopNotifications::On || account.chat_messages.shows_banner())
@@ -1200,12 +1208,34 @@ mod tests {
 
     #[test]
     fn meeting_chat_mute_and_unmute() {
-        let muted = with_account(|account| account.meeting_chats = MeetingChatNotifications::Mute);
+        let muted = with_account(|account| account.open_meetings = MeetingChatNotifications::Mute);
         assert!(!toasts(&muted, &meeting_chat(true)));
         assert!(toasts(&muted, &mention(meeting_chat(true))));
         let unmuted =
-            with_account(|account| account.meeting_chats = MeetingChatNotifications::Unmute);
+            with_account(|account| account.open_meetings = MeetingChatNotifications::Unmute);
         assert!(toasts(&unmuted, &meeting_chat(false)));
+    }
+
+    #[test]
+    fn a_meeting_chat_follows_my_answer_to_the_invitation() {
+        let answered = |answer: MeetingAnswer| {
+            let mut message = meeting_chat(false);
+            message.chat.meeting_answer = Some(answer);
+            message
+        };
+        let standard = Settings::default();
+        assert!(toasts(&standard, &answered(MeetingAnswer::Accepted)));
+        assert!(!toasts(&standard, &answered(MeetingAnswer::Open)));
+        assert!(!toasts(&standard, &answered(MeetingAnswer::NotComing)));
+        assert!(toasts(&standard, &answered(MeetingAnswer::Unmuted)));
+        let muted = with_account(|account| {
+            account.accepted_meetings = MeetingChatNotifications::Mute;
+            account.open_meetings = MeetingChatNotifications::Unmute;
+        });
+        assert!(!toasts(&muted, &answered(MeetingAnswer::Accepted)));
+        assert!(toasts(&muted, &answered(MeetingAnswer::Open)));
+        assert!(!toasts(&muted, &answered(MeetingAnswer::NotComing)));
+        assert!(toasts(&muted, &answered(MeetingAnswer::Unmuted)));
     }
 
     #[test]

@@ -231,6 +231,7 @@ mod tests {
             threaded: None,
             request: None,
             writing: None,
+            meeting_answer: None,
             picture_known: false,
             read_from_server: false,
             marked_unread: false,

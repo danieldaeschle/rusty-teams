@@ -270,7 +270,8 @@ settings:
     notification_sound: Sonido de notificación
     urgent_sound: Sonido urgente
     chat_messages: Notificaciones de mensajes de chat
-    meeting_chats: "Notificaciones de chat de la reunión"
+    accepted_meetings: "Notificaciones de chat de reuniones para las reuniones que he aceptado"
+    open_meetings: "Notificaciones de chat de reunión para reuniones marcadas como provisionales o sin respuesta"
     event_invites: "Nuevas invitaciones, actualizaciones y cancelaciones que me envíen"
     event_forwards: "Cuando alguien reenvíe las reuniones que he organizado"
     likes_reactions: Me gusta y reacciones

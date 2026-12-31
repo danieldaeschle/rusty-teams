@@ -1003,10 +1003,7 @@ impl Remote for Handle {
                 muted,
                 hidden: None,
                 read: chatsvc::ReadHorizon::default(),
-                notification_settings: None,
-                history_cleared_ms: None,
-                hidden_at_ms: None,
-                retained_from_ms: None,
+                ..chatsvc::ConversationState::default()
             })
             .collect();
         states.extend(
@@ -1017,10 +1014,7 @@ impl Remote for Handle {
                     muted: false,
                     hidden: Some(hidden),
                     read: chatsvc::ReadHorizon::default(),
-                    notification_settings: None,
-                    history_cleared_ms: None,
-                    hidden_at_ms: None,
-                    retained_from_ms: None,
+                    ..chatsvc::ConversationState::default()
                 }),
         );
         let cleared = self.cleared_histories.lock().unwrap().clone();
@@ -1061,10 +1055,7 @@ impl Remote for Handle {
                     muted: false,
                     hidden: None,
                     read,
-                    notification_settings: None,
-                    history_cleared_ms: None,
-                    hidden_at_ms: None,
-                    retained_from_ms: None,
+                    ..chatsvc::ConversationState::default()
                 }),
         );
         if !*self.notes_placeholder.lock().unwrap()

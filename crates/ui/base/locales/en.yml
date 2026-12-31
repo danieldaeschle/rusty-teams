@@ -411,7 +411,8 @@ settings:
     notification_sound: Notification sound
     urgent_sound: Urgent sound
     chat_messages: Chat message notifications
-    meeting_chats: Meeting chat notifications
+    accepted_meetings: "Meeting chat notifications for meetings I've accepted"
+    open_meetings: "Meeting chat notifications for meetings marked as tentative or no response"
     event_invites: "New invites, updates and cancellations sent to me"
     event_forwards: "When people forward meetings I've organized"
     likes_reactions: Likes and reactions
@@ -531,11 +532,8 @@ settings:
     enter_new_line: "Start a new line (to send, select Send or use Ctrl+Enter)."
     enter_send: "Send the message"
     meeting_mute: "Mute"
-    meeting_mute_detail: "Don't send notifications for any meetings."
     meeting_mute_until_join: "Mute until I join or send a message"
     meeting_unmute: "Unmute"
-    meeting_unmute_detail: "Send notifications for all meetings."
-    meeting_until_join_detail: "Only send notifications if I've joined a meeting or sent a message."
     preset_all: "All activity"
     preset_all_detail: "New messages, reactions, and all mentions"
     preset_custom: "Customised"

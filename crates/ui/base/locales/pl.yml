@@ -409,7 +409,8 @@ settings:
     notification_sound: Dźwięk powiadomienia
     urgent_sound: Dźwięk pilnego powiadomienia
     chat_messages: "Powiadomienia w wiadomościach czatu"
-    meeting_chats: Powiadomienia z czatów spotkań
+    accepted_meetings: "Powiadomienia czatu dotyczące spotkań zaakceptowanych przeze mnie"
+    open_meetings: "Powiadomienia czatu na spotkaniu dla spotkań oznaczonych jako wstępnie zaakceptowane lub bez odpowiedzi"
     event_invites: "Nowe zaproszenia, aktualizacje i odwołania wysłane do mnie"
     event_forwards: "Gdy inne osoby przekazują zorganizowane przeze mnie spotkania"
     likes_reactions: Polubienia i reakcje
@@ -531,11 +532,8 @@ settings:
     enter_new_line: "Rozpocznij nowy wiersz (aby wysłać, wybierz Wyślij lub naciśnij Ctrl+Enter)."
     enter_send: "Wyślij wiadomość"
     meeting_mute: "Wycisz"
-    meeting_mute_detail: "Nie wysyłaj powiadomień o żadnych nowych spotkaniach."
     meeting_mute_until_join: "Wyłącz powiadomienia do chwili, gdy dołączę lub wyślę wiadomość"
     meeting_unmute: "Wyłącz wyciszenie"
-    meeting_unmute_detail: "Wysyłaj powiadomienia o wszystkich spotkaniach."
-    meeting_until_join_detail: "Wysyłaj powiadomienia tylko wtedy, gdy dołączę do spotkania lub wyślę wiadomość."
     preset_all: "Wszystkie działania"
     preset_all_detail: "Nowe wiadomości, reakcje i wszystkie wzmianki"
     preset_custom: "Dostosowane"

@@ -142,6 +142,7 @@ pub fn chat_record(chat: &Chat, my_user_id: &str) -> ChatRecord {
         threaded: chat.threaded,
         request: chat.request,
         writing: writing(chat, my_user_id),
+        meeting_answer: None,
         read_from_server: true,
         marked_unread: marked_from.is_some(),
         mark_changed_at: bookmark.map(|bookmark| bookmark.changed_at),

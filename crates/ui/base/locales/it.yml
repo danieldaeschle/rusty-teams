@@ -409,7 +409,8 @@ settings:
     notification_sound: Suono di notifica
     urgent_sound: Suono urgente
     chat_messages: Notifiche dei messaggi di chat
-    meeting_chats: "Notifiche chat delle riunioni"
+    accepted_meetings: "Notifiche di chat delle riunioni per le riunioni accettate"
+    open_meetings: "Notifiche della chat di riunione per le riunioni contrassegnate come provvisorie o senza risposta"
     event_invites: "Nuovi inviti, aggiornamenti e annullamenti inviati a me"
     event_forwards: "Quando le persone inoltrano le riunioni che ho organizzato"
     likes_reactions: Mi piace e reazioni
@@ -531,11 +532,8 @@ settings:
     enter_new_line: "Andare a capo (per inviare, seleziona Invia o usa Ctrl+Invio)."
     enter_send: "Invia il messaggio"
     meeting_mute: Disattiva
-    meeting_mute_detail: "Non inviare notifiche per le riunioni."
     meeting_mute_until_join: "Disattiva le notifiche finché non partecipo o invio un messaggio"
     meeting_unmute: Riattiva
-    meeting_unmute_detail: Invia notifiche per tutte le riunioni.
-    meeting_until_join_detail: "Invia notifiche solo se ho partecipato alla riunione oppure ho inviato un messaggio."
     preset_all: Tutte le attività
     preset_all_detail: "Nuovi messaggi, reazioni e tutte le menzioni"
     preset_custom: Personalizzato

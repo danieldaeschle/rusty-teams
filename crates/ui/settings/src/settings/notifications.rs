@@ -9,8 +9,7 @@ use gpui_kit::*;
 use teams_core::ChatSettingChange;
 
 use super::account::{
-    ACTIVITY_OR_OFF, CHAT_MESSAGES, MEETING_CHATS, MENTIONS, PRESETS, account_select,
-    meeting_chats_detail, preset_detail,
+    ACTIVITY_OR_OFF, CHAT_MESSAGES, MEETING_CHATS, MENTIONS, PRESETS, account_select, preset_detail,
 };
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -332,13 +331,24 @@ pub fn render(
         .child(account_select(
             app,
             (
-                "settings-meeting-chats",
-                tr("settings.notifications.meeting_chats"),
-                meeting_chats_detail(account.meeting_chats),
+                "settings-accepted-meeting-chats",
+                tr("settings.notifications.accepted_meetings"),
+                "",
             ),
             &MEETING_CHATS,
-            account.meeting_chats,
-            ChatSettingChange::MeetingChats,
+            account.accepted_meetings,
+            ChatSettingChange::AcceptedMeetings,
+        ))
+        .child(account_select(
+            app,
+            (
+                "settings-open-meeting-chats",
+                tr("settings.notifications.open_meetings"),
+                "",
+            ),
+            &MEETING_CHATS,
+            account.open_meetings,
+            ChatSettingChange::OpenMeetings,
         ))
         .child(account_select(
             app,

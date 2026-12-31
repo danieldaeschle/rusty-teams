@@ -411,7 +411,8 @@ settings:
     notification_sound: Benachrichtigungston
     urgent_sound: Dringlichkeitston
     chat_messages: "Chatnachrichtenbenachrichtigungen"
-    meeting_chats: "Chatbenachrichtigungen für Besprechungen"
+    accepted_meetings: "Besprechungschat-Benachrichtigungen für Besprechungen, die ich angenommen habe"
+    open_meetings: "Besprechungschat-Benachrichtigungen für Besprechungen, die als mit Vorbehalt oder ohne Antwort markiert sind"
     event_invites: "Neue Einladungen, Updates und Stornierungen, die an mich gesendet werden"
     event_forwards: "Wenn Personen Besprechungen weiterleiten, die ich organisiert habe"
     likes_reactions: Likes und Reaktionen
@@ -531,11 +532,8 @@ settings:
     enter_new_line: "Neue Zeile beginnen (zum Senden «Senden» wählen oder Strg+Enter verwenden)."
     enter_send: "Nachricht senden"
     meeting_mute: "Stummschalten"
-    meeting_mute_detail: "Keine Benachrichtigungen für Besprechungen senden."
     meeting_mute_until_join: "Stummschalten, bis ich teilnehme oder eine Nachricht sende"
     meeting_unmute: "Stummschaltung aufheben"
-    meeting_unmute_detail: "Benachrichtigungen für alle Besprechungen senden."
-    meeting_until_join_detail: "Benachrichtigungen nur senden, wenn ich einer Besprechung beigetreten bin oder eine Nachricht gesendet habe."
     preset_all: "Alle Aktivitäten"
     preset_all_detail: "Neue Nachrichten, Reaktionen und alle Erwähnungen"
     preset_custom: "Benutzerdefiniert"

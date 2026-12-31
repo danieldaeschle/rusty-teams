@@ -29,7 +29,8 @@ const SELECTED_PRESET_FIELD: &str = "selectedPreset";
 const HEADER_CALL_FIELD: &str = "mruChatHeaderCallOption";
 const VIDEO_CALL: &str = "VIDEO_CALL";
 const VOICE_CALL: &str = "VOICE_CALL";
-const MEETING_CHAT_FIELD: &str = "meetingChatNotification";
+const ACCEPTED_MEETINGS_FIELD: &str = "meetingChatNotificationForAcceptedMeetings";
+const OPEN_MEETINGS_FIELD: &str = "meetingChatNotificationForTentativeMeetings";
 const SHOW_PREVIEW_FIELD: &str = "ShowPreviewInToasts";
 const CHAT_MESSAGES_FIELD: &str = "Chat";
 const PERSONAL_MENTIONS_FIELD: &str = "MentionInChat_Person_v2";
@@ -213,11 +214,10 @@ impl ActivityAlert {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MeetingChatNotifications {
     Mute,
     Unmute,
-    #[default]
     MuteUntilJoin,
 }
 
@@ -255,7 +255,9 @@ pub struct NotificationAccountSettings {
     pub event_invites: ActivityAlert,
     pub event_forwards: ActivityAlert,
     pub show_preview: bool,
-    pub meeting_chats: MeetingChatNotifications,
+    pub accepted_meetings: MeetingChatNotifications,
+    /// Meetings answered with "tentative" or not at all.
+    pub open_meetings: MeetingChatNotifications,
 }
 
 impl Default for NotificationAccountSettings {
@@ -271,7 +273,8 @@ impl Default for NotificationAccountSettings {
             event_invites: ActivityAlert::BannerAndFeed,
             event_forwards: ActivityAlert::BannerAndFeed,
             show_preview: true,
-            meeting_chats: MeetingChatNotifications::default(),
+            accepted_meetings: MeetingChatNotifications::Unmute,
+            open_meetings: MeetingChatNotifications::MuteUntilJoin,
         }
     }
 }
@@ -342,7 +345,8 @@ pub enum ChatSettingChange {
     /// "Turn off all channel and team mentions" of an Activity entry.
     NoTeamAndChannelMentions,
     ShowPreview(bool),
-    MeetingChats(MeetingChatNotifications),
+    AcceptedMeetings(MeetingChatNotifications),
+    OpenMeetings(MeetingChatNotifications),
 }
 
 /// The account properties Teams keeps these settings in, as last read from `users/ME/properties`.
@@ -613,6 +617,11 @@ fn chat_messages_alert(personal: &Map<String, Value>) -> ActivityAlert {
 
 fn notification_settings(personal: &Map<String, Value>) -> NotificationAccountSettings {
     let defaults = NotificationAccountSettings::default();
+    let meeting_chats = |field: &str, default: MeetingChatNotifications| {
+        text_at(personal, &[CHAT_SETTINGS, field])
+            .and_then(MeetingChatNotifications::from_property)
+            .unwrap_or(default)
+    };
     NotificationAccountSettings {
         preset: personal
             .get(SELECTED_PRESET_FIELD)
@@ -638,9 +647,8 @@ fn notification_settings(personal: &Map<String, Value>) -> NotificationAccountSe
         likes: activity_alert(personal, LIKES_FIELD, defaults.likes),
         show_preview: text_at(personal, &[TOAST_SETTINGS, SHOW_PREVIEW_FIELD])
             .map_or(defaults.show_preview, |value| value != "Off"),
-        meeting_chats: text_at(personal, &[CHAT_SETTINGS, MEETING_CHAT_FIELD])
-            .and_then(MeetingChatNotifications::from_property)
-            .unwrap_or(defaults.meeting_chats),
+        accepted_meetings: meeting_chats(ACCEPTED_MEETINGS_FIELD, defaults.accepted_meetings),
+        open_meetings: meeting_chats(OPEN_MEETINGS_FIELD, defaults.open_meetings),
         ..defaults
     }
 }
@@ -723,10 +731,16 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
             SHOW_PREVIEW_FIELD,
             json!(if shown { "On" } else { "Off" }),
         ),
-        ChatSettingChange::MeetingChats(choice) => set_field(
+        ChatSettingChange::AcceptedMeetings(choice) => set_field(
             personal,
             CHAT_SETTINGS,
-            MEETING_CHAT_FIELD,
+            ACCEPTED_MEETINGS_FIELD,
+            json!(choice.property_value()),
+        ),
+        ChatSettingChange::OpenMeetings(choice) => set_field(
+            personal,
+            CHAT_SETTINGS,
+            OPEN_MEETINGS_FIELD,
             json!(choice.property_value()),
         ),
         ChatSettingChange::ProfanityFilter(_)
@@ -823,7 +837,11 @@ mod tests {
             NotificationPreset::Customised
         );
         assert_eq!(
-            settings.notifications.meeting_chats,
+            settings.notifications.accepted_meetings,
+            MeetingChatNotifications::Unmute
+        );
+        assert_eq!(
+            settings.notifications.open_meetings,
             MeetingChatNotifications::MuteUntilJoin
         );
     }
@@ -835,7 +853,10 @@ mod tests {
             "selectedPreset": 2,
             "toastSettings": {"Chat": false, "MentionInChat_Person_v2": false, "LikeInChat_v2": true, "ShowPreviewInToasts": "Off", "Mention_Team": false, "Mention_Channel": true},
             "activityGenerationSettings": {"MentionInChat_Person_v2": true, "LikeInChat_v2": false, "MentionInChat_Everyone": false, "Mention_Team": true, "Mention_Channel": true},
-            "chatSettings": {"meetingChatNotification": "MeetingsUserIsInvitedTo"},
+            "chatSettings": {
+                "meetingChatNotificationForAcceptedMeetings": "MeetingsManuallyUnmuted",
+                "meetingChatNotificationForTentativeMeetings": "MeetingsUserIsInvitedTo",
+            },
         });
         let document = ChatSettingsDocument::from_properties(&json!({
             "readReceiptsEnabled": "false",
@@ -859,7 +880,11 @@ mod tests {
         assert_eq!(notifications.channel_mentions, ActivityAlert::BannerAndFeed);
         assert!(!notifications.show_preview);
         assert_eq!(
-            notifications.meeting_chats,
+            notifications.accepted_meetings,
+            MeetingChatNotifications::Mute
+        );
+        assert_eq!(
+            notifications.open_meetings,
             MeetingChatNotifications::Unmute
         );
         assert!(!document.to_text().contains("unrelated"));
@@ -1099,13 +1124,23 @@ mod tests {
     fn preview_and_meeting_chats_round_trip() {
         let mut document = ChatSettingsDocument::default();
         document.apply(ChatSettingChange::ShowPreview(false));
-        document.apply(ChatSettingChange::MeetingChats(
+        document.apply(ChatSettingChange::AcceptedMeetings(
             MeetingChatNotifications::Mute,
+        ));
+        document.apply(ChatSettingChange::OpenMeetings(
+            MeetingChatNotifications::Unmute,
         ));
         let restored = ChatSettingsDocument::from_text(&document.to_text());
         let notifications = restored.settings().notifications;
         assert!(!notifications.show_preview);
-        assert_eq!(notifications.meeting_chats, MeetingChatNotifications::Mute);
+        assert_eq!(
+            notifications.accepted_meetings,
+            MeetingChatNotifications::Mute
+        );
+        assert_eq!(
+            notifications.open_meetings,
+            MeetingChatNotifications::Unmute
+        );
         assert_eq!(restored, document);
     }
 

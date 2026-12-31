@@ -409,7 +409,8 @@ settings:
     notification_sound: Zvuk upozornenia
     urgent_sound: Zvuk naliehavého upozornenia
     chat_messages: "Oznámenia o chatovej správe"
-    meeting_chats: "Oznámenia chatu v schôdzi"
+    accepted_meetings: "Oznámenia chatu schôdze pre schôdze, ktoré som prijal(a)"
+    open_meetings: "Oznámenie chatu schôdzky pre schôdze označené ako nezáväzne alebo bez odpovede"
     event_invites: "Boli mi odoslané nové pozvánky, aktualizácie a zrušenia"
     event_forwards: "Keď ľudia preposielajú schôdze, ktoré som organizoval/-a"
     likes_reactions: "Označenia Páči sa mi to a reakcie"
@@ -531,11 +532,8 @@ settings:
     enter_new_line: "Začať nový riadok (na odoslanie vyberte Odoslať alebo stlačte Ctrl+Enter)."
     enter_send: "Odoslať správu"
     meeting_mute: "Stlmiť"
-    meeting_mute_detail: "Neodosielať oznámenia v súvislosti so žiadnymi schôdzami."
     meeting_mute_until_join: "Vypnúť oznámenia, kým sa pripojím alebo odošlem správu"
     meeting_unmute: "Zrušiť stlmenie"
-    meeting_unmute_detail: "Odosielať oznámenia pre všetky schôdze."
-    meeting_until_join_detail: "Odosielať iba oznámenia, ak sa pripojím k schôdzi alebo odošlem správu."
     preset_all: "Všetky aktivity"
     preset_all_detail: "Nové správy, reakcie a všetky zmienky"
     preset_custom: "Vlastné"

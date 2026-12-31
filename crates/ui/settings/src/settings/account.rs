@@ -96,14 +96,6 @@ pub fn preset_detail(preset: NotificationPreset) -> String {
     })
 }
 
-pub fn meeting_chats_detail(setting: MeetingChatNotifications) -> String {
-    tr(match setting {
-        MeetingChatNotifications::Mute => "settings.account.meeting_mute_detail",
-        MeetingChatNotifications::Unmute => "settings.account.meeting_unmute_detail",
-        MeetingChatNotifications::MuteUntilJoin => "settings.account.meeting_until_join_detail",
-    })
-}
-
 pub fn label_of<T: PartialEq + Copy>(options: &[Labeled<T>], current: T) -> String {
     options
         .iter()
@@ -154,7 +146,7 @@ mod tests {
             "Edit last message"
         );
         assert_eq!(
-            label_of(&MEETING_CHATS, MeetingChatNotifications::default()),
+            label_of(&MEETING_CHATS, MeetingChatNotifications::MuteUntilJoin),
             "Mute until I join or send a message"
         );
         assert_eq!(

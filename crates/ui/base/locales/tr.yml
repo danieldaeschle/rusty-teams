@@ -409,7 +409,8 @@ settings:
     notification_sound: Bildirim sesi
     urgent_sound: Acil ses
     chat_messages: Sohbet iletisi bildirimleri
-    meeting_chats: "Toplantı sohbet bildirimleri"
+    accepted_meetings: "Kabul ettiğim toplantılar için toplantı sohbeti bildirimleri"
+    open_meetings: "Kesin olmayan veya yanıt yok olarak işaretlenen toplantılar için toplantı sohbet bildirimleri"
     event_invites: "Bana gönderilen yeni davetler, güncelleştirmeler ve iptaller"
     event_forwards: "Kişiler düzenlediğim toplantıları ilettiğinde"
     likes_reactions: Beğeniler ve tepkiler
@@ -531,11 +532,8 @@ settings:
     enter_new_line: Yeni satır başlat (göndermek için Gönder'i seçin veya Ctrl+Enter kullanın).
     enter_send: "İleti gönder"
     meeting_mute: Sessize al
-    meeting_mute_detail: "Yeni toplantılar için bildirim gönderme."
     meeting_mute_until_join: "Ben katılana veya mesaj gönderene kadar sessize al"
     meeting_unmute: Sesi aç
-    meeting_unmute_detail: "Tüm toplantılar için bildirim gönderin."
-    meeting_until_join_detail: "Yalnızca toplantıya katıldığımda veya mesaj gönderdiğimde bildirim gönder."
     preset_all: Tüm etkinlikler
     preset_all_detail: Yeni iletiler, tepkiler ve tüm bahsetmeler
     preset_custom: Özelleştirilmiş

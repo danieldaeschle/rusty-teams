@@ -301,6 +301,10 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0072_shared_channel_right.sql"),
         after: None,
     },
+    Migration {
+        script: include_str!("migrations/0073_meeting_answer.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

@@ -4,13 +4,15 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Row, TransactionBehavior, params};
 
 use crate::error::Result;
-use crate::models::{ChatPreview, ChatRecord, ChatWriting, MemberRecord, resolved_name};
+use crate::models::{
+    ChatPreview, ChatRecord, ChatWriting, MeetingAnswer, MemberRecord, MutedState, resolved_name,
+};
 use crate::retention::hide_expired_line;
 use crate::store::{Store, json_ids};
 use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_millis};
 
 const CHAT_COLUMNS: &str = "id, kind, title, member_summary, last_message_at, last_read_at, unread, \
-     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, preview_at, picture_url, threaded, request, writing";
+     last_message_preview, last_message_sender_id, last_message_sender_name, last_message_deleted, muted, preview_at, picture_url, threaded, request, writing, meeting_answer";
 
 /// A listing older than the stored line: its line time is older, or it has a line it cannot read
 /// (no line time, not a kept line) and its last message is older than a known line (a line, a
@@ -320,14 +322,30 @@ impl Store {
         Ok(())
     }
 
-    pub fn apply_muted_states(&self, states: &[(String, bool)]) -> Result<()> {
+    /// The server took the change. An unmuted meeting chat no longer follows the account settings.
+    pub fn confirm_chat_muted(&self, chat_id: &str, muted: bool) -> Result<()> {
+        let connection = self.lock()?;
+        connection.execute(
+            "UPDATE chats SET muted = ?2,
+                meeting_answer = CASE WHEN ?2 THEN meeting_answer ELSE ?3 END
+             WHERE id = ?1",
+            params![chat_id, muted, MeetingAnswer::Unmuted.key()],
+        )?;
+        Ok(())
+    }
+
+    pub fn apply_muted_states(&self, states: &[MutedState]) -> Result<()> {
         let mut connection = self.lock()?;
         let transaction = connection.transaction()?;
         {
-            let mut update =
-                transaction.prepare_cached("UPDATE chats SET muted = ?2 WHERE id = ?1")?;
-            for (chat_id, muted) in states {
-                update.execute(params![chat_id, muted])?;
+            let mut update = transaction
+                .prepare_cached("UPDATE chats SET muted = ?2, meeting_answer = ?3 WHERE id = ?1")?;
+            for state in states {
+                update.execute(params![
+                    state.chat_id,
+                    state.muted,
+                    state.meeting_answer.map(MeetingAnswer::key)
+                ])?;
             }
         }
         transaction.commit()?;
@@ -485,6 +503,9 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<ChatRecord> {
         writing: row
             .get::<_, Option<String>>(16)?
             .and_then(|key| ChatWriting::from_key(&key)),
+        meeting_answer: row
+            .get::<_, Option<String>>(17)?
+            .and_then(|key| MeetingAnswer::from_key(&key)),
         read_from_server: false,
         marked_unread: false,
         mark_changed_at: None,

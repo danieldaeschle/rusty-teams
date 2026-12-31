@@ -365,14 +365,16 @@ fn chat_signals(
     conversation_id: &str,
     my_user_id: Option<&str>,
 ) -> ChatSignals {
-    let meeting = sidebar
+    let meeting_chat = sidebar
         .chats
         .iter()
-        .any(|chat| chat.id == conversation_id && chat.kind.eq_ignore_ascii_case("meeting"));
+        .find(|chat| chat.id == conversation_id && chat.kind.eq_ignore_ascii_case("meeting"));
+    let meeting = meeting_chat.is_some();
     let participated = meeting && took_part(store, conversation_id, my_user_id);
     ChatSignals {
         meeting,
         participated,
+        meeting_answer: meeting_chat.and_then(|chat| chat.meeting_answer),
         ..ChatSignals::default()
     }
 }

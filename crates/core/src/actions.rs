@@ -1026,8 +1026,9 @@ impl<R: Remote> SyncEngine<R> {
         // A listing that is under way or cannot read the states takes them from here.
         if let Some(state) = self.chat_states.lock().unwrap().get_mut(chat_id) {
             state.muted = muted;
+            state.alerts_chosen = true;
         }
-        self.store.set_chat_muted(chat_id, muted)?;
+        self.store.confirm_chat_muted(chat_id, muted)?;
         let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
         Ok(())
     }

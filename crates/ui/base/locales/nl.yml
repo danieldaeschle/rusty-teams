@@ -259,7 +259,8 @@ settings:
     notification_sound: Meldingsgeluid
     urgent_sound: Urgent geluid
     chat_messages: "Chatberichtmeldingen"
-    meeting_chats: "Meldingen voor vergaderchat"
+    accepted_meetings: "Chatmeldingen voor vergaderingen die ik heb geaccepteerd"
+    open_meetings: "Chatmeldingen voor vergaderingen die zijn gemarkeerd als voorlopig of geen antwoord"
     event_invites: "Nieuwe uitnodigingen, updates en annuleringen die naar mij zijn verzonden"
     event_forwards: "Wanneer mensen vergaderingen doorsturen die ik heb bijgewoond"
     likes_reactions: Vind-ik-leuks en reacties

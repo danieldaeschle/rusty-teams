@@ -69,9 +69,10 @@ impl<R: Remote> SyncEngine<R> {
             let state = states.entry(chat_id.to_owned()).or_default();
             state.id = chat_id.to_owned();
             state.muted = !write.alerts;
+            state.alerts_chosen = true;
             state.notification_settings = Some(write.settings);
         }
-        self.store.set_chat_muted(chat_id, !write.alerts)?;
+        self.store.confirm_chat_muted(chat_id, !write.alerts)?;
         let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(())
     }

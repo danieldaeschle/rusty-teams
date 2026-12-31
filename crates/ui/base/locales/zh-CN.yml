@@ -409,7 +409,8 @@ settings:
     notification_sound: 通知声音
     urgent_sound: 紧急通知声音
     chat_messages: 聊天消息通知
-    meeting_chats: 会议聊天通知
+    accepted_meetings: "关于我已接受的会议的会议聊天通知"
+    open_meetings: "关于标记为暂定或无响应的会议的会议聊天通知"
     event_invites: "已发送给我的新邀请、更新和取消"
     event_forwards: "当人们转发我组织的会议时"
     likes_reactions: "赞和表情符号"
@@ -531,11 +532,8 @@ settings:
     enter_new_line: "另起一行（选择“发送”或按 Ctrl+Enter 发送消息）。"
     enter_send: "发送消息"
     meeting_mute: "静音"
-    meeting_mute_detail: "不针对任何会议发送通知。"
     meeting_mute_until_join: "在我加入或发送消息前静音"
     meeting_unmute: "取消静音"
-    meeting_unmute_detail: "针对所有会议发送通知。"
-    meeting_until_join_detail: "仅在我加入会议或发送消息时才发送通知。"
     preset_all: "所有活动"
     preset_all_detail: "新消息、表情符号和所有提及"
     preset_custom: "自定义"

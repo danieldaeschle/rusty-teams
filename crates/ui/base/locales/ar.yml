@@ -409,7 +409,8 @@ settings:
     notification_sound: صوت الإشعار
     urgent_sound: صوت عاجل
     chat_messages: "إعلامات رسائل الدردشة"
-    meeting_chats: "إعلامات دردشة الاجتماع"
+    accepted_meetings: "إعلامات دردشة الاجتماع للاجتماعات التي قبلتها"
+    open_meetings: "إعلامات دردشة الاجتماع للاجتماعات التي تم وضع علامة عليها كموافقة مبدئية أو بدون استجابة"
     event_invites: "الدعوات والتحديثات والإلغاءات الجديدة التي تم إرسالها إلي"
     event_forwards: "عندما يعيد الأشخاص توجيه الاجتماعات التي قمت بتنظيمها"
     likes_reactions: "تسجيلات الإعجاب والتفاعلات"
@@ -531,11 +532,8 @@ settings:
     enter_new_line: "ابدأ سطرًا جديدًا (لإرسال، اختر إرسال أو استخدم Ctrl+Enter)."
     enter_send: "إرسال الرسالة"
     meeting_mute: "كتم الصوت"
-    meeting_mute_detail: "عدم إرسال إعلامات لأي اجتماع."
     meeting_mute_until_join: "كتم الصوت حتى أنضم أو أرسل رسالة"
     meeting_unmute: "إلغاء كتم الصوت"
-    meeting_unmute_detail: "إرسال إعلامات لجميع الاجتماعات."
-    meeting_until_join_detail: "إرسال إعلامات فقط إذا انضممت إلى الاجتماع أو أرسلت رسالة."
     preset_all: "كل النشاط"
     preset_all_detail: "الرسائل الجديدة والتفاعلات وجميع الإشارات"
     preset_custom: "مخصص"
