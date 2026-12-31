@@ -43,6 +43,21 @@ fn cards(cx: &mut TestAppContext) -> (VisualTestContext, Entity<NotificationCent
     (visual, center.unwrap())
 }
 
+/// The demo's own messages come a moment after its start. Three of them leave no room for another
+/// card.
+fn cards_after_the_demo(
+    cx: &mut TestAppContext,
+) -> (VisualTestContext, Entity<NotificationCenter>) {
+    let (mut visual, center) = cards(cx);
+    visual.executor().advance_clock(Duration::from_secs(5));
+    collect(&mut visual, None);
+    visual.update(|_, cx| center.update(cx, |center, cx| center.hide_all(cx)));
+    wait_until(&mut visual, FADE_STEP, |visual| {
+        nodes(visual, "Heading", "Retro-Team").is_empty()
+    });
+    (visual, center)
+}
+
 fn message_arrives(visual: &mut VisualTestContext, center: &Entity<NotificationCenter>) {
     visual.update(|_, cx| center.update(cx, |center, cx| center.send_test_notification(cx)));
     collect(visual, None);
@@ -192,7 +207,7 @@ fn a_message_gets_a_reaction_from_its_card(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn what_an_agent_asks_elsewhere_is_said_and_read(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
-    let (mut visual, _) = cards(cx);
+    let (mut visual, _) = cards_after_the_demo(cx);
     let title = "Claude proposes a reply";
     let shows = |count| {
         move |visual: &mut VisualTestContext| nodes(visual, "Heading", title).len() == count
