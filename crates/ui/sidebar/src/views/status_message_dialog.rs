@@ -1,10 +1,11 @@
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
-    input::{InputEvent, Textarea, TextareaState},
+    input::{Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
@@ -121,14 +122,6 @@ fn placed_mentions<'a>(
     placed
 }
 
-/// Mentions still present in the edited text, in text order.
-fn live_mentions(edited: &str, mentions: &[StatusMention]) -> Vec<StatusMention> {
-    placed_mentions(edited, mentions, true)
-        .into_iter()
-        .map(|(_, mention)| mention.clone())
-        .collect()
-}
-
 /// The note as the editor shows it: mentioned names carry their `@`.
 fn editor_text(text: &str, mentions: &[StatusMention]) -> String {
     let mut edited = String::new();
@@ -179,7 +172,11 @@ impl StatusMessageDialog {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(FIELD_MIN_ROWS, FIELD_MAX_ROWS)
-                .placeholder(tr("status.placeholder"))
+                .placeholder(format!(
+                    "{} {}",
+                    tr("status.placeholder"),
+                    tr("status.mention_hint")
+                ))
                 .default_value(text.clone())
         });
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
@@ -225,7 +222,13 @@ impl StatusMessageDialog {
             let input = self.input.read(cx);
             (input.value().to_string(), input.cursor())
         };
-        let Some((range, query)) = active_query(&value, cursor) else {
+        let is_picked = |start: usize| {
+            placed_mentions(&value, &self.mentions, true)
+                .iter()
+                .any(|(at, _)| *at == start)
+        };
+        let typed = active_query(&value, cursor).filter(|(range, _)| !is_picked(range.start));
+        let Some((range, query)) = typed else {
             self.suggestions = None;
             self.lookup = None;
             return;
@@ -316,10 +319,9 @@ impl StatusMessageDialog {
         let Some((user_id, name, _)) = open.people.get(index).cloned() else {
             return;
         };
-        // A mention deleted from the text must not claim a later pick of
-        // somebody with the same name.
-        let edited = self.input.read(cx).value();
-        self.mentions = live_mentions(&edited, &self.mentions);
+        // A name deleted from the text must not claim the new one if both are the same.
+        let written = self.input.read(cx).value().to_string();
+        self.mentions = note_text(&written, &self.mentions).1;
         self.mentions.push(StatusMention {
             user_id,
             name: name.clone(),
@@ -354,46 +356,50 @@ impl StatusMessageDialog {
         cx.emit(StatusMessageDialogEvent::Close);
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key.as_str() == "escape" && self.suggestions.is_some() {
-            self.suggestions = None;
-            cx.stop_propagation();
-            cx.notify();
+    fn move_highlight(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(open) = self.open_suggestions() else {
             return;
-        }
-        if let Some(open) = self
-            .suggestions
+        };
+        let last = open.people.len() - 1;
+        open.highlighted = open.highlighted.saturating_add_signed(step).min(last);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn pick_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.open_suggestions().map(|open| open.highlighted) else {
+            return false;
+        };
+        self.pick(index, window, cx);
+        cx.stop_propagation();
+        true
+    }
+
+    fn open_suggestions(&mut self) -> Option<&mut Suggestions> {
+        self.suggestions
             .as_mut()
             .filter(|open| !open.people.is_empty())
-        {
-            match event.keystroke.key.as_str() {
-                "down" => {
-                    open.highlighted = (open.highlighted + 1).min(open.people.len() - 1);
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
-                "up" => {
-                    open.highlighted = open.highlighted.saturating_sub(1);
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
-                "enter" | "tab" => {
-                    let index = open.highlighted;
-                    self.pick(index, window, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                _ => {}
-            }
-        }
-        match event.keystroke.key.as_str() {
-            "escape" => cx.emit(StatusMessageDialogEvent::Close),
-            "enter" if event.keystroke.modifiers.control => self.finish(cx),
-            _ => return,
-        }
+    }
+
+    fn on_escape(&mut self, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        if self.open_suggestions().is_some() {
+            self.suggestions = None;
+            cx.notify();
+        } else {
+            cx.emit(StatusMessageDialogEvent::Close);
+        }
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "escape" => self.on_escape(cx),
+            "enter" if event.keystroke.modifiers.secondary() => {
+                cx.stop_propagation();
+                self.finish(cx);
+            }
+            _ => {}
+        }
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
@@ -424,18 +430,44 @@ impl StatusMessageDialog {
             )
     }
 
-    fn field(&self) -> Div {
+    fn field(&self, cx: &mut Context<Self>) -> Div {
         v_flex()
             .w_full()
             .gap(px(4.))
+            .capture_action(cx.listener(|this, _: &Escape, _, cx| this.on_escape(cx)))
+            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.move_highlight(-1, cx)))
+            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.move_highlight(1, cx)))
+            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                this.pick_highlighted(window, cx);
+            }))
+            .capture_action(cx.listener(|this, enter: &Enter, window, cx| {
+                if enter.secondary {
+                    cx.stop_propagation();
+                    this.finish(cx);
+                } else if !enter.shift {
+                    this.pick_highlighted(window, cx);
+                }
+            }))
             .child(
                 div()
+                    .relative()
                     .w_full()
                     .px(px(10.))
                     .py(px(6.))
                     .rounded(px(6.))
                     .bg(theme::popup_hover())
-                    .child(Textarea::new(&self.input).appearance(false).bordered(false)),
+                    .child(Textarea::new(&self.input).appearance(false).bordered(false))
+                    .children(self.suggestion_list(cx).map(|list| {
+                        deferred(
+                            div()
+                                .absolute()
+                                .top(relative(1.))
+                                .left_0()
+                                .right_0()
+                                .pt(px(4.))
+                                .child(list),
+                        )
+                    })),
             )
             .child(
                 div()
@@ -455,8 +487,9 @@ impl StatusMessageDialog {
             .filter(|open| !open.people.is_empty())?;
         let mut list = v_flex()
             .w_full()
+            .occlude()
             .rounded(px(6.))
-            .bg(theme::popup_hover())
+            .flyout_surface()
             .p(px(4.))
             .gap(px(2.));
         for (index, (_, name, subtitle)) in open.people.iter().enumerate() {
@@ -472,8 +505,8 @@ impl StatusMessageDialog {
                     .items_center()
                     .rounded(px(4.))
                     .cursor_pointer()
-                    .when(highlighted, |row| row.bg(theme::surface()))
-                    .hover(|row| row.bg(theme::surface()))
+                    .when(highlighted, |row| row.bg(theme::popup_hover()))
+                    .hover(|row| row.bg(theme::popup_hover()))
                     .child(div().flex_1().truncate().child(name.clone()))
                     .when(!subtitle.is_empty(), |row| {
                         row.child(
@@ -484,7 +517,8 @@ impl StatusMessageDialog {
                                 .child(subtitle.clone()),
                         )
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| this.pick(index, window, cx))),
+                    .button_named(joined([name.clone(), subtitle.clone()]))
+                    .on_press(cx.listener(move |this, _, window, cx| this.pick(index, window, cx))),
             );
         }
         Some(list)
@@ -560,8 +594,7 @@ impl Render for StatusMessageDialog {
             .p(px(CARD_PADDING))
             .gap(px(SECTION_GAP))
             .child(self.header(cx))
-            .child(self.field())
-            .children(self.suggestion_list(cx))
+            .child(self.field(cx))
             .child(
                 Checkbox::new("status-message-pinned")
                     .label(tr("status.show_when_messaged"))
@@ -628,6 +661,7 @@ impl Render for StatusMessageDialog {
                     .dialog_surface()
                     .text_color(theme::text())
                     .occlude()
+                    .debug_selector(|| "status-message-card".into())
                     .capture_key_down(cx.listener(Self::on_key_down))
                     .child(top_content)
                     .when(can_schedule_out_of_office, |card| {
@@ -692,7 +726,7 @@ impl Render for StatusMessageDialog {
 
 #[cfg(test)]
 mod tests {
-    use super::{active_query, can_finish, editor_text, live_mentions, note_text};
+    use super::{active_query, can_finish, editor_text, note_text};
     use teams_core::StatusMention;
 
     fn mara() -> StatusMention {
@@ -719,26 +753,6 @@ mod tests {
         let (text, kept) = note_text("Ask Mara please", &[mara()]);
         assert_eq!(text, "Ask Mara please");
         assert!(kept.is_empty());
-    }
-
-    #[test]
-    fn a_deleted_mention_does_not_claim_a_later_same_name_pick() {
-        let first = StatusMention {
-            user_id: "a".into(),
-            name: "Sam".into(),
-        };
-        let second = StatusMention {
-            user_id: "b".into(),
-            name: "Sam".into(),
-        };
-        // Sam (a) was picked, deleted, then Sam (b) picked: pruning before
-        // the second pick leaves only b for the remaining occurrence.
-        let mut mentions = live_mentions("ask @S", &[first]);
-        mentions.push(second);
-        let (text, kept) = note_text("ask @Sam", &mentions);
-        assert_eq!(text, "ask Sam");
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].user_id, "b");
     }
 
     #[test]
