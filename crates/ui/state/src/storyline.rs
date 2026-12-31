@@ -85,14 +85,19 @@ pub fn storyline_link(chat_id: &str) -> String {
     entity_tab_link(chat_id, STORYLINE_APP_ID, STORYLINE_ENTITY_ID)
 }
 
-/// The Storyline tab deep link targeting the publisher composer for the current user.
-pub fn storyline_compose_link(chat_id: &str, user_id: &str) -> String {
+/// The Storyline tab deep link, optionally targeting a sub-entity.
+pub fn storyline_link_with_sub_entity(chat_id: &str, sub_entity_id: Option<&str>) -> String {
     entity_tab_link_with_sub_entity(
         chat_id,
         STORYLINE_APP_ID,
         STORYLINE_ENTITY_ID,
-        Some(&storyline_publisher_sub_entity_id(user_id)),
+        sub_entity_id,
     )
+}
+
+/// The Storyline tab deep link targeting the publisher composer for the current user.
+pub fn storyline_compose_link(chat_id: &str, user_id: &str) -> String {
+    storyline_link_with_sub_entity(chat_id, Some(&storyline_publisher_sub_entity_id(user_id)))
 }
 
 /// The address that Teams web opens for the tab: the storyline of one person. The start page of the
@@ -166,6 +171,9 @@ pub async fn storyline_page(
 
 impl AppState {
     pub fn storyline_person(&self, chat_id: &str) -> Option<String> {
+        if is_notes_chat(chat_id) {
+            return self.directory.me.as_ref().map(|me| me.user_id.clone());
+        }
         let chat = self.sidebar.chats.iter().find(|chat| chat.id == chat_id)?;
         storyline_person(chat, self.directory.me.as_ref())
     }

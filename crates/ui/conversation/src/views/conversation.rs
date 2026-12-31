@@ -1626,7 +1626,7 @@ impl ConversationView {
                 chat_id,
                 sub_entity_id,
             } => {
-                if self.conversation_id().as_deref() == Some(chat_id.as_str()) {
+                if !self.pinned && self.conversation_id().as_deref() == Some(chat_id.as_str()) {
                     self.open_storyline_with_sub_entity(sub_entity_id.clone(), cx);
                 }
             }

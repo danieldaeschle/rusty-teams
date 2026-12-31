@@ -2,7 +2,7 @@ use app_base::open_link::open_url;
 use app_base::task_dialog::sdk::{self, Effect};
 use app_viewers::web_embed::Native;
 use gpui_kit::*;
-use state::storyline::{StorylinePage, storyline_link, storyline_page};
+use state::storyline::{StorylinePage, storyline_link_with_sub_entity, storyline_page};
 
 use super::ConversationView;
 use crate::app_state::Selection;
@@ -26,6 +26,7 @@ pub(super) struct StorylinePane {
     generation: u64,
     page: Option<StorylinePage>,
     pending_sub_entity: Option<String>,
+    sub_entity_id: Option<String>,
     lookup_task: Option<Task<()>>,
     shown: Option<StorylineShown>,
 }
@@ -64,6 +65,7 @@ impl ConversationView {
         let chat_id = chat_id.clone();
         let sub_entity_id = self.storyline.pending_sub_entity.take();
         self.close_storyline();
+        self.storyline.sub_entity_id = sub_entity_id.clone();
         let state = self.app.read(cx);
         if state.mode.demo {
             return;
@@ -104,13 +106,17 @@ impl ConversationView {
         if let Some(Selection::Chat(chat_id)) =
             self.current.as_ref().map(|current| &current.selection)
         {
-            open_url(cx, &storyline_link(chat_id));
+            open_url(
+                cx,
+                &storyline_link_with_sub_entity(chat_id, self.storyline.sub_entity_id.as_deref()),
+            );
         }
     }
 
     pub(super) fn close_storyline(&mut self) {
         self.storyline.generation += 1;
         self.storyline.page = None;
+        self.storyline.sub_entity_id = None;
         self.storyline.lookup_task = None;
         self.storyline.shown = None;
     }
