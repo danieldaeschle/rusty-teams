@@ -395,7 +395,7 @@ async fn apply(
         Effect::Submit(result) => {
             let scope = dialog.scope.clone();
             let recipient = dialog.recipient.clone();
-            let task = CardTask::of_dialog(dialog.feedback, result);
+            let task = CardTask::of_dialog(dialog.purpose.clone(), result);
             let next = state
                 .update(cx, |state, cx| {
                     state.submit_url_dialog(scope, recipient, task, cx)

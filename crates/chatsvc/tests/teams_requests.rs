@@ -7,8 +7,9 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use chatsvc::cards::{CardActions, CardTransport};
+use chatsvc::cards::{CardActions, CardTransport, apps_in_answer};
 use chatsvc::followed_people::FollowedPeople;
+use chatsvc::message_extensions::{CommandCaller, CommandPlace};
 use chatsvc::messages::{ConversationRef, EditChanges, MessageTransport, Messages};
 use chatsvc::pins::{CsaTransport, NewTab, Pins, TabTarget};
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
@@ -413,6 +414,9 @@ async fn chats_are_marked_as_teams_does() {
     };
     check("hide a chat, time", time);
     check("hide a chat, history", history);
+    let monday = "2026-10-12T06:00:00Z".parse().unwrap();
+    (conversations.quiet_send_suggestion(CHAT, monday).await).unwrap();
+    check("no suggested send time for a while", &recorder.only());
 }
 
 #[tokio::test]
@@ -555,6 +559,43 @@ async fn a_personal_status_is_set_as_teams_does() {
     let me = ["8:live:someone".to_owned()];
     presence.follow_only(&endpoint, &me).await.unwrap();
     check("follow the own personal status", &recorder.only());
+}
+
+#[tokio::test]
+async fn an_app_is_asked_from_the_message_box_as_teams_does() {
+    let apps = apps_in_answer(&json!({"value": {"definitions": [{
+        "id": "app", "name": "Tasks", "inputExtensions": [{"botId": "bot", "commands": [
+            {"id": "find", "title": "Find", "parameters": [{"name": "text"}]},
+        ]}],
+    }]}}));
+    let command = &apps[0].commands[0];
+    let caller = CommandCaller {
+        app_id: "app".to_owned(),
+        conversation_id: CHAT.to_owned(),
+        display_name: "Ada".to_owned(),
+    };
+    let (message, data) = (json!({"id": "5"}), json!({"title": "Plan"}));
+    let compose = CommandPlace::Compose;
+    for (name, request) in [
+        ("search in an app", caller.search(command, " release ", 0)),
+        (
+            "pick a result of an app",
+            caller.pick(command, json!({"id": 1})),
+        ),
+        (
+            "open an app's action on a message",
+            caller.open_action(command, CommandPlace::Message, Some(&message), "dark"),
+        ),
+        (
+            "submit an app's action",
+            caller.submit_action(command, compose, None, "default", data),
+        ),
+    ] {
+        let recorder = Recorder::default();
+        let cards = CardActions::with_transport(&recorder, "emea", "emea");
+        cards.ask_extension(request).await.unwrap();
+        check(name, &recorder.only());
+    }
 }
 
 #[tokio::test]

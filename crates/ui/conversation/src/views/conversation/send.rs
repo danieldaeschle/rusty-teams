@@ -1092,6 +1092,7 @@ impl ConversationView {
             link_preview: None,
             importance: record.importance,
             share_in_main: false,
+            cards: Vec::new(),
         };
         self.show_main_composer(cx);
         self.composer
@@ -1132,6 +1133,7 @@ impl ConversationView {
             link_preview: None,
             importance: Default::default(),
             share_in_main: false,
+            cards: Vec::new(),
         })
     }
 

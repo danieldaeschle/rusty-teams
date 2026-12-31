@@ -221,6 +221,7 @@ impl Composer {
         outgoing.files.clear();
         (!outgoing.draft.is_blank()
             || !outgoing.images.is_empty()
+            || !outgoing.cards.is_empty()
             || outgoing.subject.is_some()
             || outgoing.banner.is_some())
         .then_some(outgoing)
@@ -520,6 +521,7 @@ impl Composer {
                 self.set_post_subject(outgoing.subject.as_deref().unwrap_or_default(), window, cx);
                 self.synced_draft = Some(content_without_card(Some(outgoing)));
                 self.loaded_draft = content_without_card(self.storable_draft(cx));
+                self.ask_send_suggestion(cx);
                 // A restored text is no change of the input.
                 if self.mentions_team_or_channel(cx) {
                     self.load_audience(cx);

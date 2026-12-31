@@ -8,6 +8,7 @@ use teams_core::{JoinCandidate, JoinRefusal};
 use crate::app_state::AppState;
 use crate::manage_team::{ManageTeam, MembersLoad, TeamMember, can_change_team_members};
 use crate::manage_team_tags::TeamPageTab;
+use crate::page_news::PageNews;
 use crate::runtime;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -35,6 +36,14 @@ pub struct TeamRequests {
     pub on_the_way: HashSet<String>,
 }
 
+fn answer_to(mri: &str, accept: bool, refused: &HashMap<String, JoinRefusal>) -> JoinAnswer {
+    match refused.get(mri) {
+        Some(refusal) => JoinAnswer::Refused(*refusal),
+        None if accept => JoinAnswer::Accepted,
+        None => JoinAnswer::Denied,
+    }
+}
+
 impl TeamRequests {
     pub fn matching(&self, query: &str) -> Vec<&JoinCandidate> {
         let RequestsLoad::Loaded(candidates) = &self.load else {
@@ -56,6 +65,15 @@ impl TeamRequests {
             .collect()
     }
 
+    fn names(&self, asked: &[String]) -> Vec<(String, String)> {
+        let asked: HashSet<&String> = asked.iter().collect();
+        let people = self.matching("").into_iter();
+        people
+            .filter(|person| asked.contains(&person.user_mri))
+            .map(|person| (person.user_mri.clone(), person.name.clone()))
+            .collect()
+    }
+
     fn take_answers(
         &mut self,
         asked: &[String],
@@ -65,11 +83,7 @@ impl TeamRequests {
         let mut added = Vec::new();
         for mri in asked {
             self.on_the_way.remove(mri);
-            let answer = match refused.get(mri) {
-                Some(refusal) => JoinAnswer::Refused(*refusal),
-                None if accept => JoinAnswer::Accepted,
-                None => JoinAnswer::Denied,
-            };
+            let answer = answer_to(mri, accept, refused);
             self.answers.insert(mri.clone(), answer);
             if answer == JoinAnswer::Accepted
                 && let RequestsLoad::Loaded(candidates) = &self.load
@@ -230,8 +244,10 @@ impl AppState {
             return;
         }
         let team_id = open.team_id.clone();
+        // The list can be another one when the answer comes.
+        let names = open.requests.names(&asked);
         let Some(engine) = engine else {
-            self.finish_join_answers(&team_id, &asked, accept, &HashMap::new(), cx);
+            self.finish_join_answers(&team_id, &asked, names, accept, &HashMap::new(), cx);
             return;
         };
         self.changed(cx);
@@ -264,7 +280,7 @@ impl AppState {
                 }
             };
             this.update(cx, |state, cx| {
-                state.finish_join_answers(&team_id, &asked, accept, &refused, cx)
+                state.finish_join_answers(&team_id, &asked, names, accept, &refused, cx)
             })
             .ok();
         })
@@ -275,6 +291,7 @@ impl AppState {
         &mut self,
         team_id: &str,
         asked: &[String],
+        names: Vec<(String, String)>,
         accept: bool,
         refused: &HashMap<String, JoinRefusal>,
         cx: &mut Context<Self>,
@@ -284,7 +301,12 @@ impl AppState {
             return;
         };
         let added = open.requests.take_answers(asked, accept, refused);
+        let answered = names
+            .into_iter()
+            .map(|(mri, name)| (name, answer_to(&mri, accept, refused)));
+        let answered = PageNews::RequestsAnswered(answered.collect());
         self.show_added_members(team_id, added, cx);
+        self.tell_page(answered, cx);
     }
 }
 
@@ -324,6 +346,10 @@ mod tests {
             Some(&JoinAnswer::Refused(JoinRefusal::Gone))
         );
         assert!(requests.open().is_empty());
+        assert_eq!(
+            requests.names(&all[1..]),
+            [(all[1].clone(), "Tom".to_owned())]
+        );
         assert_eq!(requests.matching(" an ").len(), 1);
     }
 }

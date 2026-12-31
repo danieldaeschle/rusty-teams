@@ -40,6 +40,7 @@ pub mod language_settings;
 pub mod links;
 mod mask;
 pub mod members;
+pub mod message_extensions;
 pub mod message_reminders;
 pub mod messages;
 pub mod messaging_policy;
@@ -120,7 +121,7 @@ pub use chat_settings::{
     MissedActivityEmails, NotificationAccountSettings, NotificationPreset, SignLanguageSettings,
     UpArrowBehavior,
 };
-pub use conversations::{ConversationState, Conversations};
+pub use conversations::{ConversationState, Conversations, send_suggestion_quiet_until};
 pub use copy_restriction::copy_blocked;
 pub use deleted_channels::DeletedChannel;
 pub use drafts::{ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts};
@@ -160,8 +161,8 @@ pub use messaging_policy::{MessagingPolicy, StorylinePolicy};
 pub use pins::{
     ChannelAccess, ChannelFeed, ChannelLayout, ChannelLock, ChannelTab, ChatPinbar, FeedFollow,
     Folder, FolderKind, Folders, ListedChannel, ListedTeam, NewTab, PinnedChannels, PinnedChats,
-    PinnedMessage, Pins, TabTarget, TeamLayout, TeamRights, ThreadState, entity_tab_link,
-    entity_tab_link_with_sub_entity, file_site_url, file_tab_viewer,
+    PinnedMessage, Pins, TabTarget, TeamAbout, TeamLayout, TeamRights, TeamRole, ThreadState,
+    entity_tab_link, entity_tab_link_with_sub_entity, file_site_url, file_tab_viewer,
 };
 pub use post_follow::PostFollowState;
 pub use presence::{

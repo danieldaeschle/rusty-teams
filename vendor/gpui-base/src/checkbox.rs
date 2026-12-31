@@ -375,6 +375,7 @@ impl RenderOnce for Checkbox {
                 this.role(role)
             })
             .aria_toggled(self.state.toggled())
+            .aria_disabled(disabled)
             .when_some(self.accessibility_label, |this, label| {
                 this.aria_label(label)
             })

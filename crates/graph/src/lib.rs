@@ -40,8 +40,8 @@ pub use models::{
     UNKNOWN_USER_NAME, User,
 };
 pub use outgoing::{
-    FileReference, HostedImage, KeptAttachment, MentionTarget, MessageExtras, OutgoingMention,
-    hosted_image_order,
+    FileReference, HostedImage, KeptAttachment, MentionTarget, MessageExtras, OutgoingCard,
+    OutgoingMention, hosted_image_order,
 };
 pub use page::Page;
 pub use profile::{OrgPerson, ProfileDetails, UserProfile};

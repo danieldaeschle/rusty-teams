@@ -44,6 +44,7 @@ fn content_of(outgoing: &Outgoing) -> Option<ComposeContent> {
         || !outgoing.replies.is_empty()
         || outgoing.subject.is_some()
         || outgoing.banner.is_some()
+        || !outgoing.cards.is_empty()
     {
         return None;
     }
@@ -131,6 +132,7 @@ pub fn text_draft(
         link_preview: None,
         importance: Default::default(),
         share_in_main: false,
+        cards: Vec::new(),
     };
     Some(DraftRecord {
         conversation_id: conversation_id.to_owned(),
@@ -148,7 +150,8 @@ pub fn draft_text(record: &DraftRecord) -> Option<(String, bool)> {
         || !outgoing.files.is_empty()
         || !outgoing.replies.is_empty()
         || outgoing.subject.is_some()
-        || outgoing.banner.is_some();
+        || outgoing.banner.is_some()
+        || !outgoing.cards.is_empty();
     Some((outgoing.text(), has_more))
 }
 
@@ -167,6 +170,7 @@ fn outgoing_of(draft: &ComposeDraft) -> Option<Outgoing> {
         link_preview: None,
         importance: record.importance,
         share_in_main: false,
+        cards: Vec::new(),
     })
 }
 
@@ -207,6 +211,7 @@ fn equal(left: &Outgoing, right: &Outgoing) -> bool {
         && right.replies.is_empty() == left.replies.is_empty()
         && right.subject == left.subject
         && right.banner == left.banner
+        && right.cards == left.cards
 }
 
 fn is_draft_of(sync: &DraftSync, draft: &ComposeDraft) -> bool {
@@ -649,6 +654,25 @@ mod tests {
         let payload = encode(&outgoing).unwrap().payload;
         let with_subject = DraftRecord { payload, ..record };
         assert!(draft_text(&with_subject).unwrap().1);
+    }
+
+    #[test]
+    fn a_draft_with_an_app_card_stays_here() {
+        let record = text_draft("19:a@thread.v2", "Hi", Vec::new()).unwrap();
+        let text = decode(&record.payload, &[]).unwrap();
+        let mut with_card = text.clone();
+        with_card.cards.push(teams_core::OutgoingCard {
+            id: "card".to_owned(),
+            app_id: "app".to_owned(),
+            app_name: "Task Board".to_owned(),
+            app_icon: None,
+            content_type: "application/vnd.microsoft.card.adaptive".to_owned(),
+            content: "{}".to_owned(),
+        });
+        assert!(content_of(&text).is_some() && content_of(&with_card).is_none());
+        assert!(!same_text(&with_card, &text));
+        let payload = encode(&with_card).unwrap().payload;
+        assert!(draft_text(&DraftRecord { payload, ..record }).unwrap().1);
     }
 
     #[test]

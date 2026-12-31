@@ -103,7 +103,11 @@ impl FolderSource for FakeFolders {
             if let Some(release) = release {
                 let _ = release.await;
             }
-            Ok((self.layout.clone(), self.copy_blocks.clone()))
+            Ok(teams_core::TeamLayoutAnswer {
+                teams: self.layout.clone(),
+                copy_blocks: self.copy_blocks.clone(),
+                about: Default::default(),
+            })
         })
     }
 
@@ -887,6 +891,7 @@ async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
     store_alpha_team(&engine);
     engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
     // A layout read a moment ago.
+    teams_core::save_teams_about(engine.store(), &Default::default()).unwrap();
     engine
         .store()
         .set_meta_time("team_layout_refreshed_at", chrono::Utc::now())
@@ -909,6 +914,27 @@ async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
 
     engine.refresh_folders().await.unwrap();
     assert_eq!(engine.store().channel_tabs(CHANNEL).unwrap().len(), 1);
+}
+#[tokio::test]
+async fn a_fresh_layout_of_a_version_without_team_details_is_read_again() {
+    let read_again = |details_known: bool| async move {
+        let source = FakeFolders::new();
+        let fake = Arc::new(Fake::default());
+        let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source);
+        let before = chrono::Utc::now() - chrono::Duration::minutes(1);
+        let store = engine.store();
+        store
+            .set_meta_time("team_layout_refreshed_at", before)
+            .unwrap();
+        if details_known {
+            teams_core::save_teams_about(store, &Default::default()).unwrap();
+        }
+        engine.refresh_folders().await.unwrap();
+        let read = store.meta_time("team_layout_refreshed_at").unwrap();
+        read.unwrap() > before + chrono::Duration::seconds(30)
+    };
+    assert!(read_again(false).await);
+    assert!(!read_again(true).await);
 }
 #[tokio::test(start_paused = true)]
 async fn a_new_channel_layout_waits_for_a_hide_that_overlapped_its_read() {
@@ -943,6 +969,7 @@ async fn a_new_channel_layout_waits_for_a_hide_that_overlapped_its_read() {
     store_alpha_team(&engine);
     engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
     // A layout read a moment ago.
+    teams_core::save_teams_about(engine.store(), &Default::default()).unwrap();
     engine
         .store()
         .set_meta_time("team_layout_refreshed_at", chrono::Utc::now())

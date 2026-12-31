@@ -26,8 +26,8 @@ pub use tags::{
     TagCard, TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTagSettings, TeamTags,
 };
 pub use teams::{
-    ChannelAccess, ChannelLayout, ChannelLock, ChannelTab, ListedChannel, ListedTeam, TeamLayout,
-    TeamRights, parse_team_layout, parse_team_listing, parse_team_rights,
+    ChannelAccess, ChannelLayout, ChannelLock, ChannelTab, ListedChannel, ListedTeam, TeamAbout,
+    TeamLayout, TeamRights, TeamRole, parse_team_layout, parse_team_listing, parse_team_rights,
 };
 pub use transport::{CSA_RESOURCE, CSA_SCOPE, CsaTransport, SessionTransport, SkypeTokenTransport};
 

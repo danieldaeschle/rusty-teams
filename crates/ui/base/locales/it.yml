@@ -2593,6 +2593,15 @@ composer:
     select_all: Seleziona tutto
     edit_link: "Modifica link"
     remove_link: "Rimuovi link"
+  apps:
+    title: "App"
+    back: "Indietro"
+    more: "Visualizza altro"
+    no_results: "Nessun risultato trovato"
+    search: "Cerca app"
+    search_in_app: "Cerca"
+    sign_in: "Accedi"
+    sign_in_needed: "Dovrai accedere per usare %{app}"
   attach:
     attach_failed: "Impossibile allegare %{name}."
     button: Allega file
@@ -2757,6 +2766,7 @@ composer:
     blocked_new_chat: Non ancora disponibile in una nuova chat
     blocked_notes: Non disponibile nelle tue note
     blocked_read_only: Modalità di sola lettura
+    suggestion: "Inviare un messaggio quando l'orario di lavoro inizia il %{day} alle %{time}?"
     confirm: Pianifica
     custom: Personalizzato...
     send: Pianifica invio
@@ -4315,3 +4325,29 @@ workflows_dialog:
   all: "Tutti i modelli"
   none: "Sembra che non ci sia alcun flusso di lavoro suggerito."
   manage: "Gestisci flussi di lavoro"
+all_teams:
+  title: "Team e canali personali"
+  search: "Cerca team"
+  all: "Tutti"
+  owned: "Team di cui sei proprietario"
+  channels_hidden: "Team con canali nascosti"
+  channels_shown: "Teams con canali visualizzati"
+  archived: "Team archiviati"
+  more_filters: "Altri filtri"
+  sort: "Ordina: %{sort}"
+  a_to_z: "A-Z"
+  z_to_a: "Z-A"
+  team_type: "Tipo di team"
+  membership_type: "Tipo di appartenenza"
+  visibility_type: "Tipo di visibilità"
+  displaying: "Visualizzazione di %{count} team"
+  no_results: "Nessun risultato trovato."
+  private: "Privato"
+  public: "Pubblici"
+  people: "%{count} persone"
+  channels: "%{count} canali"
+  owner: "Proprietario"
+  member: "Membro"
+  guest: "Guest"
+  archived_team: "Archiviati"
+  all_channels_hidden: "Tutti i canali sono nascosti"

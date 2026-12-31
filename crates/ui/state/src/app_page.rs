@@ -371,6 +371,7 @@ mod tests {
             bot_ids: Vec::new(),
             icon_url: None,
             accent_color: None,
+            commands: Vec::new(),
             web_application_resource: None,
             valid_domains: domains.iter().map(|&domain| domain.into()).collect(),
             tabs: tabs

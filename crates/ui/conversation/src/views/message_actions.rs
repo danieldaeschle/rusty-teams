@@ -19,7 +19,7 @@ use super::reaction_pills::quick_reaction;
 use super::reminder_time_dialog::open_reminder_time;
 use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::{icon, symbol};
-use crate::app_state::AppState;
+use crate::app_state::{AppHandle, AppState};
 use crate::emoticons::without_tone;
 use crate::forward_selection::{forward_label, multiple_messages_label, this_message_label};
 use crate::i18n::{tr, tr_with};
@@ -28,6 +28,7 @@ use crate::reminders::ReminderChoice;
 use crate::rows::{ReadBy, reaction_glyph};
 use crate::share_outlook::share_to_outlook_label;
 use crate::theme::{self, ElevatedSurface as _};
+use app_cards::views::dialog_overlay::app_icon;
 use app_widgets::views::delegate_menu::delegate_entries;
 pub use app_widgets::views::delegate_menu::{Action, DelegateEntry};
 
@@ -44,12 +45,22 @@ const QUICK_REACTION_SIZE: f32 = 18.;
 const READ_BY_HEIGHT: f32 = 320.;
 const DELEGATE_AGENT_SIZE: f32 = 11.;
 const REMIND_ITEM_WIDTH: f32 = 188.;
+const APP_ICON_SIZE: f32 = 18.;
+const APP_ICON_RADIUS: f32 = 4.;
 const ADD_REACTION_ICON: f32 = 15.;
 const ADD_REACTION_EXTRA_WIDTH: f32 = 8.;
 
 /// Sets a reminder at the time the menu showed for the picked choice.
 pub type RemindAction = Rc<dyn Fn(chrono::DateTime<chrono::Utc>, &mut Window, &mut App)>;
 pub type OpenChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub struct AppActionEntry {
+    pub title: String,
+    pub app_name: String,
+    pub icon_url: Option<String>,
+    pub start: Action,
+}
 
 pub struct MessageMenu {
     pub app: Entity<AppState>,
@@ -81,6 +92,8 @@ pub struct MessageMenu {
     pub read_by: Option<ReadBy>,
     /// Only on a channel post: its thread in a window of its own.
     pub pop_out: Option<Action>,
+    /// What apps offer for the message.
+    pub app_actions: Vec<AppActionEntry>,
     pub delegate: Vec<DelegateEntry>,
     pub manage_agents: Option<Action>,
     pub pin: OpenChange,
@@ -294,6 +307,7 @@ pub struct MenuActions {
     read_by: Option<ReadBy>,
     pop_out: Option<Action>,
     share_to_outlook: Option<Action>,
+    app_actions: Vec<AppActionEntry>,
     delegate: Vec<DelegateEntry>,
     manage_agents: Option<Action>,
 }
@@ -325,6 +339,7 @@ impl MenuActions {
             read_by: menu.read_by.clone(),
             pop_out: menu.pop_out.clone(),
             share_to_outlook: menu.share_to_outlook.clone(),
+            app_actions: menu.app_actions.clone(),
             delegate: menu.delegate.clone(),
             manage_agents: menu.manage_agents.clone(),
         }
@@ -542,6 +557,16 @@ impl MenuActions {
                 },
             );
         }
+        if !self.app_actions.is_empty() {
+            let entries = self.app_actions.clone();
+            popup = popup.submenu_with_icon(
+                Some(IconName::LayoutGrid.into()),
+                tr("card.more_actions"),
+                window,
+                cx,
+                move |submenu, _, _| entries.iter().cloned().fold(submenu, app_action),
+            );
+        }
         if let Some(delete) = self.delete.clone() {
             popup = popup
                 .separator()
@@ -549,6 +574,34 @@ impl MenuActions {
         }
         popup
     }
+}
+
+fn app_action(popup: PopupMenu, entry: AppActionEntry) -> PopupMenu {
+    let AppActionEntry {
+        title,
+        app_name,
+        icon_url,
+        start,
+    } = entry;
+    let spoken = joined([title.clone(), app_name.clone()]);
+    popup.item(
+        PopupMenuItem::element(move |_, cx| {
+            let state = cx.global::<AppHandle>().0.read(cx);
+            h_flex()
+                .gap(px(8.))
+                .items_center()
+                .child(app_icon(
+                    state,
+                    icon_url.as_deref(),
+                    &app_name,
+                    APP_ICON_SIZE,
+                    APP_ICON_RADIUS,
+                ))
+                .child(title.clone())
+        })
+        .aria_label(spoken)
+        .on_click(move |_, window, cx| start(window, cx)),
+    )
 }
 
 fn more_button(menu: &MessageMenu, cx: &App) -> AnyElement {

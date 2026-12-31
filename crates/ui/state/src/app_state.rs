@@ -158,6 +158,11 @@ pub enum AppEvent {
     Directory,
     Cards(String),
     TaskDialog,
+    /// An app made a card for the message box that asked for it.
+    AppCard {
+        run: Box<crate::app_commands::CommandRun>,
+        card: teams_core::OutgoingCard,
+    },
     Typing,
     LocalPreviews,
     /// Drafts from another Teams client replaced local ones.
@@ -394,6 +399,7 @@ pub struct AppState {
     pub copilot_refused: bool,
     /// Whether the licence includes Copilot: what Teams last said, `None` before it ever did.
     pub copilot_licence: Option<bool>,
+    pub send_suggestions: crate::send_suggestion::SendSuggestions,
     pub directory: Directory,
     pub collapsed: HashSet<String>,
     pub expanded_lists: HashSet<String>,
@@ -438,6 +444,8 @@ pub struct AppState {
     pub url_dialog_window: Option<AnyWindowHandle>,
     pub bot_apps: HashMap<String, Vec<ChatApp>>,
     pub bot_apps_pending: HashSet<String>,
+    /// The apps with an action on a message by conversation, `None` while they are read.
+    pub message_apps: HashMap<String, Option<Vec<ChatApp>>>,
     /// Empty while loading.
     pub user_apps: Option<Vec<ChatApp>>,
     pub notice: Option<Notice>,
@@ -469,6 +477,8 @@ pub struct AppState {
     pub manage_team: Option<crate::manage_team::ManageTeam>,
     pub(crate) channel_about: Option<crate::channel_about::ChannelAbout>,
     pub join_teams: Option<crate::join_teams::JoinTeams>,
+    pub page_news: crate::page_news::RecentNews,
+    pub all_teams: Option<crate::all_teams::AllTeams>,
     /// `None` when the organization does not let the user create teams, or did not tell yet.
     pub team_creation: Option<teams_core::TeamCreation>,
     pub(crate) team_creation_known: bool,
@@ -1015,6 +1025,7 @@ impl AppState {
             mode,
             copilot_refused: false,
             copilot_licence,
+            send_suggestions: Default::default(),
             directory: Directory::default(),
             collapsed: HashSet::new(),
             expanded_lists: HashSet::new(),
@@ -1042,6 +1053,7 @@ impl AppState {
             url_dialog_window: None,
             bot_apps: HashMap::new(),
             bot_apps_pending: HashSet::new(),
+            message_apps: HashMap::new(),
             user_apps: None,
             notice: None,
             waiting_notice: None,
@@ -1069,6 +1081,8 @@ impl AppState {
             manage_team: None,
             channel_about: None,
             join_teams: None,
+            page_news: Default::default(),
+            all_teams: None,
             team_creation: None,
             team_creation_known: false,
             tag_policy: None,
@@ -2404,6 +2418,7 @@ impl AppState {
         let left_quick_view = self.quick_view.take().is_some();
         let left_manage_team = self.manage_team.take().is_some();
         let left_join_teams = self.join_teams.take().is_some();
+        let left_all_teams = self.all_teams.take().is_some();
         let left_search_page = self.search_page.take().is_some();
         let left_organization = self.organization.take().is_some();
         let left_document = self.document.take().is_some();
@@ -2411,6 +2426,7 @@ impl AppState {
         left_quick_view
             || left_manage_team
             || left_join_teams
+            || left_all_teams
             || left_search_page
             || left_organization
             || left_contacts
@@ -3492,6 +3508,7 @@ impl AppState {
         self.new_chat = false;
         self.search_page = None;
         self.organization = None;
+        self.all_teams = None;
         self.contacts.open = false;
         self.document = None;
         self.app_page = None;
@@ -3516,6 +3533,7 @@ impl AppState {
         self.quick_view = None;
         self.search_page = None;
         self.organization = None;
+        self.all_teams = None;
         self.contacts.open = false;
         self.document = None;
         self.app_page = None;
@@ -3784,6 +3802,7 @@ impl AppState {
         self.sidebar_load.local_change();
         if let Ok(sidebar) = self.store.sidebar() {
             self.sidebar = sidebar;
+            self.refresh_all_teams();
             name_general_channels(&mut self.sidebar);
             self.clear_badges_of_read_marks_on_their_way();
             self.apply_bot_titles();
@@ -3804,6 +3823,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.sidebar = loaded.sidebar;
+        self.refresh_all_teams();
         name_general_channels(&mut self.sidebar);
         self.clear_badges_of_read_marks_on_their_way();
         self.apply_bot_titles();

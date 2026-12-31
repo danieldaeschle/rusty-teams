@@ -507,6 +507,72 @@
       "path": "beta/chats/{conversation}/apps/entitlements/{app}",
       "body": null
     },
+    "search in an app": {
+      "source": "Teams web chunk 732464 and message-extension-flyout-popup-container, `composeExtension/query` (static trace)",
+      "method": "POST",
+      "path": "v1/agents/28:bot/invoke",
+      "body": {
+        "name": "composeExtension/query",
+        "appId": "app",
+        "imdisplayname": "<string>",
+        "userAadToken": "<string>",
+        "conversation": { "id": "19:chat@thread.v2" },
+        "value": {
+          "commandId": "find",
+          "parameters": [{ "name": "text", "value": "release" }],
+          "queryOptions": { "skip": 0, "count": 25 }
+        }
+      }
+    },
+    "pick a result of an app": {
+      "source": "Teams web chunk 273485, `composeExtension/selectItem` with the value of the card's tap (static trace)",
+      "method": "POST",
+      "path": "v1/agents/28:bot/invoke",
+      "body": {
+        "name": "composeExtension/selectItem",
+        "appId": "app",
+        "imdisplayname": "<string>",
+        "userAadToken": "<string>",
+        "conversation": { "id": "19:chat@thread.v2" },
+        "value": { "id": 1 }
+      }
+    },
+    "open an app's action on a message": {
+      "source": "Teams web chunk 732464, `composeExtension/fetchTask` with commandContext message (static trace)",
+      "method": "POST",
+      "path": "v1/agents/28:bot/invoke",
+      "body": {
+        "name": "composeExtension/fetchTask",
+        "appId": "app",
+        "imdisplayname": "<string>",
+        "userAadToken": "<string>",
+        "conversation": { "id": "19:chat@thread.v2" },
+        "value": {
+          "commandId": "find",
+          "commandContext": "message",
+          "context": { "theme": "dark" },
+          "messagePayload": { "id": "5" }
+        }
+      }
+    },
+    "submit an app's action": {
+      "source": "Teams web chunk 732464, `composeExtension/submitAction` (static trace)",
+      "method": "POST",
+      "path": "v1/agents/28:bot/invoke",
+      "body": {
+        "name": "composeExtension/submitAction",
+        "appId": "app",
+        "imdisplayname": "<string>",
+        "userAadToken": "<string>",
+        "conversation": { "id": "19:chat@thread.v2" },
+        "value": {
+          "commandId": "find",
+          "commandContext": "compose",
+          "context": { "theme": "default" },
+          "data": { "title": "Plan" }
+        }
+      }
+    },
     "accept the chat of a person": {
       "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `acceptlist/manage`",
       "service": "middle tier",
@@ -645,6 +711,14 @@
       "path": "v1/users/ME/conversations/{conversation}/properties?name=historyHiddenTime",
       "body": {
         "historyHiddenTime": "<string>"
+      }
+    },
+    "no suggested send time for a while": {
+      "source": "web worker inner~2 `tl` (chatScheduleSuggestionSuppress), `setConversationProperty` with the suggested time as ISO text (static trace)",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=chatScheduleSuggestionSuppressUntil",
+      "body": {
+        "chatScheduleSuggestionSuppressUntil": "<string>"
       }
     },
     "mute a chat": {

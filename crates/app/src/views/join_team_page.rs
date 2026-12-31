@@ -1,6 +1,8 @@
 //! "Join a team", laid out like in Teams: search and the kind of list on the left, cards on the right.
 
-use app_ui_kit::spoken::{read_news, read_text};
+use app_ui_kit::spoken::{
+    SpokenControl as _, announcement, counted, read_heading, read_news, read_text,
+};
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
@@ -83,6 +85,9 @@ impl JoinTeamList {
 fn list_row(id: &'static str, label: String, selected: bool) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Tab)
+        .aria_label(label.clone())
+        .aria_selected(selected)
         .mx(px(6.))
         .px(px(10.))
         .h(px(36.))
@@ -124,13 +129,12 @@ impl Render for JoinTeamList {
                     .items_center()
                     .child(back)
                     .child(
-                        div()
+                        read_heading("join-team-title", tr("join_team.discover"))
                             .min_w_0()
                             .truncate()
                             .text_size(theme::text_heading())
                             .font_weight(FontWeight::BOLD)
-                            .text_color(theme::text())
-                            .child(tr("join_team.discover")),
+                            .text_color(theme::text()),
                     ),
             )
             .child(
@@ -152,24 +156,29 @@ impl Render for JoinTeamList {
                             .child(Input::new(&self.search).appearance(false).bordered(false)),
                     ),
             )
-            .when(searching, |list| {
-                list.child(list_row(
-                    "join-team-results",
-                    tr("join_team.search_results"),
-                    true,
-                ))
-            })
             .child(
-                list_row(
-                    "join-team-suggested",
-                    tr("join_team.teams_for_you"),
-                    !searching,
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.search
-                        .update(cx, |search, cx| search.set_value("", window, cx));
-                    this.search_soon(cx);
-                })),
+                v_flex()
+                    .id("join-team-lists")
+                    .role(Role::TabList)
+                    .when(searching, |lists| {
+                        lists.child(list_row(
+                            "join-team-results",
+                            tr("join_team.search_results"),
+                            true,
+                        ))
+                    })
+                    .child(
+                        list_row(
+                            "join-team-suggested",
+                            tr("join_team.teams_for_you"),
+                            !searching,
+                        )
+                        .on_press(cx.listener(|this, _, window, cx| {
+                            this.search
+                                .update(cx, |search, cx| search.set_value("", window, cx));
+                            this.search_soon(cx);
+                        })),
+                    ),
             )
     }
 }
@@ -206,7 +215,7 @@ impl JoinTeamPage {
             .update(cx, |state, cx| state.join_team_with_code(&code, cx));
     }
 
-    fn code_card(&self, step: Option<JoinStep>, cx: &mut Context<Self>) -> Div {
+    fn code_card(&self, step: Option<JoinStep>, cx: &mut Context<Self>) -> Stateful<Div> {
         let empty = self.code.read(cx).value().trim().is_empty();
         let image = div()
             .size(px(CARD_IMAGE))
@@ -216,7 +225,7 @@ impl JoinTeamPage {
             .rounded(px(CARD_IMAGE_RADIUS))
             .bg(theme::popup())
             .child(icon(IconName::Hash, 32., theme::text_soft()));
-        card(image, tr("join_team.with_code"))
+        card("join-with-code".into(), image, tr("join_team.with_code"))
             .child(
                 div()
                     .w_full()
@@ -238,7 +247,12 @@ impl JoinTeamPage {
             )
     }
 
-    fn team_card(&self, team: &JoinableTeam, step: Option<JoinStep>) -> Stateful<Div> {
+    fn team_card(
+        &self,
+        team: &JoinableTeam,
+        step: Option<JoinStep>,
+        window: &Window,
+    ) -> Stateful<Div> {
         let (app, group_id) = (self.app.clone(), team.group_id.clone());
         let group = SharedString::from(format!("join-team-{}", team.group_id));
         let image = team_avatar(
@@ -262,26 +276,27 @@ impl JoinTeamPage {
         let button = Button::new(SharedString::from(format!("{group}-button")))
             .small()
             .label(join_label(step))
+            .accessibility_label(counted(&join_label(step), &team.name))
             .disabled(matches!(step, Some(JoinStep::Joining | JoinStep::Joined)))
             .on_click(move |_, _, cx| {
                 app.update(cx, |state, cx| state.join_public_team(&group_id, cx))
             });
-        // The button shows on hover, as in Teams, and stays once the user pressed it.
+        // The button shows on hover, as in Teams, and stays once the user pressed it. A screen
+        // reader has no pointer to hover with.
+        let on_hover = step.is_none() && !window.is_a11y_active();
         let button = div()
-            .when(step.is_none(), |button| {
+            .when(on_hover, |button| {
                 button
                     .invisible()
                     .group_hover(group.clone(), |button| button.visible())
             })
             .child(button);
-        card(image, team.name.clone())
-            .id(group.clone())
+        card(group.clone(), image, team.name.clone())
             .group(group)
             .child(
-                div()
+                read_text("join-team-public", tr("join_team.public"))
                     .text_size(theme::text_small())
-                    .text_color(theme::text_soft())
-                    .child(tr("join_team.public")),
+                    .text_color(theme::text_soft()),
             )
             .child(text)
             .child(div().flex_1())
@@ -289,7 +304,7 @@ impl JoinTeamPage {
     }
 }
 
-fn join_label(step: Option<JoinStep>) -> String {
+pub(super) fn join_label(step: Option<JoinStep>) -> String {
     tr(match step {
         Some(JoinStep::Joining) => "join_team.joining",
         Some(JoinStep::Joined) => "join_team.joined",
@@ -298,15 +313,16 @@ fn join_label(step: Option<JoinStep>) -> String {
 }
 
 fn warning(text: String) -> Stateful<Div> {
-    read_news("join-team-problem", text)
+    read_text("join-team-problem", text)
         .w_full()
         .text_center()
         .text_size(theme::text_small())
         .text_color(theme::red())
 }
 
-fn card(image: impl IntoElement, title: String) -> Div {
+fn card(id: SharedString, image: impl IntoElement, title: String) -> Stateful<Div> {
     v_flex()
+        .id(id)
         .w(px(CARD_WIDTH))
         .h(px(CARD_HEIGHT))
         .flex_none()
@@ -317,29 +333,40 @@ fn card(image: impl IntoElement, title: String) -> Div {
         .bg(theme::surface_raised())
         .child(image)
         .child(
-            div()
+            read_heading("join-team-name", title)
                 .w_full()
                 .text_center()
                 .truncate()
                 .text_size(theme::text_body())
                 .font_weight(FontWeight::BOLD)
-                .text_color(theme::text())
-                .child(title),
+                .text_color(theme::text()),
         )
 }
 
-fn notice(text: String) -> Div {
-    div()
+fn notice(text: String) -> Stateful<Div> {
+    read_news("join-team-notice", text)
         .w_full()
         .py(px(32.))
         .text_center()
         .text_size(theme::text_label())
         .text_color(theme::text_muted())
-        .child(text)
+}
+
+/// How many teams the list shows now.
+fn list_news(suggested: bool, teams: &TeamsLoad) -> Option<AnyElement> {
+    let TeamsLoad::Loaded(teams) = teams else {
+        return None;
+    };
+    let list = tr(match suggested {
+        true => "join_team.teams_for_you",
+        false => "join_team.search_results",
+    });
+    (!teams.is_empty())
+        .then(|| announcement("join-team-count", counted(&list, teams.len())).into_any_element())
 }
 
 impl Render for JoinTeamPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(open) = self.app.read(cx).join_teams.clone() else {
             return div().into_any_element();
         };
@@ -361,7 +388,7 @@ impl Render for JoinTeamPage {
             }
             TeamsLoad::Loaded(teams) => cards.extend(teams.iter().map(|team| {
                 let step = open.steps.get(&team.group_id).copied();
-                self.team_card(team, step).into_any_element()
+                self.team_card(team, step, window).into_any_element()
             })),
         }
         v_flex()
@@ -389,7 +416,8 @@ impl Render for JoinTeamPage {
                             .gap(px(CARD_GAP))
                             .children(cards),
                     )
-                    .children(text.map(notice)),
+                    .children(text.map(notice))
+                    .children(list_news(suggested, &open.teams)),
             )
             .into_any_element()
     }

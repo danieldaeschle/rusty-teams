@@ -1403,6 +1403,7 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_channels(&channels);
     let _ = store.set_channel_shares("demo-team-1", &[DEMO_SHARED_CHANNEL.to_owned()]);
     let _ = store.replace_team_layout(&demo_team_layout(&channels));
+    let _ = teams_core::save_teams_about(store, &demo_teams_about());
     let _ = store.replace_channel_mentions(
         &DEMO_CHANNEL_MENTIONS
             .iter()
@@ -2148,6 +2149,22 @@ fn bot_messages() -> Vec<MessageRecord> {
     messages
 }
 
+/// `TEAMS_DEMO_SEND_SUGGESTION`: the other person works tomorrow, not today.
+pub(crate) fn send_suggestion() -> Option<teams_core::SendSuggestion> {
+    std::env::var_os("TEAMS_DEMO_SEND_SUGGESTION")?;
+    let tomorrow = Utc::now().date_naive().succ_opt()?;
+    Some(teams_core::SendSuggestion {
+        hours: graph::MailboxWorkingHours {
+            days: vec![chrono::Datelike::weekday(&tomorrow)],
+            start: chrono::NaiveTime::from_hms_opt(7, 0, 0)?,
+            end: chrono::NaiveTime::from_hms_opt(16, 0, 0)?,
+            time_zone: Some("UTC".to_owned()),
+            locale: None,
+        },
+        quiet_until: None,
+    })
+}
+
 /// A card asking for the full width as Teams documents it, with a stretched bar across it.
 fn full_width_card() -> serde_json::Value {
     let (option, _, percent) = POLL_RESULTS[0];
@@ -2435,6 +2452,7 @@ fn bot_app() -> ChatApp {
         // The demo page dialog shows example.com.
         valid_domains: vec!["example.com".to_owned()],
         tabs: Vec::new(),
+        commands: Vec::new(),
     }
 }
 
@@ -2442,6 +2460,10 @@ pub async fn card_answer(task: CardTask) -> CardAnswer {
     tokio::time::sleep(CARD_ANSWER_DELAY).await;
     let data = match task {
         CardTask::Feedback(..) => return Ok((CardActionOutcome::Sent, None)),
+        CardTask::Command(run, step) => {
+            let outcome = crate::demo_apps::answer(step).await?.into();
+            return Ok((outcome, Some(run.recipient())));
+        }
         CardTask::FeedbackForm(_) => return Err("Not supported".to_owned()),
         CardTask::Submit(_) => {
             return Ok((
@@ -3175,6 +3197,34 @@ fn demo_access(channel: &ChannelRecord) -> store::ChannelAccess {
         post_lock: lock,
         reply_lock: lock,
     }
+}
+
+fn demo_teams_about() -> teams_core::TeamsAbout {
+    use teams_core::TeamRole::{Guest, Member, Owner};
+    [
+        ("demo-team-1", "Runs the shared services", false, 24, Owner),
+        ("demo-team-2", "Plans what is built next", true, 11, Member),
+        ("demo-team-3", "On call and runbooks", true, 8, Member),
+        (
+            "demo-team-4",
+            "Projects that ended in 2025",
+            false,
+            37,
+            Guest,
+        ),
+    ]
+    .into_iter()
+    .map(|(id, description, private, people, role)| {
+        let about = teams_core::TeamAbout {
+            description: description.to_owned(),
+            private: Some(private),
+            people,
+            role,
+            archived: false,
+        };
+        (id.to_owned(), about)
+    })
+    .collect()
 }
 
 fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {

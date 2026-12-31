@@ -173,6 +173,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
         }],
         importance: Default::default(),
         share_in_main: false,
+        cards: Vec::new(),
     };
     let extras = outgoing.extras();
     assert_eq!(extras.images[0].content_type, "image/png");
@@ -220,6 +221,7 @@ fn outgoing_with(
         files: Vec::new(),
         importance: Default::default(),
         share_in_main: false,
+        cards: Vec::new(),
     }
 }
 
@@ -6192,6 +6194,76 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_time_is_suggested_while_the_other_person_does_not_work(cx: &mut TestAppContext) {
+        use super::ComposerEvent;
+        use chrono::Datelike as _;
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        let (handle, composer) = demo_composer(cx);
+        let chat = "demo-chat-mara";
+        let tomorrow = chrono::Utc::now().date_naive().succ_opt().unwrap();
+        let known = teams_core::SendSuggestion {
+            hours: graph::MailboxWorkingHours {
+                days: vec![tomorrow.weekday()],
+                start: chrono::NaiveTime::from_hms_opt(7, 0, 0).unwrap(),
+                end: chrono::NaiveTime::from_hms_opt(16, 0, 0).unwrap(),
+                time_zone: Some("UTC".to_owned()),
+                locale: None,
+            },
+            quiet_until: None,
+        };
+        let answer = teams_core::SendSuggestionAnswer::Known(known);
+        let app = cx.update(|cx| composer.read(cx).app.clone());
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation(chat, window, cx);
+                composer.set_text("Can you look at the plan?", window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let redrawn = Rc::new(Cell::new(false));
+        let redraws = redrawn.clone();
+        let _redraws = cx.update(|cx| cx.observe(&composer, move |_, _| redraws.set(true)));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.send_suggestions.keep(chat, answer);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        assert!(redrawn.get(), "the answer came after the last key press");
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let events = sent.clone();
+        let _events = cx.update(|cx| {
+            cx.subscribe(&composer, move |_, event: &ComposerEvent, _| {
+                if let ComposerEvent::Schedule { send_at, .. } = event {
+                    events.borrow_mut().push(*send_at);
+                }
+            })
+        });
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation(chat, window, cx);
+                composer.set_text("Hi", window, cx);
+                assert_eq!(composer.suggested_send_time(cx), None);
+                composer.set_text("Can you look at the plan?", window, cx);
+                let at = composer.suggested_send_time(cx).expect("a time");
+                assert_eq!(at.with_timezone(&chrono::Utc).date_naive(), tomorrow);
+                composer.schedule_at(at, window, cx);
+                composer.fail_schedule(cx);
+                assert_eq!(composer.suggested_send_time(cx), Some(at));
+                composer.submit_current(window, cx);
+                composer.set_text("And the other one too?", window, cx);
+                assert_eq!(composer.suggested_send_time(cx), None);
+            });
+        })
+        .unwrap();
+        assert_eq!(sent.borrow().len(), 1);
+    }
+
+    #[gpui_kit::test]
     fn an_edit_takes_its_own_attachments_and_gives_those_of_the_draft_back(
         cx: &mut TestAppContext,
     ) {
@@ -6234,6 +6306,7 @@ two https://c.d"
                     files: Vec::new(),
                     importance: Default::default(),
                     share_in_main: false,
+                    cards: Vec::new(),
                 };
                 composer.set_text("half reply", window, cx);
                 composer.begin_edit(draft, window, cx);
@@ -6241,8 +6314,24 @@ two https://c.d"
         })
         .unwrap();
         cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.add_app_card(
+                    teams_core::OutgoingCard {
+                        id: "card".to_owned(),
+                        app_id: "app".to_owned(),
+                        app_name: "Task Board".to_owned(),
+                        app_icon: None,
+                        content_type: "application/vnd.microsoft.card.adaptive".to_owned(),
+                        content: "{}".to_owned(),
+                    },
+                    cx,
+                )
+            });
+        });
+        cx.update(|cx| {
             let composer = composer.read(cx);
             assert!(composer.tray.items().is_empty());
+            assert!(composer.outgoing(cx).unwrap().cards.is_empty());
             let outgoing = composer.outgoing(cx).unwrap();
             assert!(outgoing.files.is_empty());
             assert_eq!(outgoing.text(), "old");
@@ -6266,6 +6355,7 @@ two https://c.d"
                 assert_eq!(outgoing.importance, store::MessageImportance::High);
                 composer.cancel_edit(window, cx);
                 assert_eq!(composer.importance, store::MessageImportance::Normal);
+                assert_eq!(composer.outgoing(cx).unwrap().cards.len(), 1);
             });
         })
         .unwrap();
@@ -6389,6 +6479,7 @@ two https://c.d"
                     files: Vec::new(),
                     importance: Default::default(),
                     share_in_main: false,
+                    cards: Vec::new(),
                 };
                 composer.begin_edit(draft, window, cx);
             });
@@ -6442,6 +6533,7 @@ two https://c.d"
                     files: Vec::new(),
                     importance: Default::default(),
                     share_in_main: false,
+                    cards: Vec::new(),
                 };
                 composer.begin_edit(draft, window, cx);
                 composer.edit_as_post(Some("Release plan"), window, cx);
@@ -7157,6 +7249,7 @@ two https://c.d"
                     files: Vec::new(),
                     importance: Default::default(),
                     share_in_main: false,
+                    cards: Vec::new(),
                 };
                 composer.begin_edit(draft, window, cx);
             });
@@ -7941,6 +8034,7 @@ two https://c.d"
             files: Vec::new(),
             importance: Default::default(),
             share_in_main: false,
+            cards: Vec::new(),
         };
         let item = gpui_kit::ClipboardItem::new_string("pasted".to_owned());
         super::super::upload::TEST_CLIPBOARD_HTML.with(|html| {

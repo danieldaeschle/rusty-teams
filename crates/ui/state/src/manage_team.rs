@@ -183,6 +183,7 @@ impl AppState {
         self.document = None;
         self.app_page = None;
         self.join_teams = None;
+        self.page_news.clear();
         self.manage_team = Some(ManageTeam {
             team_id: team_id.to_owned(),
             team_name,

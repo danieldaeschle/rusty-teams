@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use super::actions::{NewChat, OpenSearch, OpenSwitcher, ReplyToHovered, ToggleCallMute};
 use super::activity_panel::{ActivityPanel, ActivityPanelEvent};
+use super::all_teams_view::AllTeamsView;
 use super::app_hooks::{AppHooks, UserInputHandle, pop_out_conversation};
 use super::app_page::AppPageView;
 use super::calendar_event_dialog::{EventPeek, EventPeekEvent};
@@ -34,6 +35,7 @@ use super::lightbox::Lightbox;
 use super::manage_team_page::ManageTeamPage;
 use super::notice_toast::NoticeToasts;
 use super::organization_view::OrganizationView;
+use super::page_news::PageNewsView;
 use super::profile_card::{ProfileCard, ProfileCardEvent};
 use super::quick_view_pane::{QuickViewEvent, QuickViewPane};
 use super::rail::RailView;
@@ -380,6 +382,7 @@ pub struct AppShell {
     search_page: Entity<SearchPageView>,
     organization_view: Entity<OrganizationView>,
     contacts_view: Entity<ContactsView>,
+    all_teams_view: Entity<AllTeamsView>,
     calls_page: Entity<CallsPage>,
     calendar_shown: bool,
     list_shown: bool,
@@ -388,11 +391,13 @@ pub struct AppShell {
     calls_shown: bool,
     organization_shown: bool,
     contacts_shown: bool,
+    all_teams_shown: bool,
     shown_quick_view: Option<QuickView>,
     conversation: Entity<ConversationView>,
     switcher: Option<Entity<Switcher>>,
     notifications: Entity<NotificationCenter>,
     in_app_notifications: Entity<InAppNotifications>,
+    page_news: Entity<PageNewsView>,
     _call_windows: Entity<CallWindows>,
     forward_dialog: Option<Entity<ForwardDialog>>,
     lightbox: Option<Lightbox>,
@@ -599,6 +604,7 @@ impl AppShell {
         let search_page = cx.new(|cx| SearchPageView::new(state.clone(), cx));
         let organization_view = cx.new(|cx| OrganizationView::new(state.clone(), window, cx));
         let contacts_view = cx.new(|cx| ContactsView::new(state.clone(), window, cx));
+        let all_teams_view = cx.new(|cx| AllTeamsView::new(state.clone(), window, cx));
         cx.subscribe_in(
             &search_page,
             window,
@@ -813,6 +819,7 @@ impl AppShell {
             let center = notifications.clone();
             cx.new(|cx| InAppNotifications::new(center, cx))
         };
+        let page_news = cx.new(|cx| PageNewsView::new(state.clone(), cx));
         let user_input = cx.global::<UserInputHandle>().0.clone();
         let escape_observation = cx.observe_keystrokes(|this, event, window, cx| {
             this.user_input.touch();
@@ -827,6 +834,7 @@ impl AppShell {
                     this.state.update(cx, |state, cx| {
                         state.close_organization(cx);
                         state.close_contacts(cx);
+                        state.close_all_teams(cx);
                     });
                 }
             }
@@ -880,6 +888,7 @@ impl AppShell {
             search_page,
             organization_view,
             contacts_view,
+            all_teams_view,
             calls_page,
             calendar_shown: false,
             list_shown: false,
@@ -888,11 +897,13 @@ impl AppShell {
             calls_shown: false,
             organization_shown: false,
             contacts_shown: false,
+            all_teams_shown: false,
             shown_quick_view: None,
             conversation,
             switcher: None,
             notifications,
             in_app_notifications,
+            page_news,
             _call_windows: call_windows,
             forward_dialog: None,
             lightbox: None,
@@ -1980,6 +1991,7 @@ impl AppShell {
         let hides_conversation = state.quick_view.is_some()
             || state.manage_team.is_some()
             || state.join_teams.is_some()
+            || state.all_teams.is_some()
             || state.search_page.is_some()
             || state.organization.is_some()
             || state.contacts.open
@@ -2055,6 +2067,10 @@ impl AppShell {
             }
             None if self.state.read(cx).contacts.open => {
                 let handle = self.contacts_view.read(cx).focus_handle();
+                handle.focus(window, cx);
+            }
+            None if self.all_teams_shown => {
+                let handle = self.all_teams_view.read(cx).focus_handle();
                 handle.focus(window, cx);
             }
             // The search page can cover it while its tab stays chosen.
@@ -2183,6 +2199,7 @@ impl AppShell {
         quick_view_open: bool,
         calls_open: bool,
         manage_team_open: bool,
+        all_teams_open: bool,
         join_team_open: bool,
         search_open: bool,
         organization_open: bool,
@@ -2259,6 +2276,11 @@ impl AppShell {
                     .into_any_element(),
                 _ if manage_team_open => self
                     .manage_team_page
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
+                    .into_any_element(),
+                _ if all_teams_open => self
+                    .all_teams_view
                     .clone()
                     .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
                     .into_any_element(),
@@ -2395,7 +2417,12 @@ impl Render for AppShell {
         let join_team_open = self.sidebar.read(cx).tab() == SidebarTab::Channels
             && !search_open
             && self.state.read(cx).join_teams.is_some();
-        let team_page_open = manage_team_open || join_team_open;
+        let all_teams_open = self.sidebar.read(cx).shows_list()
+            && !page_open
+            && !manage_team_open
+            && !join_team_open
+            && self.state.read(cx).all_teams.is_some();
+        let team_page_open = manage_team_open || join_team_open || all_teams_open;
         let activity_tab = self.sidebar.read(cx).tab() == SidebarTab::Activity;
         let app_page_open =
             activity_tab && !page_open && !team_page_open && self.state.read(cx).app_page.is_some();
@@ -2425,6 +2452,13 @@ impl Render for AppShell {
             window.focus(&self.focus_handle, cx);
         }
         self.contacts_shown = contacts_open;
+        if self.all_teams_shown
+            && !all_teams_open
+            && self.all_teams_view.read(cx).has_focus(window, cx)
+        {
+            window.focus(&self.focus_handle, cx);
+        }
+        self.all_teams_shown = all_teams_open;
         self.list_shown = show_sidebar && !join_team_open && self.sidebar.read(cx).shows_list();
         if !self.list_shown && self.sidebar.read(cx).has_focus(window) {
             window.focus(&self.focus_handle, cx);
@@ -2644,6 +2678,7 @@ impl Render for AppShell {
                     state.close_search_page(cx);
                     state.close_organization(cx);
                     state.close_contacts(cx);
+                    state.close_all_teams(cx);
                     state.close_document(cx);
                     state.close_app_page(cx);
                 });
@@ -2824,6 +2859,7 @@ impl Render for AppShell {
                             quick_view_open,
                             calls_open,
                             manage_team_open,
+                            all_teams_open,
                             join_team_open,
                             search_open,
                             organization_open,
@@ -2853,6 +2889,7 @@ impl Render for AppShell {
             .children(self.profile_card.clone())
             .children(self.citation_card.clone())
             .child(self.in_app_notifications.clone())
+            .child(self.page_news.clone())
             .child(crate::frame_log::probe("last"))
     }
 }

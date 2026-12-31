@@ -4,6 +4,7 @@ use std::sync::atomic::AtomicBool;
 use chatsvc::ams::ClipUpload;
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
+use chatsvc::message_extensions::ExtensionAnswer;
 use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTagSettings, TeamTags};
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::sound_settings::{SoundSettings, SoundSettingsClient};
@@ -40,6 +41,7 @@ use crate::error::{Error, Result};
 use crate::library::FolderDownloadApiError;
 use crate::native::{NativeCache, NativeChats};
 use crate::profile::PersonProfile;
+use crate::send_suggestion::SendSuggestionAnswer;
 
 pub const CHATSVC_CHAT_WRITES: bool = true;
 const URGENT_ACK_EMOTION: &str = "acks";
@@ -650,6 +652,18 @@ pub trait Remote {
         Err(Error::Unsupported("profile cards"))
     }
 
+    async fn send_suggestion(
+        &self,
+        _chat_id: &str,
+        _user_id: &str,
+    ) -> Result<SendSuggestionAnswer> {
+        Err(Error::Unsupported("suggested send times"))
+    }
+
+    async fn quiet_send_suggestion(&self, _chat_id: &str, _until: DateTime<Utc>) -> Result<()> {
+        Err(Error::Unsupported("suggested send times"))
+    }
+
     async fn bot_profiles(&self, _bot_ids: &[String]) -> Result<Vec<BotProfile>> {
         Err(Error::Unsupported("bot profiles"))
     }
@@ -891,6 +905,10 @@ pub trait Remote {
 
     async fn invoke_card(&self, _invoke: InvokeRequest) -> Result<InvokeResponse> {
         Err(Error::Unsupported("card actions"))
+    }
+
+    async fn ask_extension(&self, _invoke: InvokeRequest) -> Result<ExtensionAnswer> {
+        Err(Error::Unsupported("app commands"))
     }
 
     async fn message_links(
@@ -2172,6 +2190,16 @@ impl Remote for Graph {
         crate::profile::load_profile(self, user_id).await
     }
 
+    async fn send_suggestion(&self, chat_id: &str, user_id: &str) -> Result<SendSuggestionAnswer> {
+        crate::send_suggestion::load(self, chat_id, user_id).await
+    }
+
+    async fn quiet_send_suggestion(&self, chat_id: &str, until: DateTime<Utc>) -> Result<()> {
+        Ok(Conversations::new(self.session())
+            .quiet_send_suggestion(chat_id, until)
+            .await?)
+    }
+
     async fn bot_profiles(&self, bot_ids: &[String]) -> Result<Vec<BotProfile>> {
         Ok(BotProfiles::new(self.session()).fetch(bot_ids).await?)
     }
@@ -2482,6 +2510,12 @@ impl Remote for Graph {
 
     async fn invoke_card(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {
         Ok(CardActions::new(self.session()).invoke(invoke).await?)
+    }
+
+    async fn ask_extension(&self, invoke: InvokeRequest) -> Result<ExtensionAnswer> {
+        Ok(CardActions::new(self.session())
+            .ask_extension(invoke)
+            .await?)
     }
 
     async fn message_links(

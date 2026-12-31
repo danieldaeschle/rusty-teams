@@ -344,7 +344,7 @@ fn a_new_team_code_is_not_the_copied_one(cx: &mut TestAppContext) {
         state.show_team_tab(TeamPageTab::Settings, cx);
     });
     show_code(&mut visual, "ab12cd3");
-    assert_eq!(copies(&mut visual, "Copy"), "ab12cd3");
+    assert_eq!(copies(&mut visual, "Team code: Copy"), "ab12cd3");
     show_code(&mut visual, "ef45gh6");
     assert!(!spoken_texts(&mut visual).contains(&"Copied".to_owned()));
 }

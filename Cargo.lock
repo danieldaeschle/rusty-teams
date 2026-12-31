@@ -537,6 +537,7 @@ dependencies = [
  "agents",
  "app-agents-state",
  "app-base",
+ "app-cards",
  "app-people",
  "app-state",
  "app-ui-kit",

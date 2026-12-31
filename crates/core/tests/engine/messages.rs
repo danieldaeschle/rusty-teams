@@ -612,6 +612,7 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
     let extras = MessageExtras {
         new_file_count: 0,
         placed_pictures: Vec::new(),
+        cards: Vec::new(),
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),

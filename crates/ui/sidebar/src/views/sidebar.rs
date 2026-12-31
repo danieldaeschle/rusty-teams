@@ -432,6 +432,13 @@ fn shortcut_item(label: String, shortcut: &'static str) -> PopupMenuItem {
     .aria_label(label)
 }
 
+fn all_teams_item(state: &Entity<AppState>) -> PopupMenuItem {
+    let state = state.clone();
+    PopupMenuItem::new(tr("all_teams.title"))
+        .icon(menu_icon(IconName::Users))
+        .on_click(move |_, _, cx| state.update(cx, |state, cx| state.open_all_teams(cx)))
+}
+
 fn mark_all_read_item(sidebar: &WeakEntity<SidebarView>, read_only: bool) -> PopupMenuItem {
     let sidebar = sidebar.clone();
     shortcut_item(tr("sidebar.mark_all_read"), MARK_ALL_READ_LABEL)
@@ -938,6 +945,7 @@ impl SidebarView {
             state.close_search_page(cx);
             state.close_organization(cx);
             state.close_contacts(cx);
+            state.close_all_teams(cx);
             state.close_document(cx);
             state.close_app_page(cx);
         });
@@ -1173,12 +1181,15 @@ impl SidebarView {
         let state = self.state.clone();
         let read_only = self.state.read(cx).mode.read_only;
         let sidebar = cx.entity().downgrade();
+        let lists_teams =
+            state.read(cx).combined_chat_view() && state.read(cx).supports_all_teams();
         list_menu_button("chat-list-more").dropdown_menu(move |menu, _, cx| {
             let all_collapsed = sidebar
                 .read_with(cx, |sidebar, cx| sidebar.all_sections_collapsed(cx))
                 .unwrap_or(false);
             menu.item(mark_all_read_item(&sidebar, read_only))
                 .item(collapse_all_item(&sidebar, all_collapsed))
+                .when(lists_teams, |menu| menu.item(all_teams_item(&state)))
                 .separator()
                 .item(customize_view_item(&state))
         })
@@ -1187,12 +1198,17 @@ impl SidebarView {
     fn channel_list_menu_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let read_only = self.state.read(cx).mode.read_only;
         let sidebar = cx.entity().downgrade();
+        let state = self.state.clone();
+        let lists_teams = state.read(cx).supports_all_teams();
         list_menu_button("channel-list-more").dropdown_menu(move |menu, _, cx| {
             let all_collapsed = sidebar
                 .read_with(cx, |sidebar, cx| sidebar.all_sections_collapsed(cx))
                 .unwrap_or(false);
             menu.item(mark_all_read_item(&sidebar, read_only))
                 .item(collapse_all_item(&sidebar, all_collapsed))
+                .when(lists_teams, |menu| {
+                    menu.separator().item(all_teams_item(&state))
+                })
         })
     }
 
@@ -2573,13 +2589,7 @@ impl SidebarView {
             let is_open =
                 move |cx: &App| team_expanded(&open_id, &open_view.read(cx).collapsed_teams);
             let (team_menu_state, team_menu_id) = (self.state.clone(), team_id.clone());
-            let team_menu_flags = TeamMenuState {
-                hidden: entry.hidden,
-                can_add_channel: entry.rights.add_channel,
-                can_leave: entry.rights.leave,
-                tags_off: !state.offers_tags(),
-                owner: state.owner_menu(&team_id),
-            };
+            let team_menu_flags = menu_state_of_team(state, entry);
             h_flex()
                 .id(SharedString::from(format!(
                     "{}team-{team_id}",
@@ -3217,7 +3227,17 @@ fn notification_badge(level: ChannelNotificationLevel) -> Option<impl IntoElemen
     Some(icon(name, NOTIFICATION_ICON_SIZE, theme::text_muted()))
 }
 
-fn team_menu(
+pub(super) fn menu_state_of_team(state: &AppState, entry: &SidebarTeam) -> TeamMenuState {
+    TeamMenuState {
+        hidden: entry.hidden,
+        can_add_channel: entry.rights.add_channel,
+        can_leave: entry.rights.leave,
+        tags_off: !state.offers_tags(),
+        owner: state.owner_menu(&entry.team.id),
+    }
+}
+
+pub(super) fn team_menu(
     popup: PopupMenu,
     state: Entity<AppState>,
     team_id: &str,
