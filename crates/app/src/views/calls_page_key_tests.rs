@@ -26,7 +26,7 @@ const ROOM_BELOW: f32 = 8. + 56.;
 const SEARCH: &str = "Filter by name or number";
 
 /// Presses Tab until a row of the list with this ring has the keyboard.
-fn tab_to(visual: &mut VisualTestContext, ring: &'static str) {
+pub(super) fn tab_to(visual: &mut VisualTestContext, ring: &'static str) {
     for _ in 0..60 {
         visual.simulate_keystrokes("tab");
         visual.run_until_parked();
@@ -50,7 +50,7 @@ fn calls(visual: &VisualTestContext, app: &Entity<AppState>) -> Vec<String> {
     })
 }
 
-fn names(rows: &[(String, String)]) -> Vec<String> {
+pub(super) fn names(rows: &[(String, String)]) -> Vec<String> {
     let names = rows.iter().map(|(_, name)| name.clone());
     names.collect()
 }
@@ -93,7 +93,7 @@ fn turn_the_wheel(visual: &mut VisualTestContext, by: f32) {
     visual.run_until_parked();
 }
 
-fn tab_to_name(visual: &mut VisualTestContext, name: &str) {
+pub(super) fn tab_to_name(visual: &mut VisualTestContext, name: &str) {
     let mut tabs = 0;
     while focused_name(visual) != name {
         visual.simulate_keystrokes("tab");
@@ -113,7 +113,7 @@ fn room_around_the_ring(visual: &mut VisualTestContext) -> (f32, f32) {
     )
 }
 
-fn press_mouse(visual: &mut VisualTestContext, tag: &'static str, button: MouseButton) {
+pub(super) fn press_mouse(visual: &mut VisualTestContext, tag: &'static str, button: MouseButton) {
     let at = visual.debug_bounds(tag).expect(tag).center();
     visual.simulate_mouse_down(at, button, Modifiers::default());
     visual.simulate_mouse_up(at, button, Modifiers::default());
@@ -153,6 +153,22 @@ fn the_arrow_keys_go_through_every_call(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_taller_window_has_no_empty_rows(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = history(cx, 1400.);
+    long_history(&mut visual, &app);
+    visual.simulate_resize(size(px(1400.), px(420.)));
+    visual.simulate_keystrokes("end");
+    visual.run_until_parked();
+    visual.simulate_resize(size(px(1400.), px(1400.)));
+    let rows = (0..MANY_CALLS).map(|index| format!("call-copy-{index}"));
+    let drawn = rows.filter_map(|tag| visual.debug_bounds(tag.leak()));
+    let highest = drawn.map(|row| row.top()).min().expect("a row");
+    let search = visual.debug_bounds(CALLS_HISTORY_SEARCH_TAG).unwrap();
+    assert!(highest <= search.bottom() + px(ROOM_ABOVE), "{highest:?}");
+}
+
+#[gpui_kit::test]
 fn enter_shows_the_details_and_back_returns_to_the_call(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     for width in [1400., 1000.] {
@@ -179,7 +195,7 @@ fn enter_shows_the_details_and_back_returns_to_the_call(cx: &mut TestAppContext)
 }
 
 /// The name of the control with the focus.
-fn focused_name(visual: &mut VisualTestContext) -> String {
+pub(super) fn focused_name(visual: &mut VisualTestContext) -> String {
     visual.run_until_parked();
     let tree = visual.update(|window, _| window.debug_a11y_tree_json());
     let tree: serde_json::Value = serde_json::from_str(&tree.unwrap()).unwrap();
@@ -188,10 +204,14 @@ fn focused_name(visual: &mut VisualTestContext) -> String {
     name.unwrap_or_default().to_owned()
 }
 
-/// A focused control is pressed when the key comes up.
 fn press_enter(visual: &mut VisualTestContext) {
-    visual.simulate_keystrokes("enter");
-    let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+    press_key(visual, "enter");
+}
+
+/// A focused control is pressed when the key comes up.
+pub(super) fn press_key(visual: &mut VisualTestContext, key: &str) {
+    visual.simulate_keystrokes(key);
+    let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
     visual.simulate_event(gpui_kit::KeyUpEvent { keystroke });
     visual.run_until_parked();
 }
@@ -342,6 +362,8 @@ fn a_click_leaves_the_keyboard_in_the_search(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let (mut visual, app) = calls_page(cx, 1400.);
     tab_to_name(&mut visual, SEARCH);
+    press_mouse(&mut visual, "call-demo-call-1", MouseButton::Middle);
+    assert_eq!(focused_name(&mut visual), SEARCH);
     click(&mut visual, "call-demo-call-3");
     assert!(
         visual
@@ -350,8 +372,6 @@ fn a_click_leaves_the_keyboard_in_the_search(cx: &mut TestAppContext) {
     );
     assert_eq!(focused_name(&mut visual), SEARCH);
     assert!(visual.debug_bounds(HISTORY_CURSOR_TAG).is_none());
-    press_mouse(&mut visual, "call-demo-call-1", MouseButton::Middle);
-    assert_eq!(focused_name(&mut visual), SEARCH);
     visual.simulate_keystrokes("tab");
     let row = row_with_the_keyboard(&mut visual).1;
     assert!(row.starts_with(&calls(&visual, &app)[2]), "{row}");

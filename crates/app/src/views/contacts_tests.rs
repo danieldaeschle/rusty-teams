@@ -11,7 +11,7 @@ use crate::layout_guard::frames::{collect, mount};
 const FORM: &str = "contact-form";
 const PAGE: &str = "shell/islands/main/contacts-view";
 
-fn contacts_page(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+pub(super) fn contacts_page(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
     // Demo profiles load on their own thread.
     cx.executor().allow_parking();
     cx.update(|cx| cx.set_reduce_motion(true));
