@@ -557,6 +557,9 @@ calls:
     call_options: Opciones de llamada
     meet_now: Reunirse ahora
     stop_sharing: Dejar de compartir
+    pause_sharing: "Pausar el compartir"
+    resume_sharing: "Reanudar uso compartido"
+    sharing_paused: "El uso compartido está en pausa"
     raise_hand: Levantar la mano
     lower_hand: Bajar la mano
     end_meeting_for_all: Finalizar la reunión para todos

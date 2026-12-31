@@ -1007,6 +1007,9 @@ calls:
     call_options: Možnosti hovoru
     meet_now: "Okamžitá schôdza"
     stop_sharing: Zastaviť zdieľanie
+    pause_sharing: "Pozastaviť zdieľanie"
+    resume_sharing: "Pokračovať v zdieľaní"
+    sharing_paused: "Zdieľanie je pozastavené"
     raise_hand: Zdvihnúť ruku
     lower_hand: "Prestať sa hlásiť"
     end_meeting_for_all: Ukončiť schôdzku pre všetkých

@@ -106,7 +106,7 @@ const AVATAR_NAME_GAP: f32 = 12.;
 const NAME_LINE: f32 = 23.;
 const CAPTION_LINE: f32 = 22.;
 /// A longer title leaves the buttons their place in the same line.
-const SHARING_TITLE_MAX_WIDTH: f32 = 800.;
+const SHARING_TITLE_MAX_WIDTH: f32 = 660.;
 pub const SHARING_BANNER_TAG: &str = "shell/islands/main/call-banners/sharing";
 pub const SHARING_STOP_TAG: &str = "shell/islands/main/call-banners/sharing/stop";
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
@@ -1083,18 +1083,32 @@ fn share_button(
         .into_any_element()
 }
 
+pub(super) fn pause_label(paused: bool) -> String {
+    if paused {
+        tr("calls.chrome.resume_sharing")
+    } else {
+        tr("calls.chrome.pause_sharing")
+    }
+}
+
 fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Option<AnyElement> {
     let label = model.local_share_source.as_ref()?.label();
-    let sharing = tr_args(
-        "calls.chrome.sharing_label",
-        &HashMap::from([("label".to_owned(), label.to_string())]),
-    );
+    let paused = model.share_paused;
+    let sharing = if paused {
+        tr("calls.chrome.sharing_paused")
+    } else {
+        tr_args(
+            "calls.chrome.sharing_label",
+            &HashMap::from([("label".to_owned(), label.to_string())]),
+        )
+    };
     let sound_label = if sound {
         tr("calls.chrome.computer_sound_on")
     } else {
         tr("calls.chrome.computer_sound_off")
     };
     let sound_app = app.clone();
+    let pause_app = app.clone();
     let app = app.clone();
     Some(
         call_banner("call-sharing-banner", theme::accent(), theme::on_accent())
@@ -1135,6 +1149,26 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
                             .on_press(move |_, _, cx| {
                                 sound_app
                                     .update(cx, |state, cx| state.set_call_share_sound(!sound, cx))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("call-sharing-pause")
+                            .max_w_full()
+                            .min_h(px(26.))
+                            .py(px(2.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(theme::on_accent().opacity(0.2))
+                            .cursor_pointer()
+                            .hover(|button| button.opacity(0.9))
+                            .button_named(pause_label(paused))
+                            .child(div().min_w_0().text_center().child(pause_label(paused)))
+                            .on_press(move |_, _, cx| {
+                                pause_app
+                                    .update(cx, |state, cx| state.pause_call_share(!paused, cx))
                             }),
                     )
                     .child(

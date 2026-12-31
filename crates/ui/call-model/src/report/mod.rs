@@ -199,7 +199,9 @@ impl CallRecorder {
                 self.confirm("mute");
             }
             CallUpdate::Camera(_) => self.confirm("camera"),
-            CallUpdate::LocalShare(_) | CallUpdate::ShareSound(_) => self.confirm("share"),
+            CallUpdate::LocalShare(_) | CallUpdate::ShareSound(_) | CallUpdate::SharePaused(_) => {
+                self.confirm("share")
+            }
             CallUpdate::Hold(state) => {
                 self.states
                     .push((at_ms, format!("hold {}", hold_name(*state))));
@@ -323,6 +325,7 @@ fn describe(command: &CallCommand) -> Option<(&'static str, String)> {
             format!("start {}", format!("{:?}", source.kind).to_lowercase()),
         ),
         StopShare => ("share", "stop".to_owned()),
+        PauseShare(on) => ("share", (if *on { "pause" } else { "resume" }).to_owned()),
         SetShareSound(on) => ("share", format!("sound {}", on_off(*on))),
         SetShareMotion(on) => ("share", format!("motion {}", on_off(*on))),
         SetShareStandout(on) => ("share", format!("standout {}", on_off(*on))),

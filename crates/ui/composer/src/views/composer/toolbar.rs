@@ -542,6 +542,37 @@ impl Composer {
         editor.draft_text = text.to_owned();
         true
     }
+    /// A web address pasted over a selected text becomes its link. A selected address is replaced:
+    /// it would show another address than it opens.
+    pub(super) fn paste_link(
+        &mut self,
+        pasted: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let pasted = pasted.trim();
+        let selection = self.selection(cx);
+        if selection.is_empty()
+            || self.in_table(window, cx)
+            || !super::render::looks_like_url(pasted)
+        {
+            return false;
+        }
+        let Some(url) = link_url(pasted) else {
+            return false;
+        };
+        let range = self.link_range(&selection);
+        let shown = self.draft.text()[range.clone()].trim();
+        let only_objects = shown
+            .chars()
+            .all(|character| character.is_whitespace() || NOT_IN_LINK_TEXT.contains(&character));
+        if only_objects || super::render::looks_like_url(shown) || self.mention_touches(&range, cx)
+        {
+            return false;
+        }
+        self.relink(range, &url, selection, window, cx);
+        true
+    }
     /// Links `range` to `url` or takes its link away, the text stays.
     fn relink(
         &mut self,

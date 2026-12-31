@@ -1007,6 +1007,9 @@ calls:
     call_options: Anrufoptionen
     meet_now: Jetzt besprechen
     stop_sharing: Freigabe beenden
+    pause_sharing: "Freigabe anhalten"
+    resume_sharing: "Freigabe fortsetzen"
+    sharing_paused: "Die Freigabe ist pausiert"
     raise_hand: Hand heben
     lower_hand: Hand senken
     end_meeting_for_all: Besprechung für alle beenden

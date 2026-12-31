@@ -184,6 +184,11 @@ pub(super) fn settle_share_pause(
     control: &mut CallControl,
     timeline: &Timeline,
 ) {
+    let frozen = s.local_video.share_frozen();
+    if frozen != s.shown_share_paused {
+        s.shown_share_paused = frozen;
+        control.send(CallUpdate::SharePaused(frozen));
+    }
     let paused = s.direct_hold(control);
     pause_share(s, paused, timeline);
     if paused && let Some(next) = &s.next {
@@ -1145,6 +1150,13 @@ pub(super) async fn on_command(
         Some(CallCommand::SetShareSound(on)) => {
             s.share_sound_wanted = on;
             sync_share_software_audio(s, options, live, control, timeline);
+        }
+        Some(CallCommand::PauseShare(paused)) => {
+            if s.local_video.freeze_share(paused) {
+                let detail = if paused { "paused" } else { "resumed" };
+                timeline.record("screen share", detail);
+                sync_share_software_audio(s, options, live, control, timeline);
+            }
         }
         Some(CallCommand::RefreshShareSources) => {
             refresh_share_sources(control.updates(), options.video, true)

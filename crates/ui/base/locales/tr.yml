@@ -1007,6 +1007,9 @@ calls:
     call_options: Arama seçenekleri
     meet_now: "Şimdi toplantı yapın"
     stop_sharing: Paylaşımı durdur
+    pause_sharing: "Paylaşımı duraklat"
+    resume_sharing: "Paylaşımı sürdür"
+    sharing_paused: "Paylaşım duraklatıldı"
     raise_hand: El kaldır
     lower_hand: Eli indir
     end_meeting_for_all: Toplantıyı herkes için sonlandır

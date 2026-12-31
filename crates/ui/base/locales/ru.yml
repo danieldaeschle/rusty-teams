@@ -1007,6 +1007,9 @@ calls:
     call_options: Параметры звонка
     meet_now: Начать собрание сейчас
     stop_sharing: Остановить демонстрацию
+    pause_sharing: "Приостановить предоставление доступа"
+    resume_sharing: "Возобновить общий доступ"
+    sharing_paused: "Общий доступ приостановлен"
     raise_hand: Поднять руку
     lower_hand: Опустить руку
     end_meeting_for_all: Завершить собрание для всех

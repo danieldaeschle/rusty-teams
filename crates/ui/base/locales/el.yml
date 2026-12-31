@@ -1007,6 +1007,9 @@ calls:
     call_options: Επιλογές κλήσης
     meet_now: Άμεση σύσκεψη
     stop_sharing: Διακοπή κοινής χρήσης
+    pause_sharing: "Παύση κοινής χρήσης"
+    resume_sharing: "Συνέχιση κοινής χρήσης"
+    sharing_paused: "Η κοινή χρήση διακόπηκε προσωρινά"
     raise_hand: Σήκωμα χεριού
     lower_hand: Κατέβασμα χεριού
     end_meeting_for_all: Λήξη σύσκεψης για όλους

@@ -890,6 +890,9 @@ calls:
     call_options: 通話オプション
     meet_now: 今すぐ会議
     stop_sharing: 共有を停止
+    pause_sharing: "共有を一時停止します"
+    resume_sharing: "共有を再開"
+    sharing_paused: "共有が一時停止しています"
     raise_hand: 手を挙げる
     lower_hand: 手を下ろす
     end_meeting_for_all: 全員の会議を終了

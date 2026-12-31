@@ -1935,7 +1935,17 @@ mod tests {
         );
         video.arm_portal_for_test();
         assert!(video.sharing());
-        assert!(software_wanted(MicSettings::default(), true, &video, None).is_none());
+        let sound = |video: &LocalVideo| {
+            software_wanted(MicSettings::default(), true, video, None)
+                .is_some_and(|plan| plan.computer_sound)
+        };
+        assert!(!sound(&video));
+        video.start_portal_share_for_test();
+        assert!(sound(&video));
+        video.freeze_share(true);
+        assert!(!sound(&video), "a paused share is silent");
+        video.freeze_share(false);
+        assert!(sound(&video));
         video.stop_share();
     }
 

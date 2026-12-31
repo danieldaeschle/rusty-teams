@@ -37,6 +37,7 @@ pub(super) async fn on_stats(
         control.send(CallUpdate::Notice(CAMERA_EFFECTS_FAILED_NOTICE.into()));
     }
     commands::retry_share_continue(s, options, live, control, timeline);
+    s.local_video.repeat_frozen_share();
     let stats_started = std::time::Instant::now();
     let speaking =
         active_speakers::speaking_sources(&active_speakers::audio_sources(&s.current.peer));

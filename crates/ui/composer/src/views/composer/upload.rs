@@ -390,6 +390,9 @@ impl Composer {
         if self.draft.in_code(self.selection(cx).start) {
             return false;
         }
+        if self.paste_link(&text, window, cx) {
+            return true;
+        }
         if let Some(copied) = Self::copied(item, &text) {
             let selection = self.selection(cx);
             let start = selection.start;

@@ -643,6 +643,19 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn an_address_pasted_over_a_selected_image_replaces_it(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        paste_image(&mut typist, 2);
+        typist
+            .cx
+            .write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                "https://example.com/a".to_owned(),
+            ));
+        typist.press("secondary-a secondary-v");
+        assert_eq!(typist.value(), "https://example.com/a");
+    }
+
+    #[gpui_kit::test]
     fn a_pasted_table_with_a_source_url_and_bitmap_keeps_its_cells(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         crate::views::composer::upload::TEST_CLIPBOARD_HTML.with(|html| {
@@ -3466,6 +3479,45 @@ two https://c.d"
             typist.outgoing().html(),
             "<p>see <a href=\"https://example.com\">docs</a></p>"
         );
+    }
+
+    #[gpui_kit::test]
+    fn an_address_pasted_over_a_selected_text_becomes_its_link(cx: &mut TestAppContext) {
+        let mut typist = typist(cx);
+        typist.type_text("see docs");
+        typist.press("shift-left shift-left shift-left shift-left");
+        let copy = |typist: &mut Typist<'_>, text: &str| {
+            typist
+                .cx
+                .write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_owned()));
+        };
+        copy(&mut typist, " https://example.com/a\n");
+        typist.press("secondary-v");
+        assert_eq!(
+            typist.outgoing().html(),
+            "<p>see <a href=\"https://example.com/a\">docs</a></p>"
+        );
+        typist.press("secondary-z");
+        assert_eq!(typist.outgoing().html(), "<p>see docs</p>");
+        typist.press("end shift-left shift-left shift-left shift-left secondary-v");
+
+        copy(&mut typist, "https://example.com/b");
+        typist.press("end shift-left secondary-v");
+        assert_eq!(
+            typist.outgoing().html(),
+            "<p>see <a href=\"https://example.com/b\">docs</a></p>",
+            "a part of a link changes the whole link"
+        );
+
+        copy(&mut typist, "two https://example.com/c");
+        typist.press("secondary-a secondary-v");
+        assert_eq!(typist.value(), "two https://example.com/c");
+        copy(&mut typist, "https://example.com/d");
+        typist.press("secondary-a secondary-shift-v");
+        assert_eq!(typist.value(), "https://example.com/d");
+        copy(&mut typist, "https://example.com/e");
+        typist.press("secondary-a secondary-v");
+        assert_eq!(typist.value(), "https://example.com/e");
     }
 
     #[gpui_kit::test]
