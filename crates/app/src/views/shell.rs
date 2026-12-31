@@ -2732,12 +2732,18 @@ impl Render for AppShell {
                     .update(cx, |state, cx| state.join_latest_meeting_toast(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenChatFromReminder, window, cx| {
-                if this.state.read(cx).meeting_toasts.is_empty() {
+                if !this.state.read(cx).meeting_toasts.is_empty() {
+                    this.close_lightbox(window, cx);
+                    this.state
+                        .update(cx, |state, cx| state.open_chat_of_latest_reminder(cx));
                     return;
                 }
-                this.close_lightbox(window, cx);
-                this.state
-                    .update(cx, |state, cx| state.open_chat_of_latest_reminder(cx));
+                if this
+                    .notifications
+                    .update(cx, |notifications, cx| notifications.activate_latest(cx))
+                {
+                    this.close_lightbox(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &HangUpCall, _, cx| {
                 this.state.update(cx, |state, cx| state.leave_call(cx));

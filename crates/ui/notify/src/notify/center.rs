@@ -3935,6 +3935,26 @@ impl NotificationCenter {
         self.drop_toast(id, cx);
     }
 
+    /// Opens the chat of the newest visible chat/channel notification toast, returning `false` when none is shown.
+    pub fn activate_latest(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self
+            .stack
+            .visible()
+            .iter()
+            .rfind(|toast| {
+                !toast.dismissed
+                    && !toast.is_leaving()
+                    && !toast.conversation_id.is_empty()
+                    && toast.event.is_none()
+            })
+            .map(|toast| toast.id)
+        else {
+            return false;
+        };
+        self.activate(id, cx);
+        true
+    }
+
     pub fn activate(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.is_dismissed(id) {
             return;
@@ -6201,6 +6221,34 @@ mod tests {
                     .unwrap(),
                 super::point(super::px(900.), super::px(620.))
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn activate_latest_opens_newest_visible_toast_and_skips_dismissed(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (_, center) = read_only_center(window, cx);
+            center.update(cx, |center, cx| {
+                assert!(!center.activate_latest(cx));
+
+                let first = push_post_in(center, "ch-1", "m1");
+                let second = push_post_in(center, "ch-2", "m2");
+                assert!(center.activate_latest(cx));
+                assert!(center.is_dismissed(second));
+                assert!(!center.is_dismissed(first));
+
+                let third = push_post_in(center, "ch-3", "m3");
+                center
+                    .stack
+                    .dismiss(third, super::Instant::now(), super::FAST_FADE);
+                assert!(center.activate_latest(cx));
+                assert!(center.is_dismissed(first));
+                assert!(!center.activate_latest(cx));
+            });
         });
     }
 }
