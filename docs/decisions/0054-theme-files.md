@@ -23,6 +23,7 @@ Rusty Teams ships a fixed list of color schemes. People want their own colors (#
 | `danger` | no | Error and alert colors. Defaults to the app's red. |
 | `success` | no | Online and confirmation marks. Defaults to the app's green. |
 | `warning` | no | Cautions and pending states. Defaults to the app's amber. |
+| `read_tick` | no | Color of the read (double tick) marks on own messages. Defaults to the accent text color. |
 | `mode` | no | `"dark"` or `"light"`. Guessed from the luminance of `background` when missing. |
 | `name` | no | The name shown in Settings. |
 
