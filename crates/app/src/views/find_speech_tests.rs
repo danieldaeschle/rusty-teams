@@ -116,17 +116,29 @@ fn a_search_says_how_much_it_found_and_each_message_that_enter_moves_to(cx: &mut
         });
         collect(visual, None);
     };
+    let messages_that_say_themselves = |visual: &mut VisualTestContext| {
+        let nodes = tree(visual).into_values();
+        nodes
+            .filter(|node| node["element_id"].to_string().contains("jumped-to"))
+            .map(|node| node["aria"]["value"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
     step(&mut visual);
-    let first = said(&mut visual, &format!("1 of {count}, "));
+    said(&mut visual, &format!("1 of {count}, "));
+    let first = messages_that_say_themselves(&mut visual);
     step(&mut visual);
-    let second = said(&mut visual, &format!("2 of {count}, "));
+    said(&mut visual, &format!("2 of {count}, "));
+    let second = messages_that_say_themselves(&mut visual);
+    assert_eq!((first.len(), second.len()), (1, 1));
     assert_ne!(first, second);
     let current: Vec<Value> = found(&mut visual)
         .into_iter()
         .filter(|row| row["description"] == format!("2 of {count}"))
         .collect();
     assert_eq!(current.len(), 1);
-    assert!(second.ends_with(current[0]["label"].as_str().unwrap()));
+    let hit = current[0]["label"].as_str().unwrap();
+    press(&mut visual, hit, AccessibleAction::Click);
+    assert_eq!(messages_that_say_themselves(&mut visual), second);
     assert_eq!(
         announced(&mut visual, &format!("Results: {count}")).len(),
         1

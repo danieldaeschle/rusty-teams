@@ -203,12 +203,11 @@ impl FindPanel {
         }
     }
 
+    /// Without the message: it says itself when the jump arrives there.
     fn spoken_step(&self, index: usize) -> String {
         let (today, offset) = today_and_offset();
-        joined([
-            self.spoken_position(index),
-            spoken_hit(&self.hits[index], today, offset),
-        ])
+        let time = spoken_time(self.hits[index].sent_at, today, offset);
+        joined([self.spoken_position(index), time])
     }
 
     fn spoken_position(&self, index: usize) -> String {
@@ -1058,7 +1057,7 @@ mod tests {
         });
         let step = said();
         assert_eq!(step.len(), 1, "no number before Teams answers: {step:?}");
-        assert!(step[0].starts_with("1 of 1, Release, "), "{step:?}");
+        assert!(step[0].starts_with("1 of 1, "), "{step:?}");
 
         let mut results = QueryResults::default();
         results.messages.items = vec![SearchMessage {

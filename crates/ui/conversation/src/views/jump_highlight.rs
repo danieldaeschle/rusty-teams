@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use app_ui_kit::spoken::announcement;
 use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Div, ease_in_out};
 
@@ -20,6 +21,8 @@ pub struct JumpHighlight {
     started: Instant,
     /// The tint it starts with, from 0 to 1.
     from: f32,
+    /// How many jumps came before it while a tint was still there.
+    number: usize,
 }
 
 impl JumpHighlight {
@@ -32,6 +35,7 @@ impl JumpHighlight {
             message_key,
             started: now,
             from,
+            number: previous.map_or(0, |previous| previous.number + 1),
         }
     }
 
@@ -46,6 +50,18 @@ impl JumpHighlight {
         let fade_out = left.as_secs_f32() / FADE_OUT.as_secs_f32();
         fade_in.min(fade_out).min(1.)
     }
+}
+
+/// A screen reader stays where it was, so it hears the message that a jump leads to.
+pub fn jump_news(
+    highlight: Option<&JumpHighlight>,
+    message: Option<&str>,
+) -> Option<impl IntoElement + use<>> {
+    let (highlight, message) = highlight.zip(message)?;
+    Some(announcement(
+        ("jumped-to", highlight.number),
+        message.to_owned(),
+    ))
 }
 
 const JUMP_HIGHLIGHT_FPS: f32 = 30.;

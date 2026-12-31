@@ -1,3 +1,5 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::i18n::{tr, tr_with};
@@ -112,6 +114,29 @@ pub fn opens_profile(element: Stateful<Div>, user_id: Option<&str>) -> Stateful<
         }
         None => element,
     }
+}
+
+/// Like `opens_profile`, for the name next to a picture: a screen reader finds it as a button.
+pub fn opens_profile_by_name(
+    element: Stateful<Div>,
+    name: &str,
+    user_id: Option<&str>,
+) -> Stateful<Div> {
+    let Some(id) = user_id.map(str::to_owned) else {
+        return element;
+    };
+    let place = Rc::new(Cell::new(Point::default()));
+    let anchor = place.clone();
+    opens_profile(element, user_id)
+        .button_named(joined([tr("org_view.view_profile"), name.to_owned()]))
+        .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+            open_profile(&id, anchor.get(), cx)
+        })
+        .on_prepaint(move |area, window, _| {
+            // The message can be partly scrolled away.
+            let shown = window.content_mask().bounds;
+            place.set(area.center().clamp(&shown.origin, &shown.bottom_right()));
+        })
 }
 
 pub fn opens_profile_on_avatar(

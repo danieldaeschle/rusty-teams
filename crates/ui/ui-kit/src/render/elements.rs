@@ -5,13 +5,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::blocks::{Block, Inline, Script, StyleFlags, TableCell};
+use super::blocks_words;
 use super::flow_text::{FlowSegment, FlowText};
 use super::hooks::quote_jump;
 use super::selectable::{Pill, SelectableRichText};
-use super::spoken_links::spoken_links;
+use super::spoken_links::{has_links, spoken_links};
 use super::syntax::{self, Token};
 use crate::emoji::fluent;
 use crate::scroll_edge::{EdgeTags, edge_lines};
+use crate::spoken::{SpokenControl as _, announcement};
 use crate::theme;
 use crate::widgets::symbol;
 use app_base::ui_locale::tr;
@@ -27,6 +29,7 @@ const HIGHLIGHT_ALPHA: f32 = 0.3;
 const CODE_LINE_PADDING_X: f32 = 6.;
 const CODE_LINE_PADDING_Y: f32 = 4.;
 const CODE_LINE_RADIUS: f32 = 4.;
+const QUOTE_NAME_LENGTH: usize = 80;
 const COPIED_SHOWN: std::time::Duration = std::time::Duration::from_millis(1500);
 
 // shortcut: one "Copied" at a time app-wide, which is all a click can produce.
@@ -228,10 +231,16 @@ fn render_block(
             .w_full()
             .when_some(message_id.clone(), |quote, message_id| {
                 let jump = quote_jump();
+                let name = quote_name(block);
                 quote
+                    .map(|quote| match has_controls(children) {
+                        // macOS leaves out what is inside a button.
+                        true => quote.group_named(name),
+                        false => quote.button_named(name),
+                    })
                     .cursor_pointer()
                     .hover(|quote| quote.bg(theme::row_hover()))
-                    .on_click(move |_, _, cx| {
+                    .on_press(move |_, _, cx| {
                         cx.stop_propagation();
                         jump(message_id.clone(), cx);
                     })
@@ -666,9 +675,11 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
     let muted = code_meta(own);
     let code = code.to_owned();
     let copy_id = format!("{id}-copy");
-    let copied = COPIED_BLOCK
-        .lock()
-        .is_ok_and(|block| block.as_ref().is_some_and(|(shown, _)| *shown == copy_id));
+    let click = COPIED_BLOCK.lock().ok().and_then(|block| {
+        let (shown, click) = block.as_ref()?;
+        (*shown == copy_id).then_some(*click)
+    });
+    let copied = click.is_some();
     h_flex()
         .w_full()
         .h(px(26.))
@@ -682,6 +693,7 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
         .text_size(theme::text_caption())
         .text_color(muted)
         .child(language.to_owned())
+        .children(click.map(|click| announcement(("code-copied", click), tr("common.copied"))))
         .child(
             h_flex()
                 .id(ElementId::Name(copy_id.clone().into()))
@@ -699,7 +711,8 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
                     })
                     .build(window, cx)
                 })
-                .on_click(move |_, _, cx| {
+                .button_named(tr("card.copy_code"))
+                .on_press(move |_, _, cx| {
                     if crate::copy_guard::refused(cx) {
                         return;
                     }
@@ -712,6 +725,28 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
                     muted,
                 )),
         )
+}
+
+/// The message itself is read as a whole, so the start is enough to tell two quotes apart.
+fn quote_name(quote: &Block) -> String {
+    let words = blocks_words(std::slice::from_ref(quote));
+    let words = words.replace('\n', ", ");
+    words.chars().take(QUOTE_NAME_LENGTH).collect()
+}
+
+fn has_controls(blocks: &[Block]) -> bool {
+    has_links(blocks) || has_code(blocks)
+}
+
+fn has_code(blocks: &[Block]) -> bool {
+    blocks.iter().any(|block| match block {
+        Block::Code { .. } => true,
+        Block::Quote(children) | Block::Indent { children, .. } | Block::Reply { children, .. } => {
+            has_code(children)
+        }
+        Block::List { items, .. } => items.iter().any(|item| has_code(item)),
+        _ => false,
+    })
 }
 
 fn show_copied(copy_id: String, cx: &mut App) {

@@ -9,7 +9,7 @@ use state::card_state::{CardScope, Surface, TaskDialogState};
 use teams_core::CoreEvent;
 
 use super::chat_list_speech_tests::{change, node, nodes, offers, press, spoken_texts, tree};
-use crate::app_state::{AppEvent, AppState, Selection};
+use crate::app_state::{AppEvent, AppState, MessageJump, Selection};
 use crate::backend::BackendEvent;
 use crate::demo;
 use crate::i18n::locale_test_lock;
@@ -303,6 +303,92 @@ fn the_links_and_mentions_of_a_message_can_be_pressed(cx: &mut TestAppContext) {
     let card = visual.debug_bounds("profile-card").expect("a profile card");
     assert!(card.left() > px(300.), "beside the mention: {card:?}");
     assert_eq!(nodes(&mut visual, "Dialog", "").len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_press_on_a_name_opens_the_profile_beside_it(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, Selection::Chat(THREAD_CHAT.into()), 1280.);
+    let zoe = ("demo-zoe", "Zoe Example");
+    receive(&mut visual, &app, arriving(1, zoe, "Hello"));
+    let button = "View profile, Zoe Example";
+    assert!(offers(&node(&mut visual, "Button", button), "Click"));
+    change(&mut visual, &app, |state, _| {
+        state.profiles.entry(zoe.0.to_owned()).or_default().fetching = true;
+    });
+    press(&mut visual, button, AccessibleAction::Click);
+    let card = visual.debug_bounds("profile-card").expect("a profile card");
+    assert!(card.left() > px(300.), "beside the name: {card:?}");
+    visual.simulate_keystrokes("escape");
+
+    let channel = Selection::Channel("demo-channel-1-1".into());
+    change(&mut visual, &app, |state, cx| state.select(channel, cx));
+    let names = nodes(&mut visual, "Button", "View profile, Tobias Klein");
+    assert!(!names.is_empty() && names.iter().all(|name| offers(name, "Click")));
+}
+
+#[gpui_kit::test]
+fn a_press_on_a_quote_goes_to_its_message_and_says_it(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = opened_in_front(cx, Selection::Chat("demo-chat-release".into()));
+    let quote = "Replying to Jonas Ortega, Big news: the release notes are out.";
+    assert!(offers(&node(&mut visual, "Button", quote), "Click"));
+    press(&mut visual, quote, AccessibleAction::Click);
+    let target = said(&mut visual, "Big news");
+    assert_eq!(target.len(), 1);
+    assert!(target[0].contains("Jonas Ortega, "), "{target:?}");
+}
+
+#[gpui_kit::test]
+fn a_jump_to_a_call_or_a_reply_in_a_thread_says_it_once(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let places = [
+        (
+            Selection::Chat("demo-chat-mara".into()),
+            None,
+            "call-2-ended",
+            "Call missed",
+        ),
+        (
+            Selection::Channel("demo-channel-1-2".into()),
+            Some("i1"),
+            "i1r1",
+            "p95 doubled",
+        ),
+    ];
+    let (mut visual, app) = opened_in_front(cx, places[0].0.clone());
+    for (selection, root, message, words) in places {
+        let jump = MessageJump {
+            selection,
+            message_id: message.to_owned(),
+            root_message_id: root.map(str::to_owned),
+        };
+        change(&mut visual, &app, move |state, cx| state.jump_to(jump, cx));
+        let nodes = tree(&mut visual).into_values();
+        let said: Vec<Value> = nodes
+            .filter(|node| node["element_id"].to_string().contains("jumped-to"))
+            .map(|node| node["aria"]["value"].clone())
+            .collect();
+        assert_eq!(said.len(), 1, "{message}: {said:?}");
+        assert!(said[0].to_string().contains(words), "{said:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_copy_button_of_code_is_named_and_says_what_it_did(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, Selection::Chat(THREAD_CHAT.into()), 1280.);
+    receive(
+        &mut visual,
+        &app,
+        sent(0, "<pre><code>sync --once</code></pre>"),
+    );
+    let button = node(&mut visual, "Button", "Copy code");
+    assert!(offers(&button, "Click"), "{button}");
+    press(&mut visual, "Copy code", AccessibleAction::Click);
+    let copied = visual.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("sync --once"));
+    assert_eq!(said(&mut visual, "Copied"), ["Copied"]);
 }
 
 #[gpui_kit::test]
