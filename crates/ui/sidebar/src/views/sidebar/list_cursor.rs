@@ -357,6 +357,8 @@ impl SidebarView {
             self.ask_for_menu(window, cx);
             return;
         }
+        // The menu can still wait to be drawn: this key came after it and goes first.
+        self.cursor_menu_wanted.set(false);
         if event.keystroke.modifiers.modified() {
             return;
         }
@@ -499,11 +501,15 @@ impl SidebarView {
             return list;
         };
         let moves = self.reveal_cursor(top, height, scroll, cx);
-        let opens_menu = !moves && self.cursor_menu_wanted.take();
         let ring = cursor_ring(top, height);
-        list.child(if opens_menu {
-            ring.on_prepaint(|row, window, cx| {
-                window.defer(cx, move |window, cx| open_menu_in(row, window, cx));
+        list.child(if !moves && self.cursor_menu_wanted.get() {
+            let wanted = self.cursor_menu_wanted.clone();
+            ring.on_prepaint(move |row, window, cx| {
+                window.defer(cx, move |window, cx| {
+                    if wanted.take() {
+                        open_menu_in(row, window, cx);
+                    }
+                });
             })
             .into_any_element()
         } else {

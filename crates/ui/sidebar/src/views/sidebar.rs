@@ -666,7 +666,7 @@ pub struct SidebarView {
     cursor: Option<Place>,
     cursor_unseen: Cell<bool>,
     /// The menu of the row opens once the row is drawn where it stays.
-    cursor_menu_wanted: Cell<bool>,
+    cursor_menu_wanted: Rc<Cell<bool>>,
     /// The list has no row for the cursor any more.
     cursor_lost: Cell<bool>,
     chats_scroll: ScrollHandle,
@@ -841,7 +841,7 @@ impl SidebarView {
             list_focus: cx.focus_handle(),
             cursor: None,
             cursor_unseen: Cell::new(false),
-            cursor_menu_wanted: Cell::new(false),
+            cursor_menu_wanted: Rc::default(),
             cursor_lost: Cell::new(false),
             chats_scroll: ScrollHandle::new(),
             older_chats_trigger_top: Cell::new(None),

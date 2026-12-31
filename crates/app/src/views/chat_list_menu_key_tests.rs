@@ -310,3 +310,21 @@ fn the_key_works_without_a_screen_reader(cx: &mut TestAppContext) {
     visual.run_until_parked();
     assert!(!menu_rows(&mut visual).is_empty());
 }
+
+#[gpui_kit::test]
+fn a_key_pressed_before_the_menu_is_drawn_cancels_it(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = combined_list(cx);
+    for key in ["down", "escape"] {
+        visual.simulate_keystrokes("ctrl-2 ctrl-l");
+        let row = row_with_the_keyboard(&mut visual);
+        visual.update(|window, cx| {
+            for key in [MENU_KEY, key] {
+                let key = gpui_kit::Keystroke::parse(key).unwrap();
+                window.dispatch_keystroke(key, cx);
+            }
+        });
+        assert_eq!(menu(&mut visual), Vec::<String>::new(), "{key}");
+        assert_ne!(row_with_the_keyboard(&mut visual), row, "{key}");
+    }
+}
