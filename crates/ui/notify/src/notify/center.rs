@@ -586,6 +586,11 @@ impl NotificationCenter {
             .any(|home| home.read(cx).rings.is_ringing())
     }
 
+    /// `AppState::call_coming` in any account.
+    pub fn call_coming(&self, cx: &App) -> bool {
+        self.homes.iter().any(|home| home.read(cx).call_coming())
+    }
+
     /// The settings a toast of `source` follows: the ones of this device, with the mutes and
     /// sounds of its own account.
     fn settings_for(&self, source: &Entity<AppState>, cx: &App) -> Settings {

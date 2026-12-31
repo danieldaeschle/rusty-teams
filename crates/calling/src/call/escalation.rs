@@ -613,11 +613,13 @@ pub(super) fn refresh_share_sources(
                     id: 1,
                     kind: ShareKind::Screen,
                     title: "Test screen".into(),
+                    camera: None,
                 },
                 ShareSource {
                     id: 2,
                     kind: ShareKind::Window,
                     title: "Test window".into(),
+                    camera: None,
                 },
             ],
             VideoMode::Off => Vec::new(),

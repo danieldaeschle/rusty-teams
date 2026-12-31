@@ -578,6 +578,7 @@ async fn run_meeting(outcome: Outcome) {
                     id: 1,
                     kind: crate::screen::ShareKind::Screen,
                     title: "Test screen".into(),
+                    camera: None,
                 };
                 s.local_video.start_share(&source).unwrap();
                 handle.commands.send(CallCommand::StopShare).unwrap();
@@ -750,6 +751,7 @@ async fn run_meeting(outcome: Outcome) {
                     id: 7,
                     kind: ShareKind::Screen,
                     title: "demo".into(),
+                    camera: None,
                 });
                 next.deadline = Some(Instant::now());
                 return;
@@ -1195,6 +1197,7 @@ fn share_source() -> ShareSource {
         id: 1,
         kind: ShareKind::Screen,
         title: "Synthetic screen".into(),
+        camera: None,
     }
 }
 
@@ -2005,6 +2008,7 @@ async fn drive_meeting_companion_takeover_cancels_queued_share_and_routes_compan
                         id: 9,
                         kind: ShareKind::Window,
                         title: "Queued window".into(),
+                        camera: None,
                     });
                     s.portal_pending = Some(ShareKind::Window);
                     cb_tx
@@ -2154,6 +2158,7 @@ async fn drive_failed_share_switch_rechecks_roster_and_stops_downgraded_share() 
                                 id: 2,
                                 kind: ShareKind::Window,
                                 title: "Second window".into(),
+                                camera: None,
                             }))
                             .unwrap();
                         phase = 3;
@@ -2669,6 +2674,7 @@ async fn source_switch_after_a_lost_answer(shown: Shown) {
                             id: 2,
                             kind: ShareKind::Window,
                             title: "Second window".into(),
+                            camera: None,
                         }))
                         .unwrap();
                     phase = 2;

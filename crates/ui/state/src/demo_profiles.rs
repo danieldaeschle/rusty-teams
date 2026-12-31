@@ -22,6 +22,15 @@ fn person(id: &str, name: &str, title: &str) -> OrgPerson {
         id: id.to_owned(),
         display_name: Some(name.to_owned()),
         job_title: Some(title.to_owned()),
+        department: None,
+        office_location: None,
+    }
+}
+
+fn person_in(id: &str, name: &str, title: &str, department: &str) -> OrgPerson {
+    OrgPerson {
+        department: Some(department.to_owned()),
+        ..person(id, name, title)
     }
 }
 
@@ -49,11 +58,11 @@ fn base(id: &str, name: &str, title: &str, department: &str) -> PersonProfile {
 }
 
 fn henrik() -> OrgPerson {
-    person(HENRIK_ID, "Henrik Vogt", "VP Engineering")
+    person_in(HENRIK_ID, "Henrik Vogt", "VP Engineering", "Engineering")
 }
 
 fn priya() -> OrgPerson {
-    person(PRIYA_ID, "Priya Nair", "Engineering Manager")
+    person_in(PRIYA_ID, "Priya Nair", "Engineering Manager", "Engineering")
 }
 
 pub fn profile(user_id: &str) -> Option<PersonProfile> {
@@ -77,10 +86,20 @@ pub fn profile(user_id: &str) -> Option<PersonProfile> {
         PRIYA_ID => PersonProfile {
             manager: Some(henrik()),
             direct_reports: vec![
-                person(JONAS_ID, "Jonas Ortega", "Backend Engineer"),
-                person(TOBIAS_ID, "Tobias Klein", "Support Engineer"),
-                person(DEMO_USER_ID, "Dana Demo", "Software Engineer"),
-                person(SOFIA_ID, "Sofia Marin", "QA Engineer"),
+                person_in(JONAS_ID, "Jonas Ortega", "Backend Engineer", "Engineering"),
+                person_in(
+                    TOBIAS_ID,
+                    "Tobias Klein",
+                    "Support Engineer",
+                    "Customer Success",
+                ),
+                person_in(
+                    DEMO_USER_ID,
+                    "Dana Demo",
+                    "Software Engineer",
+                    "Engineering",
+                ),
+                person_in(SOFIA_ID, "Sofia Marin", "QA Engineer", "Engineering"),
             ],
             availability: Some(Availability::DoNotDisturb),
             status_message: Some("In the planning meeting, back at 3".to_owned()),
@@ -88,7 +107,12 @@ pub fn profile(user_id: &str) -> Option<PersonProfile> {
             ..base(PRIYA_ID, "Priya Nair", "Engineering Manager", "Engineering")
         },
         LEA_ID => PersonProfile {
-            manager: Some(person(OMAR_ID, "Omar Haddad", "Head of Customer Success")),
+            manager: Some(person_in(
+                OMAR_ID,
+                "Omar Haddad",
+                "Head of Customer Success",
+                "Customer Success",
+            )),
             availability: Some(Availability::Offline),
             out_of_office: Some(OUT_OF_OFFICE.to_owned()),
             time_zone: Some("GMT Standard Time".to_owned()),
@@ -126,7 +150,10 @@ pub fn profile(user_id: &str) -> Option<PersonProfile> {
             )
         },
         HENRIK_ID => PersonProfile {
-            direct_reports: vec![priya(), person(MARA_ID, "Mara Lindqvist", "Product Owner")],
+            direct_reports: vec![
+                priya(),
+                person_in(MARA_ID, "Mara Lindqvist", "Product Owner", "Product"),
+            ],
             ..base(HENRIK_ID, "Henrik Vogt", "VP Engineering", "Engineering")
         },
         SOFIA_ID => PersonProfile {
@@ -134,7 +161,12 @@ pub fn profile(user_id: &str) -> Option<PersonProfile> {
             ..base(SOFIA_ID, "Sofia Marin", "QA Engineer", "Engineering")
         },
         OMAR_ID => PersonProfile {
-            direct_reports: vec![person(LEA_ID, "Lea Schneider", "Customer Success Manager")],
+            direct_reports: vec![person_in(
+                LEA_ID,
+                "Lea Schneider",
+                "Customer Success Manager",
+                "Customer Success",
+            )],
             ..base(
                 OMAR_ID,
                 "Omar Haddad",

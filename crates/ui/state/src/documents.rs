@@ -100,6 +100,7 @@ pub fn open_link_in_app(url: &str, cx: &mut App) {
 
 impl AppState {
     pub fn open_document(&mut self, document: OpenDocument, cx: &mut Context<Self>) {
+        self.organization = None;
         self.document = Some(document);
         cx.emit(AppEvent::Document);
         cx.notify();

@@ -458,7 +458,7 @@ async fn negotiate_portal_stream_on(
     };
     let source_type = match kind {
         ShareKind::Screen => SOURCE_TYPE_MONITOR,
-        ShareKind::Window => SOURCE_TYPE_WINDOW,
+        ShareKind::Window | ShareKind::Camera => SOURCE_TYPE_WINDOW,
     };
     let select_options = HashMap::from([
         ("handle_token", Value::from(select_token.as_str())),
@@ -722,6 +722,7 @@ pub(crate) fn run_dmabuf_portal_capture(
         id: 0,
         kind,
         title: String::new(),
+        camera: None,
     }));
 
     let mut session_closed = false;

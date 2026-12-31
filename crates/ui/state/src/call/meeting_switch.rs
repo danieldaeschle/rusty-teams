@@ -245,6 +245,7 @@ impl AppState {
         self.transcript_panel = None;
         self.breakout_panel = None;
         call.share_menu_open = false;
+        call.share_camera_open = false;
         call.share_stage.popped = false;
         self.held_call = Some(call);
     }

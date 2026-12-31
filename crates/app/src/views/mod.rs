@@ -21,6 +21,8 @@ pub mod connection_banner;
 mod create_channel_dialog_tests;
 #[cfg(test)]
 mod dialog_speech_tests;
+#[cfg(test)]
+mod find_speech_tests;
 pub mod join_team_page;
 mod manage_team_channels;
 pub mod manage_team_page;
@@ -65,7 +67,7 @@ pub(crate) use app_calendar::views::{calendar_event_dialog, calendar_view};
 #[cfg(test)]
 pub(crate) use app_call::views::{
     call_banner, call_health, call_mic_meter, call_share_prompt, call_speaker, call_transcript,
-    call_view, call_window, share_panel,
+    call_view, call_window, share_camera, share_panel,
 };
 pub(crate) use app_call::views::{call_pop_out, calls_page};
 pub(crate) use app_cards::views::dialog_overlay;
@@ -81,7 +83,9 @@ pub(crate) use app_conversation::views::{
 };
 #[cfg(test)]
 pub(crate) use app_people::views::new_chat;
-pub(crate) use app_people::views::{citation_card, profile_card, search_page, switcher};
+pub(crate) use app_people::views::{
+    citation_card, organization_view, profile_card, search_page, switcher,
+};
 #[cfg(test)]
 pub(crate) use app_sidebar::views::org_activity;
 pub(crate) use app_sidebar::views::{

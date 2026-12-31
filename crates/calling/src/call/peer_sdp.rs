@@ -1989,6 +1989,7 @@ mod re_offer_tests {
                 id: 1,
                 kind: crate::screen::ShareKind::Screen,
                 title: "Synthetic screen".into(),
+                camera: None,
             };
             self.local_video.start_share(&screen).unwrap();
         }
@@ -2982,6 +2983,7 @@ mod re_offer_tests {
                 id: 1,
                 kind: crate::screen::ShareKind::Screen,
                 title: "Synthetic screen".into(),
+                camera: None,
             })
             .unwrap();
         assert!(local_video.share_live());
@@ -4412,6 +4414,7 @@ mod re_offer_tests {
                 id: 1,
                 kind: crate::screen::ShareKind::Screen,
                 title: "Synthetic screen".into(),
+                camera: None,
             })
             .unwrap();
         let (share_browser, share_signaled) = build_same_peer_offer(

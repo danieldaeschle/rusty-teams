@@ -1721,6 +1721,7 @@ impl LocalVideo {
                     "Test window"
                 }
                 .into(),
+                camera: None,
             };
             let _ = commands.send(CallCommand::StartShare(source));
             return Ok(());
@@ -2176,6 +2177,7 @@ mod tests {
             id: 1,
             kind: ShareKind::Screen,
             title: "Test screen".into(),
+            camera: None,
         };
         assert!(video.start_share(&source).is_err());
         assert!(
@@ -2225,6 +2227,7 @@ mod tests {
             id: 1,
             kind: ShareKind::Screen,
             title: "Test screen".into(),
+            camera: None,
         };
         assert!(video.start_share(&source).is_err());
         assert!(
@@ -2728,6 +2731,7 @@ mod tests {
             id: 0,
             kind: ShareKind::Screen,
             title: String::new(),
+            camera: None,
         };
         video.start_share(&source).expect("start share");
         assert_share_sender(&share, &share_track_id, f64::from(SCREEN_SHARE_FPS));
@@ -2914,6 +2918,7 @@ mod tests {
                 id: 0,
                 kind: ShareKind::Screen,
                 title: String::new(),
+                camera: None,
             })
             .expect("start share");
         assert!(camera.sender().track().is_some());

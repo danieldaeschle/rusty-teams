@@ -18,6 +18,7 @@ use gpui_kit::*;
 use super::call_share_prompt::{ShareStart, start_share};
 use super::call_view::{DISABLED_OPACITY, HEADER_HEIGHT, camera_on, standout_on};
 use super::call_view_menu::menu_switch;
+use super::share_camera::content_camera_row;
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{ActiveCall, CallModel};
@@ -62,6 +63,7 @@ pub fn card_tag((kind, id): SourceKey) -> String {
     let kind = match kind {
         ShareKind::Screen => "screen",
         ShareKind::Window => "window",
+        ShareKind::Camera => "camera",
     };
     format!("{SHARE_PANEL_TAG}/{kind}-{id}")
 }
@@ -113,6 +115,7 @@ pub struct SharePanel {
     chosen: Option<SourceKey>,
     screens_folded: bool,
     windows_folded: bool,
+    more_folded: bool,
     _app_changes: Subscription,
 }
 
@@ -128,6 +131,7 @@ impl SharePanel {
             chosen: None,
             screens_folded: false,
             windows_folded: false,
+            more_folded: false,
             _app_changes: changes,
         }
     }
@@ -450,6 +454,13 @@ impl SharePanel {
             |panel| panel.windows_folded = !panel.windows_folded,
             cx,
         );
+        let more_header = self.section_header(
+            "call-share-more",
+            tr("calls.share.more"),
+            self.more_folded,
+            |panel| panel.more_folded = !panel.more_folded,
+            cx,
+        );
         div().flex_1().min_w_0().h_full().child(
             v_flex()
                 .id("call-share-sources")
@@ -475,6 +486,10 @@ impl SharePanel {
                             .text_color(theme::text_muted())
                             .child(tr("calls.chrome.no_windows")),
                     )
+                })
+                .child(h_flex().w_full().pt(px(8.)).child(more_header))
+                .when(!self.more_folded, |list| {
+                    list.child(content_camera_row(&self.app))
                 }),
         )
     }
@@ -706,6 +721,7 @@ fn kind_icon(kind: ShareKind) -> IconName {
     match kind {
         ShareKind::Screen => IconName::Monitor,
         ShareKind::Window => IconName::AppWindow,
+        ShareKind::Camera => IconName::Camera,
     }
 }
 

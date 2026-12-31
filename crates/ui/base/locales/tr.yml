@@ -959,6 +959,18 @@ calls:
     list_view: "Liste görünümü"
     minimize_preview: "Önizlemeyi küçült"
     expand_preview: "Önizlemeyi genişlet"
+    more: "Daha fazla"
+    camera: "Kameradaki içerikler"
+    camera_yours: "Kameranızın içeriği"
+    camera_detail: "Fiziksel bir belgeyi, odadaki beyaz tahtayı ve daha fazlasını paylaşmak için kameranızı kullanın."
+    camera_whiteboard: "Whiteboard"
+    camera_document: "Belge"
+    camera_video: "Video"
+    camera_content_type: "İçerik türü"
+    camera_rotate: "Döndür"
+    camera_document_hint: "Belgeyi belge kameranızın veya web kameranızın karşısına yerleştirin."
+    camera_whiteboard_hint: "Kameranızı algılaması için yakındaki bir beyaz tahtaya çevirin."
+    camera_edges_found: "Kenarlar algılandı"
   breakout:
     action_failed: "İşlem yapılamadı."
     add: "Oda ekle"
@@ -3560,6 +3572,14 @@ post_card:
   announcement: Duyuru
   post: Gönder
   post_in_channel: "Kanala gönder"
+org_view:
+  home: "Giriş"
+  people_reporting_to: "%{name} kişisine bağlı kişiler"
+  search_placeholder: "Kişi ara"
+  show_less: "Daha az göster"
+  show_more_managers: "%{count} kişi daha göster"
+  show_more_reports: "Daha fazla rapor göster"
+  view_profile: "Profili görüntüle"
 profile_card:
   audio_call_with: "%{name} adlı kullanıcı ile sesli arama başlat"
   contact: İletişim

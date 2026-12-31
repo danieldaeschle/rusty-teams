@@ -6,15 +6,15 @@
     # The prebuilt libwebrtc that vendor/webrtc-sys links: WEBRTC_TAG in vendor/webrtc-sys-build.
     # .github/workflows/flake.yml keeps the tag in step.
     libwebrtc-x86_64-linux = {
-      url = "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-linux-x64-release.zip";
+      url = "https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-linux-x64-release.zip";
       flake = false;
     };
     libwebrtc-aarch64-linux = {
-      url = "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-linux-arm64-release.zip";
+      url = "https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-linux-arm64-release.zip";
       flake = false;
     };
     libwebrtc-aarch64-darwin = {
-      url = "https://github.com/livekit/rust-sdks/releases/download/webrtc-89d790b/webrtc-mac-arm64-release.zip";
+      url = "https://github.com/livekit/rust-sdks/releases/download/webrtc-a545de4/webrtc-mac-arm64-release.zip";
       flake = false;
     };
   };

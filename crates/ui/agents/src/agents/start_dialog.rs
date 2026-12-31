@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use agents::{AgentAction, AgentProfile, Environment};
+use app_ui_kit::spoken::{SpokenControl as _, joined, open_words, read_heading, read_text};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -10,6 +11,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use state::notice::truncated;
 
 use super::runs::{SessionTarget, StartOptions, StartRequest};
 use super::session_options::{
@@ -34,6 +36,8 @@ const BACKDROP_OPACITY: f32 = 0.55;
 const CLOSE_SIZE: f32 = 28.;
 const BUTTON_HEIGHT: f32 = 32.;
 const QUOTE_LINES: usize = 3;
+/// Characters of the message that are read when the dialog opens, about what is drawn.
+const QUOTE_READ_AT_ONCE: usize = 200;
 const FIELD_MIN_ROWS: usize = 3;
 const FIELD_MAX_ROWS: usize = 6;
 const PROMPT_SIZE: f32 = 12.;
@@ -64,6 +68,8 @@ pub struct StartDialog {
     run_sessions: Vec<SessionOption>,
     external_sessions: Vec<SessionOption>,
     selected_session: Option<SessionOption>,
+    /// Presses can still arrive after it closed, before it is gone.
+    closed: bool,
 }
 
 impl EventEmitter<StartDialogEvent> for StartDialog {}
@@ -142,6 +148,7 @@ impl StartDialog {
             run_sessions,
             external_sessions: Vec::new(),
             selected_session: None,
+            closed: false,
             action,
             profile,
         };
@@ -272,6 +279,9 @@ impl StartDialog {
         if self.selected_session.is_some() && extra.is_empty() {
             return;
         }
+        if self.closed {
+            return;
+        }
         let options = self.start_options();
         if self.needs_allow {
             mcp_bridge::allow_chat(&self.request.conversation_id, cx);
@@ -295,6 +305,11 @@ impl StartDialog {
                 cx,
             );
         }
+        self.close(cx);
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.closed = true;
         cx.emit(StartDialogEvent::Close);
     }
 
@@ -308,7 +323,7 @@ impl StartDialog {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
-            "escape" => cx.emit(StartDialogEvent::Close),
+            "escape" => self.close(cx),
             // Ctrl+Enter on a Mac: there the text field only takes Cmd+Enter.
             "enter" if event.keystroke.modifiers.control => self.start(cx),
             _ => return,
@@ -326,22 +341,21 @@ impl StartDialog {
                     .flex_1()
                     .min_w(px(0.))
                     .child(
-                        div()
+                        read_heading("agent-dialog-title", self.action.label.clone())
                             .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(self.action.label.clone()),
+                            .font_weight(FontWeight::BOLD),
                     )
                     .child(
-                        div()
+                        read_text("agent-dialog-agent", self.subtitle.clone())
                             .truncate()
                             .text_size(theme::text_small())
-                            .text_color(theme::text_muted())
-                            .child(self.subtitle.clone()),
+                            .text_color(theme::text_muted()),
                     ),
             )
             .child(
                 div()
                     .id("agent-dialog-close")
+                    .button_named(tr("common.close"))
                     .size(px(CLOSE_SIZE))
                     .flex_none()
                     .flex()
@@ -350,13 +364,28 @@ impl StartDialog {
                     .rounded_full()
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::popup_hover()))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(StartDialogEvent::Close)))
+                    .on_press(cx.listener(|this, _, _, cx| this.close(cx)))
                     .child(symbol("close", 16., theme::text_muted())),
             )
     }
 
+    /// The writing starts below all of this, so it is read when the dialog opens.
+    fn description(&self) -> String {
+        let access = self.needs_allow.then(|| tr("agents.start.chat_invisible"));
+        joined([
+            self.subtitle.clone(),
+            truncated(&self.quoted_message(), QUOTE_READ_AT_ONCE),
+            access.unwrap_or_default(),
+        ])
+    }
+
+    fn quoted_message(&self) -> String {
+        joined([self.sender.clone(), self.quote.clone()])
+    }
+
     fn quote(&self) -> impl IntoElement {
         let text = format!("{} - {}", self.sender, self.quote);
+        let spoken = self.quoted_message();
         let sender_style = HighlightStyle {
             color: Some(theme::text()),
             font_weight: Some(FontWeight::BOLD),
@@ -364,6 +393,8 @@ impl StartDialog {
         };
         let sender_range = 0..self.sender.len();
         div()
+            .id("agent-dialog-quote")
+            .when(!spoken.is_empty(), |quote| quote.text_reading(spoken))
             .w_full()
             .px(px(12.))
             .py(px(8.))
@@ -474,10 +505,12 @@ impl StartDialog {
                 ),
                 None => (tr("agents.start.new_session"), None, false),
             };
+            let name = tr("agents.start.session");
             picker_row(
-                tr("agents.start.session"),
+                name.clone(),
                 select(
                     "agent-dialog-session",
+                    &name,
                     value,
                     meta,
                     running,
@@ -485,13 +518,16 @@ impl StartDialog {
                 ),
             )
         });
+        let working_dir_name = tr("agents.start.working_dir");
         let working_dir_control = match &self.selected_session {
             Some(session) => {
-                locked_select(session.working_dir.clone(), tr("agents.start.from_session"))
+                let origin = tr("agents.start.from_session");
+                locked_select(&working_dir_name, session.working_dir.clone(), origin)
                     .into_any_element()
             }
             None => select(
                 "agent-dialog-working-dir",
+                &working_dir_name,
                 self.working_dir.clone(),
                 None,
                 false,
@@ -504,15 +540,17 @@ impl StartDialog {
             .gap(px(8.))
             .children(session_row)
             .when(self.asks_for_directory, |rows| {
-                rows.child(picker_row(
-                    tr("agents.start.working_dir"),
-                    working_dir_control,
-                ))
+                rows.child(picker_row(working_dir_name, working_dir_control))
             })
     }
 
     fn field(&self, window: &Window, cx: &App) -> Div {
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
+        let name = if self.selected_session.is_some() {
+            tr("agents.start.message_to_session")
+        } else {
+            tr("agents.start.extra_instructions")
+        };
         v_flex()
             .w_full()
             .gap(px(6.))
@@ -521,11 +559,7 @@ impl StartDialog {
                     .text_size(theme::text_caption())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_faint())
-                    .child(if self.selected_session.is_some() {
-                        tr("agents.start.message_to_session")
-                    } else {
-                        tr("agents.start.extra_instructions")
-                    }),
+                    .child(name.clone()),
             )
             .child(
                 div()
@@ -540,13 +574,26 @@ impl StartDialog {
                     } else {
                         theme::surface_raised()
                     })
-                    .child(Textarea::new(&self.input).appearance(false).bordered(false)),
+                    .child(
+                        Textarea::new(&self.input)
+                            .aria_label(name)
+                            .appearance(false)
+                            .bordered(false),
+                    ),
             )
     }
 
     fn prompt_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let label = tr("agents.start.show_prompt");
+        let dialog = cx.entity().downgrade();
+        let is_open = move |cx: &App| {
+            dialog
+                .upgrade()
+                .is_some_and(|dialog| dialog.read(cx).show_prompt)
+        };
         h_flex()
             .id("agent-dialog-prompt-toggle")
+            .button_named(joined([label.clone(), open_words(self.show_prompt)]))
             .gap(px(4.))
             .items_center()
             .cursor_pointer()
@@ -562,14 +609,18 @@ impl StartDialog {
                 12.,
                 theme::text_muted(),
             ))
-            .child(tr("agents.start.show_prompt"))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_prompt = !this.show_prompt;
-                cx.notify();
-            }))
+            .child(label)
+            .on_fold(
+                self.show_prompt,
+                is_open,
+                cx.listener(|this, _, _, cx| {
+                    this.show_prompt = !this.show_prompt;
+                    cx.notify();
+                }),
+            )
     }
 
-    fn prompt_box(&self, cx: &mut Context<Self>) -> Div {
+    fn prompt_box(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let extra = self.input.read(cx).value().trim().to_owned();
         let prompt = match &self.profile {
             Some(profile) if self.selected_session.is_none() => message_context::preview_prompt(
@@ -583,7 +634,7 @@ impl StartDialog {
             .unwrap_or_default(),
             _ => extra,
         };
-        div()
+        read_text("agent-dialog-prompt", prompt)
             .w_full()
             .max_h(px(160.))
             .px(px(12.))
@@ -595,7 +646,6 @@ impl StartDialog {
             .text_size(px(PROMPT_SIZE))
             .line_height(relative(1.5))
             .text_color(theme::text_muted())
-            .child(prompt)
     }
 
     fn buttons(&self, cx: &mut Context<Self>) -> Div {
@@ -617,6 +667,7 @@ impl StartDialog {
             .child(
                 h_flex()
                     .id("agent-dialog-cancel")
+                    .button_named(tr("common.cancel"))
                     .h(px(BUTTON_HEIGHT))
                     .px(px(12.))
                     .items_center()
@@ -626,11 +677,12 @@ impl StartDialog {
                     .hover(|button| button.bg(theme::popup_hover()))
                     .text_size(theme::text_label())
                     .child(tr("common.cancel"))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(StartDialogEvent::Close))),
+                    .on_press(cx.listener(|this, _, _, cx| this.close(cx))),
             )
             .child(
                 h_flex()
                     .id("agent-dialog-start")
+                    .button_named(start_label.clone())
                     .h(px(BUTTON_HEIGHT))
                     .px(px(12.))
                     .items_center()
@@ -640,12 +692,14 @@ impl StartDialog {
                     .text_size(theme::text_label())
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(start_label)
-                    .when(blocked, |button| button.opacity(DISABLED_OPACITY))
+                    .when(blocked, |button| {
+                        button.opacity(DISABLED_OPACITY).on_press_nothing()
+                    })
                     .when(!blocked, |button| {
                         button
                             .cursor_pointer()
                             .hover(|button| button.bg(theme::accent_text()))
-                            .on_click(cx.listener(|this, _, _, cx| this.start(cx)))
+                            .on_press(cx.listener(|this, _, _, cx| this.start(cx)))
                     }),
             )
     }
@@ -672,11 +726,14 @@ impl Render for StartDialog {
                     .size_full()
                     .bg(black().opacity(BACKDROP_OPACITY))
                     .occlude()
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(StartDialogEvent::Close))),
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             )
             .child(
                 v_flex()
                     .id("agent-dialog-card")
+                    .role(Role::Dialog)
+                    .aria_label(self.action.label.clone())
+                    .aria_description(self.description())
                     .debug_selector(|| "agent-dialog-card".into())
                     .w(px(CARD_WIDTH))
                     .max_w(relative(1.))
@@ -694,10 +751,9 @@ impl Render for StartDialog {
                     .child(self.quote())
                     .when(self.needs_allow, |card| {
                         card.child(
-                            div()
+                            read_text("agent-dialog-access", tr("agents.start.chat_invisible"))
                                 .text_size(theme::text_small())
-                                .text_color(theme::text_soft())
-                                .child(tr("agents.start.chat_invisible")),
+                                .text_color(theme::text_soft()),
                         )
                     })
                     .child(self.pickers(cx))

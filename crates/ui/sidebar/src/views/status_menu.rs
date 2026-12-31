@@ -234,6 +234,11 @@ fn header(context: &MenuContext, cx: &App) -> Div {
             .text_color(color)
             .child(text)
     };
+    let profile_id = (context.signed_in && !context.person.user_id.is_empty())
+        .then(|| context.person.user_id.clone());
+    let profile_name = profile_id.clone();
+    let profile_email = profile_id;
+    let display_name = context.person.display_name.clone();
     h_flex()
         .w(px(MENU_WIDTH - HEADER_INSET))
         .ml(px(-(ICON_COLUMN + 4.)))
@@ -252,18 +257,54 @@ fn header(context: &MenuContext, cx: &App) -> Div {
                         .items_center()
                         .child(
                             div()
+                                .id("status-menu-profile-name")
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
                                 .text_size(theme::text_body())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
-                                .child(context.person.display_name.clone()),
+                                .child(display_name.clone())
+                                .when_some(profile_name, |name, id| {
+                                    name.cursor_pointer()
+                                        .hover(|name| name.underline())
+                                        .button_named(display_name)
+                                        .on_press_in_menu(move |window, cx| {
+                                            let width = f32::from(window.viewport_size().width);
+                                            super::profile_card::open_profile(
+                                                &id,
+                                                point(px(width - 380.), px(56.)),
+                                                cx,
+                                            );
+                                        })
+                                }),
                         )
                         .child(sign_out_link(sign_out_app)),
                 )
                 .when(!context.email.is_empty(), |lines| {
-                    lines.child(line(context.email.clone(), theme::text_muted()))
+                    lines.child(
+                        div()
+                            .id("status-menu-profile-email")
+                            .w_full()
+                            .truncate()
+                            .text_size(theme::text_small())
+                            .text_color(theme::text_muted())
+                            .child(context.email.clone())
+                            .when_some(profile_email, |email, id| {
+                                email
+                                    .cursor_pointer()
+                                    .hover(|email| email.underline())
+                                    .button_named(context.email.clone())
+                                    .on_press_in_menu(move |window, cx| {
+                                        let width = f32::from(window.viewport_size().width);
+                                        super::profile_card::open_profile(
+                                            &id,
+                                            point(px(width - 380.), px(56.)),
+                                            cx,
+                                        );
+                                    })
+                            }),
+                    )
                 })
                 .children(context.signed_in.then(|| {
                     h_flex()

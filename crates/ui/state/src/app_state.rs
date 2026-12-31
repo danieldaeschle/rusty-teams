@@ -216,6 +216,8 @@ pub enum AppEvent {
     },
     Settings(crate::settings_section::SettingsSection),
     Profile,
+    /// The Organization page opened, changed its focus person or closed.
+    Organization,
     /// Somebody clicked a source in the answer of a bot.
     Citation,
     Call,
@@ -411,6 +413,10 @@ pub struct AppState {
     pub raise_call_window: bool,
     /// The keyboard should go to the bar of the own share.
     pub focus_share_bar: bool,
+    /// A ringing call was accepted and is not there yet.
+    pub answering: bool,
+    /// When a call last stopped ringing or was answered.
+    pub ring_ended: Option<std::time::Instant>,
     pub pending_jump: Option<MessageJump>,
     /// A message link waiting until a sync brings its conversation into the sidebar.
     pub pending_link: Option<crate::call::remote_command::PendingLink>,
@@ -460,6 +466,7 @@ pub struct AppState {
     /// Teams was asked for a new team and has not answered. Closing the form does not take it back.
     pub creating_team: bool,
     pub search_page: Option<crate::search_page::SearchPage>,
+    pub organization: Option<crate::organization::OrganizationView>,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
     pub(crate) draft_sync: crate::draft_sync::DraftSyncLock,
@@ -1005,6 +1012,8 @@ impl AppState {
             call_elsewhere: false,
             raise_call_window: false,
             focus_share_bar: false,
+            answering: false,
+            ring_ended: None,
             pending_jump: None,
             pending_link: None,
             cards: CardState::default(),
@@ -1044,6 +1053,7 @@ impl AppState {
             tag_loads: Default::default(),
             creating_team: false,
             search_page: None,
+            organization: None,
             scheduled: Vec::new(),
             scheduled_polling: false,
             draft_sync: Default::default(),
@@ -2368,8 +2378,14 @@ impl AppState {
         let left_manage_team = self.manage_team.take().is_some();
         let left_join_teams = self.join_teams.take().is_some();
         let left_search_page = self.search_page.take().is_some();
+        let left_organization = self.organization.take().is_some();
         let left_document = self.document.take().is_some();
-        left_quick_view || left_manage_team || left_join_teams || left_search_page || left_document
+        left_quick_view
+            || left_manage_team
+            || left_join_teams
+            || left_search_page
+            || left_organization
+            || left_document
     }
 
     fn on_done(
@@ -3445,6 +3461,7 @@ impl AppState {
         }
         self.new_chat = false;
         self.search_page = None;
+        self.organization = None;
         self.document = None;
         self.quick_view = Some(view);
         match view {
@@ -3466,6 +3483,7 @@ impl AppState {
     pub fn start_new_chat(&mut self, cx: &mut Context<Self>) {
         self.quick_view = None;
         self.search_page = None;
+        self.organization = None;
         self.document = None;
         self.new_chat = true;
         self.pending_jump = None;
@@ -5935,6 +5953,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_request_keeps_its_mark_until_teams_has_accepted_it(cx: &mut TestAppContext) {
+        // The request answers from the network thread.
+        cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         let mut asked = chat("asked", "First", true);

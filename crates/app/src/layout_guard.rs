@@ -242,6 +242,9 @@ pub(crate) mod frames {
     use crate::views::reaction_proposal_pill::REACTION_PILL;
     use crate::views::recap_tab::RECAP_REGION;
     use crate::views::settings_rows::select_selector;
+    use crate::views::share_camera::{
+        SHARE_CAMERA_CONFIRM_TAG, SHARE_CAMERA_PICTURE_TAG, SHARE_CAMERA_TAG,
+    };
     use crate::views::share_panel::{
         SHARE_CONFIRM_TAG, SHARE_LIST_VIEW_TAG, SHARE_PANEL_TAG, SHARE_PREVIEW_TAG,
     };
@@ -1080,6 +1083,63 @@ pub(crate) mod frames {
         assert_eq!(shown(&mut visual).1.as_deref(), Some(chat));
         visual.dispatch_action(GoBack);
         assert_eq!(shown(&mut visual), at_other);
+    }
+
+    /// Teams does this on a Mac with Cmd+Shift+S.
+    #[gpui_kit::test]
+    fn one_key_accepts_a_ringing_call_and_starts_one_otherwise(cx: &mut TestAppContext) {
+        use crate::views::{custom_keys, shortcuts::SHORTCUTS};
+
+        // The demo call answers from its own thread.
+        cx.executor().allow_parking();
+        let (window, state) = mount(cx);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let shortcut = |label| SHORTCUTS.iter().find(|entry| entry.label == label).unwrap();
+        let accept = shortcut("Accept audio call");
+        let start = shortcut("Start a video call in this chat");
+        visual.update(|_, cx| custom_keys::assign(accept, Some("ctrl-alt-f9"), None, cx));
+        visual.update(|_, cx| custom_keys::assign(start, Some("ctrl-alt-f9"), None, cx));
+        assert_eq!(accept.current_keys().as_deref(), Some("ctrl-alt-f9"));
+
+        state.update(&mut visual, |state, cx| {
+            state.select(Selection::Chat("demo-chat-priya".to_owned()), cx)
+        });
+        visual.run_until_parked();
+        let mut press = |ringing: bool, answering: bool| {
+            state.update(&mut visual, |state, cx| {
+                state.call = None;
+                state.answering = answering;
+                if ringing {
+                    state.demo_incoming_ring(cx);
+                }
+            });
+            visual.simulate_keystrokes("ctrl-alt-f9");
+            state.read_with(&visual, |state, _| {
+                state.call.as_ref().map(|call| call.model.title.clone())
+            })
+        };
+        let nothing_rings = press(false, false);
+        let while_answering = press(false, true);
+        let accepted_and_pressed_again = [press(true, false), press(false, false)];
+        // The caller gives up just before the key is pressed.
+        state.update(&mut visual, |state, cx| {
+            state.call = None;
+            state.ring_ended = None;
+            state.demo_incoming_ring(cx);
+            state.decline_ringing_call(cx);
+        });
+        visual.simulate_keystrokes("ctrl-alt-f9");
+        let after_the_ring = state.read_with(&visual, |state, _| state.call.is_some());
+        visual.update(|_, cx| custom_keys::reset_all(None, cx));
+        let caller = crate::call::demo::demo_ring().caller.display_name;
+        assert_eq!(nothing_rings.as_deref(), Some("Priya Nair"));
+        assert_eq!(
+            while_answering, None,
+            "it would end the call being answered"
+        );
+        assert_eq!(accepted_and_pressed_again, [Some(caller), None]);
+        assert!(!after_the_ring);
     }
 
     #[gpui_kit::test]
@@ -8516,6 +8576,7 @@ pub(crate) mod frames {
             id,
             kind,
             title: title.into(),
+            camera: None,
         };
         call_window.simulate_resize(size(px(1280.), px(800.)));
         call_window.update(|_, cx| {
@@ -8571,6 +8632,55 @@ pub(crate) mod frames {
         let open = call_window.update(|_, cx| app.read(cx).call.as_ref().unwrap().share_menu_open);
         assert!(!open);
         assert_eq!(started_share(&mut control), None);
+    }
+
+    /// The own video goes off first, then the page sends the camera as the shared content.
+    #[gpui_kit::test]
+    fn a_document_in_front_of_the_camera_is_shared(cx: &mut TestAppContext) {
+        let (mut call_window, app, mut control) = open_share_panel(cx);
+        call_window.update(|_, cx| {
+            app.update(cx, |state, _| {
+                state.call.as_mut().unwrap().model.camera_on = true;
+            })
+        });
+        let entry = row(&mut call_window, "call-share-panel/content-camera");
+        call_window.simulate_click(entry.center(), Default::default());
+        collect(&mut call_window, Some(SHARE_CAMERA_CONFIRM_TAG));
+        let off = std::iter::from_fn(|| control.try_recv_command())
+            .any(|command| command == calling::CallCommand::SetCamera(false));
+        assert!(off);
+        for (width, height) in [(640., 480.), (900., 600.), (1280., 800.)] {
+            call_window.simulate_resize(size(px(width), px(height)));
+            collect(&mut call_window, Some(SHARE_CAMERA_CONFIRM_TAG));
+            let page = row(&mut call_window, SHARE_CAMERA_TAG);
+            assert!(page.left() >= px(0.) && page.right() <= px(width));
+            assert!(
+                page.top() >= px(0.) && page.bottom() <= px(height),
+                "{page:?}"
+            );
+            let share = row(&mut call_window, SHARE_CAMERA_CONFIRM_TAG);
+            assert!(share.bottom() <= page.bottom(), "{width}: {share:?}");
+            let picture = row(&mut call_window, SHARE_CAMERA_PICTURE_TAG);
+            assert!(picture.size.height >= px(100.), "{width}: {picture:?}");
+        }
+        for tag in ["calls.share.camera_document", "call-share-camera/rotate"] {
+            let control = row(&mut call_window, tag);
+            call_window.simulate_click(control.center(), Default::default());
+            collect(&mut call_window, Some(SHARE_CAMERA_CONFIRM_TAG));
+        }
+        let share = row(&mut call_window, SHARE_CAMERA_CONFIRM_TAG);
+        call_window.simulate_click(share.center(), Default::default());
+        let content =
+            std::iter::from_fn(|| control.try_recv_command()).find_map(|command| match command {
+                calling::CallCommand::StartShare(source) => source.camera,
+                _ => None,
+            });
+        let content = content.expect("the camera is shared");
+        assert_eq!(content.look, calling::ContentLook::Document);
+        assert_eq!(content.quarter_turns, 1);
+        let open =
+            call_window.update(|_, cx| app.read(cx).call.as_ref().unwrap().share_camera_open);
+        assert!(!open);
     }
 
     /// A window that was closed after it was picked must not turn into the screen.
@@ -8634,6 +8744,7 @@ pub(crate) mod frames {
                 id: 1,
                 kind: calling::ShareKind::Window,
                 title: "Quarterly numbers and what they mean ".repeat(12),
+                camera: None,
             })));
             model.health.apply(calling::CallHealth {
                 level: calling::NetworkLevel::Bad,

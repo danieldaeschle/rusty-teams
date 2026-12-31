@@ -366,6 +366,7 @@ impl CallWindows {
         };
         let what = match session.source.as_ref().map(|source| source.kind) {
             Some(ShareKind::Window) => "window",
+            Some(ShareKind::Camera) => "camera",
             _ => "screen",
         };
         format!(

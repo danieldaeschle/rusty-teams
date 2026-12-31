@@ -127,6 +127,10 @@ impl RunningCamera {
         })
     }
 
+    pub(crate) fn into_capture(self) -> Capture {
+        self.capture
+    }
+
     pub(crate) fn failed(&self) -> bool {
         self.route.lock().expect("camera route").failure.is_some()
     }

@@ -426,9 +426,24 @@ impl ProfileCard {
         let (video_id, audio_id) = (user_id.clone(), user_id.clone());
         let followed = self.app.read(cx).is_presence_followed(&user_id);
         let (follow_id, follow_name) = (user_id.clone(), name.clone());
+        let org_id = user_id.clone();
+        let organization_action = self.app.read(cx).supports_organization().then(|| {
+            self.icon_action(
+                "profile-organization",
+                IconName::Network,
+                tr("profile_card.organization"),
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let org_id = org_id.clone();
+                this.app
+                    .update(cx, |state, cx| state.open_organization(&org_id, cx));
+                this.close(cx);
+            }))
+        });
         h_flex()
             .flex_wrap()
-            .gap(px(8.))
+            .gap(px(4.))
             .when(!is_me, |row| {
                 row.child(
                     action_button(
@@ -444,7 +459,12 @@ impl ProfileCard {
                         this.close(cx);
                     })),
                 )
-                .child(
+            })
+            .when_some(organization_action, |row, organization_action| {
+                row.child(organization_action)
+            })
+            .when(!is_me, |row| {
+                row.child(
                     self.icon_action(
                         "profile-video-call",
                         IconName::Video,
@@ -980,7 +1000,10 @@ fn icon_action(id: &'static str, glyph: IconName, label: String) -> Stateful<Div
 }
 
 fn action_hint(id: &'static str, label: String) -> Div {
-    let starts_left = matches!(id, "profile-video-call" | "profile-audio-call");
+    let starts_left = matches!(
+        id,
+        "profile-video-call" | "profile-audio-call" | "profile-organization"
+    );
     div()
         .debug_selector(|| "profile-action-hint".into())
         .absolute()

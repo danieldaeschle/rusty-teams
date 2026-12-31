@@ -961,7 +961,8 @@ pub(super) async fn on_command(
                     ))),
                 }
             } else if direct && (s.same_peer.is_some() || s.glare_resend.is_some()) {
-                if s.local_video.portal_awaiting_start() {
+                // The own camera is just going off for a share that needs it.
+                if s.local_video.portal_awaiting_start() || source.camera.is_some() {
                     // The picked capture is already bound: keep the
                     // pick and start it once the change settles.
                     s.share_pending = Some(source);

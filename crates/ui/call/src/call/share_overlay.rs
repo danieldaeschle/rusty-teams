@@ -26,7 +26,8 @@ impl LocalShare {
     pub fn of(kind: Option<ShareKind>, sharing: bool) -> LocalShare {
         match (sharing, kind) {
             (false, _) => LocalShare::None,
-            (true, Some(ShareKind::Window)) => LocalShare::Window,
+            // The call stays open next to a window or the camera, a screen would show it.
+            (true, Some(ShareKind::Window | ShareKind::Camera)) => LocalShare::Window,
             (true, _) => LocalShare::Screen,
         }
     }
