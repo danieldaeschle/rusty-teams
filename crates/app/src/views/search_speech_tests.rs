@@ -219,6 +219,24 @@ fn each_tab_without_results_says_so(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_suggested_spelling_is_said_and_searched(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = release_chat(cx, 1280.);
+    results(&mut visual, &app, "relase", SearchTab::Files);
+    let question = "Did you mean release?";
+    assert_eq!(announced(&mut visual, question).len(), 1);
+    assert_eq!(labels(&mut visual, "Link"), [question]);
+    click(&mut visual, question);
+    settle(&mut visual);
+    assert_eq!(announced(&mut visual, "Results: 2").len(), 1);
+    assert_eq!(labels(&mut visual, "Link"), Vec::<String>::new());
+    let query = app.read_with(&visual, |state, _| {
+        state.search_page.as_ref().unwrap().query.clone()
+    });
+    assert_eq!(query, "release");
+}
+
+#[gpui_kit::test]
 fn a_filter_says_its_name_and_what_is_chosen(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let (mut visual, app) = release_chat(cx, 1280.);

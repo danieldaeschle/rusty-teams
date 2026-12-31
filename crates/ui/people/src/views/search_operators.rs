@@ -55,6 +55,19 @@ pub fn read(query: &str, known: &Known, one_on_one_with: impl Fn(&str) -> Option
     search
 }
 
+/// The query with other words for its `text`, and with the same operators. The words come first: a
+/// name after an operator can have several words and would take them in.
+pub fn with_text(query: &str, text: &str, words: &str) -> String {
+    let mut operators: Vec<&str> = query.split_whitespace().collect();
+    for word in text.split_whitespace().rev() {
+        if let Some(index) = operators.iter().rposition(|part| *part == word) {
+            operators.remove(index);
+        }
+    }
+    operators.insert(0, words);
+    operators.join(" ")
+}
+
 fn set_word(search: &mut Search, operator: &str, word: &str) -> bool {
     let word = word.to_lowercase();
     match (operator, word.as_str()) {
@@ -225,6 +238,22 @@ mod tests {
         assert_eq!(found.filters.file_kind, Some(FileKind::Excel));
         assert_eq!(found.tab, Some(SearchTab::Files));
         assert_eq!(search("is:meetings weekly").tab, Some(SearchTab::Meetings));
+    }
+
+    #[test]
+    fn other_words_keep_the_operators() {
+        for (query, text, changed) in [
+            ("budgte", "budgte", "budget plan"),
+            ("budgte from:ada pln", "budgte pln", "budget plan from:ada"),
+            (
+                "in:Release plan plan",
+                "plan",
+                "budget plan in:Release plan",
+            ),
+            ("from:ada ada", "ada", "budget plan from:ada"),
+        ] {
+            assert_eq!(with_text(query, text, "budget plan"), changed);
+        }
     }
 
     #[test]

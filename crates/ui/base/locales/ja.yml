@@ -51,6 +51,7 @@ search_page:
   channel: "チャネル"
   clear: "クリア"
   clear_all: "すべてクリア"
+  did_you_mean: "%{suggestion} のことですか?"
   file_type: "ファイルの種類"
   modified_by: "更新者"
   text_file: "テキスト ファイル"

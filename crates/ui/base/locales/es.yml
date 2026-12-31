@@ -1379,3 +1379,5 @@ chat_tabs:
   remove_yes: "Sí, quitar pestaña"
   rename: "Cambiar nombre"
   title: "Agregar título de sitio web (opcional)"
+search_page:
+  did_you_mean: "¿Quiso decir %{suggestion}?"

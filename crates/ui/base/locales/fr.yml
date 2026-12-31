@@ -56,6 +56,7 @@ search_page:
   channel: "Canal"
   clear: "Effacer"
   clear_all: "Effacer tout"
+  did_you_mean: "Voulez-vous dire %{suggestion}?"
   file_type: "Type de fichier"
   modified_by: "Modifié par"
   text_file: "Fichier texte"

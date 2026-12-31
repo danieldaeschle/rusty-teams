@@ -3,6 +3,7 @@ mod highlight;
 mod kql;
 mod model;
 mod request;
+mod speller;
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use session::{ApiResponse, Method, Request, Scope, Session};
@@ -145,7 +146,7 @@ impl<T: CsaTransport> SubstrateSearch<T> {
         let mut request = Request::with_body(
             Method::Post,
             format!("{}/searchservice/api/v2/query", self.base_url),
-            body,
+            body.clone(),
         );
         let without_apps = query.filters.contains(&MessageFilter::WithoutApps);
         let flight = if query.scope == QueryScope::Files {
@@ -161,7 +162,10 @@ impl<T: CsaTransport> SubstrateSearch<T> {
             .send(request, search_session, QUERY_CLIENT_VERSION)
             .await?;
         ensure_success(&answer)?;
-        Ok(parse_query_results(&answer.body))
+        Ok(QueryResults {
+            suggested_text: speller::suggested_text(&query.text, &body, &answer.body),
+            ..parse_query_results(&answer.body)
+        })
     }
 
     async fn send(

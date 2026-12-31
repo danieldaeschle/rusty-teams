@@ -56,6 +56,7 @@ search_page:
   channel: "채널"
   clear: "지우기"
   clear_all: "모두 지우기"
+  did_you_mean: "%{suggestion}(을)를 찾으려고 하셨나요?"
   file_type: "파일 유형"
   modified_by: "수정한 사람"
   text_file: "텍스트 파일"

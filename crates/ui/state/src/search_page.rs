@@ -108,6 +108,14 @@ impl AppState {
         }
     }
 
+    /// Other words for the open search. Its tab and filters stay.
+    pub fn set_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+        if let Some(page) = &mut self.search_page {
+            page.query = query;
+            cx.notify();
+        }
+    }
+
     pub fn show_search_tab(&mut self, tab: SearchTab, cx: &mut Context<Self>) {
         if let Some(page) = &mut self.search_page {
             page.tab = tab;

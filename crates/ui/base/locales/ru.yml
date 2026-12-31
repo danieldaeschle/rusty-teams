@@ -56,6 +56,7 @@ search_page:
   channel: "Канал"
   clear: "Очистить"
   clear_all: "Очистить все"
+  did_you_mean: "Вы имели в виду %{suggestion}?"
   file_type: "Тип файла"
   modified_by: "Автор изменения"
   text_file: "Текстовый файл"

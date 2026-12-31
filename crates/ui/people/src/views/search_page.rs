@@ -57,6 +57,7 @@ const CACHED_PAGE: usize = 25;
 const SECTION_ROWS: usize = 3;
 const PEOPLE_SECTION_ROWS: usize = 4;
 const MAX_CHOICES: usize = 20;
+const SUGGESTION_PLACEHOLDER: &str = "%{suggestion}";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
@@ -84,6 +85,8 @@ pub struct SearchPageView {
     /// Found by their address, for a personal account.
     personal_people: Vec<PersonResult>,
     server: Suggestions,
+    /// The words that Teams thinks were meant.
+    suggested_text: Option<String>,
     more_available: bool,
     next_from: usize,
     status: Status,
@@ -145,6 +148,7 @@ impl SearchPageView {
             cached_shown: CACHED_PAGE,
             personal_people: Vec::new(),
             server: Suggestions::default(),
+            suggested_text: None,
             more_available: false,
             next_from: 0,
             status: Status::Ready,
@@ -269,6 +273,19 @@ impl SearchPageView {
             .update(cx, |state, cx| state.set_search_person(from, cx));
     }
 
+    /// Searches for the words that Teams suggests. The tab and the filters stay.
+    fn search_suggested(&mut self, cx: &mut Context<Self>) {
+        let Some((words, page)) = self.suggested_text.take().zip(self.page.as_mut()) else {
+            return;
+        };
+        page.query = search_operators::with_text(&page.query, &self.text, &words);
+        self.text = words;
+        let query = page.query.clone();
+        self.app
+            .update(cx, |state, cx| state.set_search_query(query, cx));
+        self.search(cx);
+    }
+
     /// Only messages and files have a filter bar, so the other tabs search without filters.
     fn filters_in_use(&self) -> Filters {
         match self.tab() {
@@ -282,6 +299,7 @@ impl SearchPageView {
         self.generation += 1;
         self.asked_chats.clear();
         self.server = Suggestions::default();
+        self.suggested_text = None;
         self.local.clear();
         self.local_messages.clear();
         self.cached_shown = CACHED_PAGE;
@@ -360,6 +378,7 @@ impl SearchPageView {
         };
         if self.app.read(cx).mode.demo {
             let filters = self.filters_in_use();
+            self.suggested_text = crate::demo::suggested_text(&self.text);
             self.server.files = crate::demo::found_files(&self.text);
             self.server.files.retain(|file| filters.admits_file(file));
             if page.tab == SearchTab::Images {
@@ -522,6 +541,7 @@ impl SearchPageView {
             SearchTab::GroupChats => answer.chats.more_available,
             SearchTab::Meetings => answer.events.more_available,
         };
+        self.suggested_text = answer.suggested_text.or(self.suggested_text.take());
         self.server.people.extend(answer.people.items);
         self.server.chats.extend(answer.chats.items);
         self.server.channels.extend(answer.channels.items);
@@ -1076,6 +1096,37 @@ impl SearchPageView {
             .on_press(cx.listener(move |view, _, _, cx| on_click(view, cx)))
     }
 
+    /// "Did you mean release?" The whole question is the link, so it stays in one piece in every
+    /// language and writing direction.
+    fn suggestion(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let words = self.suggested_text.as_ref()?;
+        let start = tr("search_page.did_you_mean").find(SUGGESTION_PLACEHOLDER)?;
+        let question = tr_with("search_page.did_you_mean", &[("suggestion", words)]);
+        let style = HighlightStyle {
+            color: Some(theme::accent_text()),
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..Default::default()
+        };
+        let drawn = StyledText::new(question.clone())
+            .with_highlights([(start..start + words.len(), style)]);
+        let link = div()
+            .id("search-suggestion")
+            .self_start()
+            .max_w_full()
+            .mx(px(12.))
+            .my(px(6.))
+            .cursor_pointer()
+            .text_size(theme::text_label())
+            .text_color(theme::text())
+            .hover(|link| link.underline())
+            .role(Role::Link)
+            .aria_label(question.clone())
+            .child(drawn)
+            .on_press(cx.listener(|view, _, _, cx| view.search_suggested(cx)));
+        let said = announcement(("search-suggestion-said", self.generation), question);
+        Some(v_flex().w_full().child(said).child(link))
+    }
+
     fn note(&self, is_empty: bool) -> Option<String> {
         match self.status {
             Status::Loading => Some(tr("state.find.loading")),
@@ -1140,7 +1191,8 @@ impl SearchPageView {
             .w_full()
             .max_w(px(LIST_WIDTH))
             .pt(px(8.))
-            .pb(px(24.));
+            .pb(px(24.))
+            .children(self.suggestion(cx));
         let mut ids = row_ids(sections.iter().flat_map(|(_, rows, _)| rows)).into_iter();
         for (tab, rows, more) in &sections {
             if in_all {
@@ -1774,6 +1826,34 @@ mod tests {
         view.read_with(cx, |view, _| {
             assert_eq!(view.tab(), SearchTab::Messages);
             assert_eq!(view.text, "budget");
+            assert_eq!(view.filters.from.as_ref().unwrap().name, "Ann");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_suggested_words_keep_the_operators_the_tab_and_the_filters(cx: &mut TestAppContext) {
+        let (app, view) = open_page(cx);
+        app.update(cx, |state, cx| {
+            state.open_search_page("from:ann budgte", SearchTab::All, cx)
+        });
+        assert!(listed(&view, cx).is_empty());
+        view.update(cx, |view, cx| {
+            view.change_filters(|filters| filters.kind = Some(Kind::Chat), cx);
+            let answer = QueryResults {
+                suggested_text: Some("budget".into()),
+                ..Default::default()
+            };
+            view.apply_teams(Some(answer), cx);
+            view.apply_teams(Some(QueryResults::default()), cx);
+            assert_eq!(view.suggested_text.as_deref(), Some("budget"), "next page");
+            view.search_suggested(cx);
+            assert_eq!(view.suggested_text, None);
+        });
+        assert_eq!(listed(&view, cx), ["1"]);
+        assert_eq!(page_label(&app, cx).as_deref(), Some("budget from:ann"));
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.tab(), SearchTab::Messages);
+            assert_eq!(view.filters.kind, Some(Kind::Chat));
             assert_eq!(view.filters.from.as_ref().unwrap().name, "Ann");
         });
     }
