@@ -41,6 +41,15 @@ const SHOW_CARD_ACTION: &str = "Action.ShowCard";
 const TOGGLE_VISIBILITY_ACTION: &str = "Action.ToggleVisibility";
 const RESET_INPUTS_ACTION: &str = "Action.ResetInputs";
 const POPOVER_ACTION: &str = "Action.Popover";
+const ACTION_TYPES: [&str; 7] = [
+    OPEN_URL_ACTION,
+    SUBMIT_ACTION,
+    EXECUTE_ACTION,
+    SHOW_CARD_ACTION,
+    TOGGLE_VISIBILITY_ACTION,
+    RESET_INPUTS_ACTION,
+    POPOVER_ACTION,
+];
 const TEAMS_SETTINGS_KEY: &str = "msteams";
 pub const CARD_THEME: &str = "dark";
 const MESSAGE_BACK_NAME: &str = "messageback";
@@ -330,7 +339,8 @@ pub struct SubmitAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecuteAction {
     pub id: Option<String>,
-    pub verb: String,
+    /// Optional in a card. The bot gets a copy of the action, so a missing one stays out.
+    pub verb: Option<String>,
     pub data: Value,
 }
 
@@ -483,7 +493,9 @@ impl ExecuteAction {
         if let Some(id) = &self.id {
             action.insert("id".to_owned(), json!(id));
         }
-        action.insert("verb".to_owned(), json!(self.verb));
+        if let Some(verb) = &self.verb {
+            action.insert("verb".to_owned(), json!(verb));
+        }
         action.insert("data".to_owned(), self.data.clone());
         InvokePayload {
             name: Some(EXECUTE_NAME.to_owned()),
@@ -1304,6 +1316,7 @@ fn parse_actions(value: Option<&Value>) -> Vec<CardAction> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
+        .filter_map(action_or_fallback)
         .filter_map(parse_action)
         .collect()
 }
@@ -1341,12 +1354,10 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
                 CardActionKind::OpenUrl(url.to_owned())
             }),
         SUBMIT_ACTION => submit_kind(data()),
-        EXECUTE_ACTION => string_field(value, "verb").map_or(CardActionKind::Unsupported, |verb| {
-            CardActionKind::Execute(ExecuteAction {
-                id: id.clone(),
-                verb: verb.to_owned(),
-                data: data(),
-            })
+        EXECUTE_ACTION => CardActionKind::Execute(ExecuteAction {
+            id: id.clone(),
+            verb: string_field(value, "verb").map(str::to_owned),
+            data: data(),
         }),
         SHOW_CARD_ACTION => value
             .get("card")
@@ -1403,6 +1414,20 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
             .filter(|tooltip| !tooltip.is_empty())
             .map(str::to_owned),
     })
+}
+
+/// What the card brings for a button the app does not know or whose requirements it does not
+/// meet. Only the buttons of a card and of an action set have one, as in Microsoft's renderer.
+fn action_or_fallback(value: &Value) -> Option<&Value> {
+    let known = string_field(value, "type").is_some_and(|name| ACTION_TYPES.contains(&name));
+    if known && requirements_met(value) {
+        return Some(value);
+    }
+    match value.get("fallback") {
+        Some(Value::String(mode)) if mode.eq_ignore_ascii_case(FALLBACK_DROP) => None,
+        Some(fallback @ Value::Object(_)) => action_or_fallback(fallback),
+        _ => Some(value),
+    }
 }
 
 fn popover_card(value: &Value) -> Option<AdaptiveCard> {

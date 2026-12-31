@@ -243,6 +243,12 @@ fn fallback_card() -> Value {
             {"type": "TextBlock", "text": "never shown", "requires": {"adaptiveCards": "1.9"}, "fallback": {"type": "TextBlock", "wrap": true, "text": "Needs 1.9, fell back to this"}},
             {"type": "TextBlock", "wrap": true, "text": "Requires 1.x is met", "requires": {"adaptiveCards": "1.x"}},
             {"type": "TextBlock", "wrap": true, "text": "Hidden: unknown feature", "requires": {"fancyFeature": "1.0"}, "fallback": "drop"}
+        ],
+        "actions": [
+            {"type": "Action.Execute", "title": "Place order"},
+            {"type": "Action.Hologram", "title": "Newer button", "fallback": {"type": "Action.OpenUrl", "title": "Older button", "url": "https://example.com/action"}},
+            {"type": "Action.Hologram", "title": "Hidden button", "fallback": "drop"},
+            {"type": "Action.Hologram", "title": "Unknown button"}
         ]
     })
 }
