@@ -2193,6 +2193,7 @@ shortcuts:
     open_saved: "打开“已保存”"
     open_the_lobby_list: "打开大厅列表"
     open_the_share_menu_or_stop_sharing: "打开共享菜单或停止共享"
+    go_to_the_sharing_toolbar: "转到共享工具栏"
     pan_shared_content_up: "向上平移共享内容"
     pan_shared_content_down: "向下平移共享内容"
     pan_shared_content_left: "向左平移共享内容"

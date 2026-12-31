@@ -2193,6 +2193,7 @@ shortcuts:
     open_saved: "Открыть «Сохраненные»"
     open_the_lobby_list: "Открыть список зала ожидания"
     open_the_share_menu_or_stop_sharing: "Открыть меню демонстрации или остановить демонстрацию"
+    go_to_the_sharing_toolbar: "Перейти к панели инструментов демонстрации"
     pan_shared_content_up: "Сдвинуть общее содержимое вверх"
     pan_shared_content_down: "Сдвинуть общее содержимое вниз"
     pan_shared_content_left: "Сдвинуть общее содержимое влево"

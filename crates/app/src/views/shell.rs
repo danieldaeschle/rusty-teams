@@ -37,12 +37,13 @@ use super::rail::RailView;
 use super::search_page::SearchPageView;
 use super::shortcuts::{
     ClearChatFilters, CollapseAllSections, DeclineCall, FilterMeetingChats, FilterMutedChats,
-    FilterNonMeetingChats, FilterUnreadChats, FindInChat, GoBack, GoForward, HangUpCall,
-    JoinMeetingFromToast, JumpToLastReadOrNewest, MarkAllRead, NextConversation, OpenActivity,
-    OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab, OpenChatFilter, OpenChatsTab,
-    OpenLobbyList, OpenSaved, OpenSettings, PopOutSelectedChat, PreviousConversation, PushToTalk,
-    Scope, ShowShortcuts, StartAudioCall, StartVideoCall, ToggleCallCamera, ToggleCallHand,
-    ToggleCallShare, ZoomIn, ZoomOut, ZoomReset, ends_push_to_talk, push_to_talk_modifier_held,
+    FilterNonMeetingChats, FilterUnreadChats, FindInChat, GoBack, GoForward, GoToShareBar,
+    HangUpCall, JoinMeetingFromToast, JumpToLastReadOrNewest, MarkAllRead, NextConversation,
+    OpenActivity, OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab, OpenChatFilter,
+    OpenChatsTab, OpenLobbyList, OpenSaved, OpenSettings, PopOutSelectedChat, PreviousConversation,
+    PushToTalk, Scope, ShowShortcuts, StartAudioCall, StartVideoCall, ToggleCallCamera,
+    ToggleCallHand, ToggleCallShare, ZoomIn, ZoomOut, ZoomReset, ends_push_to_talk,
+    push_to_talk_modifier_held,
 };
 use super::shortcuts_dialog::{ShortcutsDialog, ShortcutsDialogEvent};
 use super::sidebar::{SidebarEvent, SidebarTab, SidebarView};
@@ -2623,6 +2624,9 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &ToggleCallShare, _, cx| {
                 this.state
                     .update(cx, |state, cx| state.toggle_call_share(cx));
+            }))
+            .on_action(cx.listener(|this, _: &GoToShareBar, _, cx| {
+                this.state.update(cx, |state, cx| state.go_to_share_bar(cx));
             }))
             .on_action(cx.listener(|this, _: &ToggleCallHand, _, cx| {
                 this.state

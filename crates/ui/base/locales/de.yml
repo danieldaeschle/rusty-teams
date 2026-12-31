@@ -2193,6 +2193,7 @@ shortcuts:
     open_saved: "Gespeichert öffnen"
     open_the_lobby_list: "Wartebereichliste öffnen"
     open_the_share_menu_or_stop_sharing: "Freigabemenü öffnen oder Freigabe beenden"
+    go_to_the_sharing_toolbar: "Zur Freigabesymbolleiste wechseln"
     pan_shared_content_up: "Geteilten Inhalt nach oben schwenken"
     pan_shared_content_down: "Geteilten Inhalt nach unten schwenken"
     pan_shared_content_left: "Geteilten Inhalt nach links schwenken"

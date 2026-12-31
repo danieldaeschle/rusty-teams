@@ -409,6 +409,8 @@ pub struct AppState {
     pub call_elsewhere: bool,
     /// The call window comes to the front at its next check, also when it is open already.
     pub raise_call_window: bool,
+    /// The keyboard should go to the bar of the own share.
+    pub focus_share_bar: bool,
     pub pending_jump: Option<MessageJump>,
     /// A message link waiting until a sync brings its conversation into the sidebar.
     pub pending_link: Option<crate::call::remote_command::PendingLink>,
@@ -1002,6 +1004,7 @@ impl AppState {
             org_opener: None,
             call_elsewhere: false,
             raise_call_window: false,
+            focus_share_bar: false,
             pending_jump: None,
             pending_link: None,
             cards: CardState::default(),

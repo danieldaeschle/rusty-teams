@@ -2193,6 +2193,7 @@ shortcuts:
     open_saved: "Άνοιγμα αποθηκευμένων"
     open_the_lobby_list: "Άνοιγμα λίστας χώρου αναμονής"
     open_the_share_menu_or_stop_sharing: "Άνοιγμα μενού κοινής χρήσης ή διακοπή κοινής χρήσης"
+    go_to_the_sharing_toolbar: "Μετάβαση στη γραμμή εργαλείων κοινής χρήσης"
     pan_shared_content_up: "Μετατόπιση κοινόχρηστου περιεχομένου προς τα επάνω"
     pan_shared_content_down: "Μετατόπιση κοινόχρηστου περιεχομένου προς τα κάτω"
     pan_shared_content_left: "Μετατόπιση κοινόχρηστου περιεχομένου αριστερά"

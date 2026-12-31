@@ -389,6 +389,11 @@ impl AppState {
         }
     }
 
+    pub fn go_to_share_bar(&mut self, _: &mut Context<Self>) {
+        self.focus_share_bar =
+            (self.call.as_ref()).is_some_and(|call| call.model.local_share_source.is_some());
+    }
+
     pub fn toggle_call_share(&mut self, cx: &mut Context<Self>) {
         let Some(call) = self.call.as_ref() else {
             return;

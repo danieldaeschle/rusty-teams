@@ -2193,6 +2193,7 @@ shortcuts:
     open_saved: "Open Saved"
     open_the_lobby_list: "Open the lobby list"
     open_the_share_menu_or_stop_sharing: "Open the share menu or stop sharing"
+    go_to_the_sharing_toolbar: "Go to the sharing toolbar"
     pan_shared_content_up: "Pan shared content up"
     pan_shared_content_down: "Pan shared content down"
     pan_shared_content_left: "Pan shared content left"

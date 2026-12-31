@@ -1919,6 +1919,7 @@ shortcuts:
     open_saved: "保存済みを開く"
     open_the_lobby_list: "ロビーの一覧を開く"
     open_the_share_menu_or_stop_sharing: "共有メニューを開く、または共有を停止"
+    go_to_the_sharing_toolbar: "共有ツールバーに移動"
     paragraph: "段落"
     paste_as_plain_text: "プレーン テキストとして貼り付け"
     pop_out_selected_chat: "選択したチャットをポップアウトします"

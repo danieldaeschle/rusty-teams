@@ -2193,6 +2193,7 @@ shortcuts:
     open_saved: "저장된 항목 열기"
     open_the_lobby_list: "대기실 목록 열기"
     open_the_share_menu_or_stop_sharing: "공유 콘텐츠 트레이 설정/해제"
+    go_to_the_sharing_toolbar: "공유 도구 모음으로 이동"
     pan_shared_content_up: "공유 콘텐츠를 위로 이동"
     pan_shared_content_down: "공유 콘텐츠를 아래로 이동"
     pan_shared_content_left: "공유 콘텐츠를 왼쪽으로 이동"
