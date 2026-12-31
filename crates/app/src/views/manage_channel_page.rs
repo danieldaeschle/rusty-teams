@@ -1,5 +1,7 @@
 use app_ui_kit::scroll_edge::with_top_edge;
-use app_ui_kit::settings_rows::{Choice, control_row, locked_toggle_row, select, toggle_row};
+use app_ui_kit::settings_rows::{
+    Choice, ROW_INSET, caption, control_row, locked_toggle_row, radio, select, toggle_row,
+};
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -145,7 +147,6 @@ impl Render for ManageChannelPage {
             }
             ChannelSettingsLoad::Ready(settings) => self.render_settings(
                 settings,
-                open.is_general,
                 open.can_moderate,
                 open.saving,
                 open.error.as_deref(),
@@ -185,7 +186,6 @@ impl ManageChannelPage {
     fn render_settings(
         &self,
         settings: &ChannelModerationSettings,
-        is_general: bool,
         can_moderate: bool,
         saving: bool,
         error: Option<&str>,
@@ -222,49 +222,29 @@ impl ManageChannelPage {
             );
         }
 
-        let current_post_label = match settings.post_permissions {
-            ChannelPostPermission::Everyone => tr("channel_page.post_everyone"),
-            ChannelPostPermission::EveryoneExceptGuests => tr("channel_page.post_no_guests"),
-            ChannelPostPermission::Moderators => tr("channel_page.post_moderators"),
+        let is_moderated = settings.post_permissions == ChannelPostPermission::Moderators;
+        let current_post_label = if is_moderated {
+            tr("channel_page.post_moderators")
+        } else {
+            tr("channel_page.post_everyone")
         };
 
-        let mut post_choices = vec![self.post_choice(
-            tr("channel_page.post_everyone"),
-            ChannelPostPermission::Everyone,
-            settings,
-        )];
-        if is_general || settings.post_permissions == ChannelPostPermission::EveryoneExceptGuests {
-            post_choices.push(self.post_choice(
-                tr("channel_page.post_no_guests"),
-                ChannelPostPermission::EveryoneExceptGuests,
+        let post_choices = vec![
+            self.post_choice(
+                tr("channel_page.post_everyone"),
+                ChannelPostPermission::Everyone,
+                !is_moderated,
                 settings,
-            ));
-        }
-        post_choices.push(self.post_choice(
-            tr("channel_page.post_moderators"),
-            ChannelPostPermission::Moderators,
-            settings,
-        ));
+            ),
+            self.post_choice(
+                tr("channel_page.post_moderators"),
+                ChannelPostPermission::Moderators,
+                is_moderated,
+                settings,
+            ),
+        ];
 
-        let mut replies_next = settings.clone();
-        replies_next.allow_replies = match settings.allow_replies {
-            ChannelModerationChoice::Everyone => ChannelModerationChoice::Moderators,
-            ChannelModerationChoice::Moderators => ChannelModerationChoice::Everyone,
-        };
-
-        let mut pins_next = settings.clone();
-        pins_next.allow_pin_posts = match settings.allow_pin_posts {
-            ChannelModerationChoice::Everyone => ChannelModerationChoice::Moderators,
-            ChannelModerationChoice::Moderators => ChannelModerationChoice::Everyone,
-        };
-
-        let mut bots_next = settings.clone();
-        bots_next.allow_bots_post = !settings.allow_bots_post;
-
-        let mut connectors_next = settings.clone();
-        connectors_next.allow_connectors_post = !settings.allow_connectors_post;
-
-        let card = v_flex()
+        let mut card = v_flex()
             .w_full()
             .gap(px(4.))
             .p(px(8.))
@@ -274,35 +254,74 @@ impl ManageChannelPage {
                 tr("channel_page.who_can_post"),
                 "",
                 select("who-can-post", current_post_label, !editable, post_choices),
-            ))
-            .child(self.setting_toggle(
-                "toggle-replies",
-                tr("channel_page.allow_replies"),
-                settings.allow_replies == ChannelModerationChoice::Everyone,
-                editable,
-                replies_next,
-            ))
-            .child(self.setting_toggle(
-                "toggle-pin-posts",
-                tr("channel_page.allow_pin_posts"),
-                settings.allow_pin_posts == ChannelModerationChoice::Everyone,
-                editable,
-                pins_next,
-            ))
-            .child(self.setting_toggle(
-                "toggle-bots",
-                tr("channel_page.allow_bots"),
-                settings.allow_bots_post,
-                editable,
-                bots_next,
-            ))
-            .child(self.setting_toggle(
-                "toggle-connectors",
-                tr("channel_page.allow_connectors"),
-                settings.allow_connectors_post,
-                editable,
-                connectors_next,
             ));
+
+        if is_moderated {
+            let mut replies_next = settings.clone();
+            replies_next.allow_replies = match settings.allow_replies {
+                ChannelModerationChoice::Everyone => ChannelModerationChoice::Moderators,
+                ChannelModerationChoice::Moderators => ChannelModerationChoice::Everyone,
+            };
+
+            let mut pins_next = settings.clone();
+            pins_next.allow_pin_posts = match settings.allow_pin_posts {
+                ChannelModerationChoice::Everyone => ChannelModerationChoice::Moderators,
+                ChannelModerationChoice::Moderators => ChannelModerationChoice::Everyone,
+            };
+
+            let mut bots_next = settings.clone();
+            bots_next.allow_bots_post = !settings.allow_bots_post;
+
+            let mut connectors_next = settings.clone();
+            connectors_next.allow_connectors_post = !settings.allow_connectors_post;
+
+            card = card
+                .child(self.setting_toggle(
+                    "toggle-replies",
+                    tr("channel_page.allow_replies"),
+                    settings.allow_replies == ChannelModerationChoice::Everyone,
+                    editable,
+                    replies_next,
+                ))
+                .child(self.setting_toggle(
+                    "toggle-pin-posts",
+                    tr("channel_page.allow_pin_posts"),
+                    settings.allow_pin_posts == ChannelModerationChoice::Everyone,
+                    editable,
+                    pins_next,
+                ))
+                .child(self.setting_toggle(
+                    "toggle-bots",
+                    tr("channel_page.allow_bots"),
+                    settings.allow_bots_post,
+                    editable,
+                    bots_next,
+                ))
+                .child(self.setting_toggle(
+                    "toggle-connectors",
+                    tr("channel_page.allow_connectors"),
+                    settings.allow_connectors_post,
+                    editable,
+                    connectors_next,
+                ));
+        } else {
+            card = card
+                .child(caption(tr("channel_page.who_can_post")))
+                .child(self.post_radio(
+                    "post-radio-everyone",
+                    tr("channel_page.post_everyone"),
+                    ChannelPostPermission::Everyone,
+                    settings,
+                    editable,
+                ))
+                .child(self.post_radio(
+                    "post-radio-no-guests",
+                    tr("channel_page.post_no_guests"),
+                    ChannelPostPermission::EveryoneExceptGuests,
+                    settings,
+                    editable,
+                ));
+        }
 
         root.child(card).into_any_element()
     }
@@ -311,9 +330,9 @@ impl ManageChannelPage {
         &self,
         label: String,
         value: ChannelPostPermission,
+        checked: bool,
         settings: &ChannelModerationSettings,
     ) -> Choice {
-        let checked = settings.post_permissions == value;
         let mut next = settings.clone();
         next.post_permissions = value;
         let app = self.app.clone();
@@ -323,6 +342,48 @@ impl ManageChannelPage {
                 state.update_channel_moderation(next, cx);
             });
         })
+    }
+
+    fn post_radio(
+        &self,
+        id: &'static str,
+        label: String,
+        value: ChannelPostPermission,
+        settings: &ChannelModerationSettings,
+        editable: bool,
+    ) -> Stateful<Div> {
+        let selected = settings.post_permissions == value;
+        let mut next = settings.clone();
+        next.post_permissions = value;
+        let app = self.app.clone();
+        let row = h_flex()
+            .id(id)
+            .w_full()
+            .px(px(ROW_INSET))
+            .py(px(10.))
+            .gap(px(10.))
+            .items_center()
+            .rounded(px(8.))
+            .aria_label(label.clone())
+            .aria_toggled(selected.into())
+            .child(radio(selected))
+            .child(
+                div()
+                    .text_size(theme::text_body())
+                    .text_color(theme::text())
+                    .child(label),
+            );
+        if !editable {
+            return row.aria_disabled(true);
+        }
+        row.cursor_pointer()
+            .hover(|row| row.bg(theme::popup_hover()))
+            .on_click(move |_, _, cx| {
+                let next = next.clone();
+                app.update(cx, |state, cx| {
+                    state.update_channel_moderation(next, cx);
+                });
+            })
     }
 
     fn setting_toggle(

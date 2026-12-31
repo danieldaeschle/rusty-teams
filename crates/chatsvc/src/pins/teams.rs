@@ -151,14 +151,15 @@ pub struct ChannelModerationSettings {
 
 impl ChannelModerationSettings {
     pub fn to_json_text(&self) -> String {
-        serde_json::json!({
-            "postPermissions": self.post_permissions as i64,
-            "allowReplies": self.allow_replies as i64,
-            "allowPinPosts": self.allow_pin_posts as i64,
-            "allowBotsPost": i64::from(self.allow_bots_post),
-            "allowConnectorsPost": i64::from(self.allow_connectors_post),
-        })
-        .to_string()
+        // BTreeMap keeps key order deterministic regardless of serde_json's preserve_order feature.
+        let fields = std::collections::BTreeMap::from([
+            ("postPermissions", self.post_permissions as i64),
+            ("allowReplies", self.allow_replies as i64),
+            ("allowPinPosts", self.allow_pin_posts as i64),
+            ("allowBotsPost", i64::from(self.allow_bots_post)),
+            ("allowConnectorsPost", i64::from(self.allow_connectors_post)),
+        ]);
+        serde_json::to_string(&fields).expect("a map of strings to numbers serializes")
     }
 }
 
@@ -551,17 +552,8 @@ fn parse_channel_settings_snapshot(
             });
             let settings = channel.get("channelSettings").and_then(Value::as_object)?;
             let number_in = |key: &str| settings.get(key).and_then(Value::as_i64);
-            let post_code = number_in("channelPostPermissions")
-                .or_else(|| number_in("postPermissions"))
-                .or_else(|| {
-                    general
-                        .then(|| {
-                            team.get("teamSettings")
-                                .and_then(|ts| ts.get("generalChannelPosting"))
-                                .and_then(Value::as_i64)
-                        })
-                        .flatten()
-                })?;
+            let post_code =
+                number_in("channelPostPermissions").or_else(|| number_in("postPermissions"))?;
             let post_permissions = match post_code {
                 MODERATORS_POST => ChannelPostPermission::Moderators,
                 ALL_BUT_GUESTS_POST => ChannelPostPermission::EveryoneExceptGuests,

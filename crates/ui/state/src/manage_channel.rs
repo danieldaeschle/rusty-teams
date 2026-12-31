@@ -32,7 +32,14 @@ pub struct ManageChannel {
 
 impl AppState {
     pub fn open_manage_channel(&mut self, channel_id: &str, cx: &mut Context<Self>) {
-        let Some((channel_name, team_name, can_moderate)) =
+        if self
+            .manage_channel
+            .as_ref()
+            .is_some_and(|open| open.channel_id == channel_id && open.saving)
+        {
+            return;
+        }
+        let Some((channel_name, team_name, is_general, can_moderate)) =
             self.sidebar.teams.iter().find_map(|team| {
                 team.channels
                     .iter()
@@ -45,9 +52,12 @@ impl AppState {
                                     | store::ChannelLock::ChannelArchived
                             )
                         );
+                        let is_general = channel.id == team.team.id
+                            || channel.name.eq_ignore_ascii_case("General");
                         (
                             channel.name.clone(),
                             team.team.name.clone(),
+                            is_general,
                             !self.mode.read_only && (self.mode.demo || !archived),
                         )
                     })
@@ -56,6 +66,11 @@ impl AppState {
             self.manage_channel_in_browser(channel_id, cx);
             return;
         };
+
+        if is_general {
+            self.manage_channel_in_browser(channel_id, cx);
+            return;
+        }
 
         self.close_pages();
 
