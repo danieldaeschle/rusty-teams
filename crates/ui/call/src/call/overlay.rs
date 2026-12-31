@@ -1267,6 +1267,7 @@ mod tests {
                     id: 1,
                     kind: calling::ShareKind::Screen,
                     title: String::new(),
+                    camera: None,
                 });
             });
             let windows = cx.new(|cx| CallWindows::new(app.clone(), window, cx));
