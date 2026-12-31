@@ -310,6 +310,28 @@ impl CalendarState {
             }
         });
         self.refresh_calendar(cx);
+        self.forget_calendar_cache();
+        self.load_calendar_week(cx);
+        cx.notify();
+    }
+
+    pub fn set_caldav_account_selected(
+        &mut self,
+        account_id: &str,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_own_to_tick();
+        let _ = self.change_accounts(|accounts| {
+            if let Some(account) = accounts.caldav_account_mut(account_id) {
+                for calendar in &mut account.calendars {
+                    calendar.selected = on;
+                }
+            }
+        });
+        self.refresh_calendar(cx);
+        self.forget_calendar_cache();
+        self.load_calendar_week(cx);
         cx.notify();
     }
 
@@ -668,6 +690,44 @@ mod own_calendar_tests {
             state.set_outlook_calendars_selected(false, false, cx)
         });
         assert_eq!(ticked(cx), [false, true]);
+    }
+
+    #[gpui_kit::test]
+    fn the_box_of_a_caldav_account_ticks_all_its_calendars(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let calendar = |id: &str, selected| store::CalDavCalendarInfo {
+            id: id.into(),
+            summary: id.into(),
+            selected,
+            writable: true,
+            color: None,
+        };
+        let account = |id: &str| store::CalDavAccount {
+            id: id.into(),
+            url: "https://example.com".into(),
+            username: "dana".into(),
+            display_name: String::new(),
+            calendars: vec![calendar("home", true), calendar("club", false)],
+            user_addresses: Vec::new(),
+            schedule_outbox: None,
+        };
+        let mut accounts = store::load_calendar_accounts(&store);
+        accounts.caldav_accounts = vec![account("first"), account("second")];
+        store::save_calendar_accounts(&store, &accounts).unwrap();
+        let mode = crate::app_state::Mode::default();
+        let (_app, state) = crate::test_support::calendar_with(store, mode, cx);
+        for on in [true, false] {
+            state.update(cx, |state, cx| {
+                state.set_caldav_account_selected("first", on, cx)
+            });
+            let ticked = state.read_with(cx, |state, _| {
+                let accounts = state.calendar_accounts().caldav_accounts;
+                let calendars = accounts.into_iter().flat_map(|account| account.calendars);
+                calendars.map(|it| it.selected).collect::<Vec<_>>()
+            });
+            assert_eq!(ticked, [on, on, true, false]);
+        }
     }
 
     #[gpui_kit::test]
