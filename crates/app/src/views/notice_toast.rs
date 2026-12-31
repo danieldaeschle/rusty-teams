@@ -1,3 +1,4 @@
+use app_ui_kit::copied::CopyButton;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
@@ -60,13 +61,18 @@ impl NoticeToasts {
                     })
             });
         } else if let Some(details) = error_details(&notice.text) {
+            let copy = CopyButton::new(format!("notice-toast-copy-{}", notice.id), details);
+            let news = copy.clone();
+            toast = toast.content(move |toast, _, _| {
+                let news = (!toast.is_closing()).then(|| news.news());
+                div().absolute().children(news.flatten()).into_any_element()
+            });
             toast = toast.action(move |_, _, _| {
-                let details = details.clone();
+                let copy = copy.clone();
                 Button::new("notice-toast-copy")
-                    .label(tr("common.copy"))
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(details.clone()))
-                    })
+                    .label(copy.label(tr("common.copy")))
+                    .accessibility_label(tr("common.copy"))
+                    .on_click(move |_, _, cx| copy.copy(cx))
             });
         }
         let dismiss = app.clone();

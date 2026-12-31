@@ -746,3 +746,15 @@ fn a_post_in_the_open_channel_is_said(cx: &mut TestAppContext) {
     let spoken = said(&mut visual, "The build is green");
     assert_eq!(spoken, ["Priya Nair, The build is green"]);
 }
+
+#[gpui_kit::test]
+fn the_copy_button_of_code_in_a_card_says_what_it_did(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let code = json!({"type": "CodeBlock", "codeSnippet": "sync --once", "language": "Bash"});
+    let card = json!({"type": "AdaptiveCard", "body": [code]});
+    let (mut visual, ..) = opened_with_card(cx, card);
+    press(&mut visual, "Copy code", AccessibleAction::Click);
+    let copied = visual.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("sync --once"));
+    assert_eq!(said(&mut visual, "Copied"), ["Copied"]);
+}

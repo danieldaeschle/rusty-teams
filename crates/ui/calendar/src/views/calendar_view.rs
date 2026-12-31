@@ -2664,7 +2664,7 @@ pub(super) fn event_menu(
                 MenuEntry::Duplicate => menu.item(duplicate_item(state, &app, event)),
                 MenuEntry::Chat => menu.item(chat_item(state, event)),
                 MenuEntry::Join => menu.item(join_item(state, event)),
-                MenuEntry::CopyJoinInfo => menu.item(copy_join_info_item(event)),
+                MenuEntry::CopyJoinInfo => menu.item(copy_join_info_item(app.clone(), event)),
                 MenuEntry::Forward => forward_entry(menu, &app, event, window, cx),
                 MenuEntry::Delete => menu.item(delete_item(state, event)),
                 MenuEntry::Answer => {
@@ -2700,12 +2700,22 @@ fn join_item(state: &Entity<CalendarState>, event: &CalendarEvent) -> PopupMenuI
         })
 }
 
-fn copy_join_info_item(event: &CalendarEvent) -> PopupMenuItem {
+fn copy_join_info_item(app: Entity<AppState>, event: &CalendarEvent) -> PopupMenuItem {
     let link = event.join_url.as_deref().unwrap_or_default();
     let info = join_info_text(link, event.dial_in.as_ref());
+    copy_join_info_entry(app, info)
+}
+
+/// The menu is gone after the press, so a notice tells that the text was copied.
+pub(super) fn copy_join_info_entry(app: Entity<AppState>, info: String) -> PopupMenuItem {
     PopupMenuItem::new(tr("calendar.view.copy_join_info"))
         .icon(IconName::Copy)
-        .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(info.clone())))
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(info.clone()));
+            app.update(cx, |state, cx| {
+                state.raise_notice(tr("calls.meeting_info.copied"), None, cx)
+            });
+        })
 }
 
 fn chat_item(state: &Entity<CalendarState>, event: &CalendarEvent) -> PopupMenuItem {

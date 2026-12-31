@@ -1981,7 +1981,7 @@ pub fn render_call_view(
                 .map(IntoElement::into_any_element),
         )
         .chain(people_panel(app, state, call, people_search))
-        .chain(meeting_info_panel(app, call, now))
+        .chain(meeting_info_panel(app, call))
         .collect();
     // The row below the toolbar is as wide as the call.
     let row_width = call_width;

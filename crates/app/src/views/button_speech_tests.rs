@@ -4,6 +4,9 @@ use std::sync::Arc;
 
 use gpui_kit::{AccessibleAction, TestAppContext, VisualTestContext, point, px};
 use serde_json::Value;
+use state::manage_team_settings::JoinCodeLoad;
+use state::manage_team_tags::TeamPageTab;
+use state::notice::short_error;
 
 use super::chat_list_speech_tests::{change, node, nodes, offers, press, spoken_texts, tree};
 use super::message_speech_tests::opened;
@@ -295,4 +298,53 @@ fn the_card_of_a_person_and_of_a_source_take_the_place_of_each_other(cx: &mut Te
 
 fn text(aria: &Value) -> String {
     aria["label"].as_str().unwrap_or_default().to_owned()
+}
+
+/// The words "Copied" are said once and the button keeps its name.
+fn copies(visual: &mut VisualTestContext, button: &str) -> String {
+    click(visual, button);
+    let said = spoken_texts(visual);
+    let times = said.iter().filter(|text| *text == "Copied").count();
+    assert_eq!(times, 1, "{button}: {said:?}");
+    let named = nodes(visual, "Button", button);
+    assert!(named.iter().any(|node| node["label"] == button));
+    let copied = visual.read_from_clipboard().and_then(|item| item.text());
+    copied.unwrap_or_default()
+}
+
+#[gpui_kit::test]
+fn the_error_of_a_pop_up_is_copied_out_loud(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, chat(), 1280.);
+    let error = short_error(&"The disk is full".to_owned());
+    change(&mut visual, &app, |state, cx| {
+        state.raise_notice(error, None, cx)
+    });
+    assert_eq!(copies(&mut visual, "Copy"), "The disk is full");
+
+    change(&mut visual, &app, |state, cx| state.dismiss_notice(cx));
+    let said = spoken_texts(&mut visual);
+    assert!(!said.contains(&"Copied".to_owned()), "said while it closes");
+}
+
+#[gpui_kit::test]
+fn a_new_team_code_is_not_the_copied_one(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, chat(), 1280.);
+    let show_code = |visual: &mut VisualTestContext, code: &str| {
+        change(visual, &app, |state, cx| {
+            let page = state.manage_team.as_mut().expect("the page is open");
+            page.settings.code = JoinCodeLoad::Loaded(Some(code.into()));
+            cx.notify();
+        })
+    };
+    change(&mut visual, &app, |state, cx| {
+        let team_id = state.sidebar.teams[0].team.id.clone();
+        state.open_manage_team(&team_id, cx);
+        state.show_team_tab(TeamPageTab::Settings, cx);
+    });
+    show_code(&mut visual, "ab12cd3");
+    assert_eq!(copies(&mut visual, "Copy"), "ab12cd3");
+    show_code(&mut visual, "ef45gh6");
+    assert!(!spoken_texts(&mut visual).contains(&"Copied".to_owned()));
 }

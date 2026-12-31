@@ -9,6 +9,7 @@ use std::sync::{
 use std::time::Instant;
 
 use crate::office_files::OfficeFile;
+use app_ui_kit::copied::CopyButton;
 use app_ui_kit::spoken::{read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
@@ -66,6 +67,7 @@ use crate::views::shared_tab::{
 };
 use crate::views::widgets::menu_icon;
 
+const COPY_SHARE_LINK: &str = "share-copy-created-link";
 const LIBRARY_KEY: &str = "library";
 const NEW_FOLDER_PLACEHOLDER: &str = "conversation.shared.folder_name";
 const MAX_SELECTED_ARCHIVE_ROOTS: usize = 50;
@@ -6106,6 +6108,8 @@ impl Render for ShareLinkDialog {
             }
             ShareStep::Created(url) => {
                 let copied = url.clone();
+                let copy = CopyButton::new(COPY_SHARE_LINK, url.clone());
+                let news = copy.news();
                 Some(
                     v_flex()
                         .gap_1()
@@ -6127,17 +6131,19 @@ impl Render for ShareLinkDialog {
                                         .truncate(),
                                 )
                                 .child(
-                                    Button::new("share-copy-created-link")
+                                    Button::new(COPY_SHARE_LINK)
                                         .ghost()
-                                        .label(tr("common.copy_link"))
+                                        .label(copy.label(tr("common.copy_link")))
+                                        .accessibility_label(tr("common.copy_link"))
                                         .on_click(cx.listener(move |dialog, _, window, cx| {
                                             if dialog.current(cx) && dialog.owns_dialog(window, cx)
                                                 && matches!(&dialog.step, ShareStep::Created(url) if url == &copied)
                                             {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                                                copy.copy(cx);
                                             }
                                         })),
-                                ),
+                                )
+                                .children(news),
                         )
                         .into_any_element(),
                 )

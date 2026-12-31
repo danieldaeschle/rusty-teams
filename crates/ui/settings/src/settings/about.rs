@@ -1,9 +1,8 @@
-use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use crate::i18n::tr;
-use crate::views::settings_rows::{caption, control_row, text_button};
+use crate::views::settings_rows::{caption, control_row, copy_button};
 use crate::{format, updater};
 
 pub fn render() -> Div {
@@ -20,8 +19,6 @@ pub fn render() -> Div {
         .child(control_row(
             tr("settings.about.build"),
             build_id.to_owned(),
-            text_button("settings-copy-build", tr("common.copy")).on_press(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))
-            }),
+            copy_button("settings-copy-build", tr("common.copy"), copied),
         ))
 }
