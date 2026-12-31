@@ -42,6 +42,7 @@
 #include "livekit/peer_connection.h"
 #include "livekit/rtc_error.h"
 #include "livekit/rtp_parameters.h"
+#include "livekit/send_stream_guard.h"
 #include "livekit/video_decoder_factory.h"
 #include "livekit/video_encoder_factory.h"
 #include "livekit/webrtc.h"
@@ -201,6 +202,8 @@ PeerConnectionFactory::PeerConnectionFactory(
   dependencies.audio_mixer = livekit_ffi::create_hooked_mixer();
 
   webrtc::EnableMedia(dependencies);
+  dependencies.media_factory =
+      livekit_ffi::create_send_stream_guard(std::move(dependencies.media_factory));
   peer_factory_ =
       webrtc::CreateModularPeerConnectionFactory(std::move(dependencies));
 

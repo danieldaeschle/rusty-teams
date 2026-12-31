@@ -2,9 +2,10 @@ use std::collections::HashSet;
 
 use gpui_kit::{KeyContext, Keystroke, Modifiers, TestAppContext};
 
+use super::custom_keys;
 use super::shortcuts::{
     Group, MAC_TEXT_FIELD_KEYS, SHORTCUTS, Scope, Shortcut, display_keys, label_text, number_tabs,
-    push_to_talk_modifier_held, shortcuts_in,
+    push_to_talk_modifier_held, set_english_keyboard, shortcuts_in,
 };
 use crate::views::shell::bind_keys;
 
@@ -182,6 +183,41 @@ fn share_zoom_keys_resolve_as_linux_sends_them(cx: &mut TestAppContext) {
             "{keys}"
         );
     }
+}
+
+/// Linux and macOS send Ctrl+Shift+7 as Ctrl+&, and a French keyboard sends Ctrl+1 like that.
+#[gpui_kit::test]
+fn shifted_digits_resolve_as_they_arrive(cx: &mut TestAppContext) {
+    registered(cx);
+    let composer = &["AppShell", "Composer", "Input"][..];
+    let calendar = &["AppShell", "Calendar"][..];
+    let keys = [
+        ("ctrl-$", "Open Saved", &["AppShell"][..]),
+        ("ctrl-&", "Numbered list", composer),
+        ("ctrl-*", "Bulleted list", composer),
+        ("ctrl-+", "Superscript", composer),
+        ("alt-!", "Open Day view", calendar),
+        ("alt-$", "Open Month view", calendar),
+    ];
+    let mac_keys = [
+        ("cmd-&", "Numbered list", composer),
+        ("cmd-*", "Bulleted list", composer),
+    ];
+    cx.update(|cx| set_english_keyboard(true, cx));
+    let mac_keys = mac_keys.iter().filter(|_| cfg!(target_os = "macos"));
+    for (keys, label, contexts) in keys.iter().chain(mac_keys) {
+        let action = Some(action_for(label));
+        assert_eq!(bound_action(cx, keys, contexts), action, "{keys}");
+    }
+    // Keys the user gave to another shortcut stay there.
+    let bold = SHORTCUTS.iter().find(|shortcut| shortcut.label == "Bold");
+    cx.update(|cx| custom_keys::assign(bold.unwrap(), Some("ctrl-*"), None, cx));
+    let own = bound_action(cx, "ctrl-*", composer);
+    cx.update(|cx| custom_keys::reset_all(None, cx));
+    assert_eq!(own, Some(action_for("Bold")));
+
+    cx.update(|cx| set_english_keyboard(false, cx));
+    assert_eq!(bound_action(cx, "ctrl-&", composer), None);
 }
 
 /// On a Mac both `keys` and `mac_keys` are bound, so neither may clash.

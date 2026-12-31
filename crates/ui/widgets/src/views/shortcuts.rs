@@ -110,6 +110,7 @@ actions!(
         AcceptCall,
         DeclineCall,
         JoinMeetingFromToast,
+        OpenChatFromReminder,
         HangUpCall,
         ToggleCallCamera,
         ToggleCallShare,
@@ -329,6 +330,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Calls, GlobalOverTextFields, "Accept audio call", "ctrl-shift-s", Some("cmd-shift-s"), AcceptAudioCall),
     shortcut!(Calls, GlobalOverTextFields, "Decline call", "ctrl-shift-d", Some("cmd-shift-d"), DeclineCall),
     shortcut!(Calls, GlobalOverTextFields, "Join the meeting from its reminder", "ctrl-shift-j", Some("cmd-shift-j"), JoinMeetingFromToast),
+    shortcut!(Calls, GlobalOverTextFields, "Open the meeting chat from its reminder", "ctrl-shift-r", Some("ctrl-cmd-c"), OpenChatFromReminder),
     shortcut!(Calls, GlobalOverTextFields, "Hang up or leave", "ctrl-shift-h", Some("cmd-shift-h"), HangUpCall),
     shortcut!(Calls, GlobalOverTextFields, "Mute or unmute", "ctrl-shift-m", Some("cmd-shift-m"), ToggleCallMute),
     shortcut!(Calls, GlobalOverTextFields, "Toggle speaker", "ctrl-shift-u", Some("cmd-shift-u"), ToggleCallSpeaker),
@@ -387,7 +389,59 @@ const TAB_KEYS: [(&str, &str); 6] = [
     ("ctrl-6", "cmd-6"),
 ];
 
+/// The symbols a US keyboard types with Shift, in the order of the plain keys. Other English ones
+/// differ in a few, such as £ on a British 3: those keys do not work there.
+const PLAIN_KEYS: &str = "1234567890=";
+const SHIFTED_KEYS: &str = "!@#$%^&*()+";
+
+/// Whether the keyboard has the symbols of `SHIFTED_KEYS` with Shift. On others they are elsewhere: a
+/// French one types & without Shift, so Ctrl+1 would arrive as Ctrl+&. Linux names the layout
+/// "English (US)", macOS "com.apple.keylayout.US".
+fn is_english(layout: &str) -> bool {
+    match layout.strip_prefix("com.apple.keylayout.") {
+        Some("ABC-AZERTY" | "ABC-QWERTZ") => false,
+        Some(name) => ["ABC", "US", "British", "Australian", "Irish"]
+            .iter()
+            .any(|english| name.starts_with(english)),
+        // The programmer Dvorak types the symbols without Shift.
+        None => layout.starts_with("English") && !layout.contains("programmer"),
+    }
+}
+
+/// Reads the keyboard layout again. True when that changes the keys of the shortcuts.
+fn read_layout(cx: &App) -> bool {
+    let english = is_english(cx.keyboard_layout().id());
+    ENGLISH_KEYBOARD.replace(english) != english
+}
+
+/// Binds the shortcuts again when the user switches to a keyboard with other symbols.
+pub fn follow_layout_changes(cx: &mut App) {
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
+        cx.on_keyboard_layout_change(|cx| {
+            if read_layout(cx) {
+                bind_again(cx);
+            }
+        })
+        .detach();
+    }
+}
+
+/// How Linux and macOS send `keys` when it is Shift with a digit or =: they fold Shift into the
+/// symbol, so Ctrl+Shift+7 arrives as Ctrl+&.
+fn as_sent(keys: &str) -> Option<String> {
+    let pressed = Keystroke::parse(keys).ok()?;
+    let mut plain = PLAIN_KEYS.chars().map(String::from);
+    let place = plain.position(|key| key == pressed.key)?;
+    let symbol = SHIFTED_KEYS.chars().nth(place)?;
+    let modifiers = keys.strip_suffix(&pressed.key)?.replace("shift-", "");
+    pressed
+        .modifiers
+        .shift
+        .then(|| format!("{modifiers}{symbol}"))
+}
+
 thread_local! {
+    static ENGLISH_KEYBOARD: Cell<bool> = const { Cell::new(false) };
     static TAB_PLACES: Cell<[&'static str; 6]> = const { Cell::new(TAB_LABELS) };
 }
 
@@ -452,15 +506,27 @@ impl Shortcut {
             .chain(linux_keys)
             .filter(|(label, _)| *label == self.label)
             .map(|(_, alternate)| *alternate);
+        let mac_keys = self
+            .default_mac_keys()
+            .filter(|_| cfg!(target_os = "macos"));
+        let as_sent = [Some(self.default_keys()), mac_keys]
+            .into_iter()
+            .flatten()
+            .filter(|_| ENGLISH_KEYBOARD.get() && self.binds_symbols())
+            .filter_map(as_sent);
         [self.default_keys()]
             .into_iter()
             .chain(alternates)
-            .chain(
-                self.default_mac_keys()
-                    .filter(|_| cfg!(target_os = "macos")),
-            )
+            .chain(mac_keys)
             .map(Cow::Borrowed)
+            .chain(as_sent.map(Cow::Owned))
             .collect()
+    }
+
+    /// The zoom of shared content has its own symbols on Linux and Cmd+Option on a Mac, where
+    /// Option with a symbol types a character.
+    fn binds_symbols(&self) -> bool {
+        self.group != Group::Calls
     }
 
     /// Every key and context this shortcut is bound to, in binding order.
@@ -479,8 +545,15 @@ impl Shortcut {
             Scope::Composer => &[Some(COMPOSER_CONTEXT)],
             Scope::MeetingForm => &[Some(MEETING_FORM_CONTEXT)],
         };
+        // Keys the user gave to another shortcut stay there, also when they are second keys here.
+        let shown = self.current_keys();
         self.bound_keys()
             .into_iter()
+            .filter(|keys| {
+                shown.as_ref() == Some(keys)
+                    || *keys == self.default_keys()
+                    || !super::custom_keys::taken(keys)
+            })
             .flat_map(|keys| {
                 contexts_for(&keys, contexts, cfg!(target_os = "macos"))
                     .into_iter()
@@ -607,6 +680,9 @@ fn sources_in(scopes: &[Scope]) -> Vec<LayoutBinding> {
 }
 
 pub fn bind_scopes(cx: &mut App, scopes: &[Scope]) {
+    if cfg!(any(target_os = "linux", target_os = "macos")) {
+        read_layout(cx);
+    }
     cx.default_global::<BoundScopes>().0.push(scopes.to_vec());
     keyboard_layout::bind(cx, sources_in(scopes));
 }
@@ -636,9 +712,44 @@ pub fn shortcuts_in(group: Group) -> impl Iterator<Item = &'static Shortcut> {
         .filter(move |shortcut| shortcut.group == group)
 }
 
+/// For tests, which have no real keyboard layout.
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_english_keyboard(english: bool, cx: &mut App) {
+    ENGLISH_KEYBOARD.set(english);
+    bind_again(cx);
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{OUTSIDE_TEXT_FIELD_CONTEXT, TEXT_FIELD_CONTEXT, contexts_for};
+    use super::{
+        OUTSIDE_TEXT_FIELD_CONTEXT, TEXT_FIELD_CONTEXT, as_sent, contexts_for, is_english,
+    };
+
+    #[test]
+    fn shifted_digits_become_the_symbols_of_an_english_keyboard() {
+        assert_eq!(as_sent("ctrl-shift-7").as_deref(), Some("ctrl-&"));
+        assert_eq!(as_sent("alt-shift-1").as_deref(), Some("alt-!"));
+        assert_eq!(as_sent("ctrl-shift-=").as_deref(), Some("ctrl-+"));
+        for unchanged in ["ctrl-1", "ctrl-shift-a", "ctrl-shift-tab", "f11"] {
+            assert_eq!(as_sent(unchanged), None, "{unchanged}");
+        }
+        for layout in [
+            "English (US)",
+            "com.apple.keylayout.US",
+            "com.apple.keylayout.ABC",
+        ] {
+            assert!(is_english(layout), "{layout}");
+        }
+        for layout in [
+            "French",
+            "English (programmer Dvorak)",
+            "German",
+            "com.apple.keylayout.French",
+            "com.apple.keylayout.ABC-AZERTY",
+        ] {
+            assert!(!is_english(layout), "{layout}");
+        }
+    }
 
     #[test]
     fn mac_text_field_keys_bind_only_outside_text_fields_on_macos() {

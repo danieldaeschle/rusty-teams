@@ -29,7 +29,7 @@ use reqwest::StatusCode;
 use sha2::{Digest, Sha256};
 
 pub const SCRATH_PATH: &str = "livekit_webrtc";
-pub const WEBRTC_TAG: &str = "webrtc-89d790b";
+pub const WEBRTC_TAG: &str = "webrtc-a545de4";
 /// Preprocessor defines stripped from `webrtc.ninja` / `desktop_capture.ninja`.
 ///
 /// `_HAS_EXCEPTIONS` is stripped because prebuilt Windows `webrtc.lib` is built
@@ -60,43 +60,43 @@ const SHA256_STAMP: &str = ".livekit-webrtc-sha256";
 /// verify against, so the build refuses it rather than trusting an unchecked file.
 ///
 /// Values are the `sha256:` digests GitHub reports for the assets of
-/// `https://github.com/livekit/rust-sdks/releases/tag/webrtc-89d790b`,
+/// `https://github.com/livekit/rust-sdks/releases/tag/webrtc-a545de4`,
 /// cross-checked against a local SHA-256 of the downloaded archive. Regenerate the
 /// whole table when `WEBRTC_TAG` changes.
 fn expected_sha256() -> Option<&'static str> {
     Some(match webrtc_triple().as_str() {
         "android-arm-release" => {
-            "6d6fc019b8b5335d07cedd5138ffb3cffca0930d3d2efa4a2744d2bf69e3dda3"
+            "894cb29ef77857a028db75d6566a85c558999b270f2c2f55faaa8aaec0e62216"
         }
         "android-arm64-release" => {
-            "81880a4cda27474497ac5277e841ae110ede73e81d0e767606de4bdace8ac82c"
+            "1e481a9bf70bf885464844e9ff53a5e62ca84619fe5ddf48531ddf3f5b5b68f3"
         }
         "android-x64-release" => {
-            "f10f1c7615906d56c41c6206805669d28f3c905ecca57e7b5ab624601655fb1d"
+            "1f6ef7fbcf2613411d2bab973ffe0ec2b7df67c40c41abed6cafef8cb079c783"
         }
         "ios-device-arm64-release" => {
-            "b93f1b1971e46b2f48ab9db04969ab0028ce0d6219e56cf8a5be01ab2c8b2d5b"
+            "a4297461202fabb4d024809a8f958068e0779e2df2502021032c37c5d86428a3"
         }
         "ios-simulator-arm64-release" => {
-            "7e27e3903d958c3c999786e88ffdaa1e3b72201909775d4d25cf66dd62188b33"
+            "3a1e245f9aeb176c451b6f6a654e74b3d4ad7db3ee6e43d5ade1df077d8d240a"
         }
         "linux-arm64-release" => {
-            "f716b10eade18dd11b03b9f93b50cee2ca2eec73b975a63f2ae9ea2a35706420"
+            "e87dff71422c5cb1470f6cf00ecc4ad6964e746c5039831b7206b946b5d13c5f"
         }
         "linux-x64-release" => {
-            "b167adad5291cea0e4d66a0454d9d52d2ad714e6b0ed70f4410317d3ebde70c5"
+            "2ece73b9a72a2cacd73d0c62ac3a414e202f37885c3c8f49dddb43c1443ac0bd"
         }
         "mac-arm64-release" => {
-            "9f25fea48588deac18d68e120d18b33af7ef10f921f74b7c57f66b642262c348"
+            "153a1f1a268b812b4a501deda6505037f29481691efec52be817f560ff09e206"
         }
         "mac-x64-release" => {
-            "04eea79951eaefc1054099464f949f6dcfab9bc7460c16004811abc4f9ec15d4"
+            "c53d7d20277f7729956854f1268c372360f08732520136b559034eedae0980a2"
         }
         "win-arm64-release" => {
-            "b07a3a23fc7f98a7335e0f2334767fa4f0ed1c505e120c9b28ce114fb6fe12f4"
+            "1666ced8f6b66f95c32acb33ab7f4775f3d2222412415defae91e2634fe67624"
         }
         "win-x64-release" => {
-            "5c2349c960bae4f06f71c102f58552d0d09c912a142811acfcadfb7c883cbf58"
+            "862403fcb248c7d8803487e4c22b8821c6130e89100cb9c69be95ef45ff46146"
         }
         _ => return None,
     })

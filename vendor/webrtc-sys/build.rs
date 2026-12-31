@@ -105,6 +105,7 @@ fn main() {
         "src/apm.cpp",
         "src/noise_hook.cpp",
         "src/playout_hook.cpp",
+        "src/send_stream_guard.cpp",
         "src/vaapi_probe.cpp",
         "src/audio_mixer.cpp",
         "src/av1_bitstream.cpp",

@@ -2180,6 +2180,7 @@ shortcuts:
     insert_link: "Εισαγωγή σύνδεσης"
     italic: "Πλάγια γραφή"
     join_the_meeting_from_its_reminder: "Συμμετοχή στη σύσκεψη από την υπενθύμισή της"
+    open_the_meeting_chat_from_its_reminder: "Άνοιγμα συνομιλίας σύσκεψης από την υπενθύμισή της"
     jump_to_last_read_or_newest_message: "Μετάβαση στο τελευταίο αναγνωσμένο ή νεότερο μήνυμα"
     keyboard_shortcuts: "Συντομεύσεις πληκτρολογίου"
     mute_or_unmute: "Εναλλαγή σίγασης"

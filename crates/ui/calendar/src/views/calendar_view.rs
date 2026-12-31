@@ -19,7 +19,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::calendar_agenda::{AgendaDraw, AgendaList};
-use super::calendar_date_picker::date_picker_button;
+use super::calendar_date_picker::{DatePickerButton, PageDates};
 use super::calendar_event_dialog::actions::{
     SWATCH_SIZE, cancels_meeting, category_choices, confirm_delete, duplicate_copy,
 };
@@ -1064,18 +1064,24 @@ impl CalendarView {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .child(date_picker_button(
-                        &self.calendar,
-                        span.title(start, layout),
-                        marked,
-                        layout.first_day,
-                        if span == CalendarSpan::Month {
-                            month_shown(start)
-                        } else {
-                            start
+                    .child(DatePickerButton {
+                        calendar_state: self.calendar.clone(),
+                        title: span.title(start, layout),
+                        page: PageDates {
+                            shown: marked,
+                            month: if span == CalendarSpan::Month {
+                                month_shown(start)
+                            } else {
+                                start
+                            },
+                            first_day: layout.first_day,
+                            show_week_numbers: self
+                                .calendar
+                                .read(cx)
+                                .calendar_prefs
+                                .show_week_numbers,
                         },
-                        self.calendar.read(cx).calendar_prefs.show_week_numbers,
-                    )),
+                    }),
             )
             .children(merged.map(|merged| {
                 Button::new("calendar-merge")

@@ -2180,6 +2180,7 @@ shortcuts:
     insert_link: "插入連結"
     italic: "斜體"
     join_the_meeting_from_its_reminder: "從會議提醒加入會議"
+    open_the_meeting_chat_from_its_reminder: "從會議提醒開啟會議聊天"
     jump_to_last_read_or_newest_message: "跳至上次讀取或最新訊息"
     keyboard_shortcuts: "鍵盤快速鍵"
     mute_or_unmute: "靜音或取消靜音"

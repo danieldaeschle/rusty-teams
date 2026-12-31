@@ -2180,6 +2180,7 @@ shortcuts:
     insert_link: "Inserir link"
     italic: "Itálico"
     join_the_meeting_from_its_reminder: "Entrar na reunião pelo lembrete"
+    open_the_meeting_chat_from_its_reminder: "Abrir o chat da reunião pelo lembrete"
     jump_to_last_read_or_newest_message: "Ir para a última mensagem lida ou mais recente"
     keyboard_shortcuts: "Atalhos de teclado"
     mute_or_unmute: "Ativar ou desativar mudo"
