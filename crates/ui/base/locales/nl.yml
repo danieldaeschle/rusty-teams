@@ -209,6 +209,7 @@ settings:
     sign_in_browser: Browser voor de Teams-sessie
     sign_in_browser_detail: Teams draait in een eigen profiel van deze browser, verborgen na het aanmelden. Automatisch gebruikt je standaardbrowser als die op Chromium of Firefox is gebaseerd. Wijzigen start de app opnieuw.
     sign_in_browser_automatic: Automatisch
+    sign_in_browser_in_app: "In de app (WebKit)"
     sign_in_user_agent: "User-Agent"
     sign_in_user_agent_detail: "Optionele aangepaste User-Agent voor de sessiebrowser. Laat leeg om de standaard te gebruiken. Wijzigen herstart de app."
     sign_in_user_agent_placeholder: "Standaard (automatisch)"

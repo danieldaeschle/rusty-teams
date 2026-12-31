@@ -325,6 +325,7 @@ settings:
     sign_in_browser_detail: Teams bu tarayıcının kendi profilinde çalışır ve oturum açtıktan sonra gizlenir. Otomatik, varsayılan tarayıcınız Chromium veya Firefox tabanlıysa onu kullanır. Değiştirmek uygulamayı yeniden başlatır.
     sign_in_browser_port_note: "Bu tarayıcı yerel bir hata ayıklama bağlantı noktasını açık tutar. Bu bilgisayardaki diğer programlar bu bağlantı noktasını kullanarak Teams oturumunuzu denetleyebilir. Chromium tabanlı bir tarayıcı kullanarak bunu önleyebilirsiniz."
     sign_in_browser_automatic: Otomatik
+    sign_in_browser_in_app: "Uygulamanın içinde (WebKit)"
     sign_in_browser_other: Diğer tarayıcı…
     sign_in_browser_path: Tarayıcı yolu
     sign_in_browser_path_detail: "Firefox veya Chromium tabanlı tarayıcı çalıştırılabilir dosyası ya da macOS .app paketi yolu. Başka bir sürücüdeki veya taranan klasörler dışındaki bir tarayıcı için bunu kullanın."

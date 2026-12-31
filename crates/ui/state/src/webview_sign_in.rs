@@ -1,4 +1,5 @@
-//! Windows sign-in through the session's WebView2 host (ADR 0003).
+//! Sign-in through the session's web view host: WebView2 on Windows (ADR 0003), WebKit on macOS
+//! (ADR 0141).
 
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -104,7 +105,7 @@ impl GuestSignInTracker {
     }
 }
 
-/// Shows the hidden WebView2 window when the session needs a fresh Microsoft sign-in.
+/// Shows the hidden window when the session needs a fresh Microsoft sign-in.
 pub struct WebViewSignIn {
     transport: Arc<webview::WebViewTransport>,
     guest: Mutex<GuestSignInTracker>,
@@ -138,6 +139,10 @@ impl WebViewSignIn {
 
 impl BrowserControl for WebViewSignIn {
     fn stop(&self) {}
+
+    fn shows_itself(&self) -> bool {
+        true
+    }
 
     fn open_login_window(&self, force: bool) {
         self.guest

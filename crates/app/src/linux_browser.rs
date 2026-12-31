@@ -794,6 +794,10 @@ impl crate::browser_control::BrowserControl for BrowserHost {
         self.request_login_window(force);
     }
 
+    fn request_guest_sign_in(&self, tenant_id: &str) -> bool {
+        BrowserHost::request_guest_sign_in(self, tenant_id)
+    }
+
     fn personal_handoff_failed(&self) {
         self.0.personal_follow_retry.store(true, Ordering::SeqCst);
     }
@@ -1150,6 +1154,26 @@ fn login_hint<E>(
         Ok(None) => typed_email.get(),
         Ok(Some(_)) | Err(_) => None,
     }
+}
+
+/// Whose sign-in a start without a browser names, by the same rules.
+#[cfg(target_os = "macos")]
+pub fn start_hint(
+    account: &Account,
+    context: TeamsContext,
+    store: Arc<store::Store>,
+    in_guest_org: bool,
+) -> Arc<dyn Fn() -> Option<String> + Send + Sync> {
+    let path = AccountContext::path(account);
+    if context == TeamsContext::Personal {
+        let context = path.map(|path| AccountContext::load(&path));
+        return Arc::new(move || {
+            let context = context.as_ref()?;
+            state::personal_sync::login_hint(&store, context)
+        });
+    }
+    let typed_email = TypedEmail::new(path, context, in_guest_org);
+    Arc::new(move || login_hint(&|key: &str| store.meta(key), &typed_email))
 }
 
 /// How [`LinuxTransport::check`] treats a personal-account look after the browser answered.

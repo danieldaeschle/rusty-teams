@@ -312,6 +312,12 @@ impl Render for SignInBrowserForm {
                 "{} ({name})",
                 tr("settings.general.sign_in_browser_automatic")
             ),
+            // Without a browser the page runs inside the app.
+            None if cfg!(target_os = "macos") => format!(
+                "{} ({})",
+                tr("settings.general.sign_in_browser_automatic"),
+                tr("settings.general.sign_in_browser_in_app")
+            ),
             None => tr("settings.general.sign_in_browser_automatic"),
         };
         let saved_is_automatic = saved == SignInBrowser::Automatic;
@@ -339,6 +345,26 @@ impl Render for SignInBrowserForm {
                 });
             },
         ));
+
+        // On macOS the page can run inside the app, without a browser (ADR 0141).
+        if cfg!(target_os = "macos") {
+            let label = tr("settings.general.sign_in_browser_in_app");
+            let selected = active_saved == SignInBrowser::InApp;
+            if selected {
+                current_label = Some(label.clone());
+            }
+            let choice_form = form.clone();
+            choices.push(Choice::new(label, selected, move |cx| {
+                if selected && !restart_failed {
+                    return;
+                }
+                let error = save_and_restart(SignInBrowser::InApp, cx);
+                choice_form.update(cx, |form, cx| {
+                    form.refresh_saved();
+                    form.show_error(error, cx);
+                });
+            }));
+        }
 
         for browser in INSTALLED.iter() {
             let option = SignInBrowser::Program(browser.path.clone());

@@ -8,7 +8,7 @@ publish.workspace = true
 [lib]
 doctest = false
 
-# Everything but the geometry helpers is Windows-only; tests build the shared modules everywhere.
+# Everything but the geometry helpers is for Windows and macOS; tests build the shared modules everywhere.
 [target.'cfg(windows)'.dependencies]
 serde_json.workspace = true
 session.workspace = true
@@ -26,7 +26,22 @@ windows = { version = "0.62", features = [
 ] }
 windows-core = "0.62"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "alloc", "block2", "libc", "objc2"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSGraphics", "NSResponder", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSHTTPCookie", "NSKeyValueCoding", "NSObject", "NSRunLoop", "NSString", "NSURL", "NSURLRequest", "NSUUID", "NSValue", "objc2-core-foundation"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKPreferences", "WKScriptMessage", "WKScriptMessageHandler", "WKSecurityOrigin", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures"] }
+serde_json.workspace = true
+session.workspace = true
+sha2 = "0.10"
+tokio.workspace = true
+url.workspace = true
+
 [dev-dependencies]
 serde_json.workspace = true
 session.workspace = true
+sha2 = "0.10"
+url.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -53,7 +53,7 @@ use app_viewers::{mermaid, video_player};
 use app_widgets::{
     active_appearance, active_locale, i18n, keyboard_layout, main_window, nav_history,
 };
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use state::webview_sign_in;
 use state::{
     app_state, backend, browser_control, browser_sign_in, caldav_credentials, chat_list_width,

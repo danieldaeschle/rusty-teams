@@ -1127,6 +1127,10 @@ impl Session {
         outcome.map(Some)
     }
 
+    pub fn shows_sign_in_itself(&self) -> bool {
+        self.transport.shows_sign_in_itself()
+    }
+
     /// Whether [`Session::persist_msal_key`] can run on this transport.
     pub fn can_persist_msal_key(&self) -> bool {
         self.transport.supports_cookie_storage()

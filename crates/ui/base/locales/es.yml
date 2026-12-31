@@ -220,6 +220,7 @@ settings:
     sign_in_browser: Navegador de la sesión de Teams
     sign_in_browser_detail: Teams se ejecuta en un perfil propio de este navegador, oculto tras el inicio de sesión. Automático usa tu navegador predeterminado si está basado en Chromium o en Firefox. Cambiarlo reinicia la aplicación.
     sign_in_browser_automatic: Automático
+    sign_in_browser_in_app: "En la aplicación (WebKit)"
     sign_in_user_agent: "User-Agent"
     sign_in_user_agent_detail: "User-Agent personalizado opcional para el navegador de sesión. Déjalo vacío para usar el predeterminado. Cambiarlo reinicia la aplicación."
     sign_in_user_agent_placeholder: "Predeterminado (automático)"

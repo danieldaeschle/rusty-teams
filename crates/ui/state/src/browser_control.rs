@@ -1,8 +1,8 @@
 //! The session's sign-in browser, as `app-state` sees it (ADR 0031).
 //!
 //! `app-state` cannot depend on the `app` crate's Linux/macOS `linux_browser` module (that
-//! would be a reverse dependency), so the session hands its browser in as this trait. Windows
-//! hands in the WebView2 host. `--endpoint` and the demo have none.
+//! would be a reverse dependency), so the session hands its browser in as this trait. Windows,
+//! and macOS without a browser, hand in the web view host. `--endpoint` and the demo have none.
 
 pub trait BrowserControl: Send + Sync {
     /// Stops the browser before a relaunch, so the next process does not race the old one for
@@ -11,6 +11,11 @@ pub trait BrowserControl: Send + Sync {
 
     /// Shows the Microsoft sign-in window. `force` may open it again after the user closed it.
     fn open_login_window(&self, force: bool);
+
+    /// Whether the window opens by itself once a live retry sent Teams to the Microsoft page.
+    fn shows_itself(&self) -> bool {
+        false
+    }
 
     /// Opens the sign-in window for a refused guest organization (`?tenantId=<tenant_id>`).
     fn request_guest_sign_in(&self, _tenant_id: &str) -> bool {

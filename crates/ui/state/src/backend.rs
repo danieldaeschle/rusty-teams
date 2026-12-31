@@ -475,14 +475,15 @@ fn may_forget_sign_in(last: Option<Instant>, now: Instant) -> bool {
     last.is_none_or(|last| now.saturating_duration_since(last) >= FORGET_SIGN_IN_GAP)
 }
 
-/// Windows has no sign-in window that the app opens: the hidden WebView shows itself once Teams
-/// goes to the Microsoft page. With a dead login Teams stays on its cached chats and never goes.
+/// The hidden page inside the app shows itself once Teams goes to the Microsoft page. With a dead
+/// login Teams stays on its cached chats and never goes.
 async fn send_teams_to_sign_in(
     log: &SessionDiagnostics,
     session: &Session,
     last: &mut Option<Instant>,
 ) {
-    if !cfg!(windows) || !may_forget_sign_in(*last, Instant::now()) {
+    let shows_itself = cfg!(windows) || session.shows_sign_in_itself();
+    if !shows_itself || !may_forget_sign_in(*last, Instant::now()) {
         return;
     }
     match session.forget_dead_sign_in().await {

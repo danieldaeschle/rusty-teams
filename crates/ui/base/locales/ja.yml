@@ -298,6 +298,7 @@ settings:
     sign_in_browser: Teams セッション ブラウザー
     sign_in_browser_detail: "Teams はこのブラウザーの専用プロファイルで動作し、サインイン後は非表示になります。[自動] では、既定のブラウザーが Chromium 系または Firefox 系であればそれを使います。変更するとアプリが再起動します。"
     sign_in_browser_automatic: 自動
+    sign_in_browser_in_app: "アプリ内 (WebKit)"
     sign_in_user_agent: "User-Agent"
     sign_in_user_agent_detail: "セッションブラウザーのカスタム User-Agent（任意）。空にすると既定値を使います。変更するとアプリを再起動します。"
     sign_in_user_agent_placeholder: "既定（自動）"

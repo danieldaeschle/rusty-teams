@@ -52,6 +52,7 @@ percent-encoding.workspace = true
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSSpellChecker"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSRange", "NSString"] }
 rusqlite.workspace = true
+webview.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 webview.workspace = true

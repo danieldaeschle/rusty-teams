@@ -112,7 +112,7 @@ pub mod urgent_ack;
 pub mod voice_messages;
 mod warm_chats;
 mod warm_thread_states;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub mod webview_sign_in;
 pub mod work_sign_out;
 pub mod workflows;

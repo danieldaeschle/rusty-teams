@@ -111,8 +111,8 @@ fn guest_setup(mode: Mode) -> GuestSetup {
         start_org: None,
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         browser: None,
-        #[cfg(windows)]
-        task_dialog_host: None,
+        #[cfg(any(windows, target_os = "macos"))]
+        webview: None,
         web_pages: None,
         diagnostics: Default::default(),
     }

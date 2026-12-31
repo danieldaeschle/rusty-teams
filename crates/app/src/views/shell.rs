@@ -2476,7 +2476,7 @@ impl Render for AppShell {
                                 browser.open_login_window(true);
                                 // there the live retry sends a dead login to the
                                 // sign-in page, the window shows itself after it
-                                if cfg!(windows) {
+                                if cfg!(windows) || browser.shows_itself() {
                                     state.retry_live(cx);
                                 }
                                 return;

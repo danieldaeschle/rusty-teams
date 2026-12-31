@@ -325,6 +325,7 @@ settings:
     sign_in_browser_detail: "Teams chạy trong hồ sơ riêng của trình duyệt này và được ẩn sau khi đăng nhập. Tự động sẽ dùng trình duyệt mặc định của bạn nếu trình duyệt đó dựa trên Chromium hoặc Firefox. Thay đổi mục này sẽ khởi động lại ứng dụng."
     sign_in_browser_port_note: "Trình duyệt này để mở một cổng gỡ lỗi cục bộ, các chương trình khác trên máy tính này có thể dùng cổng đó để điều khiển phiên Teams của bạn. Trình duyệt dựa trên Chromium sẽ tránh được điều này."
     sign_in_browser_automatic: "Tự động"
+    sign_in_browser_in_app: "Trong ứng dụng (WebKit)"
     sign_in_browser_other: "Trình duyệt khác…"
     sign_in_browser_path: "Đường dẫn trình duyệt"
     sign_in_browser_path_detail: "Đường dẫn đến tệp chạy của trình duyệt dựa trên Firefox hoặc Chromium, hoặc gói .app trên macOS. Dùng mục này cho trình duyệt nằm ở ổ đĩa khác hoặc ngoài các thư mục được quét."

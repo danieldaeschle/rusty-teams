@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+#[cfg(windows)]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
@@ -9,15 +10,18 @@ use session::{
     ready_personal_account,
 };
 use tokio::runtime::Handle;
-use tokio::sync::{
-    mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-    watch,
-};
+#[cfg(windows)]
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::{mpsc::UnboundedSender, watch};
 use tokio::time::Instant;
 
+#[cfg(windows)]
 use crate::dialog::{DialogCommand, DialogEvent, DialogHandle, DialogSpec};
 
+#[cfg(windows)]
 const ENDPOINT_NAME: &str = "WebView2";
+#[cfg(target_os = "macos")]
+const ENDPOINT_NAME: &str = "WebKit";
 const READY_WAIT: Duration = Duration::from_secs(30);
 
 pub(crate) enum UiRequest {
@@ -50,11 +54,13 @@ pub(crate) enum UiRequest {
     HideLogin,
     /// The session is online again: the next automatic `ShowLogin` may show the window.
     LoginSettled,
+    #[cfg(windows)]
     OpenDialog {
         id: u64,
         spec: DialogSpec,
         events: UnboundedSender<DialogEvent>,
     },
+    #[cfg(windows)]
     Dialog {
         id: u64,
         command: DialogCommand,
@@ -68,7 +74,7 @@ pub struct HostState {
     pub urls: HashMap<App, String>,
     /// Apps whose current URL is a sign-in page according to `SignInGate` provenance.
     pub(crate) sign_in_pending: HashSet<App>,
-    /// True while any WebView2 host window is visible on screen.
+    /// True while any host window is visible on screen.
     pub login_visible: bool,
     /// Counts finished view loads and wakes, so a waiter tells an outcome from a url change.
     pub settled: u64,
@@ -98,6 +104,7 @@ pub struct WebViewTransport {
     os_sso: bool,
     expected_user: Option<session::ExpectedUser>,
     runtime: Handle,
+    #[cfg(windows)]
     next_dialog: AtomicU64,
     /// When the last Retry went out, and the `settled` count it was sent at.
     last_retry: Mutex<Option<(Instant, u64)>>,
@@ -120,11 +127,13 @@ impl WebViewTransport {
             os_sso,
             expected_user,
             runtime,
+            #[cfg(windows)]
             next_dialog: AtomicU64::new(1),
             last_retry: Mutex::new(None),
         }
     }
 
+    #[cfg(windows)]
     pub fn open_dialog(&self, spec: DialogSpec) -> (DialogHandle, UnboundedReceiver<DialogEvent>) {
         let id = self.next_dialog.fetch_add(1, Ordering::Relaxed);
         let (events, receiver) = unbounded_channel();
@@ -141,24 +150,24 @@ impl WebViewTransport {
         SignInWatch(self.state.clone())
     }
 
-    /// Shows the WebView2 sign-in window. See [`UiRequest::ShowLogin`].
+    /// Shows the sign-in window. See [`UiRequest::ShowLogin`].
     pub fn show_login(&self, force: bool) {
         let _ = self.send(UiRequest::ShowLogin { force });
     }
 
-    /// Shows the WebView2 sign-in window navigated to a guest tenant.
+    /// Shows the sign-in window navigated to a guest tenant.
     pub fn show_login_for_tenant(&self, tenant_id: &str) {
         let _ = self.send(UiRequest::ShowLoginForTenant {
             tenant_id: tenant_id.to_owned(),
         });
     }
 
-    /// Hides the WebView2 sign-in window.
+    /// Hides the sign-in window.
     pub fn hide_login(&self) {
         let _ = self.send(UiRequest::HideLogin);
     }
 
-    /// Whether any WebView2 sign-in window is currently visible.
+    /// Whether any sign-in window is currently visible.
     pub fn login_visible(&self) -> bool {
         self.state.borrow().login_visible
     }
@@ -170,7 +179,7 @@ impl WebViewTransport {
 
     /// Views that failed to come back (e.g. a failed wake after sleep) stay down until a
     /// `Retry`, and only `check` sent one. Asks for one at most every `ready_wait`, so a
-    /// broken WebView2 is not restarted by every caller, and waits until that restart settles.
+    /// broken host is not restarted by every caller, and waits until that restart settles.
     async fn wait_until_ready(&self) -> bool {
         let mut state = self.state.clone();
         if state.borrow_and_update().ready {
@@ -228,6 +237,10 @@ fn no_browser(reason: String) -> Error {
 }
 
 impl Transport for WebViewTransport {
+    fn shows_sign_in_itself(&self) -> bool {
+        true
+    }
+
     fn expected_user(&self) -> Option<String> {
         self.expected_user.as_ref().and_then(|user| user())
     }
@@ -238,7 +251,7 @@ impl Transport for WebViewTransport {
             let settled = state.wait_for(|state| state.ready || state.failure.is_some());
             let state = tokio::time::timeout(self.ready_wait, settled)
                 .await
-                .map_err(|_| no_browser("WebView2 did not start in time".into()))?
+                .map_err(|_| no_browser(format!("{ENDPOINT_NAME} did not start in time")))?
                 .map_err(|_| no_browser("the webview thread stopped".into()))?;
             match &state.failure {
                 Some(reason) if !state.ready => {

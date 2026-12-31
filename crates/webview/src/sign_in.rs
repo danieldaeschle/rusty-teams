@@ -64,6 +64,7 @@ impl SignInGate {
         self.timer_armed = false;
     }
 
+    #[cfg(any(windows, test))]
     pub(crate) fn reset_for_sleep(&mut self) {
         self.timer_armed = false;
         self.last_reload = None;

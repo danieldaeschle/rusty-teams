@@ -325,6 +325,7 @@ settings:
     sign_in_browser_detail: "Teams s'exécute dans son propre profil de ce navigateur, masqué après la connexion. Automatique prend votre navigateur par défaut s'il est basé sur Chromium ou Firefox. Le modifier redémarre l'application."
     sign_in_browser_port_note: "Ce navigateur garde ouvert un port de débogage local que d'autres programmes de cet ordinateur peuvent utiliser pour contrôler ta session Teams. Un navigateur basé sur Chromium évite cela."
     sign_in_browser_automatic: Automatique
+    sign_in_browser_in_app: "Dans l'application (WebKit)"
     sign_in_browser_other: Autre navigateur…
     sign_in_browser_path: Chemin du navigateur
     sign_in_browser_path_detail: "Chemin vers un exécutable de navigateur basé sur Firefox ou Chromium, ou vers un paquet .app macOS. À utiliser pour un navigateur situé sur un autre disque ou hors des dossiers analysés."

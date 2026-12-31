@@ -46,6 +46,12 @@ pub trait Transport: Send + Sync {
         false
     }
 
+    /// Whether the sign-in window opens by itself once Teams goes to the Microsoft page, as the
+    /// page inside the app does. The app opens the window of a browser.
+    fn shows_sign_in_itself(&self) -> bool {
+        false
+    }
+
     /// Whether the transport accepts raw CDP methods. WebDriver BiDi does not, so session-level
     /// CDP work such as the MSAL cookie must stay off it.
     fn supports_cdp(&self) -> bool {

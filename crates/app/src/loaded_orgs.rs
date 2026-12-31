@@ -28,8 +28,8 @@ pub struct GuestSetup {
     pub start_org: Option<Org>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub browser: Option<crate::linux_browser::BrowserHost>,
-    #[cfg(windows)]
-    pub task_dialog_host: Option<Arc<webview::WebViewTransport>>,
+    #[cfg(any(windows, target_os = "macos"))]
+    pub webview: Option<Arc<webview::WebViewTransport>>,
     pub web_pages: Option<WebViewProfile>,
     pub diagnostics: app_base::diagnostics::SessionDiagnostics,
 }
@@ -85,13 +85,13 @@ impl GuestSetup {
                     Arc::new(browser) as Arc<dyn crate::browser_control::BrowserControl>
                 });
             }
+            #[cfg(any(windows, target_os = "macos"))]
+            if let Some(webview) = self.webview.clone() {
+                state.browser = Some(crate::webview_sign_in::WebViewSignIn::control(webview));
+            }
             #[cfg(windows)]
             {
-                state.browser = self
-                    .task_dialog_host
-                    .clone()
-                    .map(crate::webview_sign_in::WebViewSignIn::control);
-                state.task_dialog_host = self.task_dialog_host.clone();
+                state.task_dialog_host = self.webview.clone();
             }
             state.web_pages = self.web_pages.clone();
             state.use_diagnostics(self.diagnostics.clone());
@@ -375,9 +375,9 @@ impl LoadedOrgs {
                 open.events.take(),
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 self.setup.browser.clone(),
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 self.setup
-                    .task_dialog_host
+                    .webview
                     .clone()
                     .map(crate::webview_sign_in::WebViewSignIn::control),
             ) {
@@ -662,8 +662,8 @@ mod tests {
             start_org: Some(guest.clone()),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: None,
-            #[cfg(windows)]
-            task_dialog_host: None,
+            #[cfg(any(windows, target_os = "macos"))]
+            webview: None,
             web_pages: None,
             diagnostics: Default::default(),
         };
@@ -746,8 +746,8 @@ mod tests {
             start_org: Some(guest.clone()),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: None,
-            #[cfg(windows)]
-            task_dialog_host: None,
+            #[cfg(any(windows, target_os = "macos"))]
+            webview: None,
             web_pages: None,
             diagnostics: Default::default(),
         };
@@ -829,8 +829,8 @@ mod tests {
             start_org: Some(guest.clone()),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: None,
-            #[cfg(windows)]
-            task_dialog_host: None,
+            #[cfg(any(windows, target_os = "macos"))]
+            webview: None,
             web_pages: None,
             diagnostics: Default::default(),
         };
@@ -898,8 +898,8 @@ mod tests {
             start_org: Some(guest.clone()),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: None,
-            #[cfg(windows)]
-            task_dialog_host: None,
+            #[cfg(any(windows, target_os = "macos"))]
+            webview: None,
             web_pages: None,
             diagnostics: Default::default(),
         };
@@ -973,8 +973,8 @@ mod tests {
             start_org: Some(guest.clone()),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: None,
-            #[cfg(windows)]
-            task_dialog_host: None,
+            #[cfg(any(windows, target_os = "macos"))]
+            webview: None,
             web_pages: None,
             diagnostics: Default::default(),
         };
@@ -1063,8 +1063,8 @@ mod tests {
             start_org: Some(guest.clone()),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             browser: None,
-            #[cfg(windows)]
-            task_dialog_host: None,
+            #[cfg(any(windows, target_os = "macos"))]
+            webview: None,
             web_pages: None,
             diagnostics: Default::default(),
         };

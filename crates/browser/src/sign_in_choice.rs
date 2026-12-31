@@ -12,12 +12,16 @@ use crate::config::{
 };
 
 const CHOICE_FILE: &str = "rusty-teams-sign-in-browser";
+/// In the choice file instead of a path. An older version finds no such program: Automatic.
+const IN_APP: &str = "in-app";
 const USER_AGENT_FILE: &str = "rusty-teams-sign-in-user-agent";
 pub const MAX_USER_AGENT_LEN: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInBrowser {
     Automatic,
+    /// macOS: the page inside the app, in WebKit.
+    InApp,
     Program(PathBuf),
 }
 
@@ -152,11 +156,9 @@ impl SignInBrowser {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
                 _ => Ok(()),
             },
+            SignInBrowser::InApp => write_choice(&path, IN_APP.as_bytes()),
             SignInBrowser::Program(program) => {
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                std::fs::write(&path, program.to_string_lossy().as_bytes())
+                write_choice(&path, program.to_string_lossy().as_bytes())
             }
         }
     }
@@ -164,6 +166,7 @@ impl SignInBrowser {
     fn parse(text: &str) -> SignInBrowser {
         match text.trim() {
             "" => SignInBrowser::Automatic,
+            IN_APP => SignInBrowser::InApp,
             path => SignInBrowser::Program(PathBuf::from(path)),
         }
     }
@@ -172,9 +175,32 @@ impl SignInBrowser {
     pub fn is_usable(&self) -> bool {
         match self {
             SignInBrowser::Automatic => true,
+            SignInBrowser::InApp => cfg!(target_os = "macos"),
             SignInBrowser::Program(program) => saved_program_usable(program),
         }
     }
+}
+
+fn write_choice(path: &Path, choice: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, choice)
+}
+
+/// Whether the session's page runs inside the app: chosen in Settings, or because there is no
+/// browser that could run it. Only macOS has that page.
+pub fn signs_in_inside_the_app() -> bool {
+    let platform = Platform::detect();
+    cfg!(target_os = "macos")
+        && (SignInBrowser::load() == SignInBrowser::InApp
+            || chosen_executable(
+                platform,
+                directories::BaseDirs::new()
+                    .as_ref()
+                    .map(|dirs| dirs.home_dir()),
+            )
+            .is_none())
 }
 
 /// Chromium and Firefox browsers on this machine, Chromium first.
@@ -1078,6 +1104,7 @@ mod tests {
     #[test]
     fn parses_the_saved_choice() {
         assert_eq!(SignInBrowser::parse(" \n"), SignInBrowser::Automatic);
+        assert_eq!(SignInBrowser::parse(IN_APP), SignInBrowser::InApp);
         assert_eq!(
             SignInBrowser::parse("/Applications/Zen.app/Contents/MacOS/zen\n"),
             SignInBrowser::Program(PathBuf::from("/Applications/Zen.app/Contents/MacOS/zen"))

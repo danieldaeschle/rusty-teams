@@ -19,6 +19,7 @@ impl Subscribers {
         }
     }
 
+    #[cfg(windows)]
     pub(crate) fn has_live(&mut self) -> bool {
         for sinks in self.sinks.values_mut() {
             sinks.retain(|sink| !sink.is_closed());
