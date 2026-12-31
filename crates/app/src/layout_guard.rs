@@ -1102,11 +1102,17 @@ pub(crate) mod frames {
             visual.run_until_parked();
             visual.debug_bounds("shell/title-bar/history-menu")
         };
-        visual.simulate_keystrokes("ctrl-h");
+        // On a Mac, Ctrl+H deletes a character while the message box has the focus.
+        let keys = if cfg!(target_os = "macos") {
+            "cmd-y"
+        } else {
+            "ctrl-h"
+        };
+        visual.simulate_keystrokes(keys);
         assert!(menu(&mut visual).is_some());
-        visual.simulate_keystrokes("ctrl-h");
+        visual.simulate_keystrokes(keys);
         assert!(menu(&mut visual).is_none(), "the same key closes it");
-        visual.simulate_keystrokes("ctrl-h");
+        visual.simulate_keystrokes(keys);
         assert!(menu(&mut visual).is_some());
         visual.simulate_keystrokes("down down enter");
         assert!(menu(&mut visual).is_none());
@@ -1126,7 +1132,7 @@ pub(crate) mod frames {
             visual.debug_bounds("shell/title-bar/back").is_none()
         });
         assert!(hidden);
-        visual.simulate_keystrokes("ctrl-h");
+        visual.simulate_keystrokes(keys);
         assert!(menu(&mut visual).is_some());
     }
 
