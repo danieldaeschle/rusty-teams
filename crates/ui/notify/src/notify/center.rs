@@ -3425,7 +3425,12 @@ impl NotificationCenter {
 
     pub fn open_reply(&mut self, id: u64, cx: &mut Context<Self>) -> Option<String> {
         let now = Instant::now();
+        let fade_in = self.animated(FAST_FADE);
         let toast = self.stack.get_mut(id)?;
+        // A press comes without the mouse, which would have brought a fading card back.
+        if toast.is_leaving() && !toast.dismissed {
+            toast.fade_back_in(now, fade_in);
+        }
         toast.open_reply(now);
         let draft = toast.reply_text.clone();
         cx.notify();
@@ -3435,6 +3440,9 @@ impl NotificationCenter {
     pub fn close_reply(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(toast) = self.stack.get_mut(id) {
             toast.close_reply();
+            if !self.hover_hold {
+                toast.timer.resume(Instant::now());
+            }
         }
         cx.notify();
     }
@@ -3681,6 +3689,9 @@ impl NotificationCenter {
             return false;
         };
         let leaves = sent && toast.message_id == message_id && toast.reply == ReplyState::Closed;
+        if sent && !leaves {
+            toast.reactions_beside_reply.push(glyph.clone());
+        }
         toast.reaction = if leaves {
             ToastReaction::Sent(glyph)
         } else if sent || toast.message_id != message_id {
@@ -4645,9 +4656,9 @@ mod tests {
     };
 
     use super::{
-        ActivityCenter, AppState, ChatKind, Decision, Incoming, Instant, NotificationCenter,
-        PendingProposal, ReplyState, Slot, WorkArea, demo_incoming, platform, popup_options,
-        preview_lines, unread_conversation_ids,
+        ActivityCenter, AppState, ChatKind, Decision, Duration, Incoming, Instant,
+        NotificationCenter, PendingProposal, ReplyState, SLOW_FADE, Slot, WorkArea, demo_incoming,
+        platform, popup_options, preview_lines, unread_conversation_ids,
     };
     use crate::agent_api::pending::PendingKind;
     use crate::app_state::{AppEvent, Mode, Selection};
@@ -5720,6 +5731,30 @@ mod tests {
                     "only the original 'Other' and the independent 'Same' recovery cards remain"
                 );
             });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_opened_without_the_mouse_keeps_the_card_until_it_closes(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (_, center) = window.update(read_only_center);
+        center.update(window, |center, cx| {
+            let id = push_post_in(center, "a", "first");
+            let other = push_post_in(center, "b", "second");
+            for fading in [id, other] {
+                center.stack.fade_out(fading, Instant::now(), SLOW_FADE);
+            }
+            center.open_reply(id, cx);
+            assert!(center.stack.get(other).unwrap().is_leaving());
+            let card = center.stack.get(id).unwrap();
+            assert!(!card.is_leaving());
+            let long_after = Instant::now() + Duration::from_secs(60);
+            assert!(!card.timer.expired(long_after));
+
+            center.close_reply(id, cx);
+            let card = center.stack.get(id).unwrap();
+            assert!(card.timer.expired(long_after));
         });
     }
 

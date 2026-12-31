@@ -69,6 +69,8 @@ mod shortcuts_tests;
 pub mod splash;
 mod tag_dialog;
 #[cfg(test)]
+mod toast_speech_tests;
+#[cfg(test)]
 mod workflows_dialog_tests;
 
 #[cfg(test)]

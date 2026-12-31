@@ -4,7 +4,7 @@ use gpui_kit::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
-use x11rb::protocol::xproto::{AtomEnum, ClipOrdering, ConnectionExt as _, PropMode};
+use x11rb::protocol::xproto::{AtomEnum, ClipOrdering, ConnectionExt as _, InputFocus, PropMode};
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -41,6 +41,45 @@ pub fn make_input_transparent(window: &Window) {
     if let Some(id) = x11_window_id(window) {
         let _ = empty_input_region(None, id);
     }
+}
+
+/// Window managers leave pop-ups alone, so one that is typed into takes the keyboard itself.
+/// Returns the window that had it.
+pub fn take_keyboard(window: &Window) -> Option<u32> {
+    move_keyboard(None, x11_window_id(window)?).ok().flatten()
+}
+
+/// Leaves the keyboard alone when the user already moved it to another window.
+pub fn give_keyboard_back(window: &Window, earlier: u32) {
+    if let Some(id) = x11_window_id(window) {
+        let _ = return_keyboard(None, id, earlier);
+    }
+}
+
+pub fn move_keyboard(
+    display: Option<&str>,
+    window: u32,
+) -> Result<Option<u32>, Box<dyn std::error::Error>> {
+    let (connection, _) = RustConnection::connect(display)?;
+    let earlier = connection.get_input_focus()?.reply()?.focus;
+    connection
+        .set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME)?
+        .check()?;
+    Ok((earlier != window).then_some(earlier))
+}
+
+pub fn return_keyboard(
+    display: Option<&str>,
+    window: u32,
+    earlier: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (connection, _) = RustConnection::connect(display)?;
+    if connection.get_input_focus()?.reply()?.focus == window {
+        connection
+            .set_input_focus(InputFocus::PARENT, earlier, x11rb::CURRENT_TIME)?
+            .check()?;
+    }
+    Ok(())
 }
 
 pub fn compositor_running(display: Option<&str>) -> Result<bool, Box<dyn std::error::Error>> {
@@ -201,6 +240,47 @@ mod tests {
             .reply()
             .unwrap();
         assert!(after.rectangles.is_empty());
+    }
+
+    #[test]
+    fn a_pop_up_takes_the_keyboard_and_gives_it_back() {
+        let Some((_server, display)) = start_server() else {
+            return;
+        };
+        let (connection, screen_number) = RustConnection::connect(Some(&display)).unwrap();
+        let root = connection.setup().roots[screen_number].root;
+        let [chat, pop_up, browser] = [0, 1, 0].map(|override_redirect| {
+            let window = connection.generate_id().unwrap();
+            connection
+                .create_window(
+                    COPY_DEPTH_FROM_PARENT,
+                    window,
+                    root,
+                    0,
+                    0,
+                    100,
+                    100,
+                    0,
+                    WindowClass::INPUT_OUTPUT,
+                    0,
+                    &CreateWindowAux::new().override_redirect(override_redirect),
+                )
+                .unwrap();
+            connection.map_window(window).unwrap().check().unwrap();
+            window
+        });
+        let focused = || connection.get_input_focus().unwrap().reply().unwrap().focus;
+        let display = Some(display.as_str());
+        move_keyboard(display, chat).unwrap();
+        assert_eq!(move_keyboard(display, pop_up).unwrap(), Some(chat));
+        assert_eq!(focused(), pop_up);
+        assert_eq!(move_keyboard(display, pop_up).unwrap(), None);
+        return_keyboard(display, pop_up, chat).unwrap();
+        assert_eq!(focused(), chat);
+
+        move_keyboard(display, browser).unwrap();
+        return_keyboard(display, pop_up, chat).unwrap();
+        assert_eq!(focused(), browser, "the user moved on in the meantime");
     }
 
     #[test]

@@ -737,7 +737,7 @@ notify:
   snooze: Posticipa
   reply_placeholder: Rispondi ...
   test_message: "Questa è una notifica di test."
-  mention: Menziona
+  mention: Menzione
   new_count: "%{count} nuovi"
   hint_send: invia
   hint_new_line: nuova riga

@@ -52,6 +52,9 @@ pub fn make_window_click_through(window: &Window) {
 }
 
 #[cfg(target_os = "linux")]
+pub use super::x11_input::{give_keyboard_back, take_keyboard};
+
+#[cfg(target_os = "linux")]
 pub fn window_transparency_available(window: &Window) -> bool {
     super::x11_input::window_transparency_available(window)
 }

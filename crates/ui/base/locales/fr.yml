@@ -737,7 +737,7 @@ notify:
   snooze: Reporter
   reply_placeholder: Répondre…
   test_message: "Il s’agit d’une notification de test."
-  mention: Mentionner
+  mention: Mention
   new_count: "%{count} nouveaux"
   hint_send: envoyer
   hint_new_line: nouvelle ligne

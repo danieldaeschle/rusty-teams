@@ -206,6 +206,8 @@ mod tests {
             reply: ReplyState::Closed,
             reply_text: String::new(),
             reply_attempt: 0,
+            reply_failures: 0,
+            reactions_beside_reply: Vec::new(),
             reply_origin: None,
             answering: None,
             reaction: Default::default(),
