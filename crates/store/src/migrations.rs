@@ -309,6 +309,10 @@ const MIGRATIONS: &[Migration] = &[
         script: include_str!("migrations/0074_channel_tabs_right.sql"),
         after: None,
     },
+    Migration {
+        script: include_str!("migrations/0075_restorable_deletes.sql"),
+        after: None,
+    },
 ];
 
 pub fn latest_version() -> i64 {

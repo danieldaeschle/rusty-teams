@@ -27,6 +27,7 @@ mod presence;
 mod proposals;
 mod read_horizons;
 mod reminders;
+mod restorable_deletes;
 mod retention;
 mod search;
 mod shared_replies;

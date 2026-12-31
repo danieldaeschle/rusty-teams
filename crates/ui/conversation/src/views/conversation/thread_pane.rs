@@ -460,7 +460,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let there = self.rows.borrow().iter().any(|row| row.key() == target_id);
-        if there {
+        if there || self.is_deleted(&target_id, cx) {
             self.reveal_row(target_id.clone(), target_id, cx);
         } else if let Some(current) = self.current.as_mut() {
             current.pending_reply_jump = Some(target_id);
@@ -1842,6 +1842,39 @@ mod tests {
                 .map(Row::key)
                 .collect();
             assert_eq!(marked, ["u3"]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_message_somebody_deleted_leaves_the_chat_and_a_jump_to_it_says_so(
+        cx: &mut TestAppContext,
+    ) {
+        const CHAT: &str = "demo-chat-atlas";
+        let s = setup(cx);
+        s.app.update(cx, |state, cx| {
+            state.reload_sidebar(cx);
+            state.select(Selection::Chat(CHAT.into()), cx)
+        });
+        cx.run_until_parked();
+        s.view.update(cx, |view, cx| {
+            let store = view.app.read(cx).store.clone();
+            let mut gone = store.messages_by_id(CHAT, &["u3".to_owned()]).unwrap();
+            let mut gone = gone.remove("u3").unwrap();
+            gone.deleted = true;
+            store.upsert_messages(&[gone]).unwrap();
+            let current = view.current.as_mut().unwrap();
+            current.first_unread = Some("u3".into());
+            current.opened_at = Utc::now() + chrono::Duration::days(1);
+            view.rebuild(false, cx);
+            let marks = |row: &Row| matches!(row, Row::Message(message) if message.new_marker);
+            assert!(view.rows.borrow().iter().all(|row| row.key() != "u3"));
+            assert_eq!(
+                view.rows.borrow().iter().filter(|row| marks(row)).count(),
+                1
+            );
+            assert_eq!(view.notice, None);
+            view.jump_to_message(CHAT, "u3", cx);
+            assert!(view.notice.is_some());
         });
     }
 

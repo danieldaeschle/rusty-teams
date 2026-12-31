@@ -152,6 +152,7 @@ use crate::render::hooks::{QuoteJump, with_quote_jump};
 use crate::rows::{
     Delivery, LocalImage, MessageRow, PendingReactions, Row, RowContext, StartInfo, chat_rows,
     message_copy, placeholder_rows, thread_channel_rows, thread_list_rows, thread_rows,
+    without_gone,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -550,6 +551,8 @@ struct LoadedRecords {
     more_cached: bool,
     /// Replies of a Threads channel that were also sent to the channel.
     shared_replies: HashSet<String>,
+    /// Deleted messages with replies.
+    answered_deletes: HashSet<String>,
 }
 
 struct BuiltRows {
@@ -587,6 +590,9 @@ fn load_records(store: &store::Store, plan: &RebuildPlan) -> LoadedRecords {
     };
     LoadedRecords {
         shared_replies,
+        answered_deletes: store
+            .answered_deletes(&plan.conversation_id, &records)
+            .unwrap_or_default(),
         more_cached: plan.thread_root.is_none()
             && plan.window.is_none()
             && records.len() >= plan.limit,
@@ -611,6 +617,12 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
             placeholders,
         };
     }
+    let records = &without_gone(
+        records,
+        &loaded.answered_deletes,
+        plan.thread_root.as_deref(),
+        context,
+    );
     let (rows, has_older) = match &plan.mode {
         ViewMode::Flat => match plan.window {
             Some((_, _, has_older_window, has_newer_window)) => {

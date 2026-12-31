@@ -760,6 +760,7 @@ impl ConversationView {
             }
             if reply_id.is_some()
                 && refresh_replies
+                && !self.is_deleted(target_id, cx)
                 && let Some(current) = self.current.as_mut()
             {
                 current.pending_reply_jump = reply_id;
@@ -880,7 +881,17 @@ impl ConversationView {
             self.scroller
                 .update(cx, |scroller, cx| scroller.scroll_to_item(index, cx));
             self.highlight(message_key, cx);
+        } else if self.is_deleted(&message_key, cx) {
+            self.notice = Some(crate::i18n::tr("conversation.notice.message_not_found"));
+            cx.notify();
         }
+    }
+    pub(super) fn is_deleted(&self, message_id: &str, cx: &App) -> bool {
+        self.conversation_id().is_some_and(|conversation_id| {
+            (self.app.read(cx).store)
+                .messages_by_id(&conversation_id, &[message_id.to_owned()])
+                .is_ok_and(|found| found.get(message_id).is_some_and(|record| record.deleted))
+        })
     }
     pub(super) fn highlight(&mut self, key: String, cx: &mut Context<Self>) {
         self.highlight = Some(JumpHighlight::new(
@@ -995,6 +1006,12 @@ impl ConversationView {
                 let conversation_id = current.selection.conversation_id();
                 app.store.retention_until(conversation_id).ok().flatten()
             }),
+            restorable: (self.current.as_ref())
+                .map(|current| {
+                    let conversation_id = current.selection.conversation_id();
+                    app.restorable_deletes.in_conversation(conversation_id)
+                })
+                .unwrap_or_default(),
         }
     }
     pub(super) fn start_info(&self, cx: &App) -> Option<StartInfo> {
@@ -1318,7 +1335,10 @@ impl ConversationView {
                 .collect();
             let hidden_at = records
                 .iter()
-                .find(|record| &record.message_id == unread_id && record.reply_to_id.is_some())
+                .find(|record| {
+                    &record.message_id == unread_id
+                        && (record.reply_to_id.is_some() || record.deleted)
+                })
                 .filter(|_| rows.iter().all(|row| row.key() != unread_id))
                 .map(|record| record.created_at);
             let shown = shown.iter().map(|(key, at, own)| (key.as_str(), *at, *own));

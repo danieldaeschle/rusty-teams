@@ -172,6 +172,7 @@ mod tests {
             skin_tone: 0,
             meeting: MeetingInfo::default(),
             retention_until: None,
+            restorable: Default::default(),
         }
     }
 

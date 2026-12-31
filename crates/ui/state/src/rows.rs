@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -907,6 +908,40 @@ pub struct RowContext {
     pub skin_tone: u8,
     pub meeting: MeetingInfo,
     pub retention_until: Option<i64>,
+    /// Own messages whose deletion can still be undone.
+    pub restorable: HashSet<String>,
+}
+
+impl RowContext {
+    fn is_expired(&self, record: &MessageRecord) -> bool {
+        record.deleted
+            && self
+                .retention_until
+                .is_some_and(|until| record.created_at.timestamp_millis() <= until)
+    }
+}
+
+/// Without the deleted messages that Teams takes out of the list. One stays while its deletion can
+/// be undone, while it has replies, or as the start of the thread that is open.
+pub fn without_gone<'a>(
+    records: &'a [MessageRecord],
+    answered: &HashSet<String>,
+    open_thread: Option<&str>,
+    context: &RowContext,
+) -> Cow<'a, [MessageRecord]> {
+    if records.iter().all(|record| !record.deleted) {
+        return Cow::Borrowed(records);
+    }
+    let stays = |record: &&MessageRecord| {
+        let id = record.message_id.as_str();
+        !record.deleted
+            || record.call_event_json.is_some()
+            || context.is_expired(record)
+            || context.restorable.contains(id)
+            || answered.contains(id)
+            || open_thread == Some(id)
+    };
+    Cow::Owned(records.iter().filter(stays).cloned().collect())
 }
 
 fn visible_reactions(record: &MessageRecord, context: &RowContext) -> Vec<ReactionInfo> {
@@ -1224,10 +1259,7 @@ fn message_row_with(
             .flatten(),
         edited: record.edited_at.is_some() && !record.deleted,
         deleted: record.deleted,
-        expired: record.deleted
-            && context
-                .retention_until
-                .is_some_and(|until| record.created_at.timestamp_millis() <= until),
+        expired: context.is_expired(record),
         reactions: reaction_chips(&visible_reactions(record, context), context),
         images,
         local_images: Vec::new(),
@@ -2263,7 +2295,46 @@ mod tests {
             skin_tone: 0,
             meeting: MeetingInfo::default(),
             retention_until: None,
+            restorable: HashSet::new(),
         }
+    }
+
+    #[test]
+    fn a_deleted_message_stays_only_while_it_can_be_undone_or_has_replies() {
+        let gone = |id: &str, reply_to: Option<&str>| {
+            let mut record = record(id, reply_to, 8, 6);
+            record.deleted = true;
+            record
+        };
+        let records = [
+            record("a", None, 8, 6),
+            gone("theirs", None),
+            gone("mine", None),
+            gone("answered", None),
+            record("reply", Some("answered"), 8, 7),
+            gone("root", None),
+            gone("gone-reply", Some("root")),
+        ];
+        let context = RowContext {
+            restorable: HashSet::from(["mine".to_owned()]),
+            ..context()
+        };
+        let answered = HashSet::from(["answered".to_owned()]);
+        let left = |open_thread| {
+            without_gone(&records, &answered, open_thread, &context)
+                .iter()
+                .map(|record| record.message_id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(left(None), ["a", "mine", "answered", "reply"]);
+        assert_eq!(
+            left(Some("root")),
+            ["a", "mine", "answered", "reply", "root"]
+        );
+        assert!(matches!(
+            without_gone(&records[..1], &answered, None, &context),
+            Cow::Borrowed(_)
+        ));
     }
 
     fn keys(rows: &[Row]) -> Vec<String> {

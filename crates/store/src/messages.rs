@@ -583,6 +583,29 @@ impl Store {
         Ok(messages)
     }
 
+    /// Deleted messages that have replies, which keep the way into their thread.
+    pub fn answered_deletes(
+        &self,
+        conversation_id: &str,
+        messages: &[MessageRecord],
+    ) -> Result<HashSet<String>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM messages
+             WHERE conversation_id = ?1 AND reply_to_id = ?2 AND reply_to_id IS NOT NULL
+               AND message_id != ?2 AND deleted = 0)",
+        )?;
+        let mut answered = HashSet::new();
+        for message in messages.iter().filter(|message| message.deleted) {
+            if statement.query_row(params![conversation_id, message.message_id], |row| {
+                row.get(0)
+            })? {
+                answered.insert(message.message_id.clone());
+            }
+        }
+        Ok(answered)
+    }
+
     pub fn recent_messages(
         &self,
         scopes: &[RecentScope],
@@ -1147,6 +1170,30 @@ mod tests {
             importance: MessageImportance::Normal,
             shared_in_main: false,
         }
+    }
+
+    #[test]
+    fn a_deleted_message_is_answered_while_a_reply_is_left() {
+        let store = Store::open_in_memory().unwrap();
+        let gone = |id: &str| MessageRecord {
+            deleted: true,
+            ..sample_message(id, 1, "")
+        };
+        let reply = |id: &str, root: &str, deleted| MessageRecord {
+            reply_to_id: Some(root.to_owned()),
+            deleted,
+            ..sample_message(id, 2, "hello")
+        };
+        let deletes = [gone("alone"), gone("answered"), gone("only-gone-replies")];
+        store.upsert_messages(&deletes).unwrap();
+        store
+            .upsert_messages(&[
+                reply("r1", "answered", false),
+                reply("r2", "only-gone-replies", true),
+            ])
+            .unwrap();
+        let answered = store.answered_deletes("c", &deletes).unwrap();
+        assert_eq!(answered, HashSet::from(["answered".to_owned()]));
     }
 
     #[test]

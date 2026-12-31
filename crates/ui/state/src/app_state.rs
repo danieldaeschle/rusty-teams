@@ -913,6 +913,7 @@ impl AppState {
         let mut sidebar = store.sidebar().unwrap_or_default();
         name_general_channels(&mut sidebar);
         let speed_dial = crate::call::speed_dial::load(&store);
+        let restorable_deletes = crate::restorable_deletes::RestorableDeletes::load(&store);
         let chat_list_width = crate::chat_list_width::ChatListWidth::load(&store);
         let notifications_paused_until = crate::notify::pause::load(&store);
         let weekly_pause = crate::notify::pause::WeeklyPause::load(&store);
@@ -1046,7 +1047,7 @@ impl AppState {
             followed_changes: Vec::new(),
             keep_unread: HashSet::new(),
             conversation_covered: false,
-            restorable_deletes: Default::default(),
+            restorable_deletes,
             typing: TypingState::default(),
             typing_timer_running: false,
             saving_channel_layouts: HashSet::new(),

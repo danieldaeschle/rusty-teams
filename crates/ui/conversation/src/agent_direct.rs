@@ -862,7 +862,7 @@ fn apply_change(
         && !state.update(cx, |state, _| {
             state
                 .restorable_deletes
-                .begin(&conversation_id, &message_id)
+                .begin(&state.store, &conversation_id, &message_id)
         })
     {
         agent_api::release_reaction_execution(&reaction.id, cx);
@@ -914,9 +914,12 @@ fn apply_change(
             if is_delete {
                 state
                     .update(cx, |state, _| {
-                        state
-                            .restorable_deletes
-                            .finish(&conversation_id, &message_id, done);
+                        state.restorable_deletes.finish(
+                            &state.store,
+                            &conversation_id,
+                            &message_id,
+                            done,
+                        );
                     })
                     .ok();
             }
