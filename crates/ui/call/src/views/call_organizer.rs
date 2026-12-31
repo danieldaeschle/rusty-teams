@@ -23,6 +23,7 @@ use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::interpretation::open_interpretation_dialog;
+use super::rename_self::{own_name, rename_item};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{CallModel, CaptionPosition, Focus, contain_size};
@@ -155,7 +156,8 @@ pub fn lobby_banner(
         .lobby_guests()
         .into_iter()
         .map(|tile| {
-            let name = directory.tagged_name(&tile.mri, &tile.name, LOBBY_NAME_LIMIT);
+            let name =
+                directory.meeting_name(&tile.mri, &tile.name, tile.renamed, LOBBY_NAME_LIMIT);
             (tile.mri.clone(), name)
         })
         .collect();
@@ -271,9 +273,13 @@ fn confirm_remove(
     });
 }
 
-fn own_tile_items(popup: PopupMenu, app: &Entity<AppState>) -> PopupMenu {
+fn own_tile_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
     let hide_app = app.clone();
-    popup.min_w(px(MENU_WIDTH)).item(
+    let mut popup = popup.min_w(px(MENU_WIDTH));
+    if model.can_rename_self() {
+        popup = popup.item(rename_item(app));
+    }
+    popup.item(
         PopupMenuItem::new(tr("calls.organizer.hide_for_me"))
             .icon(IconName::EyeOff)
             .on_click(move |_, _, cx| {
@@ -291,7 +297,7 @@ pub fn tile_menu(
     own: bool,
 ) -> PopupMenu {
     if own {
-        return own_tile_items(popup, app);
+        return own_tile_items(popup, app, model);
     }
     let pinned = model.is_pinned(mri);
     let spotlighted = model.is_spotlighted(mri);
@@ -964,7 +970,7 @@ pub fn render_focus_stage(
     let me = state.directory.me.as_ref();
     let (name, user_id, speaking, muted, key, caption, hand) = if focus.own {
         (
-            tr("common.you"),
+            own_name(model, NAME_LIMIT),
             me.map(|person| person.user_id.clone()),
             model.local_speaking,
             model.muted,
@@ -975,7 +981,7 @@ pub fn render_focus_stage(
     } else {
         let tile = model.tiles.iter().find(|tile| tile.mri == focus.mri)?;
         (
-            tile.name.clone(),
+            (state.directory).meeting_name(&tile.mri, &tile.name, tile.renamed, usize::MAX),
             tile.user_id.clone(),
             model.tile_speaking(tile),
             tile.muted,

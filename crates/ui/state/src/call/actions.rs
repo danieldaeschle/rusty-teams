@@ -2190,6 +2190,17 @@ impl AppState {
         }
     }
 
+    /// Changes the name this meeting shows for you.
+    pub fn rename_self_in_call(&mut self, name: String) {
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|call| call.model.can_rename_self())
+        {
+            self.send_call_command(CallCommand::RenameSelf(name));
+        }
+    }
+
     pub fn mute_all_call(&mut self, _cx: &mut Context<Self>) {
         if self
             .call

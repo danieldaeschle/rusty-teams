@@ -24,6 +24,7 @@ use super::camera_menu::MENU_WIDTH;
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::label_reason_dialog::ask_label_reason;
 use super::meeting_options::{EditOptions, meeting_options_body};
+use super::rename_self::{own_name, rename_item};
 use super::scroll_edge::with_top_edge;
 use super::widgets::{Corner, corner_badge_at, count_badge, icon};
 use crate::app_state::AppState;
@@ -382,8 +383,8 @@ fn person_row(
             .then(|| state.directory.me.as_ref().map(|me| me.user_id.clone()))
             .flatten()
     });
-    let own_name = state.directory.me.as_ref().filter(|_| row.own);
-    let avatar_name = own_name.map_or(row.name.as_str(), |me| me.display_name.as_str());
+    let me = state.directory.me.as_ref().filter(|_| row.own);
+    let avatar_name = me.map_or(row.name.as_str(), |me| me.display_name.as_str());
     let subtitle = if row.ringing {
         Some(tr("calls.people.ringing"))
     } else if row.on_hold {
@@ -392,7 +393,13 @@ fn person_row(
         row.label.map(str::to_owned)
     };
     let (more_app, more_mri, more_name) = (app.clone(), row.mri.clone(), row.name.clone());
-    let name = state.directory.tagged_name(&row.mri, &row.name, NAME_LIMIT);
+    let model = state.call.as_ref().map(|call| &call.model);
+    let name = match model.filter(|_| row.own) {
+        Some(model) => own_name(model, NAME_LIMIT),
+        None => (state.directory).meeting_name(&row.mri, &row.name, row.renamed, NAME_LIMIT),
+    };
+    let own = row.own;
+    let has_menu = !own || model.is_some_and(CallModel::can_rename_self);
     h_flex()
         .id(SharedString::from(format!(
             "call-people-row-{section}-{}",
@@ -440,7 +447,7 @@ fn person_row(
             div()
                 .size(px(MORE_SIZE))
                 .flex_none()
-                .when(!row.own, |slot| {
+                .when(has_menu, |slot| {
                     slot.opacity(0.)
                         .group_hover(group, |slot| slot.opacity(1.))
                         .child(
@@ -457,6 +464,9 @@ fn person_row(
                             .dropdown_menu_with_anchor(
                                 Anchor::TopRight,
                                 move |popup, _, cx| {
+                                    if own {
+                                        return popup.item(rename_item(&more_app));
+                                    }
                                     let state = more_app.read(cx);
                                     let Some(call) = state.call.as_ref() else {
                                         return popup;
@@ -508,9 +518,12 @@ fn lobby_section(
             .children(sections.lobby.iter().map(|guest| {
                 let (admit_app, deny_app) = (app.clone(), app.clone());
                 let (admit_mri, deny_mri) = (guest.mri.clone(), guest.mri.clone());
-                let name = state
-                    .directory
-                    .tagged_name(&guest.mri, &guest.name, NAME_LIMIT);
+                let name = state.directory.meeting_name(
+                    &guest.mri,
+                    &guest.name,
+                    guest.renamed,
+                    NAME_LIMIT,
+                );
                 h_flex()
                     .id(SharedString::from(format!(
                         "call-people-lobby-{}",

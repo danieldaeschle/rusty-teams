@@ -54,6 +54,7 @@ use super::camera_menu::{CameraMenu, MENU_WIDTH};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::interpretation::interpretation_banner;
+use super::rename_self::own_name;
 use super::share_camera::{self, share_camera_page};
 use super::share_panel::share_panel;
 use super::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
@@ -1539,7 +1540,7 @@ fn person_tile_body(
         });
     let name = state
         .directory
-        .tagged_name(&remote.mri, &remote.name, usize::MAX);
+        .meeting_name(&remote.mri, &remote.name, remote.renamed, usize::MAX);
     if let Some(image) = video {
         return video_tile(
             size,
@@ -1586,7 +1587,7 @@ pub(super) fn own_tile(
     if own_mri.is_empty() {
         return element;
     }
-    let you = tr("common.you");
+    let you = own_name(model, usize::MAX);
     with_tile_menu(app, &own_mri, &you, true, model.muted, element)
 }
 
@@ -1618,22 +1619,15 @@ fn own_tile_body(
     extras: &TileExtras,
 ) -> AnyElement {
     let me = state.directory.me.as_ref();
+    let you = own_name(model, usize::MAX);
     let self_view = state
         .call
         .as_ref()
         .and_then(|call| call.pictures.live(&VideoKey::LocalCamera, now));
     if let Some(image) = self_view {
-        return video_tile(
-            size,
-            image,
-            &tr("common.you"),
-            model.local_speaking,
-            model.muted,
-            extras,
-        )
-        .into_any_element();
+        return video_tile(size, image, &you, model.local_speaking, model.muted, extras)
+            .into_any_element();
     }
-    let you = tr("common.you");
     let avatar = person_avatar(
         &state.directory,
         me.map(|person| person.user_id.as_str()),
