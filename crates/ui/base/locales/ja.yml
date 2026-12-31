@@ -3143,6 +3143,7 @@ message_menu:
   reply: "返信"
   save: "このメッセージを保存する"
   translation: "翻訳"
+  immersive_reader: "イマーシブ リーダー"
   unpin: "ピン留めを外す"
   unsave: "このメッセージの保存を取り消す"
 message_row:

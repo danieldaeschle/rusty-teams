@@ -229,7 +229,9 @@ mod tests {
     use super::*;
     use crate::mapping::message_record;
     use crate::spans::Span;
-    use crate::stored::{copy_text, edit_preserved, linked_message_spans_with, readable_text};
+    use crate::stored::{
+        copy_text, edit_preserved, linked_message_spans_with, message_html, readable_text,
+    };
 
     const CHAT_ID: &str = "19:11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222@unq.gbl.spaces";
     const ORIGINAL_SENDER_ID: &str = "33333333-3333-4333-8333-333333333333";
@@ -284,6 +286,15 @@ mod tests {
         let text = plain(children);
         assert!(text.starts_with("Ada Original 13:11"), "{text}");
         assert!(text.contains(ORIGINAL_TEXT), "{text}");
+    }
+
+    #[test]
+    fn the_whole_body_has_the_forward_in_place_of_its_tag() {
+        let record = forwarded_record();
+        assert!(!record.body_html.contains(ORIGINAL_TEXT));
+        let html = message_html(&record, &|_| None, &no_forward_header);
+        assert!(html.contains(ORIGINAL_TEXT), "{html}");
+        assert!(!html.contains("<attachment"), "{html}");
     }
 
     #[test]

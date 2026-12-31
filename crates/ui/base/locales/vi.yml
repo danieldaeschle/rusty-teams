@@ -3563,6 +3563,7 @@ message_menu:
   reply: "Trả lời"
   save: "Lưu tin nhắn này"
   translation: "Dịch"
+  immersive_reader: "Trình đọc Chân thực"
   unpin: "Bỏ ghim"
   unsave: "Bỏ lưu tin nhắn này"
 message_row:

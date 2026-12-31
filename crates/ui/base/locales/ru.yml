@@ -3563,6 +3563,7 @@ message_menu:
   reply: "Ответить"
   save: "Сохранить это сообщение"
   translation: "Перевод"
+  immersive_reader: "Иммерсивное средство чтения"
   unpin: "Открепить"
   unsave: "Убрать из сохраненных"
 message_row:

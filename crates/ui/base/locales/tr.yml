@@ -3563,6 +3563,7 @@ message_menu:
   reply: Yanıtla
   save: "Bu mesajı kaydet"
   translation: Çeviri
+  immersive_reader: "Tam Ekran Okuyucu"
   unpin: Sabitlemeyi kaldır
   unsave: "Bu mesajı kaydetme"
 message_row:

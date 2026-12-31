@@ -3563,6 +3563,7 @@ message_menu:
   reply: "Antworten"
   save: "Diese Nachricht speichern"
   translation: "Übersetzung"
+  immersive_reader: "Plastischer Reader"
   unpin: "Loslösen"
   unsave: "Speicherung dieser Nachricht aufheben"
 message_row:

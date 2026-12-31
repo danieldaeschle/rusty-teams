@@ -3563,6 +3563,7 @@ message_menu:
   reply: "Responder"
   save: "Salvar esta mensagem"
   translation: "Tradução"
+  immersive_reader: "Leitura Avançada"
   unpin: "Desafixar"
   unsave: "Não salvar esta mensagem"
 message_row:

@@ -3563,6 +3563,7 @@ message_menu:
   reply: "회신"
   save: "이 메시지 저장"
   translation: "번역"
+  immersive_reader: "몰입형 리더"
   unpin: "고정 해제"
   unsave: "이 메시지 저장 안 함"
 message_row:

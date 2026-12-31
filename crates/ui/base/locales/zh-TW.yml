@@ -3563,6 +3563,7 @@ message_menu:
   reply: "回覆"
   save: "儲存此訊息"
   translation: "翻譯"
+  immersive_reader: "沈浸式閱讀程式"
   unpin: "取消釘選"
   unsave: "取消儲存此訊息"
 message_row:

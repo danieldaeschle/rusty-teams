@@ -3563,6 +3563,7 @@ message_menu:
   reply: "Odpovedať"
   save: "Uložiť túto správu"
   translation: "Preklad"
+  immersive_reader: "Imerzná čítačka"
   unpin: "Odopnúť"
   unsave: "Zrušiť uloženie tejto správy"
 message_row:

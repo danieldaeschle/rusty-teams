@@ -3563,6 +3563,7 @@ message_menu:
   reply: "Reply"
   save: "Save this message"
   translation: "Translation"
+  immersive_reader: "Immersive Reader"
   unpin: "Unpin"
   unsave: "Unsave this message"
 message_row:

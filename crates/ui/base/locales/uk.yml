@@ -3563,6 +3563,7 @@ message_menu:
   reply: "Відповісти"
   save: "Зберегти це повідомлення"
   translation: "Переклад"
+  immersive_reader: "Занурення в текст"
   unpin: "Відкріпити"
   unsave: "Вилучити це повідомлення зі збережених"
 message_row:

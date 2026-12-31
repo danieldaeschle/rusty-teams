@@ -3563,6 +3563,7 @@ message_menu:
   reply: "رد"
   save: "حفظ هذه الرسالة"
   translation: "ترجمة"
+  immersive_reader: "القارئ الشامل"
   unpin: "إلغاء التثبيت"
   unsave: "عدم حفظ هذه الرسالة"
 message_row:
