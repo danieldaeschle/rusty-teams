@@ -153,8 +153,8 @@ use crate::read_state::ReadTrigger;
 use crate::render::hooks::{QuoteJump, with_quote_jump};
 use crate::rows::{
     Delivery, LocalImage, MessageRow, PendingReactions, Row, RowContext, StartInfo, chat_rows,
-    message_copy, placeholder_rows, thread_channel_rows, thread_list_rows, thread_rows,
-    without_gone,
+    message_copy, placeholder_rows, shows_in_channel, thread_channel_rows, thread_list_rows,
+    thread_rows, without_gone,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -194,6 +194,8 @@ const TABS_ROW_HEIGHT: f32 = 36.;
 const CHAT_OPEN_LIMIT: usize = 60;
 const CHANNEL_OPEN_LIMIT: usize = 300;
 const GROWTH_HEADROOM: usize = 20;
+/// Of a thread whose post is not loaded. Every update builds these again.
+const BROUGHT_BACK_REPLIES: usize = 100;
 const OLDER_CACHED_ROWS: usize = 50;
 const OLDER_EMPTY_PAGE_GAP: Duration = Duration::from_secs(1);
 /// Empty older pages in a row (each up to 5 pages) before paging waits for a scroll.
@@ -283,7 +285,7 @@ struct Current {
     pending_reply_jump: Option<String>,
     loaded_limit: usize,
     loaded_count: usize,
-    /// When the oldest message a chat has loaded so far was written.
+    /// When the oldest message loaded so far was written, without [`bring_back_threads`].
     oldest_shown: Option<DateTime<Utc>>,
     has_older: bool,
     missing_thread: bool,
@@ -552,8 +554,7 @@ struct RebuildPlan {
     limit: usize,
     /// Only messages that arrived may bring the count above this; `limit` leaves room for them.
     loaded_limit: usize,
-    /// Only for a chat. A channel shows a thread only with its post, so an update may bring older
-    /// ones.
+    /// Older messages load only when somebody asks for them, not with an update.
     oldest_shown: Option<DateTime<Utc>>,
     loading_post: bool,
     thread_root: Option<String>,
@@ -564,6 +565,8 @@ struct RebuildPlan {
     start: Option<StartInfo>,
     channel_post_order: ChannelPostOrder,
     channel_kind: ChannelKind,
+    /// The posts that my own replies belong to which are not sent yet.
+    unsent_reply_roots: HashSet<String>,
 }
 
 struct LoadedRecords {
@@ -575,6 +578,12 @@ struct LoadedRecords {
     shared_replies: HashSet<String>,
     /// Deleted messages with replies.
     answered_deletes: HashSet<String>,
+    /// How many of `records` the limit let through.
+    paged: usize,
+    /// When the oldest of those was written.
+    oldest_paged: Option<DateTime<Utc>>,
+    /// How many older replies of a long thread are not in `records`, by its post.
+    left_out_replies: HashMap<String, usize>,
 }
 
 struct BuiltRows {
@@ -613,6 +622,8 @@ fn load_records(store: &store::Store, plan: &RebuildPlan) -> LoadedRecords {
         records.drain(..unasked);
         more_cached |= unasked > 0;
     }
+    let paged = records.len();
+    let oldest_paged = records.first().map(|record| record.created_at);
     let shows_shared = plan.is_chat || plan.channel_kind == ChannelKind::Threads;
     let shared_replies = if shows_shared && plan.thread_root.is_none() {
         store
@@ -621,12 +632,22 @@ fn load_records(store: &store::Store, plan: &RebuildPlan) -> LoadedRecords {
     } else {
         HashSet::new()
     };
+    let mut left_out_replies = HashMap::new();
+    if plan.mode == ViewMode::ThreadList && plan.window.is_none() {
+        match plan.channel_kind {
+            ChannelKind::Threads => add_quoted_posts(store, plan, &shared_replies, &mut records),
+            ChannelKind::Posts => left_out_replies = bring_back_threads(store, plan, &mut records),
+        }
+    }
     LoadedRecords {
         shared_replies,
         answered_deletes: store
             .answered_deletes(&plan.conversation_id, &records)
             .unwrap_or_default(),
         more_cached,
+        paged,
+        oldest_paged,
+        left_out_replies,
         // A missing 1:1 has no history, but only a real sync may confirm it in the store.
         sync_has_more: match sync_state {
             Some(state) => state.has_more,
@@ -634,6 +655,125 @@ fn load_records(store: &store::Store, plan: &RebuildPlan) -> LoadedRecords {
         },
         records,
     }
+}
+
+/// Adds the posts older than `records` that a reply among them quotes: one that was sent to the
+/// Threads channel as well. [`drop_older_posts`] takes out their own rows.
+fn add_quoted_posts(
+    store: &store::Store,
+    plan: &RebuildPlan,
+    shared_replies: &HashSet<String>,
+    records: &mut Vec<MessageRecord>,
+) {
+    let loaded: HashSet<&str> = records
+        .iter()
+        .map(|record| record.message_id.as_str())
+        .collect();
+    let quoted: Vec<String> = records
+        .iter()
+        .filter(|record| shared_replies.contains(&record.message_id))
+        .filter_map(|record| record.reply_to_id.as_deref())
+        .filter(|root_id| !loaded.contains(root_id))
+        .map(str::to_owned)
+        .collect();
+    if quoted.is_empty() {
+        return;
+    }
+    let posts = store
+        .messages_by_id(&plan.conversation_id, &quoted)
+        .unwrap_or_default();
+    records.extend(posts.into_values());
+    sort_by_time(records);
+}
+
+fn sort_by_time(records: &mut [MessageRecord]) {
+    records.sort_by(|a, b| (a.created_at, &a.message_id).cmp(&(b.created_at, &b.message_id)));
+}
+
+/// Adds the post and its newest replies for each reply whose post is older than `records`: a Posts
+/// channel shows a reply only with its post. [`drop_older_posts`] takes out the posts that do not
+/// belong there. Returns how many replies of each long thread it left out.
+fn bring_back_threads(
+    store: &store::Store,
+    plan: &RebuildPlan,
+    records: &mut Vec<MessageRecord>,
+) -> HashMap<String, usize> {
+    let loaded: HashSet<String> = records
+        .iter()
+        .map(|record| record.message_id.clone())
+        .collect();
+    let missing: HashSet<String> = records
+        .iter()
+        .filter_map(|record| record.reply_to_id.as_deref())
+        .chain(plan.unsent_reply_roots.iter().map(String::as_str))
+        .filter(|root_id| !loaded.contains(*root_id))
+        .map(str::to_owned)
+        .collect();
+    let mut added = Vec::new();
+    let mut long_threads = Vec::new();
+    for root_id in missing {
+        let mut thread = store
+            .latest_thread_messages(&plan.conversation_id, &root_id, BROUGHT_BACK_REPLIES)
+            .unwrap_or_default();
+        // The cache may hold replies without their post.
+        if thread.iter().any(|record| record.message_id == root_id) {
+            let unloaded = |record: &MessageRecord| !loaded.contains(&record.message_id);
+            if thread.len() > BROUGHT_BACK_REPLIES {
+                // The card of a meeting needs the notice that it ended.
+                let mut notices = store
+                    .thread_call_notices(&plan.conversation_id, &root_id)
+                    .unwrap_or_default();
+                let known: HashSet<&str> = thread
+                    .iter()
+                    .map(|record| record.message_id.as_str())
+                    .collect();
+                notices.retain(|notice| !known.contains(notice.message_id.as_str()));
+                thread.extend(notices);
+                long_threads.push(root_id);
+            }
+            added.extend(thread.into_iter().filter(unloaded));
+        }
+    }
+    if !added.is_empty() {
+        records.extend(added);
+        sort_by_time(records);
+    }
+    let left_out = |root_id: String| {
+        let all = store.reply_count(&plan.conversation_id, &root_id).ok()?;
+        let here = records
+            .iter()
+            .filter(|record| record.reply_to_id.as_ref() == Some(&root_id))
+            .filter(|record| !record.deleted && record.call_event_json.is_none())
+            .count();
+        Some((root_id, all.saturating_sub(here)))
+    };
+    long_threads.into_iter().filter_map(left_out).collect()
+}
+
+/// Without the posts from before the loaded messages that come with the older ones. A Threads
+/// channel keeps each post where it was written. A Posts channel sorts by activity, so there a
+/// reply that shows among the loaded messages, or one of mine not sent yet, keeps its post.
+fn drop_older_posts(
+    rows: &mut Vec<Row>,
+    records: &[MessageRecord],
+    oldest_paged: DateTime<Utc>,
+    plan: &RebuildPlan,
+) {
+    let replied: HashSet<&str> = match plan.channel_kind {
+        ChannelKind::Threads => HashSet::new(),
+        ChannelKind::Posts => records
+            .iter()
+            .filter(|record| record.created_at >= oldest_paged && shows_in_channel(record))
+            .filter_map(|record| record.reply_to_id.as_deref())
+            .chain(plan.unsent_reply_roots.iter().map(String::as_str))
+            .collect(),
+    };
+    rows.retain(|row| match row {
+        Row::Post(post) => {
+            post.root.created_at >= oldest_paged || replied.contains(post.root.key.as_str())
+        }
+        _ => true,
+    });
 }
 
 fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) -> BuiltRows {
@@ -672,17 +812,27 @@ fn build_rows(plan: &RebuildPlan, loaded: &LoadedRecords, context: &RowContext) 
                 (rows, has_older)
             }
         },
-        ViewMode::ThreadList => (
-            match plan.channel_kind {
+        ViewMode::ThreadList => {
+            let mut rows = match plan.channel_kind {
                 ChannelKind::Threads => {
                     thread_channel_rows(records, &loaded.shared_replies, context, has_older)
                 }
                 ChannelKind::Posts => {
                     thread_list_rows(records, context, has_older, plan.channel_post_order)
                 }
-            },
-            has_older,
-        ),
+            };
+            if let Some(oldest_paged) = loaded.oldest_paged {
+                drop_older_posts(&mut rows, records, oldest_paged, plan);
+            }
+            for row in &mut rows {
+                if let Row::Post(post) = row
+                    && let Some(count) = loaded.left_out_replies.get(&post.root.key)
+                {
+                    post.hidden_reply_count += count;
+                }
+            }
+            (rows, has_older)
+        }
         ViewMode::Thread(root_id) => (thread_rows(records, root_id, context), false),
     };
     BuiltRows {
@@ -4239,6 +4389,327 @@ mod tests {
         });
     }
 
+    /// Posts `m-0`, `m-5` and so on, each with four replies after it, some to posts far up.
+    fn busy_channel(
+        cx: &mut TestAppContext,
+    ) -> (
+        gpui_kit::Entity<ConversationView>,
+        Arc<Store>,
+        Vec<store::MessageRecord>,
+    ) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let channel = "demo-channel-1-1";
+        let start = store.messages(channel, None, 1).unwrap().remove(0);
+        let records: Vec<_> = (0..1500i64)
+            .map(|index| {
+                let post = index / 5;
+                let back = [0, 0, 3, 90][(index % 4) as usize];
+                store::MessageRecord {
+                    message_id: format!("m-{index}"),
+                    reply_to_id: (index % 5 != 0)
+                        .then(|| format!("m-{}", (post - back).max(0) * 5)),
+                    created_at: start.created_at + chrono::Duration::seconds(index + 1),
+                    body_html: format!("<p>Message {index}</p>"),
+                    ..start.clone()
+                }
+            })
+            .collect();
+        store.upsert_messages(&records).unwrap();
+        let view = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store.clone(), Mode::default());
+                state.selection = Some(Selection::Channel(channel.into()));
+                state
+            });
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+            .1
+        });
+        cx.run_until_parked();
+        (view, store, records)
+    }
+
+    fn feed_keys(view: &ConversationView) -> Vec<String> {
+        let rows = view.rows.borrow();
+        rows.iter().map(|row| row.key().to_owned()).collect()
+    }
+
+    /// Every post on screen has all replies the cache has, and every reply loaded has its post.
+    fn assert_like_full_build(view: &ConversationView, store: &Store, cx: &gpui_kit::App) {
+        let current = view.current.as_ref().unwrap();
+        let mut plan = view.rebuild_plan(false, cx).unwrap();
+        plan.limit = 100_000;
+        plan.oldest_shown = None;
+        let full = super::load_records(store, &plan);
+        let context = view.complete_context(&full.records, cx);
+        let mut full_rows = super::build_rows(&plan, &full, &context).rows;
+        crate::rows::assign_series(&mut full_rows);
+        let first = full.records.len() - current.loaded_count;
+        let active: std::collections::HashSet<&str> = full.records[first..]
+            .iter()
+            .map(|record| {
+                record
+                    .reply_to_id
+                    .as_ref()
+                    .unwrap_or(&record.message_id)
+                    .as_str()
+            })
+            .collect();
+        full_rows.retain(|row| active.contains(row.key()));
+        let rows = view.rows.borrow();
+        let shown: Vec<&Row> = rows
+            .iter()
+            .filter(|row| matches!(row, Row::Post(_)))
+            .collect();
+        assert_eq!(shown.len(), full_rows.len());
+        for (shown, full) in shown.into_iter().zip(&full_rows) {
+            assert_eq!(shown.key(), full.key());
+            assert!(shown == full, "{} differs", full.key());
+        }
+    }
+
+    #[gpui_kit::test]
+    fn updates_of_an_open_channel_match_a_full_build_and_load_nothing_older(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, store, records) = busy_channel(cx);
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                let count = |view: &ConversationView| view.current.as_ref().unwrap().loaded_count;
+                let limit = super::CHANNEL_OPEN_LIMIT;
+                assert_eq!(count(view), limit);
+                assert_like_full_build(view, &store, cx);
+                let opened = feed_keys(view);
+                for _ in 0..5 {
+                    view.rebuild(false, cx);
+                }
+                assert_eq!(count(view), limit);
+                assert_eq!(feed_keys(view), opened);
+
+                let at = |seconds| records[0].created_at + chrono::Duration::seconds(seconds);
+                let step =
+                    |change: store::MessageRecord, view: &mut ConversationView, cx: &mut _| {
+                        store.upsert_messages(&[change]).unwrap();
+                        view.rebuild(false, cx);
+                        assert_like_full_build(view, &store, cx);
+                    };
+                // `m-7` belongs to a thread that nothing loaded belongs to.
+                let edited = |index: usize, body: &str| store::MessageRecord {
+                    body_html: body.into(),
+                    edited_at: Some(at(5000)),
+                    ..records[index].clone()
+                };
+                step(edited(1495, "<p>Edited</p>"), view, cx);
+                step(edited(7, "<p>Edited too</p>"), view, cx);
+                assert_eq!(count(view), limit);
+                // A post that is there only because of a newer reply.
+                let brought = {
+                    let oldest = records.len() - limit;
+                    records[oldest..]
+                        .iter()
+                        .filter_map(|record| record.reply_to_id.as_deref())
+                        .map(|id| id[2..].parse::<usize>().unwrap())
+                        .find(|index| *index < oldest)
+                        .unwrap()
+                };
+                step(edited(brought, "<p>Edited old post</p>"), view, cx);
+                step(
+                    store::MessageRecord {
+                        reactions_json: r#"[{"type":"like","user_id":"u","user_name":"Ann"}]"#
+                            .into(),
+                        ..records[brought].clone()
+                    },
+                    view,
+                    cx,
+                );
+                for index in [1490, 1496, brought] {
+                    step(
+                        store::MessageRecord {
+                            deleted: true,
+                            ..records[index].clone()
+                        },
+                        view,
+                        cx,
+                    );
+                }
+                let reply = store::MessageRecord {
+                    message_id: "reply".into(),
+                    reply_to_id: Some("m-5".into()),
+                    created_at: at(3000),
+                    ..records[1].clone()
+                };
+                assert!(!feed_keys(view).contains(&"m-5".to_owned()));
+                step(reply, view, cx);
+                assert!(feed_keys(view).contains(&"m-5".to_owned()));
+                step(
+                    store::MessageRecord {
+                        message_id: "post".into(),
+                        created_at: at(3001),
+                        ..records[0].clone()
+                    },
+                    view,
+                    cx,
+                );
+                assert_eq!(count(view), limit + 2);
+
+                for page in 1..=3 {
+                    view.request_older(cx);
+                    assert_eq!(count(view), limit + 2 + page * super::OLDER_CACHED_ROWS);
+                    assert_like_full_build(view, &store, cx);
+                    view.rebuild(false, cx);
+                    assert_eq!(count(view), limit + 2 + page * super::OLDER_CACHED_ROWS);
+                }
+                let updated = feed_keys(view);
+                view.rebuild(true, cx);
+                assert_eq!(feed_keys(view), updated);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_deleted_reply_does_not_bring_back_its_post(cx: &mut TestAppContext) {
+        let (view, store, records) = busy_channel(cx);
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                for deleted in [false, true] {
+                    let reply = store::MessageRecord {
+                        message_id: "reply".into(),
+                        reply_to_id: Some("m-5".into()),
+                        created_at: records[0].created_at + chrono::Duration::seconds(3000),
+                        deleted,
+                        ..records[1].clone()
+                    };
+                    store.upsert_messages(&[reply]).unwrap();
+                    view.rebuild(false, cx);
+                    assert_eq!(feed_keys(view).contains(&"m-5".to_owned()), !deleted);
+                }
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_long_thread_of_an_old_post_counts_all_replies(cx: &mut TestAppContext) {
+        let (view, store, records) = busy_channel(cx);
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                let replies: Vec<_> = (0..super::BROUGHT_BACK_REPLIES as i64 * 2)
+                    .map(|index| store::MessageRecord {
+                        message_id: format!("long-{index}"),
+                        reply_to_id: Some("m-1000".into()),
+                        created_at: records[1000].created_at
+                            + chrono::Duration::milliseconds(index + 1),
+                        ..records[1].clone()
+                    })
+                    .collect();
+                store.upsert_messages(&replies).unwrap();
+                let ended = teams_core::CallEvent {
+                    phase: teams_core::CallPhase::Ended,
+                    call_type: teams_core::CallType::Meeting,
+                    call_id: "call".into(),
+                    duration_seconds: Some(60),
+                    initiator_id: None,
+                    initiator_name: None,
+                    participant_ids: Vec::new(),
+                    participant_names: Vec::new(),
+                    recording: None,
+                    huddle: false,
+                };
+                let notice = store::MessageRecord {
+                    message_id: "notice".into(),
+                    call_event_json: Some(ended.to_json()),
+                    ..replies[0].clone()
+                };
+                store.upsert_messages(&[notice]).unwrap();
+                let before = store.reply_count("demo-channel-1-1", "m-1000").unwrap();
+                let count = |view: &ConversationView| {
+                    let rows = view.rows.borrow();
+                    let shown = rows.iter().find_map(|row| match row {
+                        Row::Post(row) if row.root.key == "m-1000" => Some(row),
+                        _ => None,
+                    });
+                    let post = shown.unwrap();
+                    post.hidden_reply_count + post.replies.len()
+                };
+                for added in 1..=2 {
+                    let reply = store::MessageRecord {
+                        message_id: format!("new-{added}"),
+                        reply_to_id: Some("m-1000".into()),
+                        created_at: records[0].created_at + chrono::Duration::seconds(3000),
+                        ..records[1].clone()
+                    };
+                    store.upsert_messages(&[reply]).unwrap();
+                    view.rebuild(false, cx);
+                    assert_eq!(count(view), before + added);
+                    let plan = view.rebuild_plan(false, cx).unwrap();
+                    let loaded = super::load_records(&store, &plan).records;
+                    let notices = loaded.iter().filter(|each| each.message_id == "notice");
+                    assert_eq!(notices.count(), 1);
+                }
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_not_sent_yet_shows_under_its_old_post(cx: &mut TestAppContext) {
+        let (view, _, records) = busy_channel(cx);
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                let post = "m-5";
+                assert!(!feed_keys(view).contains(&post.to_owned()));
+                let mut reply = crate::rows::message_row(&records[1], &view.row_context(cx));
+                reply.key = "pending".into();
+                reply.reply_root = Some(post.into());
+                view.pending.push(reply);
+                view.rebuild(false, cx);
+
+                let rows = view.rows.borrow();
+                let shown = rows.iter().find_map(|row| match row {
+                    Row::Post(row) if row.root.key == post => Some(row),
+                    _ => None,
+                });
+                assert_eq!(shown.unwrap().replies.last().unwrap().key, "pending");
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_threads_channel_keeps_an_old_post_with_the_older_ones(cx: &mut TestAppContext) {
+        let (view, store, records) = busy_channel(cx);
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                let post = "m-5";
+                let reply = store::MessageRecord {
+                    message_id: "reply".into(),
+                    reply_to_id: Some(post.into()),
+                    created_at: records[0].created_at + chrono::Duration::seconds(3000),
+                    ..records[1].clone()
+                };
+                store.upsert_messages(&[reply]).unwrap();
+                // `m-9` is an old reply to the same post.
+                assert_eq!(records[9].reply_to_id.as_deref(), Some(post));
+                store
+                    .mark_shared_replies("demo-channel-1-1", &["reply".into(), "m-9".into()])
+                    .unwrap();
+                let mut plan = view.rebuild_plan(false, cx).unwrap();
+                plan.channel_kind = super::ChannelKind::Threads;
+                let loaded = super::load_records(&store, &plan);
+                let context = view.complete_context(&loaded.records, cx);
+                let rows = super::build_rows(&plan, &loaded, &context).rows;
+
+                assert!(rows.iter().all(|row| ![post, "m-9"].contains(&row.key())));
+                let Row::Post(shared) = rows.last().unwrap() else {
+                    panic!("the reply is a post of its own")
+                };
+                assert_eq!(shared.root.key, "reply");
+                assert!(!shared.replied_in.as_ref().unwrap().preview.is_empty());
+            });
+        });
+    }
+
     #[gpui_kit::test]
     fn a_reply_brings_back_a_post_that_is_not_loaded(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
@@ -4274,15 +4745,12 @@ mod tests {
                 let shown = |view: &ConversationView, key: &str| {
                     view.rows.borrow().iter().any(|row| row.key() == key)
                 };
-                // Older than the posts one update brings along.
                 let post = "post-70";
                 assert!(!shown(view, post));
                 store
                     .upsert_messages(&[record("reply".into(), 1000, Some(post))])
                     .unwrap();
-                for _ in 0..3 {
-                    view.rebuild(false, cx);
-                }
+                view.rebuild(false, cx);
                 assert!(shown(view, post));
 
                 let limit = view.current.as_ref().unwrap().loaded_limit;
@@ -6800,7 +7268,8 @@ mod tests {
                     .upsert_messages(&[record("reply".into(), 1000, Some(&top_post))])
                     .unwrap();
 
-                // Brings the older cached posts along as well.
+                // Older posts arrive on their own in the same update.
+                view.current.as_mut().unwrap().loaded_limit += 40;
                 view.rebuild(false, cx);
 
                 assert_eq!(view.rows.borrow().last().unwrap().key(), top_post);

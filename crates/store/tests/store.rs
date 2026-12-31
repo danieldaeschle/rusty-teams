@@ -656,6 +656,41 @@ fn deleted_flag_and_json_columns_round_trip() {
 }
 
 #[test]
+fn latest_thread_messages_return_the_root_and_the_newest_replies() {
+    let store = Store::open_in_memory().unwrap();
+    let message = |id: &str, reply_to: Option<&str>, minute: i64| MessageRecord {
+        conversation_id: "ch".into(),
+        message_id: id.into(),
+        reply_to_id: reply_to.map(str::to_owned),
+        created_at: chrono::DateTime::UNIX_EPOCH + chrono::Duration::minutes(minute),
+        ..Default::default()
+    };
+    store
+        .upsert_messages(&[
+            message("root", None, 0),
+            message("a", Some("root"), 1),
+            MessageRecord {
+                call_event_json: Some("{}".into()),
+                ..message("ended", Some("root"), 1)
+            },
+            message("other", None, 2),
+            message("b", Some("root"), 3),
+            message("c", Some("root"), 4),
+        ])
+        .unwrap();
+    let ids = |limit| -> Vec<String> {
+        let found = store.latest_thread_messages("ch", "root", limit).unwrap();
+        found.into_iter().map(|record| record.message_id).collect()
+    };
+    assert_eq!(ids(2), ["root", "b", "c"]);
+    let notices = store.thread_call_notices("ch", "root").unwrap();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].message_id, "ended");
+    assert_eq!(ids(10), ["root", "a", "ended", "b", "c"]);
+    assert_eq!(store.reply_count("ch", "root").unwrap(), 3);
+}
+
+#[test]
 fn thread_has_sender_checks_root_and_replies() {
     let store = Store::open_in_memory().unwrap();
     let mut reply = message("c", "r1", 2);
