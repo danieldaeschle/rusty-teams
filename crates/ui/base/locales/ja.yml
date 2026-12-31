@@ -2793,6 +2793,8 @@ state:
     chat_open_failed: "チャットを開けませんでした: %{reason}"
     local_time: "現地時刻 %{time}"
     status_local_time: "%{availability} - 現地時刻 %{time}"
+    next_available: "次に連絡可能: %{time}"
+    work_hours: "勤務時間: %{time}"
   reactions:
     and_last: "%{names} および %{last}"
     and_others: "%{names} とその他 %{count} 名のユーザー"

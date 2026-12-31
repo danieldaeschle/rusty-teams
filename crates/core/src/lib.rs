@@ -72,6 +72,7 @@ mod message_actions;
 mod message_link;
 mod message_window;
 pub mod native;
+mod next_available;
 mod notes_chat;
 mod people;
 mod personal_mentions;
@@ -251,8 +252,8 @@ pub use graph::{
     CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FileReference, FolderDownloadError,
     FolderDownloadOperation, FolderPublicationGuard, HostedImage, KeptAttachment,
     LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
-    LinkAccess, MentionTarget, MessageExtras, OutgoingCard, QuickSite, Recipient, ShareLinkScope,
-    ShareLinkType, ShareRole, SharedFile, UploadedFile,
+    LinkAccess, MailboxWorkingHours, MentionTarget, MessageExtras, OutgoingCard, PersonCalendar,
+    QuickSite, Recipient, ShareLinkScope, ShareLinkType, ShareRole, SharedFile, UploadedFile,
 };
 pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_image_url};
 pub use join_requests::JoinCandidate;
@@ -280,6 +281,7 @@ pub use message_link::{
     parse_message_link, parse_place_link, team_link,
 };
 pub use message_window::{JumpPlan, WINDOW_PAGE_SIZE, WindowPage, jump_plan, without_islands};
+pub use next_available::next_available;
 pub use notes_chat::{is_notes_chat, notes_chat_title};
 pub use people::{MentionCandidate, PersonCandidate, PersonSource};
 pub use personal_mentions::{personal_mentions, stored_mention_candidates};

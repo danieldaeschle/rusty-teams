@@ -274,7 +274,7 @@ mod tests {
             mobile_phone: None,
             manager,
             direct_reports: reports,
-            time_zone: None,
+            calendar: Default::default(),
             availability: None,
             status_message: None,
             status_mentions: Vec::new(),

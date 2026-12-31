@@ -3177,6 +3177,8 @@ state:
     chat_open_failed: "無法開啟聊天：%{reason}"
     local_time: "當地時間 %{time}"
     status_local_time: "%{availability} - 當地時間 %{time}"
+    next_available: "下次有空：%{time}"
+    work_hours: "工作時間：%{time}"
   reactions:
     and_last: "%{names} 和 %{last}"
     and_others: "%{names} 及 %{count} 其他人"

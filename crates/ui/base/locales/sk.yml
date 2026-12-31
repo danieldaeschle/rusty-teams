@@ -3177,6 +3177,8 @@ state:
     chat_open_failed: "Chat sa nepodarilo otvoriť: %{reason}"
     local_time: "%{time} miestneho času"
     status_local_time: "%{availability} – %{time} miestneho času"
+    next_available: "Najbližšie k dispozícii: %{time}"
+    work_hours: "Pracovný čas: %{time}"
   reactions:
     and_last: "%{names} a %{last}"
     and_others: "Účastník %{names} a %{count} ďalších"

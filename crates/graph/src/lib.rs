@@ -44,6 +44,6 @@ pub use outgoing::{
     OutgoingMention, hosted_image_order,
 };
 pub use page::Page;
-pub use profile::{OrgPerson, ProfileDetails, UserProfile};
+pub use profile::{OrgPerson, PersonCalendar, ProfileDetails, UserProfile};
 pub use rooms::MeetingRoom;
 pub use target::MessageTarget;

@@ -3177,6 +3177,8 @@ state:
     chat_open_failed: "Не удалось открыть чат: %{reason}"
     local_time: "%{time} местное время"
     status_local_time: "%{availability} — %{time} местное время"
+    next_available: "Ближайшее свободное время: %{time}"
+    work_hours: "Рабочие часы: %{time}"
   reactions:
     and_last: "%{names} и %{last}"
     and_others: "%{names} и еще %{count}"
