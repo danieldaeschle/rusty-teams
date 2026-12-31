@@ -2435,6 +2435,7 @@ fn bot_app() -> ChatApp {
         // The demo page dialog shows example.com.
         valid_domains: vec!["example.com".to_owned()],
         tabs: Vec::new(),
+        commands: Vec::new(),
     }
 }
 
@@ -2442,6 +2443,10 @@ pub async fn card_answer(task: CardTask) -> CardAnswer {
     tokio::time::sleep(CARD_ANSWER_DELAY).await;
     let data = match task {
         CardTask::Feedback(..) => return Ok((CardActionOutcome::Sent, None)),
+        CardTask::Command(run, step) => {
+            let outcome = crate::demo_apps::answer(step).await?.into();
+            return Ok((outcome, Some(run.recipient())));
+        }
         CardTask::FeedbackForm(_) => return Err("Not supported".to_owned()),
         CardTask::Submit(_) => {
             return Ok((

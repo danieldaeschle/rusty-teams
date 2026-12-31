@@ -38,7 +38,7 @@ fn page_dialog(app: ChatApp, place: &WorkflowPlace, url: String, title: String) 
         recipient: None,
         app_name: Some(app.name.clone()),
         app_icon: app.icon_url,
-        feedback: None,
+        purpose: Default::default(),
     }
 }
 
@@ -154,6 +154,7 @@ mod tests {
             web_application_resource: resource.map(str::to_owned),
             valid_domains: vec!["flow.example".into()],
             tabs: Vec::new(),
+            commands: Vec::new(),
         }
     }
 

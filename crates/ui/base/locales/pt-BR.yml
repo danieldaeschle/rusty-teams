@@ -2545,6 +2545,15 @@ proposal:
   revision_unheard: "Sem conexão com %{agent}: %{feedback}"
   write_myself: "Escrever por conta própria"
 composer:
+  apps:
+    title: "Aplicativos"
+    back: "Voltar"
+    more: "Ver mais"
+    no_results: "Nenhum resultado encontrado"
+    search: "Pesquisar aplicativos"
+    search_in_app: "Pesquisar"
+    sign_in: "Entrar"
+    sign_in_needed: "Você precisará entrar para usar %{app}"
   clip:
     camera: "Câmera"
     windows: "Janelas"

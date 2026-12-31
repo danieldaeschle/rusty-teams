@@ -40,6 +40,7 @@ pub mod language_settings;
 pub mod links;
 mod mask;
 pub mod members;
+pub mod message_extensions;
 pub mod message_reminders;
 pub mod messages;
 pub mod messaging_policy;

@@ -5,7 +5,7 @@ use gpui_kit::Context;
 use teams_core::{BotReaction, CardActionOutcome, FeedbackForm, TaskDialog, TaskDialogKind};
 
 use crate::app_state::AppState;
-use crate::card_actions::{CardAnswer, CardTask, cancelled, not_connected};
+use crate::card_actions::{CardAnswer, CardTask, DialogPurpose, cancelled, not_connected};
 use crate::card_state::{ActionPhase, CardScope};
 
 /// Teams leaves an empty text out.
@@ -75,7 +75,7 @@ impl AppState {
         };
         if form == FeedbackForm::Teams {
             let dialog = dialog(TaskDialogKind::Card(teams_form(reaction)));
-            self.open_task_dialog(&scope, dialog, None, Some(reaction), cx);
+            self.open_task_dialog(&scope, dialog, None, DialogPurpose::Feedback(reaction), cx);
             return;
         }
         let key = feedback_key(message_id);
@@ -98,7 +98,13 @@ impl AppState {
                 match answer {
                     Ok((CardActionOutcome::Dialog(mut form), app)) => {
                         form.title = form.title.or(title);
-                        state.open_task_dialog(&scope, form, app, Some(reaction), cx);
+                        state.open_task_dialog(
+                            &scope,
+                            form,
+                            app,
+                            DialogPurpose::Feedback(reaction),
+                            cx,
+                        );
                     }
                     Ok((CardActionOutcome::Message(text), _)) => state.raise_notice(text, None, cx),
                     Ok((CardActionOutcome::Failed(reason), _)) | Err(reason) => {
@@ -153,7 +159,7 @@ mod tests {
     use teams_core::{BotReaction, CardActionOutcome, FeedbackForm};
 
     use crate::app_state::{AppState, Mode};
-    use crate::card_actions::CardTask;
+    use crate::card_actions::{CardTask, DialogPurpose};
 
     fn rated(cx: &mut TestAppContext) -> Entity<AppState> {
         let store = Arc::new(Store::open_in_memory().unwrap());
@@ -181,7 +187,7 @@ mod tests {
             state.update(cx, |state, cx| {
                 let dialog = state.task_dialog.clone().unwrap();
                 assert!(dialog.title.contains("Helper"));
-                assert_eq!(dialog.feedback, Some(BotReaction::Like));
+                assert_eq!(dialog.purpose, DialogPurpose::Feedback(BotReaction::Like));
                 assert_eq!(dialog.card.actions.len(), 1);
                 assert_eq!(state.cards.rating("chat", "m1"), None);
                 state.finish_feedback(&dialog.scope, BotReaction::Like, cx);
@@ -208,7 +214,7 @@ mod tests {
     #[test]
     fn an_empty_text_is_left_out_but_not_the_fields_of_a_bot() {
         let data = serde_json::json!({"feedbackText": "", "comment": ""});
-        let task = CardTask::of_dialog(Some(BotReaction::Dislike), data);
+        let task = CardTask::of_dialog(DialogPurpose::Feedback(BotReaction::Dislike), data);
         let CardTask::Feedback(BotReaction::Dislike, form) = task else {
             panic!("not feedback")
         };

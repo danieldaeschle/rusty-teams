@@ -1442,6 +1442,15 @@ contacts:
 search_page:
   did_you_mean: "¿Quiso decir %{suggestion}?"
 composer:
+  apps:
+    title: "Aplicaciones"
+    back: "Atrás"
+    more: "Ver más"
+    no_results: "No se encontraron resultados"
+    search: "Buscar aplicaciones"
+    search_in_app: "Buscar"
+    sign_in: "Iniciar sesión"
+    sign_in_needed: "Tendrás que iniciar sesión para usar %{app}"
   clip:
     camera: "Cámara"
     windows: "Ventanas"

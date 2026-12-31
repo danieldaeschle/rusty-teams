@@ -2593,6 +2593,15 @@ composer:
     select_all: Vybrať všetko
     edit_link: "Upraviť odkaz"
     remove_link: "Odstrániť odkaz"
+  apps:
+    title: "Aplikácie"
+    back: "Späť"
+    more: "Zobraziť viac"
+    no_results: "Nenašli sa žiadne výsledky"
+    search: "Hľadať aplikácie"
+    search_in_app: "Hľadať"
+    sign_in: "Prihlásiť sa"
+    sign_in_needed: "Ak chcete používať aplikáciu %{app}, musíte sa prihlásiť"
   attach:
     attach_failed: "Nepodarilo sa priložiť %{name}."
     button: "Priložiť súbor"

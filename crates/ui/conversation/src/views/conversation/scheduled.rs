@@ -257,6 +257,7 @@ impl ConversationView {
         let images = outgoing.extras().images;
         let to_edit = outgoing.files_to_edit();
         let mentions = outgoing.mentions;
+        let cards = outgoing.cards;
         let replies = outgoing.replies;
         let files: Vec<teams_core::FileReference> = (outgoing.files.into_iter())
             .map(|file| file.reference)
@@ -292,6 +293,7 @@ impl ConversationView {
                         quoted_ids: &quoted_ids,
                         files: &files,
                         images: &images,
+                        cards: &cards,
                     },
                     send_at,
                 )

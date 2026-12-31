@@ -1,6 +1,7 @@
 pub mod absence_notice;
 pub mod account_context;
 pub mod activity;
+pub mod app_commands;
 pub mod app_page;
 pub mod app_state;
 pub mod backend;
@@ -33,6 +34,7 @@ pub mod data;
 pub mod default_reactions;
 pub mod delivery_options;
 pub mod demo;
+mod demo_apps;
 pub mod demo_meetings;
 pub mod demo_profiles;
 pub mod directory_stills;

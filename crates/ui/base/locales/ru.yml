@@ -2593,6 +2593,15 @@ composer:
     select_all: Выделить все
     edit_link: "Изменить ссылку"
     remove_link: "Удалить ссылку"
+  apps:
+    title: "Приложения"
+    back: "Назад"
+    more: "Показать больше"
+    no_results: "Результаты не найдены"
+    search: "Поиск приложений"
+    search_in_app: "Поиск"
+    sign_in: "Войти"
+    sign_in_needed: "Нужно войти для использования %{app}"
   attach:
     attach_failed: "Не удалось вложить %{name}."
     button: "Прикрепить файл"

@@ -2593,6 +2593,15 @@ composer:
     select_all: "Вибрати все"
     edit_link: "Редагувати посилання"
     remove_link: "Видалити посилання"
+  apps:
+    title: "Програми"
+    back: "Назад"
+    more: "Показати більше"
+    no_results: "Результатів не знайдено"
+    search: "Пошук програм"
+    search_in_app: "Пошук"
+    sign_in: "Увійти"
+    sign_in_needed: "Щоб використовувати програму %{app}, потрібно ввійти"
   attach:
     attach_failed: "Не вдалося вкласти %{name}."
     button: "Вкласти файл"

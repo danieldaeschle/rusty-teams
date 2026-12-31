@@ -2545,6 +2545,15 @@ proposal:
   revision_unheard: "%{agent}이(가) 연결되어 있지 않습니다: %{feedback}"
   write_myself: "직접 작성"
 composer:
+  apps:
+    title: "앱"
+    back: "뒤로"
+    more: "더 보기"
+    no_results: "검색 결과 없음"
+    search: "앱 검색"
+    search_in_app: "검색"
+    sign_in: "로그인"
+    sign_in_needed: "%{app}을(를) 사용하려면 로그인해야 합니다"
   clip:
     camera: "카메라"
     windows: "창"

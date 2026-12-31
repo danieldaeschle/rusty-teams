@@ -5,6 +5,7 @@ mod ams_video;
 mod announcement;
 mod announcement_post;
 mod app_bar_sync;
+mod app_commands;
 mod avatars;
 mod bot_notes;
 mod bot_partners;
@@ -119,6 +120,7 @@ pub use announcement::{
     TeamsBannerImage, teams_theme,
 };
 pub use app_bar_sync::{META_RAIL_ORDER, merge_rail_order};
+pub use app_commands::{CommandOrigin, CommandStep, apps_with_commands};
 pub use avatars::{
     Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, avatar_cutoff, chat_picture_key,
     prepare_group_picture, team_avatar_key,
@@ -161,7 +163,12 @@ pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::DeletedChannel;
 pub use chatsvc::ams::ClipUpload;
+pub use chatsvc::cards::apps_in_answer;
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
+pub use chatsvc::message_extensions::{
+    AppCommand, CommandKind, CommandParameter, CommandPlace, ExtensionAnswer, ExtensionCard,
+    PAGE_SIZE, parse_answer as dialog_answer,
+};
 pub use chatsvc::pins::{
     TagChange, TagMember, TagOutcome, TagPolicy, TeamTag, TeamTagSettings, TeamTags,
 };
@@ -236,8 +243,8 @@ pub use graph::{
     CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FileReference, FolderDownloadError,
     FolderDownloadOperation, FolderPublicationGuard, HostedImage, KeptAttachment,
     LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
-    LinkAccess, MentionTarget, MessageExtras, QuickSite, Recipient, ShareLinkScope, ShareLinkType,
-    ShareRole, SharedFile, UploadedFile,
+    LinkAccess, MentionTarget, MessageExtras, OutgoingCard, QuickSite, Recipient, ShareLinkScope,
+    ShareLinkType, ShareRole, SharedFile, UploadedFile,
 };
 pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_image_url};
 pub use join_requests::JoinCandidate;

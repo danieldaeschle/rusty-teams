@@ -43,8 +43,7 @@ pub struct UrlDialog {
     pub recipient: Option<(teams_core::ChatApp, String)>,
     pub app_name: Option<String>,
     pub app_icon: Option<String>,
-    /// The dialog rates the answer of a bot.
-    pub feedback: Option<teams_core::BotReaction>,
+    pub purpose: crate::card_actions::DialogPurpose,
 }
 
 /// What the main window draws around an open URL dialog, like Teams: the app's icon and

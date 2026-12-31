@@ -2593,6 +2593,15 @@ composer:
     select_all: Seleziona tutto
     edit_link: "Modifica link"
     remove_link: "Rimuovi link"
+  apps:
+    title: "App"
+    back: "Indietro"
+    more: "Visualizza altro"
+    no_results: "Nessun risultato trovato"
+    search: "Cerca app"
+    search_in_app: "Cerca"
+    sign_in: "Accedi"
+    sign_in_needed: "Dovrai accedere per usare %{app}"
   attach:
     attach_failed: "Impossibile allegare %{name}."
     button: Allega file

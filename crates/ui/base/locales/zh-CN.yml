@@ -2545,6 +2545,15 @@ proposal:
   revision_unheard: "%{agent} 未连接：%{feedback}"
   write_myself: "我自己写"
 composer:
+  apps:
+    title: "应用"
+    back: "返回"
+    more: "查看更多"
+    no_results: "未找到结果"
+    search: "搜索应用"
+    search_in_app: "搜索"
+    sign_in: "登录"
+    sign_in_needed: "你需要登录才能使用 %{app}"
   clip:
     camera: "摄像头"
     windows: "窗口"

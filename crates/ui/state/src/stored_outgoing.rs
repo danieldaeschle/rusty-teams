@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui_kit::{Image, ImageFormat};
 use serde::{Deserialize, Serialize};
 use store::{AttachmentImage, MessageImportance};
-use teams_core::{AnnouncementBanner, Draft, DraftLine, LinkPreview, MentionInput};
+use teams_core::{AnnouncementBanner, Draft, DraftLine, LinkPreview, MentionInput, OutgoingCard};
 
 use crate::outgoing::{InlineImage, Outgoing, OutgoingFile, OutgoingImage, ReplyPreview};
 use crate::remote_image::{RemoteImage, RemoteKind};
@@ -72,6 +72,8 @@ struct Payload {
     banner: Option<String>,
     #[serde(default)]
     share_in_main: bool,
+    #[serde(default)]
+    cards: Vec<OutgoingCard>,
 }
 
 pub struct StoredOutgoing {
@@ -146,6 +148,7 @@ pub fn encode_payload(outgoing: &Outgoing) -> Option<String> {
         importance: outgoing.importance.stored().map(str::to_owned),
         banner: outgoing.banner.as_ref().map(AnnouncementBanner::content),
         share_in_main: outgoing.share_in_main,
+        cards: outgoing.cards.clone(),
     })
     .ok()
 }
@@ -186,6 +189,7 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         importance,
         banner,
         share_in_main,
+        cards,
     } = serde_json::from_str(payload).ok()?;
     let mut inline = images.iter();
     let mut alts = alts.into_iter();
@@ -224,6 +228,7 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         importance: MessageImportance::from_stored(importance.as_deref()),
         banner: banner.as_deref().and_then(AnnouncementBanner::parse),
         share_in_main,
+        cards,
     })
 }
 
@@ -290,6 +295,7 @@ mod tests {
                 background: teams_core::BannerBackground::Color("rose".to_owned()),
             }),
             share_in_main: false,
+            cards: Vec::new(),
         }
     }
 

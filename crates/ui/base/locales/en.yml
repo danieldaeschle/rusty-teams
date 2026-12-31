@@ -2593,6 +2593,15 @@ composer:
     select_all: Select all
     edit_link: "Edit link"
     remove_link: "Remove link"
+  apps:
+    title: "Apps"
+    back: "Back"
+    more: "See more"
+    no_results: "No results found"
+    search: "Search for apps"
+    search_in_app: "Search"
+    sign_in: "Sign in"
+    sign_in_needed: "You'll need to sign in to use %{app}"
   attach:
     attach_failed: "Couldn't attach %{name}."
     button: "Attach file"

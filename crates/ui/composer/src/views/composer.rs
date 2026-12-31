@@ -23,6 +23,7 @@ use teams_core::{
 
 pub mod agent_actions;
 mod alt_text;
+pub mod app_picker;
 mod attach_menu;
 pub mod clip_dialog;
 mod cloud_picker;
@@ -396,6 +397,9 @@ pub struct Composer {
     share_in_main: bool,
     delivery_menu: bool,
     plus_menu: bool,
+    app_picker: Option<app_picker::AppPicker>,
+    /// What apps made for the message.
+    app_cards: Vec<teams_core::OutgoingCard>,
     /// The menus that were open when the mouse button went down.
     menus_at_press: menu_press::OpenMenus,
     _placeholder: Subscription,
@@ -577,6 +581,8 @@ impl Composer {
             share_in_main: false,
             delivery_menu: false,
             plus_menu: false,
+            app_picker: None,
+            app_cards: Vec::new(),
             menus_at_press: menu_press::OpenMenus::default(),
             _placeholder: placeholder,
             _subscriptions: [
@@ -1127,7 +1133,9 @@ impl Composer {
     }
 
     fn side_input_focused(&self, window: &Window, cx: &App) -> bool {
-        self.rewrite.input_focused(window, cx) || self.attach_menu.input_focused(window, cx)
+        self.rewrite.input_focused(window, cx)
+            || self.attach_menu.input_focused(window, cx)
+            || (self.app_picker.as_ref()).is_some_and(|picker| picker.input_focused(window, cx))
     }
 
     fn cell_has_focus(&self, window: &Window, cx: &App) -> bool {
@@ -1468,6 +1476,10 @@ impl Composer {
             self.restored_subject = None;
             self.close_rewrite();
             self.close_attach_menu(window, cx);
+            self.app_picker = None;
+            if !carry {
+                self.app_cards.clear();
+            }
             let dropped = if carry {
                 self.tray.keep_images_only()
             } else {
@@ -1574,6 +1586,7 @@ impl Composer {
 
     fn close_edit_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_attach_menu(window, cx);
+        self.close_app_picker(window, cx);
         self.plus_menu = false;
         self.delivery_menu = false;
     }
@@ -1713,6 +1726,7 @@ impl Composer {
             importance: self.sendable_importance(cx),
             banner: self.announcement_banner(cx),
             share_in_main: self.shares_in_main(),
+            cards: self.app_cards().to_vec(),
         }
     }
 
@@ -1764,6 +1778,7 @@ impl Composer {
 
     fn has_attachments(&self, cx: &App) -> bool {
         self.tray.has_chips()
+            || !self.app_cards().is_empty()
             || self
                 .input
                 .read(cx)
@@ -1874,6 +1889,7 @@ impl Composer {
         self.mention_inputs.clear();
         if self.editing.is_none() {
             self.tray.clear();
+            self.app_cards.clear();
             self.clear_stored_draft(cx);
         } else {
             self.end_edit_tray(true, cx);
@@ -1973,6 +1989,7 @@ impl Composer {
         self.importance = outgoing.importance;
         if outgoing.edit.is_none() {
             self.share_in_main = outgoing.share_in_main;
+            self.app_cards = outgoing.cards.clone();
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);
             if !self.inline && (outgoing.subject.is_some() || outgoing.banner.is_some()) {
                 self.restored_subject = Some(outgoing.subject.clone());

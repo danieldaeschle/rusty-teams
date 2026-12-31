@@ -2545,6 +2545,15 @@ proposal:
   revision_unheard: "%{agent} 未連線：%{feedback}"
   write_myself: "我自己寫"
 composer:
+  apps:
+    title: "應用程式"
+    back: "返回"
+    more: "查看更多"
+    no_results: "找不到結果"
+    search: "搜尋應用程式"
+    search_in_app: "搜尋"
+    sign_in: "登入"
+    sign_in_needed: "您必須先登入才能使用 %{app}"
   clip:
     camera: "相機"
     windows: "視窗"

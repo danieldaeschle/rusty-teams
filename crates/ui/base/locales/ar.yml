@@ -2545,6 +2545,15 @@ proposal:
   revision_unheard: "%{agent} غير متصل: %{feedback}"
   write_myself: "سأكتبه بنفسي"
 composer:
+  apps:
+    title: "التطبيقات"
+    back: "رجوع"
+    more: "عرض المزيد"
+    no_results: "لم يتم العثور على أي نتائج"
+    search: "بحث عن تطبيقات"
+    search_in_app: "بحث"
+    sign_in: "تسجيل الدخول"
+    sign_in_needed: "ستحتاج إلى تسجيل الدخول لاستخدام %{app}"
   clip:
     camera: "الكاميرا"
     windows: "النوافذ"

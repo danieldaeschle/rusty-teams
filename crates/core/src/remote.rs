@@ -4,6 +4,7 @@ use std::sync::atomic::AtomicBool;
 use chatsvc::ams::ClipUpload;
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
+use chatsvc::message_extensions::ExtensionAnswer;
 use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTagSettings, TeamTags};
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::sound_settings::{SoundSettings, SoundSettingsClient};
@@ -891,6 +892,10 @@ pub trait Remote {
 
     async fn invoke_card(&self, _invoke: InvokeRequest) -> Result<InvokeResponse> {
         Err(Error::Unsupported("card actions"))
+    }
+
+    async fn ask_extension(&self, _invoke: InvokeRequest) -> Result<ExtensionAnswer> {
+        Err(Error::Unsupported("app commands"))
     }
 
     async fn message_links(
@@ -2482,6 +2487,12 @@ impl Remote for Graph {
 
     async fn invoke_card(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {
         Ok(CardActions::new(self.session()).invoke(invoke).await?)
+    }
+
+    async fn ask_extension(&self, invoke: InvokeRequest) -> Result<ExtensionAnswer> {
+        Ok(CardActions::new(self.session())
+            .ask_extension(invoke)
+            .await?)
     }
 
     async fn message_links(

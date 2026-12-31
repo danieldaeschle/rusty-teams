@@ -1,7 +1,8 @@
 use chatsvc::ConversationRef;
 use chatsvc::ams::AmsImage;
+use chatsvc::message_extensions::card_mark;
 use chrono::{DateTime, Utc};
-use graph::{FileReference, HostedImage, MessageExtras, OutgoingMention};
+use graph::{FileReference, HostedImage, MessageExtras, OutgoingCard, OutgoingMention};
 use serde_json::{Value, json};
 
 use crate::emoticon_tags::CUSTOM_ITEMTYPE;
@@ -70,7 +71,8 @@ impl<R: Remote> SyncEngine<R> {
         let uploaded = self.upload_images(&conversation_id, &extras.images).await?;
         let body = with_ams_images(html, &uploaded);
         let quote_html: String = quotes.iter().map(|quote| quote.html.as_str()).collect();
-        let content = format!("{quote_html}{}", chatsvc_mention_html(&body, mentions));
+        let mut content = format!("{quote_html}{}", chatsvc_mention_html(&body, mentions));
+        put_cards(&mut content, &mut properties, &extras.cards);
         let message_id = self
             .remote
             .post_chatsvc_message(
@@ -86,7 +88,7 @@ impl<R: Remote> SyncEngine<R> {
             .ok()
             .and_then(DateTime::from_timestamp_millis)
             .unwrap_or_else(Utc::now);
-        let cached_html = format!("{quote_html}{body}");
+        let cached_html = format!("{quote_html}{body}{}", extras.cards_html());
         let attachments: Vec<Value> = extras
             .files
             .iter()
@@ -98,6 +100,7 @@ impl<R: Remote> SyncEngine<R> {
                     "name": file.name,
                 })
             })
+            .chain(extras.cards.iter().map(OutgoingCard::attachment))
             .collect();
         let message = serde_json::from_value(json!({
             "id": message_id,
@@ -117,6 +120,43 @@ impl<R: Remote> SyncEngine<R> {
             html: cached_html,
         })
     }
+}
+
+/// The cards stand after the text, and the property holds what is in them.
+pub(crate) fn put_cards(html: &mut String, properties: &mut Value, cards: &[OutgoingCard]) {
+    if cards.is_empty() {
+        return;
+    }
+    for card in cards {
+        html.push_str(&card_mark(&card.id));
+    }
+    properties["cards"] = json!(cards_property(cards));
+}
+
+/// The places of the cards a stored message has.
+pub(crate) fn stored_card_marks(property: &Value) -> String {
+    let cards: Vec<Value> = (property.as_str())
+        .and_then(|cards| serde_json::from_str(cards).ok())
+        .unwrap_or_default();
+    (cards.iter())
+        .filter_map(|card| card["cardClientId"].as_str())
+        .map(card_mark)
+        .collect()
+}
+
+/// The `cards` property, JSON in a string as Teams writes it.
+fn cards_property(cards: &[OutgoingCard]) -> String {
+    let entry = |card: &OutgoingCard| {
+        json!({
+            "cardClientId": card.id,
+            "appId": card.app_id,
+            "appName": card.app_name,
+            "appIcon": card.app_icon,
+            "contentType": card.content_type,
+            "content": serde_json::from_str::<Value>(&card.content).unwrap_or_default(),
+        })
+    };
+    Value::Array(cards.iter().map(entry).collect()).to_string()
 }
 
 pub fn image_file_name(image: &HostedImage) -> String {

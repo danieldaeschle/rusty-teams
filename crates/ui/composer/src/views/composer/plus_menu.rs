@@ -29,14 +29,16 @@ pub enum PlusAction {
     ScheduleMessage,
     DeliveryOptions,
     ScheduleMeeting,
+    Apps,
 }
 
 impl PlusAction {
-    pub const ALL: [PlusAction; 4] = [
+    pub const ALL: [PlusAction; 5] = [
         PlusAction::RecordClip,
         PlusAction::ScheduleMessage,
         PlusAction::DeliveryOptions,
         PlusAction::ScheduleMeeting,
+        PlusAction::Apps,
     ];
 
     pub fn label(self) -> String {
@@ -45,6 +47,7 @@ impl PlusAction {
             PlusAction::ScheduleMessage => tr("composer.plus.schedule_message"),
             PlusAction::DeliveryOptions => delivery_button_title(),
             PlusAction::ScheduleMeeting => tr("composer.plus.schedule_meeting"),
+            PlusAction::Apps => tr("composer.apps.title"),
         }
     }
 
@@ -54,6 +57,7 @@ impl PlusAction {
             PlusAction::ScheduleMessage => "composer-plus/schedule-message",
             PlusAction::DeliveryOptions => "composer-plus/delivery-options",
             PlusAction::ScheduleMeeting => "composer-plus/schedule-meeting",
+            PlusAction::Apps => "composer-plus/apps",
         }
     }
 
@@ -63,6 +67,7 @@ impl PlusAction {
             PlusAction::ScheduleMessage => "schedule_send",
             PlusAction::DeliveryOptions => "priority_high",
             PlusAction::ScheduleMeeting => "calendar_add_on",
+            PlusAction::Apps => "grid_view",
         }
     }
 }
@@ -122,10 +127,12 @@ impl Composer {
         }
         let editing = self.editing.is_some();
         let offers_clip = self.offers_clip(cx);
+        let offers_apps = self.offers_apps(cx);
         let rows = PlusAction::ALL
             .into_iter()
             .filter(|action| !editing || matches!(action, PlusAction::DeliveryOptions))
             .filter(|action| *action != PlusAction::RecordClip || offers_clip)
+            .filter(|action| *action != PlusAction::Apps || offers_apps)
             .map(|action| self.render_plus_item(action, cx))
             .collect::<Vec<_>>();
         Some(
@@ -192,6 +199,7 @@ impl Composer {
             PlusAction::RecordClip => self.open_clip_dialog(window, cx),
             PlusAction::ScheduleMessage => self.open_schedule_picker(cx),
             PlusAction::DeliveryOptions => self.delivery_menu = true,
+            PlusAction::Apps => self.open_app_picker(window, cx),
             PlusAction::ScheduleMeeting => {
                 let invitees = self
                     .conversation_id

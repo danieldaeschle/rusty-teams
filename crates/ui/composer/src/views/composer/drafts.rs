@@ -221,6 +221,7 @@ impl Composer {
         outgoing.files.clear();
         (!outgoing.draft.is_blank()
             || !outgoing.images.is_empty()
+            || !outgoing.cards.is_empty()
             || outgoing.subject.is_some()
             || outgoing.banner.is_some())
         .then_some(outgoing)

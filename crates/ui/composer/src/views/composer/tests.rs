@@ -173,6 +173,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
         }],
         importance: Default::default(),
         share_in_main: false,
+        cards: Vec::new(),
     };
     let extras = outgoing.extras();
     assert_eq!(extras.images[0].content_type, "image/png");
@@ -220,6 +221,7 @@ fn outgoing_with(
         files: Vec::new(),
         importance: Default::default(),
         share_in_main: false,
+        cards: Vec::new(),
     }
 }
 
@@ -6234,6 +6236,7 @@ two https://c.d"
                     files: Vec::new(),
                     importance: Default::default(),
                     share_in_main: false,
+                    cards: Vec::new(),
                 };
                 composer.set_text("half reply", window, cx);
                 composer.begin_edit(draft, window, cx);
@@ -6241,8 +6244,24 @@ two https://c.d"
         })
         .unwrap();
         cx.update(|cx| {
+            composer.update(cx, |composer, cx| {
+                composer.add_app_card(
+                    teams_core::OutgoingCard {
+                        id: "card".to_owned(),
+                        app_id: "app".to_owned(),
+                        app_name: "Task Board".to_owned(),
+                        app_icon: None,
+                        content_type: "application/vnd.microsoft.card.adaptive".to_owned(),
+                        content: "{}".to_owned(),
+                    },
+                    cx,
+                )
+            });
+        });
+        cx.update(|cx| {
             let composer = composer.read(cx);
             assert!(composer.tray.items().is_empty());
+            assert!(composer.outgoing(cx).unwrap().cards.is_empty());
             let outgoing = composer.outgoing(cx).unwrap();
             assert!(outgoing.files.is_empty());
             assert_eq!(outgoing.text(), "old");
@@ -6266,6 +6285,7 @@ two https://c.d"
                 assert_eq!(outgoing.importance, store::MessageImportance::High);
                 composer.cancel_edit(window, cx);
                 assert_eq!(composer.importance, store::MessageImportance::Normal);
+                assert_eq!(composer.outgoing(cx).unwrap().cards.len(), 1);
             });
         })
         .unwrap();
@@ -6389,6 +6409,7 @@ two https://c.d"
                     files: Vec::new(),
                     importance: Default::default(),
                     share_in_main: false,
+                    cards: Vec::new(),
                 };
                 composer.begin_edit(draft, window, cx);
             });
@@ -6442,6 +6463,7 @@ two https://c.d"
                     files: Vec::new(),
                     importance: Default::default(),
                     share_in_main: false,
+                    cards: Vec::new(),
                 };
                 composer.begin_edit(draft, window, cx);
                 composer.edit_as_post(Some("Release plan"), window, cx);
@@ -7157,6 +7179,7 @@ two https://c.d"
                     files: Vec::new(),
                     importance: Default::default(),
                     share_in_main: false,
+                    cards: Vec::new(),
                 };
                 composer.begin_edit(draft, window, cx);
             });
@@ -7941,6 +7964,7 @@ two https://c.d"
             files: Vec::new(),
             importance: Default::default(),
             share_in_main: false,
+            cards: Vec::new(),
         };
         let item = gpui_kit::ClipboardItem::new_string("pasted".to_owned());
         super::super::upload::TEST_CLIPBOARD_HTML.with(|html| {

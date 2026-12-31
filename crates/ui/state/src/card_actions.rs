@@ -1,11 +1,12 @@
 use gpui_kit::*;
 use serde_json::Value;
 use teams_core::{
-    AdaptiveCard, BotReaction, CardAction, CardActionOutcome, CardInput, ChatApp, TaskDialog,
-    TaskDialogKind, adaptive_cards,
+    AdaptiveCard, BotReaction, CardAction, CardActionOutcome, CardInput, ChatApp, CommandStep,
+    TaskDialog, TaskDialogKind, adaptive_cards,
 };
 use tokio::sync::oneshot;
 
+use crate::app_commands::{CommandRun, shown_theme};
 use crate::app_state::{AppEvent, AppState};
 use crate::bot_feedback::{FEEDBACK_TEXT, feedback_arrived};
 use crate::card_state::{
@@ -32,19 +33,44 @@ pub enum CardTask {
     Submit(Value),
     FeedbackForm(BotReaction),
     Feedback(BotReaction, Value),
+    Command(Box<CommandRun>, CommandStep),
+}
+
+/// What a dialog was opened for; its answer goes there.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum DialogPurpose {
+    #[default]
+    Card,
+    /// It rates the answer of a bot.
+    Feedback(BotReaction),
+    Command(Box<CommandRun>),
 }
 
 impl CardTask {
     /// What a dialog sends that was filled in.
-    pub fn of_dialog(feedback: Option<BotReaction>, mut data: Value) -> CardTask {
-        if feedback.is_some()
+    pub fn of_dialog(purpose: DialogPurpose, mut data: Value) -> CardTask {
+        if matches!(purpose, DialogPurpose::Feedback(_))
             && let Some(form) = data.as_object_mut()
         {
             form.retain(|id, value| id != FEEDBACK_TEXT || value.as_str() != Some(""));
         }
-        match feedback {
-            Some(reaction) => CardTask::Feedback(reaction, data),
-            None => CardTask::Submit(data),
+        match purpose {
+            DialogPurpose::Feedback(reaction) => CardTask::Feedback(reaction, data),
+            DialogPurpose::Command(run) => {
+                let theme = shown_theme();
+                CardTask::Command(run, CommandStep::Submit { theme, data })
+            }
+            DialogPurpose::Card => CardTask::Submit(data),
+        }
+    }
+}
+
+impl CardTask {
+    /// The purpose of a dialog that answers this task with another one.
+    fn purpose(&self) -> DialogPurpose {
+        match self {
+            CardTask::Command(run, _) => DialogPurpose::Command(run.clone()),
+            _ => DialogPurpose::Card,
         }
     }
 }
@@ -81,18 +107,19 @@ impl AppState {
         self.cards.clear_note(&scope.card_key());
         self.announce_cards(&scope, cx);
         // An action in a card dialog goes to the app that opened the dialog.
-        let (recipient, feedback) = match (&scope.surface, &self.task_dialog) {
-            (Surface::Dialog, Some(dialog)) => (dialog.recipient.clone(), dialog.feedback),
-            _ => (None, None),
+        let (recipient, purpose) = match (&scope.surface, &self.task_dialog) {
+            (Surface::Dialog, Some(dialog)) => (dialog.recipient.clone(), dialog.purpose.clone()),
+            _ => (None, DialogPurpose::Card),
         };
         let task = match task {
-            CardTask::Submit(data) => CardTask::of_dialog(feedback, data),
+            CardTask::Submit(data) => CardTask::of_dialog(purpose, data),
             task => task,
         };
         let rating = match &task {
             CardTask::Feedback(reaction, _) => Some(*reaction),
             _ => None,
         };
+        let purpose = task.purpose();
         let answer = self.card_answer(&scope, task, recipient);
         cx.spawn(async move |this, cx| {
             let answer = match answer {
@@ -103,7 +130,7 @@ impl AppState {
                 Some(reaction) if feedback_arrived(&answer) => {
                     state.finish_feedback(&scope, reaction, cx)
                 }
-                _ => state.finish_card_task(scope, action_key, answer, cx),
+                _ => state.finish_card_task(scope, action_key, purpose, answer, cx),
             })
             .ok();
         })
@@ -152,6 +179,10 @@ impl AppState {
                         .feedback_form(&recipient, &conversation_id, &message_id, reaction)
                         .await
                 }
+                CardTask::Command(run, step) => engine
+                    .run_command(&run.app, &run.command, &run.origin, step)
+                    .await
+                    .map(CardActionOutcome::from),
                 CardTask::Feedback(reaction, form) => {
                     engine
                         .submit_feedback(&recipient, &conversation_id, &message_id, reaction, &form)
@@ -167,6 +198,7 @@ impl AppState {
         &mut self,
         scope: CardScope,
         action_key: String,
+        purpose: DialogPurpose,
         answer: CardAnswer,
         cx: &mut Context<Self>,
     ) {
@@ -184,6 +216,17 @@ impl AppState {
                 if in_dialog {
                     self.close_task_dialog(cx);
                 }
+            }
+            CardActionOutcome::Composed(card) => {
+                self.mark_done(&scope, &action_key, cx);
+                if let DialogPurpose::Command(run) = &purpose {
+                    self.close_task_dialog(cx);
+                    self.compose_app_card(run, &card, cx);
+                }
+            }
+            CardActionOutcome::SignIn(url) => {
+                self.mark_done(&scope, &action_key, cx);
+                app_base::open_link::open_url(cx, &url);
             }
             CardActionOutcome::ReplaceCard(json) => {
                 if self.replace_card(&scope, &json, cx) {
@@ -206,7 +249,7 @@ impl AppState {
             }
             CardActionOutcome::Dialog(dialog) => {
                 self.mark_done(&scope, &action_key, cx);
-                self.open_task_dialog(&scope, dialog, app, None, cx);
+                self.open_task_dialog(&scope, dialog, app, purpose, cx);
             }
             CardActionOutcome::Failed(reason) => {
                 self.fail_card_action(&scope, &action_key, reason, cx)
@@ -223,13 +266,14 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Task<UrlDialogNext> {
         // A page opened from a menu has no card and no bot that waits for its answer.
-        if scope.message_id.is_empty() {
+        if scope.message_id.is_empty() && !matches!(task, CardTask::Command(..)) {
             return Task::ready(UrlDialogNext::Close);
         }
         let rating = match &task {
             CardTask::Feedback(reaction, _) => Some(*reaction),
             _ => None,
         };
+        let purpose = task.purpose();
         let answer = self.card_answer(&scope, task, recipient);
         cx.spawn(async move |this, cx| {
             let answer = match answer {
@@ -241,7 +285,7 @@ impl AppState {
                     state.finish_feedback_page(&scope, reaction, answer, cx);
                     UrlDialogNext::Close
                 }
-                None => state.finish_url_dialog_submit(&scope, answer, cx),
+                None => state.finish_url_dialog_submit(&scope, purpose, answer, cx),
             })
             .unwrap_or(UrlDialogNext::Close)
         })
@@ -251,6 +295,7 @@ impl AppState {
     fn finish_url_dialog_submit(
         &mut self,
         scope: &CardScope,
+        purpose: DialogPurpose,
         answer: CardAnswer,
         cx: &mut Context<Self>,
     ) -> UrlDialogNext {
@@ -260,11 +305,19 @@ impl AppState {
         };
         match outcome {
             CardActionOutcome::Sent => {}
+            CardActionOutcome::Composed(card) => {
+                if let DialogPurpose::Command(run) = &purpose {
+                    self.compose_app_card(run, &card, cx);
+                }
+            }
+            CardActionOutcome::SignIn(url) => app_base::open_link::open_url(cx, &url),
             CardActionOutcome::ReplaceCard(json) => {
                 self.replace_card(scope, &json, cx);
             }
-            CardActionOutcome::Message(text) => self.note_card(scope, text, cx),
-            CardActionOutcome::Failed(reason) => self.note_card(scope, short_reason(&reason), cx),
+            CardActionOutcome::Message(text) => self.tell_page_answer(scope, &purpose, text, cx),
+            CardActionOutcome::Failed(reason) => {
+                self.tell_page_answer(scope, &purpose, short_reason(&reason), cx)
+            }
             CardActionOutcome::Dialog(dialog) => {
                 if let TaskDialogKind::Url { url, .. } = &dialog.kind {
                     if !app
@@ -282,10 +335,24 @@ impl AppState {
                         height: dialog.height,
                     };
                 }
-                self.open_task_dialog(scope, dialog, app, None, cx);
+                self.open_task_dialog(scope, dialog, app, purpose, cx);
             }
         }
         UrlDialogNext::Close
+    }
+
+    /// A command has no card that a note could stand on.
+    fn tell_page_answer(
+        &mut self,
+        scope: &CardScope,
+        purpose: &DialogPurpose,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        match purpose {
+            DialogPurpose::Command(_) => self.raise_notice(text, None, cx),
+            _ => self.note_card(scope, text, cx),
+        }
     }
 
     fn note_card(&mut self, scope: &CardScope, text: String, cx: &mut Context<Self>) {
@@ -377,7 +444,7 @@ impl AppState {
         scope: &CardScope,
         dialog: TaskDialog,
         app: Option<(ChatApp, String)>,
-        feedback: Option<BotReaction>,
+        purpose: DialogPurpose,
         cx: &mut Context<Self>,
     ) {
         let app_name = app.as_ref().map(|(app, _)| app.name.clone());
@@ -406,7 +473,7 @@ impl AppState {
                     width: dialog.width,
                     height: dialog.height,
                     recipient: app,
-                    feedback,
+                    purpose,
                 });
                 cx.emit(AppEvent::TaskDialog);
                 cx.notify();
@@ -441,7 +508,7 @@ impl AppState {
                     recipient,
                     app_name,
                     app_icon,
-                    feedback,
+                    purpose,
                 };
                 self.show_url_dialog(url_dialog, cx);
                 if in_dialog {
@@ -622,7 +689,7 @@ mod tests {
     use store::Store;
     use teams_core::{CardActionOutcome, TaskDialog, TaskDialogKind};
 
-    use super::{CardAnswer, allowed_fallback};
+    use super::{CardAnswer, DialogPurpose, allowed_fallback};
     use crate::app_state::{AppState, Mode};
     use crate::card_state::CardScope;
     use crate::task_dialog::UrlDialogNext;
@@ -638,6 +705,7 @@ mod tests {
             web_application_resource: None,
             valid_domains: Vec::new(),
             tabs: Vec::new(),
+            commands: Vec::new(),
         }
     }
 
@@ -690,7 +758,13 @@ mod tests {
                 }) else {
                     unreachable!()
                 };
-                state.open_task_dialog(&scope, dialog, Some((bot, "28:bot-page".into())), None, cx);
+                state.open_task_dialog(
+                    &scope,
+                    dialog,
+                    Some((bot, "28:bot-page".into())),
+                    DialogPurpose::Card,
+                    cx,
+                );
             })
         });
         cx.run_until_parked();
@@ -704,10 +778,37 @@ mod tests {
         let scope = CardScope::message("19:chat@thread.v2", "m1", 0);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
-                let next = state.finish_url_dialog_submit(&scope, answer, cx);
+                let next = state.finish_url_dialog_submit(&scope, DialogPurpose::Card, answer, cx);
                 (next, state.cards.note(&scope.card_key()).map(str::to_owned))
             })
         })
+    }
+
+    #[gpui_kit::test]
+    fn the_answer_to_a_page_of_a_command_is_shown(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let tasks = crate::demo_apps::apps().remove(0);
+        let run = crate::app_commands::CommandRun {
+            command: tasks.commands[0].clone(),
+            app: tasks,
+            origin: teams_core::CommandOrigin {
+                conversation_id: "19:chat@thread.v2".into(),
+                message_id: None,
+            },
+            composer: app.entity_id(),
+            thread_root: None,
+        };
+        let scope = CardScope::message("19:chat@thread.v2", "", 0);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                let purpose = DialogPurpose::Command(Box::new(run));
+                state.finish_url_dialog_submit(&scope, purpose, Err("No access".into()), cx);
+                let notice = state.notice.as_ref().expect("a notice");
+                assert!(notice.text.contains("No access"));
+                assert!(state.cards.note(&scope.card_key()).is_none());
+            })
+        });
     }
 
     fn dialog(kind: TaskDialogKind) -> CardActionOutcome {
@@ -739,6 +840,7 @@ mod tests {
                 web_application_resource: None,
                 valid_domains: Vec::new(),
                 tabs: Vec::new(),
+                commands: Vec::new(),
             }],
         );
         assert_eq!(
@@ -782,6 +884,7 @@ mod tests {
             web_application_resource: None,
             valid_domains: vec!["bot.example".into()],
             tabs: Vec::new(),
+            commands: Vec::new(),
         };
         let allowed = |candidate: &str| app.allows_task_url(candidate);
         let url = "https://bot.example/ok";
@@ -826,6 +929,7 @@ mod tests {
             web_application_resource: None,
             valid_domains: vec!["bot.example".into()],
             tabs: Vec::new(),
+            commands: Vec::new(),
         };
         let (next, _) = finish(cx, Ok((dialog(kind), Some((app, "bot".into())))));
         assert_eq!(

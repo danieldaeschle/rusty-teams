@@ -2593,6 +2593,15 @@ composer:
     select_all: "Tümünü seç"
     edit_link: "Bağlantıyı düzenle"
     remove_link: "Bağlantıyı kaldır"
+  apps:
+    title: "Uygulamalar"
+    back: "Geri"
+    more: "Daha fazla göster"
+    no_results: "Sonuç bulunamadı"
+    search: "Uygulama arayın"
+    search_in_app: "Ara"
+    sign_in: "Oturum aç"
+    sign_in_needed: "%{app} uygulamasını kullanmak için oturum açmanız gerekiyor"
   attach:
     attach_failed: "%{name} eklenemedi."
     button: Dosya ekle

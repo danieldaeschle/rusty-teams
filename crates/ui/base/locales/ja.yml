@@ -2236,6 +2236,15 @@ composer:
   message_to: "%{name} にメッセージを送信"
   reply_in_thread: スレッドで返信
   enter_hint: "%{key} で改行します。"
+  apps:
+    title: "アプリ"
+    back: "戻る"
+    more: "さらに表示"
+    no_results: "該当する結果はありません"
+    search: "アプリの検索"
+    search_in_app: "検索"
+    sign_in: "サインイン"
+    sign_in_needed: "%{app} を使うにはサインインする必要があります"
   attach:
     attach_failed: "%{name} を添付できませんでした。"
     button: "ファイルを添付"

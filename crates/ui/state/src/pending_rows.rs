@@ -77,7 +77,9 @@ pub fn pending_row(
         voice_notes: Vec::new(),
         thread: None,
         replied_in: None,
-        adaptive_cards: Vec::new(),
+        adaptive_cards: (outgoing.cards.iter())
+            .filter_map(crate::app_commands::shown_card)
+            .collect(),
         link_preview: outgoing.link_preview.clone(),
         meeting_link: teams_core::meeting_link_in_html(&outgoing.html()),
         files: outgoing
@@ -135,6 +137,7 @@ mod tests {
             link_preview: None,
             importance: Default::default(),
             share_in_main: false,
+            cards: Vec::new(),
         };
         let row = pending_row(
             "key".to_owned(),

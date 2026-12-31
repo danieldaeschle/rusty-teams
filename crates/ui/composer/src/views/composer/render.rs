@@ -1131,7 +1131,7 @@ impl Render for Composer {
                     cx.stop_propagation();
                     return;
                 }
-                if this.close_attach_menu(window, cx) {
+                if this.close_attach_menu(window, cx) || this.escape_app_picker(window, cx) {
                     cx.stop_propagation();
                     return;
                 }
@@ -1173,6 +1173,7 @@ impl Render for Composer {
             .children(self.render_audience_hint(cx))
             .children(self.render_meeting_chip())
             .children(self.render_link_preview(cx))
+            .children(self.render_app_cards(cx))
             .children(self.render_link_access(cx))
             .child(
                 div()
@@ -1188,6 +1189,7 @@ impl Render for Composer {
                     .children(self.render_delivery_menu(cx))
                     .children(self.render_plus_menu(cx))
                     .children(self.render_attach_menu(cx))
+                    .children(self.render_app_picker(cx))
                     .children(self.cloud_picker.as_ref().map(|(picker, _)| picker.clone()))
                     .child(
                         v_flex()

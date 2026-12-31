@@ -5,7 +5,7 @@ use gpui_kit::Image;
 use serde::{Deserialize, Serialize};
 use teams_core::{
     AnnouncementBanner, Draft, FileKind, FileReference, HostedImage, LinkPreview, MentionInput,
-    MessageExtras, OBJECT_MARK, ShareRole, UploadedFile,
+    MessageExtras, OBJECT_MARK, OutgoingCard, ShareRole, UploadedFile,
 };
 
 use store::MessageImportance;
@@ -83,6 +83,8 @@ pub struct Outgoing {
     pub banner: Option<AnnouncementBanner>,
     /// A reply in a thread that goes to the chat as well.
     pub share_in_main: bool,
+    /// What apps made for the message.
+    pub cards: Vec<OutgoingCard>,
 }
 
 /// Teams shows a code block's language and Copy button only when a marker paragraph links to it.
@@ -139,6 +141,7 @@ impl Outgoing {
             importance: MessageImportance::default(),
             banner: None,
             share_in_main: false,
+            cards: Vec::new(),
         }
     }
 
@@ -181,7 +184,7 @@ impl Outgoing {
     }
 
     pub fn has_attachments(&self) -> bool {
-        !self.images.is_empty() || !self.files.is_empty()
+        !self.images.is_empty() || !self.files.is_empty() || !self.cards.is_empty()
     }
 
     pub fn extras(&self) -> MessageExtras {
@@ -216,6 +219,7 @@ impl Outgoing {
                 })
                 .unwrap_or_default(),
             links_json: self.link_preview.as_ref().map(LinkPreview::links_json),
+            cards: self.cards.clone(),
             share_in_main: self.share_in_main,
             client_message_id: None,
         }
@@ -261,6 +265,7 @@ mod tests {
             importance: MessageImportance::Normal,
             banner: None,
             share_in_main: false,
+            cards: Vec::new(),
         }
     }
 

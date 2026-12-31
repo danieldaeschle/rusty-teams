@@ -5499,6 +5499,74 @@ pub(crate) mod frames {
         );
     }
 
+    #[gpui_kit::test]
+    fn an_app_puts_a_card_into_the_message_box(cx: &mut TestAppContext) {
+        use crate::views::composer::app_picker::{APP_CARD_TAG, APP_PICKER_TAG};
+        cx.executor().allow_parking();
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            cx.set_reduce_motion(true);
+            state.update(cx, |state, cx| {
+                state.select(Selection::Chat(MEMBERS_CHAT.to_owned()), cx)
+            })
+        });
+        let wait = |visual: &mut VisualTestContext, tag: &'static str| {
+            for _ in 0..60 {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                visual
+                    .executor()
+                    .advance_clock(std::time::Duration::from_millis(100));
+                visual.run_until_parked();
+                collect(visual, None);
+                if visual.debug_bounds(tag).is_some() {
+                    return;
+                }
+            }
+            panic!("{tag} never shows");
+        };
+        for tag in [
+            COMPOSER_PLUS_TAG,
+            PlusAction::Apps.tag(),
+            "composer-app-1",
+            "composer-app-result-0",
+        ] {
+            wait(&mut visual, tag);
+            for (width, height) in SIZES {
+                visual.simulate_resize(size(px(width), px(height)));
+                collect(&mut visual, None);
+                if let Some(picker) = visual.debug_bounds(APP_PICKER_TAG) {
+                    assert!(
+                        picker.top() >= px(0.) && picker.right() <= px(width),
+                        "the app list {picker:?} leaves the window {width}x{height}"
+                    );
+                }
+            }
+            let entry = visual.debug_bounds(tag).expect("entry");
+            visual.simulate_click(entry.center(), Default::default());
+        }
+        wait(&mut visual, APP_CARD_TAG);
+        assert!(visual.debug_bounds(APP_PICKER_TAG).is_none());
+
+        for tag in [COMPOSER_PLUS_TAG, PlusAction::Apps.tag(), "composer-app-1"] {
+            wait(&mut visual, tag);
+            let entry = visual.debug_bounds(tag).expect("entry");
+            visual.simulate_click(entry.center(), Default::default());
+        }
+        wait(&mut visual, "composer-app-result-0");
+        visual.simulate_keystrokes("enter");
+        collect(&mut visual, None);
+        assert!(
+            visual.debug_bounds(APP_CARD_TAG).is_some(),
+            "Enter in the search does not send the message"
+        );
+        visual.simulate_keystrokes("escape");
+        wait(&mut visual, "composer-app-1");
+        visual.simulate_keystrokes("escape");
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(APP_PICKER_TAG).is_none());
+    }
+
     const FORWARD_CHAT: &str = "demo-chat-release";
     const FORWARD_FOOTER_TAGS: [&str; 4] = [
         FORWARD_FOOTER_TAG,
