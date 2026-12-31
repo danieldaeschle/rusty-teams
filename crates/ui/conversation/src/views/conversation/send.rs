@@ -965,7 +965,12 @@ impl ConversationView {
 
     /// Goes from the new chat to the chat it became. A window of its own does that alone: the main
     /// one stays where it is.
-    fn show_started_chat(&mut self, chat_id: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_started_chat(
+        &mut self,
+        chat_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let chat = Selection::Chat(chat_id.clone());
         self.app.update(cx, |state, cx| {
             state.reload_sidebar(cx);
@@ -977,6 +982,9 @@ impl ConversationView {
             self.carry_typed_into(chat_id, cx);
             self.end_draft(window, cx);
             self.open(chat.clone(), window, cx);
+            // The text came along unsaved, and closing the window only saves what was typed since.
+            self.composer
+                .update(cx, |composer, cx| composer.store_all_text(cx));
             chat_pop_out::new_chat_became(&self.app, &chat, window, cx);
         }
     }

@@ -4167,6 +4167,36 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn text_typed_while_a_new_chat_starts_is_saved_in_that_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (window, view) = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), mode));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new_chat_window(app, window, cx))
+            })
+            .unwrap()
+        });
+        let chat = "demo-chat-jonas";
+        assert!(store.draft(chat).unwrap().is_none());
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.set_composer_text("One more thing", window, cx);
+                    view.show_started_chat(chat.to_owned(), window, cx);
+                })
+            })
+            .unwrap();
+        let draft = store.draft(chat).unwrap().expect("a draft");
+        assert_eq!(draft.preview, "One more thing");
+    }
+
+    #[gpui_kit::test]
     fn the_toolbar_outlives_a_short_leave_and_moves_at_once(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
