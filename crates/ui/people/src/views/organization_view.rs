@@ -421,7 +421,11 @@ impl OrganizationView {
             .px(px(PAGE_PADDING))
             .gap(px(6.))
             .items_center()
-            .child(read_heading("organization-title", title))
+            .child(
+                read_heading("organization-title", title)
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
             .child(div().w(px(4.)))
             .child(self.nav_button(
                 "organization-history-back",
@@ -496,7 +500,7 @@ impl OrganizationView {
             .max_w(px(CONTENT_MAX_WIDTH))
             .mx_auto()
             .px(px(PAGE_PADDING))
-            .pb(px(8.))
+            .py(px(8.))
             .gap(px(2.));
         if self.results.is_empty() {
             if self.searching {

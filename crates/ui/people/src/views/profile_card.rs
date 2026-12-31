@@ -443,7 +443,7 @@ impl ProfileCard {
         });
         h_flex()
             .flex_wrap()
-            .gap(px(8.))
+            .gap(px(4.))
             .when(!is_me, |row| {
                 row.child(
                     action_button(
