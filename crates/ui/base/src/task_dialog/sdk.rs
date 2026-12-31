@@ -35,6 +35,8 @@ pub struct HostContext {
     pub web_application_resource: Option<String>,
     /// The entity id when the page is a tab and not a dialog.
     pub tab: Option<String>,
+    /// Optional sub-entity id for deep-linking inside a tab.
+    pub sub_entity_id: Option<String>,
 }
 
 impl HostContext {
@@ -279,6 +281,9 @@ pub fn legacy_context(context: &HostContext) -> Value {
     if let Some(entity_id) = &context.tab {
         put("entityId", json!(entity_id));
     }
+    if let Some(sub_entity_id) = &context.sub_entity_id {
+        put("subEntityId", json!(sub_entity_id));
+    }
     put("hostClientType", json!(CLIENT_TYPE));
     put("hostName", json!(HOST_NAME));
     put("sessionId", json!(context.session_id));
@@ -329,6 +334,7 @@ mod tests {
             dark: true,
             web_application_resource: Some("api://bot.example/app-1".into()),
             tab: None,
+            sub_entity_id: None,
         }
     }
 
@@ -630,6 +636,19 @@ mod tests {
         assert_eq!(
             host_page_url(),
             "https://teams.cloud.microsoft/__rusty/dialog"
+        );
+    }
+
+    #[test]
+    fn legacy_context_includes_sub_entity_id_when_set() {
+        let mut ctx = context();
+        ctx.tab = Some("storyline".into());
+        ctx.sub_entity_id = Some("type=custom,data=officeuserstorylinepublisher:user-1".into());
+        let value = legacy_context(&ctx);
+        assert_eq!(value["entityId"], "storyline");
+        assert_eq!(
+            value["subEntityId"],
+            "type=custom,data=officeuserstorylinepublisher:user-1"
         );
     }
 }

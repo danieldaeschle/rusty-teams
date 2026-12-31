@@ -6,7 +6,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{NEW_CHAT_BUTTON_SIZE, SidebarEvent, SidebarView, filter_button};
+use super::{
+    NEW_CHAT_BUTTON_SIZE, SidebarEvent, SidebarView, filter_button, new_storyline_post_item,
+};
 use crate::active_locale::localized_input;
 use crate::app_state::Selection;
 use crate::channel_filter::{channel_filter_placeholder, channel_unread_pill};
@@ -102,9 +104,11 @@ impl SidebarView {
             .rounded(px(8.))
             .accessibility_label(tr("sidebar.new_items"))
             .tooltip(tr("sidebar.new_items"))
-            .dropdown_menu(move |menu, _, _| {
+            .dropdown_menu(move |menu, _, cx| {
                 let (state, team_id, sidebar) = (state.clone(), team_id.clone(), sidebar.clone());
                 let (join_state, team_state) = (state.clone(), state.clone());
+                let show_storyline = state.read(cx).can_post_storyline();
+                let storyline_state = state.clone();
                 menu.item(
                     PopupMenuItem::new(tr("sidebar.new_message"))
                         .icon(menu_icon(IconName::MessageSquare))
@@ -125,6 +129,9 @@ impl SidebarView {
                             }
                         }),
                 )
+                .when(show_storyline, |menu| {
+                    menu.item(new_storyline_post_item(&storyline_state))
+                })
                 .when(can_create_teams, |menu| {
                     menu.item(
                         PopupMenuItem::new(tr("sidebar.create_team"))

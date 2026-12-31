@@ -1622,6 +1622,14 @@ impl ConversationView {
                 self.reload_channel_tabs(cx);
                 cx.notify();
             }
+            AppEvent::OpenStoryline {
+                chat_id,
+                sub_entity_id,
+            } => {
+                if self.conversation_id().as_deref() == Some(chat_id.as_str()) {
+                    self.open_storyline_with_sub_entity(sub_entity_id.clone(), cx);
+                }
+            }
             AppEvent::Downloads => cx.notify(),
             AppEvent::Translation => self.refresh_rows(cx),
             AppEvent::ChatSettings => {

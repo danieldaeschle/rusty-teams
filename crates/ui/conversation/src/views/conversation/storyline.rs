@@ -25,6 +25,7 @@ impl Drop for StorylineShown {
 pub(super) struct StorylinePane {
     generation: u64,
     page: Option<StorylinePage>,
+    pending_sub_entity: Option<String>,
     lookup_task: Option<Task<()>>,
     shown: Option<StorylineShown>,
 }
@@ -40,13 +41,28 @@ impl ConversationView {
         self.pane == ChannelPane::Storyline && self.in_chat()
     }
 
+    pub(super) fn open_storyline_with_sub_entity(
+        &mut self,
+        sub_entity_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.storyline.pending_sub_entity = sub_entity_id;
+        if self.pane == ChannelPane::Storyline {
+            self.open_storyline_pane(cx);
+        } else {
+            self.select_pane(ChannelPane::Storyline, cx);
+        }
+    }
+
     pub(super) fn open_storyline_pane(&mut self, cx: &mut Context<Self>) {
         let Some(Selection::Chat(chat_id)) =
             self.current.as_ref().map(|current| &current.selection)
         else {
+            self.storyline.pending_sub_entity = None;
             return;
         };
         let chat_id = chat_id.clone();
+        let sub_entity_id = self.storyline.pending_sub_entity.take();
         self.close_storyline();
         let state = self.app.read(cx);
         if state.mode.demo {
@@ -58,8 +74,9 @@ impl ConversationView {
             return;
         };
         let generation = self.storyline.generation;
-        let page =
-            runtime::spawn(async move { storyline_page(engine, &chat_id, &person_id).await });
+        let page = runtime::spawn(async move {
+            storyline_page(engine, &chat_id, &person_id, sub_entity_id).await
+        });
         self.storyline.lookup_task = Some(cx.spawn(async move |this, cx| {
             let page = page.await.ok().flatten();
             this.update(cx, |this, cx| {

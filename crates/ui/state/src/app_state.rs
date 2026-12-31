@@ -230,6 +230,10 @@ pub enum AppEvent {
     SoundSettings,
     ChatSettings,
     StorylinePolicy,
+    OpenStoryline {
+        chat_id: String,
+        sub_entity_id: Option<String>,
+    },
     RailOrder,
     FollowedStatus {
         user_id: String,

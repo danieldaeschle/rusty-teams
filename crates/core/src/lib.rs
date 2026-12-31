@@ -190,7 +190,10 @@ pub use chatsvc::{
     TranslationStatus, TranslationTrigger, authoring_patch, behavior_patch, language_code,
     parse_language_settings, target_patch,
 };
-pub use chatsvc::{NewTab, TabTarget, entity_tab_link, file_site_url, file_tab_viewer};
+pub use chatsvc::{
+    NewTab, TabTarget, entity_tab_link, entity_tab_link_with_sub_entity, file_site_url,
+    file_tab_viewer,
+};
 pub use code_detect::detect_code_language;
 pub use code_languages::{CODE_LANGUAGES, CodeLanguage, PLAIN_LANGUAGE, code_language};
 pub use compose_drafts::{

@@ -137,6 +137,7 @@ async fn run(
         dark: true,
         web_application_resource: dialog.web_application_resource.clone(),
         tab: None,
+        sub_entity_id: None,
     };
     let page_html = HostPage {
         task_url: &dialog.url,

@@ -18,7 +18,7 @@ pub use channel_feed::{
 pub use folders::{Folder, FolderKind, Folders, parse_folders};
 pub use pinbar::{
     ChatPinbar, NewTab, PinnedMessage, TabPlace, TabTarget, add_tab_body, change_tab_body,
-    entity_tab_link, file_site_url, file_tab_viewer,
+    entity_tab_link, entity_tab_link_with_sub_entity, file_site_url, file_tab_viewer,
 };
 pub use posts::{PINNED_POSTS_PAGE_SIZE, PinnedPostsPage, parse_pinned_posts};
 pub use state::{PinnedChannels, PinnedChats};
