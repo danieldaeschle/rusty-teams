@@ -51,6 +51,10 @@ impl Place {
         let selection = Selection::Channel(channel_id.to_owned());
         Place::new(group, Row::Conversation(selection))
     }
+
+    pub fn shows_conversation(&self, id: &str) -> bool {
+        matches!(&self.row, Row::Conversation(shown) if shown.conversation_id() == id)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -307,6 +311,36 @@ impl SidebarView {
         cx.notify();
     }
 
+    /// The row can go while the keyboard is on it: its section is collapsed, the tab changes, or
+    /// newer chats push it out of a short section.
+    pub(super) fn leave_the_row_that_went(&mut self, cx: &App) {
+        let Some(gone) = &self.cursor else {
+            return;
+        };
+        let rows = self.key_rows(cx);
+        let more = Place::new(&gone.group, Row::More);
+        let pushed_out = rows.iter().position(|row| row.place == more);
+        let at = pushed_out
+            .or_else(|| rows.iter().position(|row| row.place.group == gone.group))
+            .or_else(|| self.closed_teams_header(&rows, &gone.group, cx))
+            .or_else(|| self.selected_row(&rows, cx))
+            .unwrap_or(0);
+        if let Some(row) = rows.get(at) {
+            self.cursor = Some(row.place.clone());
+            self.cursor_unseen.set(pushed_out.is_none());
+        }
+    }
+
+    fn closed_teams_header(&self, rows: &[KeyRow], group: &str, cx: &App) -> Option<usize> {
+        let teams = &self.state.read(cx).sidebar.teams;
+        let of_a_team = teams.iter().any(|entry| {
+            [true, false]
+                .map(|hoisted| team_group(&entry.team.id, hoisted))
+                .contains(&group.to_owned())
+        });
+        position_of_section(rows, TEAMS_SECTION_ID).filter(|_| of_a_team)
+    }
+
     pub(super) fn on_list_key(
         &mut self,
         event: &KeyDownEvent,
@@ -391,6 +425,15 @@ impl SidebarView {
     /// The row the ring goes around, while the list has the focus.
     pub(super) fn shown_cursor(&self, window: &Window) -> Option<&Place> {
         (self.cursor.as_ref()).filter(|_| self.list_focus.is_focused(window))
+    }
+
+    /// Also true while the focus is elsewhere.
+    pub(super) fn cursor_on(&self, group: &str, row: &Row) -> bool {
+        (self.cursor.as_ref()).is_some_and(|at| at.group == group && &at.row == row)
+    }
+
+    pub(super) fn cursor_on_conversation(&self, group: &str, id: &str) -> bool {
+        (self.cursor.as_ref()).is_some_and(|at| at.group == group && at.shows_conversation(id))
     }
 
     pub(super) fn quick_view_spot(&self, cursor: &Place, top: f32, cx: &App) -> Option<(f32, f32)> {

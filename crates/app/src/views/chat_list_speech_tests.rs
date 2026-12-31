@@ -1,6 +1,11 @@
 //! What the accessibility tree of the whole shell says about the app bar and the chat list.
 
-use gpui_kit::{AccessibleAction, Entity, TestAppContext, VisualTestContext, px, size};
+use std::collections::HashSet;
+
+use gpui_kit::{
+    AccessibleAction, Entity, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext,
+    point, px, size,
+};
 use serde_json::Value;
 use teams_core::{ChatSection, FolderChange};
 
@@ -322,4 +327,157 @@ fn a_team_listed_twice_is_reported_twice(cx: &mut TestAppContext) {
         cx.notify();
     });
     assert_eq!(nodes(&mut visual, "TreeItem", HIDDEN_TEAM).len(), 2);
+}
+
+/// The row a screen reader is on, as id and name.
+fn row_with_the_keyboard(visual: &mut VisualTestContext) -> (String, String) {
+    visual.run_until_parked();
+    let tree = visual
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("an accessibility tree");
+    let tree: Value = serde_json::from_str(&tree).unwrap();
+    let at = tree["active_descendant_focus"].as_str().unwrap_or_default();
+    let row = &tree["nodes"][at];
+    let word = |word: &Value| word.as_str().unwrap_or_default().to_owned();
+    (word(&row["accesskit_id"]), word(&row["aria"]["label"]))
+}
+
+/// Presses the key until it has no further effect.
+fn rows_until_the_end(visual: &mut VisualTestContext, key: &str) -> Vec<(String, String)> {
+    let mut rows = vec![row_with_the_keyboard(visual)];
+    loop {
+        visual.simulate_keystrokes(key);
+        let row = row_with_the_keyboard(visual);
+        if rows.last() == Some(&row) {
+            return rows;
+        }
+        rows.push(row);
+    }
+}
+
+/// Walks from the first row to the last one.
+fn walked_rows(visual: &mut VisualTestContext) -> Vec<(String, String)> {
+    rows_until_the_end(visual, "alt-pageup");
+    rows_until_the_end(visual, "up");
+    rows_until_the_end(visual, "down")
+}
+
+#[gpui_kit::test]
+fn the_arrow_keys_take_a_screen_reader_to_every_row(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+    for (tab, combined) in [("ctrl-2", true), ("ctrl-3", false)] {
+        change(&mut visual, &app, |state, cx| {
+            state.set_chat_section(ChatSection::CombinedView, combined, cx)
+        });
+        visual.simulate_resize(size(px(1280.), px(3000.)));
+        visual.simulate_keystrokes(tab);
+        assert_eq!(row_with_the_keyboard(&mut visual).1, "");
+        visual.simulate_keystrokes("ctrl-l");
+        let rows = walked_rows(&mut visual);
+        let met: HashSet<_> = rows.iter().map(|(id, _)| id.clone()).collect();
+        assert_eq!(met.len(), rows.len(), "{rows:?}");
+        let missed: Vec<_> = (tree(&mut visual).into_values())
+            .filter(|node| node["aria"]["role"] == "TreeItem")
+            .filter(|node| !met.contains(node["accesskit_id"].as_str().unwrap()))
+            .collect();
+        assert!(missed.is_empty(), "{tab} {combined}: {missed:?}");
+
+        // A low window draws only the rows near it.
+        visual.simulate_resize(size(px(1280.), px(600.)));
+        assert_eq!(walked_rows(&mut visual), rows);
+        visual.simulate_keystrokes("escape");
+        assert_eq!(row_with_the_keyboard(&mut visual).1, "");
+    }
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_keeps_a_row_when_its_own_one_goes(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+    change(&mut visual, &app, |state, cx| {
+        state.set_chat_section(ChatSection::CombinedView, false, cx)
+    });
+    visual.simulate_keystrokes("ctrl-2 ctrl-l");
+    let chat = row_with_the_keyboard(&mut visual);
+    visual.simulate_keystrokes("alt-q");
+    let header = row_with_the_keyboard(&mut visual);
+    assert!(header.1.ends_with("Collapsed"), "{chat:?} {header:?}");
+
+    // The favorite channel stays open in the other tab, so the focus stays on the list.
+    change(&mut visual, &app, |state, cx| {
+        state.select(Selection::Channel(PLATFORM_CHANNEL.into()), cx)
+    });
+    visual.simulate_keystrokes("ctrl-l ctrl-3");
+    let team_row = row_with_the_keyboard(&mut visual);
+    assert!(team_row.1.starts_with("General, Platform"), "{team_row:?}");
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_stays_near_a_team_that_is_collapsed_with_all_others(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = combined_list(cx);
+    visual.simulate_keystrokes("ctrl-2 ctrl-l");
+    let rows = rows_until_the_end(&mut visual, "down");
+    assert!(rows.last().unwrap().1.starts_with(HIDDEN_TEAMS), "{rows:?}");
+    visual.simulate_keystrokes("up");
+    let channel = row_with_the_keyboard(&mut visual);
+    visual.simulate_keystrokes("alt-q");
+    let header = row_with_the_keyboard(&mut visual);
+    assert!(
+        header.1.starts_with("Teams and channels"),
+        "{channel:?} {header:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_stays_near_a_chat_that_newer_ones_push_out(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+    change(&mut visual, &app, |state, cx| {
+        state.set_chat_section(ChatSection::Muted, true, cx)
+    });
+    visual.simulate_keystrokes("ctrl-2 ctrl-l");
+    let rows = walked_rows(&mut visual);
+    let more = (rows.iter())
+        .position(|(_, name)| name.starts_with("See more"))
+        .unwrap_or_else(|| panic!("a section with hidden chats: {rows:?}"));
+    for _ in more..rows.len() {
+        visual.simulate_keystrokes("up");
+    }
+    let last_shown = row_with_the_keyboard(&mut visual);
+    assert_eq!(last_shown, rows[more - 1]);
+    change(&mut visual, &app, |state, cx| {
+        let chats = &mut state.sidebar.chats;
+        let named = |chat: &store::ChatRecord| chat.muted && last_shown.1.starts_with(&chat.title);
+        let at = chats.iter().position(named).expect("the chat");
+        let chat = chats.remove(at);
+        chats.push(chat);
+        cx.emit(AppEvent::Sidebar);
+    });
+    assert_eq!(row_with_the_keyboard(&mut visual), rows[more]);
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_keeps_its_row_when_the_list_is_scrolled(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = combined_list(cx);
+    visual.simulate_resize(size(px(1280.), px(500.)));
+    visual.simulate_keystrokes("ctrl-2 ctrl-l");
+    rows_until_the_end(&mut visual, "alt-pageup");
+    rows_until_the_end(&mut visual, "up");
+    let first = row_with_the_keyboard(&mut visual);
+    let list = visual.debug_bounds("shell/islands/sidebar").expect("list");
+    visual.simulate_event(ScrollWheelEvent {
+        position: list.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-1200.))),
+        ..Default::default()
+    });
+    collect(&mut visual, None);
+    let quick = visual.debug_bounds("shell/islands/sidebar/list-cursor");
+    assert!(
+        quick.is_some_and(|ring| ring.bottom() < list.top()),
+        "{quick:?}"
+    );
+    assert_eq!(row_with_the_keyboard(&mut visual), first);
 }
