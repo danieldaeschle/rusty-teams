@@ -3,9 +3,8 @@
 //! The choice lives in a file beside the browser profiles, since every org shares them.
 
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
-use serde_json::Value;
+use plist::{Dictionary, Value};
 
 use crate::config::{
     Engine, FLATPAK_BROWSERS, LINUX_CHROME_NAMES, LINUX_FIREFOX_NAMES, MACOS_CHROME_APP_PATHS,
@@ -292,8 +291,9 @@ fn is_app_bundle(path: &Path) -> bool {
 
 /// The executable of a macOS app bundle, from `CFBundleExecutable` in its Info.plist.
 fn app_bundle_executable(bundle: &Path) -> Option<PathBuf> {
-    let plist = plist_json(&bundle.join("Contents/Info.plist"))?;
-    let executable = bundle_executable_name(plist["CFBundleExecutable"].as_str()?)?;
+    let plist = plist_dict(&bundle.join("Contents/Info.plist"))?;
+    let executable =
+        bundle_executable_name(plist.get("CFBundleExecutable").and_then(Value::as_string)?)?;
     Some(bundle.join("Contents/MacOS").join(executable))
 }
 
@@ -487,33 +487,32 @@ fn system_default(platform: Platform, installed: &[InstalledBrowser]) -> Option<
     }
 }
 
-fn plist_json(path: &Path) -> Option<Value> {
+fn plist_dict(path: &Path) -> Option<Dictionary> {
     if !path.is_file() {
         return None;
     }
-    let output = Command::new("plutil")
-        .args(["-convert", "json", "-o", "-"])
-        .arg(path)
-        .output()
-        .ok()?;
-    serde_json::from_slice(&output.stdout).ok()
+    Value::from_file(path).ok()?.into_dictionary()
 }
 
 fn macos_default_bundle_id() -> Option<String> {
     let home = directories::BaseDirs::new()?.home_dir().to_path_buf();
     let handlers = home
         .join("Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist");
-    handler_bundle_id(&plist_json(&handlers)?)
+    handler_bundle_id(&plist_dict(&handlers)?)
 }
 
 /// The app LaunchServices opens https links with, falling back to http.
-fn handler_bundle_id(handlers: &Value) -> Option<String> {
-    let entries = handlers["LSHandlers"].as_array()?;
+fn handler_bundle_id(handlers: &Dictionary) -> Option<String> {
+    let entries = handlers.get("LSHandlers").and_then(Value::as_array)?;
     ["https", "http"].iter().find_map(|scheme| {
         entries
             .iter()
-            .find(|entry| entry["LSHandlerURLScheme"] == *scheme)?["LSHandlerRoleAll"]
-            .as_str()
+            .filter_map(Value::as_dictionary)
+            .find(|entry| {
+                entry.get("LSHandlerURLScheme").and_then(Value::as_string) == Some(*scheme)
+            })?
+            .get("LSHandlerRoleAll")
+            .and_then(Value::as_string)
             .map(str::to_owned)
     })
 }
@@ -525,8 +524,9 @@ fn bundle_id(executable: &Path) -> Option<String> {
     if !info.is_file() {
         return None;
     }
-    plist_json(&info)?["CFBundleIdentifier"]
-        .as_str()
+    plist_dict(&info)?
+        .get("CFBundleIdentifier")
+        .and_then(Value::as_string)
         .map(str::to_owned)
 }
 
@@ -561,8 +561,6 @@ fn desktop_entry_match<'a>(
 mod tests {
     use std::ffi::OsString;
 
-    use serde_json::json;
-
     use super::*;
 
     #[test]
@@ -592,16 +590,58 @@ mod tests {
 
     #[test]
     fn reads_the_https_handler() {
-        let handlers = json!({"LSHandlers": [
-            {"LSHandlerContentType": "public.html", "LSHandlerRoleAll": "com.apple.safari"},
-            {"LSHandlerURLScheme": "http", "LSHandlerRoleAll": "org.mozilla.firefox"},
-            {"LSHandlerURLScheme": "https", "LSHandlerRoleAll": "app.zen-browser.zen"},
-        ]});
+        let entry = |pairs: &[(&str, &str)]| {
+            let mut dict = Dictionary::new();
+            for (key, value) in pairs {
+                dict.insert((*key).to_owned(), Value::String((*value).to_owned()));
+            }
+            Value::Dictionary(dict)
+        };
+        let mut handlers = Dictionary::new();
+        handlers.insert(
+            "LSHandlers".to_owned(),
+            Value::Array(vec![
+                entry(&[
+                    ("LSHandlerContentType", "public.html"),
+                    ("LSHandlerRoleAll", "com.apple.safari"),
+                ]),
+                entry(&[
+                    ("LSHandlerURLScheme", "http"),
+                    ("LSHandlerRoleAll", "org.mozilla.firefox"),
+                ]),
+                entry(&[
+                    ("LSHandlerURLScheme", "https"),
+                    ("LSHandlerRoleAll", "app.zen-browser.zen"),
+                ]),
+            ]),
+        );
         assert_eq!(
             handler_bundle_id(&handlers).as_deref(),
             Some("app.zen-browser.zen")
         );
-        assert_eq!(handler_bundle_id(&json!({"LSHandlers": []})), None);
+
+        let mut empty = Dictionary::new();
+        empty.insert("LSHandlers".to_owned(), Value::Array(Vec::new()));
+        assert_eq!(handler_bundle_id(&empty), None);
+
+        // Verify both XML and binary plist files parse through plist_dict.
+        let dir = tempfile::tempdir().unwrap();
+        let xml_path = dir.path().join("handlers.xml.plist");
+        Value::Dictionary(handlers.clone())
+            .to_file_xml(&xml_path)
+            .unwrap();
+        assert_eq!(
+            handler_bundle_id(&plist_dict(&xml_path).unwrap()).as_deref(),
+            Some("app.zen-browser.zen")
+        );
+        let bin_path = dir.path().join("handlers.bin.plist");
+        Value::Dictionary(handlers)
+            .to_file_binary(&bin_path)
+            .unwrap();
+        assert_eq!(
+            handler_bundle_id(&plist_dict(&bin_path).unwrap()).as_deref(),
+            Some("app.zen-browser.zen")
+        );
     }
 
     #[test]
@@ -1010,7 +1050,7 @@ mod tests {
         assert_eq!(bundle_executable_name("bin/zen"), None);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     #[test]
     fn reads_a_macos_bundle_info_plist() {
         let directory = tempfile::tempdir().unwrap();
