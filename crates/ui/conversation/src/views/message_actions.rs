@@ -28,6 +28,8 @@ use crate::reminders::ReminderChoice;
 use crate::rows::{ReadBy, reaction_glyph};
 use crate::share_outlook::share_to_outlook_label;
 use crate::theme::{self, ElevatedSurface as _};
+use app_widgets::views::delegate_menu::delegate_entries;
+pub use app_widgets::views::delegate_menu::{Action, DelegateEntry};
 
 pub const MESSAGE_TOOLBAR_TAG: &str = "message-toolbar";
 pub const TOOLBAR_EDIT_TAG: &str = "message-toolbar-edit";
@@ -40,23 +42,14 @@ const BAR_ICON: f32 = 16.;
 const PICKER_ICON: f32 = 18.;
 const QUICK_REACTION_SIZE: f32 = 18.;
 const READ_BY_HEIGHT: f32 = 320.;
-const DELEGATE_ITEM_WIDTH: f32 = 188.;
 const DELEGATE_AGENT_SIZE: f32 = 11.;
 const REMIND_ITEM_WIDTH: f32 = 188.;
 const ADD_REACTION_ICON: f32 = 15.;
 const ADD_REACTION_EXTRA_WIDTH: f32 = 8.;
 
-pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Sets a reminder at the time the menu showed for the picked choice.
 pub type RemindAction = Rc<dyn Fn(chrono::DateTime<chrono::Utc>, &mut Window, &mut App)>;
 pub type OpenChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
-
-#[derive(Clone)]
-pub struct DelegateEntry {
-    pub label: String,
-    pub agent_name: String,
-    pub action: Action,
-}
 
 pub struct MessageMenu {
     pub app: Entity<AppState>,
@@ -624,56 +617,6 @@ fn remind_entries(
         );
     }
     popup
-}
-
-fn delegate_entries(
-    popup: PopupMenu,
-    entries: &[DelegateEntry],
-    manage_agents: Option<Action>,
-) -> PopupMenu {
-    let mut popup = popup;
-    for entry in entries {
-        popup = popup.item(delegate_item(entry));
-    }
-    if let Some(manage_agents) = manage_agents {
-        popup = popup.separator().item(
-            PopupMenuItem::element(|_, _| {
-                div()
-                    .text_color(theme::text_muted())
-                    .child(tr("message_menu.manage_actions"))
-            })
-            .aria_label(tr("message_menu.manage_actions"))
-            .on_click(move |_, window, cx| manage_agents(window, cx)),
-        );
-    }
-    popup
-}
-
-fn delegate_item(entry: &DelegateEntry) -> PopupMenuItem {
-    let (label, agent_name, action) = (
-        entry.label.clone(),
-        entry.agent_name.clone(),
-        entry.action.clone(),
-    );
-    let spoken = joined([label.clone(), agent_name.clone()]);
-    PopupMenuItem::element(move |_, _| {
-        h_flex()
-            .w(px(DELEGATE_ITEM_WIDTH))
-            .gap(px(12.))
-            .items_center()
-            .justify_between()
-            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(DELEGATE_AGENT_SIZE))
-                    .text_color(theme::text_faint())
-                    .child(agent_name.clone()),
-            )
-    })
-    .aria_label(spoken)
-    .icon(IconName::Bot)
-    .on_click(move |_, window, cx| action(window, cx))
 }
 
 fn delegate_button(menu: &MessageMenu, cx: &App) -> AnyElement {

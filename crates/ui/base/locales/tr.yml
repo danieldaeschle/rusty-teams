@@ -2705,12 +2705,14 @@ composer:
     adjust_length: "Uzunluk"
     adjust_professional: Profesyonel
     adjust_tone: "Üslup"
+    agent_actions: "Aracı eylemleri"
     ai_generated: "Yapay zeka tarafından oluşturuldu"
     button: Copilot ile yaz
     custom_placeholder: "Değişiklik gerekirse bana haber verin"
     disclaimer: "Yapay zeka tarafından oluşturulmuş içerik yanlış olabilir"
     empty: Önce bir ileti yazın, ardından %{name} yeniden yazsın.
     failed: "%{name} bunu yeniden yazamadı:"
+    no_message: "Bu sohbette üzerinde çalışılacak bir ileti yok."
     proofread: "Yazım ve dil bilgisini iyileştir"
     rewrite: Yeniden yaz
     switch_hint: Ayarlar > Agent'lar, Şununla yaz altından başka bir model seçin.

@@ -17,6 +17,7 @@ use teams_core::{
 
 use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
 use crate::active_locale::localized_input;
+use crate::agents::draft_action;
 use crate::i18n::{tr, tr_with};
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
@@ -41,13 +42,13 @@ const TOOL_ICON: f32 = 16.;
 const LENGTH_ADJUSTMENTS: usize = 2;
 const CUSTOM_PLACEHOLDER: &str = "composer.rewrite.custom_placeholder";
 const DISCLAIMER: &str = "composer.rewrite.disclaimer";
-const COPILOT_NAME: &str = "Copilot";
+pub(super) const COPILOT_NAME: &str = "Copilot";
 const BUTTON_ICON: &str = "auto_fix_high";
-const LOCAL_BUTTON_ICON: &str = "smart_toy";
 const PANEL_WIDTH: f32 = 600.;
 const ADJUST_MENU_WIDTH: f32 = 200.;
 const BUTTON_MIN_COMPOSER_WIDTH: f32 = 320.;
 const UNLICENSED_ANSWER: &str = "Unauthorized";
+const DEMO_REPLY: &str = "Thanks, I will take a look.";
 const DEMO_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
 
 #[derive(Default)]
@@ -57,12 +58,25 @@ pub(super) struct RewritePanel {
     /// The text Copilot is working on.
     asked: Option<Version>,
     failure: Option<String>,
+    /// Who answers the last request.
+    writer: String,
     /// The drafts before and after each answer, for undo and redo.
     versions: Vec<Version>,
     shown: usize,
     generation: u64,
     custom_input: Option<Entity<InputState>>,
     custom_events: Option<Subscription>,
+}
+
+/// One request: the tools of the panel and the agent actions both build one.
+struct RewriteJob {
+    /// The chat profile that answers. `None` is Teams Copilot, or the demo answer.
+    writer: Option<agents::AgentProfile>,
+    system: &'static str,
+    instruction: String,
+    /// What Teams Copilot does with the draft. `None` asks it `instruction` about the chat, which
+    /// also works without a draft.
+    rewrite: Option<ComposeAction>,
 }
 
 #[derive(Clone)]
@@ -105,17 +119,18 @@ impl Composer {
                 })
     }
 
-    pub(super) fn render_rewrite_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let fits = self
-            .composer_bounds
+    pub(super) fn rewrite_button_fits(&self) -> bool {
+        self.composer_bounds
             .get()
-            .is_none_or(|bounds| f32::from(bounds.size.width) >= BUTTON_MIN_COMPOSER_WIDTH);
-        if !fits || !self.rewrite_available(cx) {
+            .is_none_or(|bounds| f32::from(bounds.size.width) >= BUTTON_MIN_COMPOSER_WIDTH)
+    }
+
+    pub(super) fn render_rewrite_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if !self.rewrite_button_fits() || !self.rewrite_available(cx) {
             return None;
         }
         let open = self.rewrite.open;
         let writer = local_writer(cx);
-        let local = writer.is_some();
         let tooltip = writer
             .as_ref()
             .map(|profile| tr_with("composer.rewrite.with", &[("name", profile.name.as_str())]))
@@ -137,11 +152,7 @@ impl Composer {
                 .hover(|button| button.bg(theme::popup_hover()))
                 .popup_trigger_tooltip_text(open, tooltip)
                 .child(symbol(
-                    if local {
-                        LOCAL_BUTTON_ICON
-                    } else {
-                        BUTTON_ICON
-                    },
+                    BUTTON_ICON,
                     COMPOSER_ICON_SIZE,
                     if open {
                         theme::accent_text()
@@ -218,16 +229,88 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let plain = self.current_draft(cx).plain_text();
+        let job = RewriteJob {
+            writer: local_writer(cx),
+            system: REWRITE_SYSTEM,
+            instruction: rewrite_instruction(&action, &plain),
+            rewrite: Some(action),
+        };
+        self.start_rewrite(job, window, cx);
+    }
+
+    /// Runs an agent action on the newest message of the chat, with the draft as notes. The answer
+    /// comes into the message box like any other of the panel.
+    pub(super) fn request_agent_action(
+        &mut self,
+        action_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(chat_id), Some(runs)) =
+            (self.conversation_id.clone(), crate::agents::runs_handle(cx))
+        else {
+            return;
+        };
+        let settings = runs.read(cx).settings().clone();
+        let mut actions = settings.actions.iter();
+        let Some(action) = actions.find(|action| action.id == action_id) else {
+            return;
+        };
+        if !self.rewrite.open {
+            self.open_rewrite(window, cx);
+        }
+        let draft = self.current_draft(cx).plain_text();
+        let state = self.app.read(cx);
+        let job = agent_job(
+            &settings,
+            action,
+            &crate::agents::message_context::chat_title(state, &chat_id),
+            &chat_id,
+            &draft,
+            crate::agents::message_context::answered_thread(
+                state,
+                &chat_id,
+                self.draft_thread.as_deref(),
+            ),
+        );
+        let refusal = match job {
+            None => "composer.rewrite.no_message",
+            // Teams Copilot reads the chat with its own rights.
+            Some(job)
+                if job.writer.is_some() && teams_core::copy_blocked(&state.store, &chat_id) =>
+            {
+                "message_menu.copy_blocked"
+            }
+            Some(job) => return self.start_rewrite(job, window, cx),
+        };
+        self.rewrite.generation += 1;
+        self.rewrite.asked = None;
+        self.rewrite.failure = Some(tr(refusal));
+        cx.notify();
+    }
+
+    fn start_rewrite(&mut self, job: RewriteJob, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat_id) = self.conversation_id.clone() else {
             return;
         };
+        let RewriteJob {
+            writer: profile,
+            system,
+            instruction,
+            rewrite,
+        } = job;
         self.rewrite.adjust_menu = false;
         self.rewrite.generation += 1;
+        self.rewrite.asked = None;
         let generation = self.rewrite.generation;
         let asked = self.version(cx);
-        let writer = writer_display_name(cx);
+        let writer = profile
+            .as_ref()
+            .map_or_else(|| COPILOT_NAME.to_owned(), |profile| profile.name.clone());
         let failed = failed_rewrite(&writer);
-        self.rewrite.failure = if asked.draft.is_blank() {
+        self.rewrite.writer = writer.clone();
+        self.rewrite.failure = if rewrite.is_some() && asked.draft.is_blank() {
             Some(empty_draft_message(&writer))
         } else if asked.draft.text().contains([OBJECT_MARK, TABLE_MARK]) {
             Some(text_only_message(&writer))
@@ -243,11 +326,10 @@ impl Composer {
         self.rewrite.asked = Some(asked);
         let demo = self.app.read(cx).mode.demo;
         let engine = self.app.read(cx).engine.clone();
-        if !demo && let Some(profile) = local_writer(cx) {
-            let instruction = rewrite_instruction(&action, &plain);
+        if !demo && let Some(profile) = profile {
             let receiver = runtime::spawn(async move {
                 let profile = crate::agents::provider_keys::with_api_key(profile).await?;
-                agents::complete_text(&profile, REWRITE_SYSTEM, &instruction).await
+                agents::complete_text(&profile, system, &instruction).await
             });
             cx.spawn_in(window, async move |this, cx| {
                 let answer = match receiver.await {
@@ -264,9 +346,23 @@ impl Composer {
             return;
         }
         let receiver = (!demo).then_some(engine).flatten().map(|engine| {
-            runtime::spawn(async move { engine.rewrite_draft(&chat_id, &user_html, action).await })
+            runtime::spawn(async move {
+                match rewrite {
+                    Some(action) => engine
+                        .rewrite_draft(&chat_id, &user_html, action)
+                        .await
+                        .map(|html| Draft::from_spans(&html_to_spans(&html)).trimmed()),
+                    None => engine
+                        .ask_copilot(&chat_id, &instruction)
+                        .await
+                        .map(|text| Draft::from_markdown(&text)),
+                }
+            })
         });
-        let demo_answer = demo_rewrite(&plain);
+        let demo_answer = match plain.trim() {
+            "" => DEMO_REPLY.to_owned(),
+            draft => demo_rewrite(draft),
+        };
         cx.spawn_in(window, async move |this, cx| {
             let mut refused = false;
             let answer = match receiver {
@@ -275,7 +371,7 @@ impl Composer {
                     Ok(Draft::from_markdown(&demo_answer))
                 }
                 Some(receiver) => match receiver.await {
-                    Ok(Ok(html)) => Ok(Draft::from_spans(&html_to_spans(&html)).trimmed()),
+                    Ok(Ok(draft)) => Ok(draft),
                     Ok(Err(error)) => {
                         // An account without a Copilot license gets this answer every time.
                         refused = error.to_string().ends_with(UNLICENSED_ANSWER);
@@ -570,7 +666,7 @@ impl Composer {
         if panel.asked.is_some() {
             return Some(
                 line.child(spinner(TOOL_ICON))
-                    .child(text(working_message(&writer_display_name(cx))))
+                    .child(text(working_message(&panel.writer)))
                     .child(
                         Self::tool(REWRITE_STOP_TAG, "stop_circle", tr("common.stop"), false)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -663,10 +759,22 @@ fn local_writer(cx: &App) -> Option<agents::AgentProfile> {
     crate::agents::local_writer(cx)
 }
 
-fn writer_display_name(cx: &App) -> String {
-    local_writer(cx)
-        .map(|profile| profile.name)
-        .unwrap_or_else(|| COPILOT_NAME.to_owned())
+/// `None` when the chat has no message.
+fn agent_job(
+    settings: &agents::AgentSettings,
+    action: &agents::AgentAction,
+    chat: &str,
+    conversation_id: &str,
+    draft: &str,
+    thread: Vec<agents::ThreadMessage>,
+) -> Option<RewriteJob> {
+    let prompt = draft_action::draft_prompt(action, chat, conversation_id, draft, thread)?;
+    Some(RewriteJob {
+        writer: draft_action::draft_writer(settings, action).cloned(),
+        system: draft_action::DRAFT_SYSTEM,
+        instruction: prompt,
+        rewrite: None,
+    })
 }
 
 fn working_message(name: &str) -> String {
@@ -742,7 +850,87 @@ impl Composer {
 
 #[cfg(test)]
 mod tests {
-    use super::demo_rewrite;
+    use agents::{AgentAction, AgentBackend, AgentProfile, AgentSettings, ThreadMessage};
+
+    use super::{agent_job, demo_rewrite};
+    use crate::agents::draft_action::{DRAFT_SYSTEM, REPLY_RULE};
+
+    fn settings() -> AgentSettings {
+        AgentSettings {
+            agents: vec![AgentProfile {
+                id: "helper".to_owned(),
+                name: "Helper".to_owned(),
+                backend: AgentBackend::Anthropic {
+                    model: "model".to_owned(),
+                    api_key: String::new(),
+                },
+                ..AgentProfile::default()
+            }],
+            ..AgentSettings::default()
+        }
+    }
+
+    fn action(agent_id: &str) -> AgentAction {
+        AgentAction {
+            id: "act".to_owned(),
+            label: "Polish".to_owned(),
+            agent_id: agent_id.to_owned(),
+            prompt_template: "In {chat}: {message}".to_owned(),
+            ..AgentAction::default()
+        }
+    }
+
+    fn message() -> ThreadMessage {
+        ThreadMessage {
+            sender: "Anna".to_owned(),
+            text: "Can you send the report?".to_owned(),
+            time: "10:05".to_owned(),
+            message_id: "m2".to_owned(),
+        }
+    }
+
+    #[test]
+    fn an_agent_action_carries_its_prompt_to_chat_profiles_and_copilot() {
+        let job = |agent_id: &str| {
+            let thread = vec![message()];
+            agent_job(
+                &settings(),
+                &action(agent_id),
+                "Team",
+                "19:c",
+                "yes",
+                thread,
+            )
+            .unwrap()
+        };
+        let own = job("helper");
+        assert_eq!(own.writer.map(|profile| profile.id), Some("helper".into()));
+        assert_eq!(
+            own.instruction,
+            format!(
+                "In Team: Can you send the report?\n\nMy notes for the reply: yes\n\n{REPLY_RULE}"
+            )
+        );
+        assert!(
+            own.rewrite.is_none(),
+            "Copilot is asked, not told to rewrite"
+        );
+        assert_eq!(own.system, DRAFT_SYSTEM);
+        assert!(job("claude").writer.is_none(), "Copilot answers");
+    }
+
+    #[test]
+    fn an_agent_action_needs_a_message_in_the_chat() {
+        let job = agent_job(
+            &settings(),
+            &action("helper"),
+            "Team",
+            "19:c",
+            "yes",
+            vec![],
+        );
+        assert!(job.is_none());
+    }
 
     #[test]
     fn the_demo_answer_tidies_the_draft() {

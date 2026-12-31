@@ -7,6 +7,8 @@ use crate::people::local_names;
 use crate::rows::message_text;
 
 const THREAD_LIMIT: usize = 20;
+/// More than are used: replies in threads and calls lie between them.
+const ANSWERED_LIMIT: usize = 60;
 const UNKNOWN_SENDER: &str = "Unknown";
 const SESSION_PLACEHOLDER: &str = "(session id)";
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M";
@@ -83,6 +85,7 @@ pub fn build(state: &AppState, conversation_id: &str, message_id: &str) -> Optio
         .iter()
         .map(|entry| ThreadMessage {
             sender: sender_of(entry),
+            message_id: entry.message_id.clone(),
             text: message_text(entry),
             time: entry
                 .created_at
@@ -121,6 +124,41 @@ pub fn preview_prompt(
 
 /// Newest non-deleted messages of a chat, oldest-first, capped at [`THREAD_LIMIT`].
 pub fn recent_thread(state: &AppState, conversation_id: &str) -> Vec<ThreadMessage> {
+    let mut records = state
+        .store
+        .messages(conversation_id, None, THREAD_LIMIT)
+        .unwrap_or_default();
+    records.retain(|entry| !entry.deleted);
+    thread_of(state, &records)
+}
+
+/// What the message box answers to, oldest-first: the messages of the chat without the replies
+/// in its threads, or one thread. Calls and events are no message to answer.
+pub fn answered_thread(
+    state: &AppState,
+    conversation_id: &str,
+    thread_root: Option<&str>,
+) -> Vec<ThreadMessage> {
+    let store = &state.store;
+    let mut records = match thread_root {
+        Some(root_id) => store.thread_messages(conversation_id, root_id),
+        None => store.messages(conversation_id, None, ANSWERED_LIMIT),
+    }
+    .unwrap_or_default();
+    let shared = store.shared_reply_ids(conversation_id).unwrap_or_default();
+    records.retain(|entry| {
+        !entry.deleted
+            && entry.call_event_json.is_none()
+            && !message_text(entry).trim().is_empty()
+            && (thread_root.is_some()
+                || entry.reply_to_id.is_none()
+                || shared.contains(&entry.message_id))
+    });
+    let skipped = records.len().saturating_sub(THREAD_LIMIT);
+    thread_of(state, &records[skipped..])
+}
+
+fn thread_of(state: &AppState, records: &[MessageRecord]) -> Vec<ThreadMessage> {
     let names = local_names(state);
     let sender_of = |entry: &MessageRecord| {
         entry
@@ -135,18 +173,12 @@ pub fn recent_thread(state: &AppState, conversation_id: &str) -> Vec<ThreadMessa
             })
             .unwrap_or_else(|| UNKNOWN_SENDER.to_owned())
     };
-    let mut records = state
-        .store
-        .messages(conversation_id, None, THREAD_LIMIT)
-        .unwrap_or_default();
-    records.retain(|entry| !entry.deleted);
-    let skipped = records.len().saturating_sub(THREAD_LIMIT);
     records
-        .into_iter()
-        .skip(skipped)
+        .iter()
         .map(|entry| ThreadMessage {
-            sender: sender_of(&entry),
-            text: message_text(&entry),
+            sender: sender_of(entry),
+            text: message_text(entry),
+            message_id: entry.message_id.clone(),
             time: entry
                 .created_at
                 .with_timezone(&Local)
@@ -331,5 +363,25 @@ mod tests {
         assert!(prompt.contains("Chat \"Ops\""));
         assert!(prompt.contains("text m5"));
         assert!(prompt.contains("Question: Summarize this chat"));
+    }
+
+    #[test]
+    fn the_message_box_answers_the_chat_or_its_own_thread() {
+        let mut call = message("call", None, 5, "Ada");
+        call.call_event_json = Some("{}".to_owned());
+        let state = state_with(&[
+            message("root", None, 1, "Ada"),
+            message("newest", None, 3, "Ben"),
+            message("reply", Some("root"), 4, "Cem"),
+            call,
+        ]);
+        let ids = |thread_root| {
+            answered_thread(&state, "19:chat", thread_root)
+                .into_iter()
+                .map(|entry| entry.message_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(None), ["root", "newest"]);
+        assert_eq!(ids(Some("root")), ["root", "reply"]);
     }
 }

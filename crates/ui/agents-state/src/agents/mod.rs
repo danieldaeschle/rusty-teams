@@ -1,5 +1,6 @@
 mod chat_run;
 pub mod demo;
+pub mod draft_action;
 pub mod errors;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;

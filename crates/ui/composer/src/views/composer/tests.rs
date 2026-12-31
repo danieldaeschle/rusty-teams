@@ -932,6 +932,76 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn an_agent_action_needs_no_draft_and_its_answer_can_be_undone(cx: &mut TestAppContext) {
+        use super::super::agent_actions::AGENT_ACTIONS_BUTTON_TAG;
+        use super::super::rewrite::{REWRITE_PANEL_TAG, REWRITE_UNDO_TAG};
+
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update_in(&mut visual, |composer, _, cx| {
+            let app = composer.app.clone();
+            crate::agents::install(app.clone(), cx);
+            composer.conversation_id = Some("chat".to_owned());
+            app.update(cx, |app, _| {
+                app.sidebar.chats = vec![store::ChatRecord {
+                    id: "chat".into(),
+                    ..Default::default()
+                }];
+            });
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(AGENT_ACTIONS_BUTTON_TAG).is_some());
+        let action = visual.update(|_, cx| {
+            let runs = crate::agents::runs_handle(cx).unwrap();
+            runs.read(cx).settings().actions[0].id.clone()
+        });
+        let ask = |visual: &mut gpui_kit::VisualTestContext| {
+            composer.update_in(visual, |composer, window, cx| {
+                composer.request_agent_action(&action, window, cx)
+            });
+            visual.run_until_parked();
+        };
+        let value = |visual: &mut gpui_kit::VisualTestContext| {
+            composer.read_with(visual, |composer, cx| {
+                composer.input.read(cx).value().to_string()
+            })
+        };
+        ask(&mut visual);
+        assert!(visual.debug_bounds(REWRITE_PANEL_TAG).is_some());
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        visual.run_until_parked();
+        assert_eq!(
+            value(&mut visual),
+            "",
+            "a chat without messages has no answer"
+        );
+
+        composer.update_in(&mut visual, |composer, _, cx| {
+            let message = store::MessageRecord {
+                conversation_id: "chat".into(),
+                message_id: "1".into(),
+                body_html: "<p>Can you send the report?</p>".into(),
+                ..Default::default()
+            };
+            let store = composer.app.read(cx).store.clone();
+            store.upsert_messages(&[message]).unwrap();
+        });
+        ask(&mut visual);
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        visual.run_until_parked();
+        assert_eq!(value(&mut visual), "Thanks, I will take a look.");
+        let undo = visual.debug_bounds(REWRITE_UNDO_TAG).unwrap();
+        visual.simulate_click(undo.center(), Default::default());
+        visual.run_until_parked();
+        assert_eq!(value(&mut visual), "");
+    }
+
+    #[gpui_kit::test]
     fn a_selected_middle_word_can_be_removed_from_a_person_mention(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let entry = app_widgets::views::proposal_parts::sample_entry(

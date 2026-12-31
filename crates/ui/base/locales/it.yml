@@ -2705,12 +2705,14 @@ composer:
     adjust_length: "Lunghezza"
     adjust_professional: Professionale
     adjust_tone: "Tono"
+    agent_actions: "Azioni dell'agente"
     ai_generated: "Generato dall'IA"
     button: Scrivi con Copilot
     custom_placeholder: "Fammi sapere se hai bisogno di modifiche"
     disclaimer: "Il contenuto generato dall'IA potrebbe non essere corretto"
     empty: "Digita prima un messaggio, poi lascia che %{name} lo riscriva."
     failed: "%{name} non ha potuto riscrivere questo testo:"
+    no_message: "In questa chat non c'è nessun messaggio su cui lavorare."
     proofread: "Affina l'ortografia e la grammatica"
     rewrite: Riscrivi
     switch_hint: "Scegli un altro modello in Impostazioni > Agenti, Scrivi con."
