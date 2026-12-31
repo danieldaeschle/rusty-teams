@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use app_ui_kit::spoken::SpokenControl as _;
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use teams_core::MentionInput;
@@ -53,8 +54,10 @@ pub fn card_button(
     color: Hsla,
     action: CardAction,
 ) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
+        .button_named(label.clone())
         .h(px(BUTTON_HEIGHT))
         .px(px(12.))
         .flex()
@@ -66,8 +69,8 @@ pub fn card_button(
         .bg(background)
         .text_color(color)
         .hover(|button| button.opacity(0.85))
-        .child(label.into())
-        .on_click(move |_, window, cx| action(window, cx))
+        .child(label)
+        .on_press(move |_, window, cx| action(window, cx))
 }
 
 pub fn picture_files(entry: &ProposalEntry) -> Vec<(String, Vec<u8>)> {

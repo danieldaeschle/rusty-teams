@@ -1472,13 +1472,14 @@ fn event_detail_score(event: &CalendarEvent) -> u8 {
 }
 
 fn subject_label(event: &CalendarEvent) -> String {
+    let subject = match event.subject.as_str() {
+        "" => tr("calendar.peek.no_title"),
+        subject => subject.to_owned(),
+    };
     if event.cancelled {
-        format!("{}{}", tr("calendar.peek.canceled_prefix"), event.subject)
-    } else if event.subject.is_empty() {
-        tr("calendar.peek.no_title")
-    } else {
-        event.subject.clone()
+        return format!("{}{subject}", tr("calendar.peek.canceled_prefix"));
     }
+    subject
 }
 
 fn organizer_label(event: &CalendarEvent) -> String {
@@ -1489,7 +1490,7 @@ fn organizer_label(event: &CalendarEvent) -> String {
         .unwrap_or_default()
 }
 
-fn hover_lines(event: &CalendarEvent) -> Vec<String> {
+pub(super) fn hover_lines(event: &CalendarEvent) -> Vec<String> {
     let mut lines = vec![
         subject_label(event),
         peek_when_label(event),

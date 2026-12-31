@@ -1,5 +1,6 @@
 //! The agenda: the events from a day on as one list, by day, as in Teams.
 
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_text};
 use std::rc::Rc;
 
 use app_base::format::{clock_label, weekday_date_label};
@@ -18,6 +19,7 @@ use super::calendar_view::{
     event_fill, event_menu, event_title, join_time_is_now, open_meeting_on, status_bar,
 };
 use super::new_meeting_dialog::open_new_meeting;
+use super::spoken_event::{SpokenEvent, event_key, near_day, spoken_day};
 use crate::CalendarState;
 use crate::app_state::AppState;
 use crate::call::history::duration_label;
@@ -161,7 +163,10 @@ impl AgendaList {
             .child(
                 list(self.list.clone(), move |index, _, cx| {
                     match rows.get(index) {
-                        Some(AgendaRow::Day(date)) => day_header(*date, today).into_any_element(),
+                        Some(AgendaRow::Day(date)) => day_header(*date, today)
+                            .id(SharedString::from(format!("calendar-agenda-{date}")))
+                            .heading_reading(spoken_day(*date, today))
+                            .into_any_element(),
                         Some(AgendaRow::Event { day, index }) => row.event(*day, *index, cx),
                         Some(AgendaRow::Now) => now_line().into_any_element(),
                         Some(AgendaRow::Empty(date)) => row.empty(*date, today),
@@ -184,11 +189,7 @@ impl AgendaList {
 }
 
 fn day_header(date: NaiveDate, today: NaiveDate) -> Div {
-    let near = match (date - today).num_days() {
-        0 => Some(tr("calendar.view.today")),
-        1 => Some(tr("regional.tomorrow")),
-        _ => None,
-    };
+    let near = near_day(date, today);
     h_flex()
         .w_full()
         .h(px(DAY_HEIGHT))
@@ -246,7 +247,10 @@ impl RowDraw {
             .items_center()
             .text_size(theme::text_small())
             .text_color(theme::text_muted())
-            .child(text)
+            .child(read_text(
+                SharedString::from(format!("calendar-agenda-empty-{date}")),
+                text,
+            ))
             .when(date >= today, |row| {
                 row.child(
                     Button::new("calendar-agenda-schedule")
@@ -288,7 +292,7 @@ impl RowDraw {
             .collect::<Vec<_>>()
             .join(" · ");
         let subject_tag = format!("calendar-event/{}", event.subject);
-        let (open_state, open_event) = (self.calendar.clone(), event.clone());
+        let (open_state, open_event) = (self.calendar.clone(), Rc::new(event.clone()));
         let (menu_state, menu_event) = (self.calendar.clone(), event.clone());
         let send_response = self.send_response;
         div()
@@ -299,7 +303,7 @@ impl RowDraw {
                 h_flex()
                     .id(SharedString::from(format!(
                         "calendar-agenda-{day}-{}",
-                        event.object_id
+                        event_key(event)
                     )))
                     .debug_selector(move || subject_tag)
                     .w_full()
@@ -360,10 +364,24 @@ impl RowDraw {
                                 )
                             }),
                     )
+                    .child(SpokenEvent {
+                        id: "spoken".into(),
+                        calendar: self.calendar.clone(),
+                        event: open_event.clone(),
+                        whose: None,
+                    })
                     .child(self.actions(day, event, cx))
                     .tooltip(event_tooltip(event))
-                    .on_click(move |_, window, cx| {
-                        open_calendar_event(open_state.clone(), open_event.clone(), window, cx);
+                    .on_click({
+                        let event = open_event;
+                        move |_, window, cx| {
+                            open_calendar_event(
+                                open_state.clone(),
+                                CalendarEvent::clone(&event),
+                                window,
+                                cx,
+                            );
+                        }
                     })
                     .context_menu(move |menu, window, cx| {
                         event_menu(menu, &menu_state, &menu_event, send_response, window, cx)
@@ -386,6 +404,10 @@ impl RowDraw {
                 .ghost()
                 .icon(IconName::MessageSquare)
                 .tooltip(tr("calendar.view.chat_with_participants"))
+                .accessibility_label(joined([
+                    tr("calendar.view.chat_with_participants"),
+                    event.subject.clone(),
+                ]))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     calendar.update(cx, |calendar, cx| {
@@ -405,6 +427,7 @@ impl RowDraw {
                     }
                 })
                 .label(tr("common.join"))
+                .accessibility_label(joined([tr("common.join"), event.subject.clone()]))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     state.update(cx, |state, cx| {

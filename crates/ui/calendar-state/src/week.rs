@@ -472,6 +472,11 @@ impl CalendarState {
         })
     }
 
+    /// Whether its own arrows chose the month, and not the visible range.
+    pub fn calendar_mini_month_chosen(&self) -> bool {
+        self.calendar_mini_month.is_some()
+    }
+
     pub fn move_calendar_mini_month(&mut self, steps: i32, cx: &mut Context<Self>) {
         let month = self.calendar_mini_month_shown();
         self.calendar_mini_month = Some(shift_months(month, steps));

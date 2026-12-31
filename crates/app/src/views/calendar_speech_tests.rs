@@ -1,0 +1,273 @@
+//! What the accessibility tree says on the calendar page.
+
+use app_calendar_state::CalendarState;
+use chatsvc::CalendarEvent;
+use chrono::{Local, NaiveDate, NaiveTime, TimeDelta, TimeZone, Timelike, Weekday};
+use gpui_kit::{AccessibleAction, Context, Entity, TestAppContext, VisualTestContext};
+use serde_json::Value;
+
+use super::chat_list_speech_tests::{change, node, nodes, offers, press, spoken_texts, tree};
+use super::message_speech_tests::opened;
+use crate::app_state::{AppState, Selection};
+use crate::call::week_grid::CalendarSpan;
+use crate::demo::RELEASE_CHAT;
+use crate::i18n::locale_test_lock;
+use crate::layout_guard::frames::collect;
+use app_base::regional::{ClockPreference, Region, RegionalPrefs};
+
+fn change_calendar(
+    visual: &mut VisualTestContext,
+    app: &Entity<AppState>,
+    change: impl FnOnce(&mut CalendarState, &mut Context<CalendarState>),
+) {
+    visual.update(|_, cx| app_calendar_state::calendar(app, cx).update(cx, change));
+    visual.run_until_parked();
+    collect(visual, None);
+}
+
+fn november(day: u32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 11, day).unwrap()
+}
+
+/// The page with the work week of Monday, November 16, 2026.
+fn calendar_page(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+    let (mut visual, app) = opened(cx, Selection::Chat(RELEASE_CHAT.into()), 1400.);
+    let american = RegionalPrefs {
+        region: Some(Region::UnitedStates),
+        clock: ClockPreference::Hours12,
+        first_day: Some(Weekday::Sun),
+    };
+    change(&mut visual, &app, |state, cx| {
+        state.set_regional_prefs(american, cx)
+    });
+    visual.simulate_keystrokes("ctrl-4");
+    change_calendar(&mut visual, &app, |calendar, cx| {
+        calendar.show_calendar_date(november(18), cx)
+    });
+    (visual, app)
+}
+
+fn show(visual: &mut VisualTestContext, app: &Entity<AppState>, span: CalendarSpan) {
+    change_calendar(visual, app, |calendar, cx| {
+        calendar.set_calendar_span(span, cx)
+    });
+}
+
+/// A press without a listener of its own would still click there with the mouse.
+fn click(visual: &mut VisualTestContext, name: &str) {
+    let named = tree(visual).into_values().map(|node| node["aria"].clone());
+    let named: Vec<Value> = named.filter(|aria| aria["label"] == name).collect();
+    assert_eq!(named.len(), 1, "{name}: {named:?}");
+    assert!(offers(&named[0], "Click"), "{named:?}");
+    press(visual, name, AccessibleAction::Click);
+    visual.run_until_parked();
+    collect(visual, None);
+}
+
+fn is_ticked(visual: &mut VisualTestContext, calendar: &str) -> Value {
+    node(visual, "CheckBox", calendar)["toggled"].clone()
+}
+
+/// The answer on the card of an open meeting.
+const OPEN_CARD: &str = "Accepted";
+/// The name of the meeting on this Monday of November 2026.
+fn standup(day: u32) -> String {
+    let time = "9:30 AM - 9:45 AM, Mara Lindqvist, Microsoft Teams meeting";
+    format!("Team standup, Mon 11/{day}/2026 {time}")
+}
+
+#[gpui_kit::test]
+fn the_week_reads_its_days_and_meetings(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = calendar_page(cx);
+    let days = nodes(&mut visual, "Heading", "Monday, November 16, 2026");
+    assert_eq!(days.len(), 1);
+    assert_eq!(
+        nodes(&mut visual, "Group", "Monday, November 16, 2026").len(),
+        1
+    );
+    for meeting in [
+        standup(16).as_str(),
+        "Customer sync, Mon 11/16/2026 11:30 AM - 12:30 PM, Priya Nair, Microsoft Teams meeting, Tentative",
+        "Lena Brandt away, All day, Tue 11/17/2026, Out of office",
+        "Jonas Ortega: vacation, All day, Mon 11/16/2026 - Tue 11/17/2026, Team vacation, Free",
+    ] {
+        assert!(offers(&node(&mut visual, "Button", meeting), "Click"));
+    }
+}
+
+#[gpui_kit::test]
+fn a_press_on_a_meeting_opens_it_in_every_view(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    // The demo has meetings in the first week that is shown.
+    for (span, day) in [
+        (CalendarSpan::Day, 16),
+        (CalendarSpan::Week, 16),
+        (CalendarSpan::Month, 2),
+        (CalendarSpan::Agenda, 16),
+    ] {
+        let (mut visual, app) = calendar_page(cx);
+        change_calendar(&mut visual, &app, |calendar, cx| {
+            calendar.show_calendar_day(november(16), cx);
+        });
+        show(&mut visual, &app, span);
+        assert!(nodes(&mut visual, "Button", OPEN_CARD).is_empty());
+        click(&mut visual, &standup(day));
+        assert_eq!(nodes(&mut visual, "Button", OPEN_CARD).len(), 1, "{span:?}");
+    }
+}
+
+fn news(visual: &mut VisualTestContext) -> Vec<String> {
+    let nodes = tree(visual).into_values().map(|node| node["aria"].clone());
+    nodes
+        .filter(|aria| aria["live"] == "Polite")
+        .filter_map(|aria| aria["value"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[gpui_kit::test]
+fn the_page_says_its_days_when_they_change(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = calendar_page(cx);
+    assert_eq!(news(&mut visual), ["November 16-20, 2026"]);
+    click(&mut visual, "Go to next week");
+    assert_eq!(news(&mut visual), ["November 23-27, 2026"]);
+
+    // The arrows of the small month leave the page where it is.
+    click(&mut visual, "Next month");
+    let mut said = news(&mut visual);
+    said.sort();
+    assert_eq!(said, ["December 2026", "November 23-27, 2026"]);
+    click(&mut visual, "Go to next week");
+    assert_eq!(news(&mut visual).len(), 1);
+
+    show(&mut visual, &app, CalendarSpan::Day);
+    click(&mut visual, "Go to next day");
+    assert_eq!(news(&mut visual), ["Monday, November 30, 2026"]);
+}
+
+#[gpui_kit::test]
+fn the_month_opens_a_day_from_its_number_or_the_rest_of_its_meetings(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = calendar_page(cx);
+    let shown = |visual: &mut VisualTestContext| {
+        visual.update(|_, cx| {
+            let calendar = app_calendar_state::calendar(&app, cx).read(cx);
+            (calendar.calendar_week.span, calendar.calendar_dates()[0])
+        })
+    };
+    show(&mut visual, &app, CalendarSpan::Month);
+    let numbers = nodes(&mut visual, "Button", "Tuesday, November 17, 2026");
+    assert!(numbers.iter().all(|number| offers(number, "Click")));
+    // The other one is in the small month.
+    assert_eq!(numbers.len(), 2);
+    click(&mut visual, "+2 more, Monday, November 2, 2026");
+    assert_eq!(shown(&mut visual), (CalendarSpan::Day, november(2)));
+
+    show(&mut visual, &app, CalendarSpan::Month);
+    change_calendar(&mut visual, &app, |calendar, cx| {
+        calendar.update_calendar_prefs(|prefs| prefs.pane_hidden = true, cx);
+    });
+    click(&mut visual, "Tuesday, November 17, 2026");
+    assert_eq!(shown(&mut visual), (CalendarSpan::Day, november(17)));
+}
+
+#[gpui_kit::test]
+fn the_list_of_days_reads_the_days_and_the_empty_ones(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = calendar_page(cx);
+    show(&mut visual, &app, CalendarSpan::Agenda);
+    let monday = "Monday, November 16, 2026";
+    assert_eq!(nodes(&mut visual, "Heading", monday).len(), 1);
+    assert_eq!(nodes(&mut visual, "Button", &standup(16)).len(), 1);
+
+    let empty = "You don't have any meetings on Sun, 11/15.";
+    assert!(spoken_texts(&mut visual).contains(&empty.to_owned()));
+
+    // The title is a month, so the first day tells which week is shown.
+    click(&mut visual, "Go to next week");
+    assert_eq!(news(&mut visual), ["Sunday, November 22, 2026"]);
+}
+
+#[gpui_kit::test]
+fn the_list_of_calendars_is_ticked_and_folded_by_a_press(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = calendar_page(cx);
+    assert_eq!(is_ticked(&mut visual, "Marketing, No access"), "True");
+    assert_eq!(is_ticked(&mut visual, "Groups"), "Mixed");
+    assert_eq!(is_ticked(&mut visual, "Priya Nair"), "False");
+    click(&mut visual, "Priya Nair");
+    assert_eq!(is_ticked(&mut visual, "Priya Nair"), "True");
+    assert_eq!(nodes(&mut visual, "Heading", "Priya Nair").len(), 6);
+    assert_eq!(
+        nodes(&mut visual, "Button", "Hide this calendar, Priya Nair").len(),
+        1
+    );
+    let entry = "Priya Nair, Busy, Tue 11/17/2026 10:00 AM - 11:00 AM";
+    assert_eq!(nodes(&mut visual, "Button", entry).len(), 1);
+    // Without a subject the state stands in its place, and is said once.
+    click(&mut visual, "Mara Lindqvist");
+    let unsure = "Mara Lindqvist, Tentative, Tue 11/17/2026 1:00 PM - 2:00 PM";
+    assert_eq!(nodes(&mut visual, "Button", unsure).len(), 1);
+
+    let arrow = node(&mut visual, "Button", "People's calendars");
+    assert!(offers(&arrow, "Collapse"));
+    // Windows tells the state itself. There the arrow has the name of the box, and no press by name.
+    if cfg!(not(target_os = "windows")) {
+        let arrow = "People's calendars, Expanded";
+        press(&mut visual, arrow, AccessibleAction::Collapse);
+        assert!(nodes(&mut visual, "CheckBox", "Priya Nair").is_empty());
+    }
+}
+
+#[gpui_kit::test]
+fn the_menu_of_a_calendar_opens_without_a_mouse(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = calendar_page(cx);
+    let menu = "More actions, Priya Nair";
+    press(&mut visual, menu, AccessibleAction::Expand);
+    assert_eq!(nodes(&mut visual, "MenuItem", "Show this only").len(), 1);
+    assert_eq!(is_ticked(&mut visual, "Priya Nair"), "False");
+}
+
+/// Meetings that run now side by side, in columns with no room to draw Join.
+fn running_side_by_side(count: usize) -> Vec<CalendarEvent> {
+    let now = Local::now();
+    let midnight = now.date_naive().and_time(NaiveTime::MIN);
+    let minutes = i64::from(now.hour() * 60 + now.minute());
+    let at = |minutes: i64| {
+        let time = midnight + TimeDelta::minutes(minutes.clamp(0, 24 * 60));
+        Local
+            .from_local_datetime(&time)
+            .earliest()
+            .unwrap_or(now)
+            .to_utc()
+    };
+    let meeting = |number| CalendarEvent {
+        object_id: format!("huddle-{number}"),
+        subject: format!("Huddle {number}"),
+        start: at(minutes - 60),
+        end: at(minutes + 60),
+        online: true,
+        join_url: Some("https://example.com/huddle".into()),
+        ..CalendarEvent::default()
+    };
+    (1..=count).map(meeting).collect()
+}
+
+#[gpui_kit::test]
+fn a_press_on_join_works_in_a_column_too_narrow_to_draw_it(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = calendar_page(cx);
+    change_calendar(&mut visual, &app, |calendar, cx| {
+        calendar.set_calendar_span(CalendarSpan::Week, cx);
+        calendar.show_calendar_date(Local::now().date_naive(), cx);
+        calendar.calendar_week.events = running_side_by_side(8);
+    });
+    // The link leads nowhere, and only an attempt to join says so.
+    let refused =
+        |visual: &mut VisualTestContext| visual.update(|_, cx| app.read(cx).notice.is_some());
+    assert!(!refused(&mut visual));
+    click(&mut visual, "Join, Huddle 8");
+    assert!(refused(&mut visual));
+}

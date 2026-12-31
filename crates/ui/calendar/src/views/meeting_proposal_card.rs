@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use app_ui_kit::spoken::{read_heading, read_text};
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -64,43 +65,44 @@ fn card(proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
         .bg(theme::row_hover())
         .debug_selector(|| MEETING_PROPOSAL_CARD.into())
         .child(
-            div()
-                .text_size(theme::text_small())
-                .text_color(theme::accent_text())
-                .child(tr_with(
+            read_heading(
+                "proposal-title",
+                tr_with(
                     "meeting_proposal.proposes",
                     &[
                         ("agent", &agent),
                         ("age", &age_label(proposal.created_at, now)),
                     ],
-                )),
+                ),
+            )
+            .text_size(theme::text_small())
+            .text_color(theme::accent_text()),
         )
         .child(
-            div()
+            read_text("proposal-subject", draft.subject.clone())
                 .text_size(theme::text_body())
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(draft.subject.clone()),
+                .font_weight(FontWeight::SEMIBOLD),
         )
         .child(
-            div()
-                .text_size(theme::text_label())
-                .child(when_label(draft.start, draft.end)),
+            read_text("proposal-when", when_label(draft.start, draft.end))
+                .text_size(theme::text_label()),
         )
         .child(
-            div()
-                .text_size(theme::text_small())
-                .text_color(theme::text_muted())
-                .child(tr_with(
+            read_text(
+                "proposal-invites",
+                tr_with(
                     "meeting_proposal.invites",
                     &[("names", &draft.attendees.join(", "))],
-                )),
+                ),
+            )
+            .text_size(theme::text_small())
+            .text_color(theme::text_muted()),
         )
         .children(description_excerpt(&draft.description).map(|excerpt| {
-            div()
+            read_text("proposal-description", excerpt)
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
                 .whitespace_normal()
-                .child(excerpt)
         }))
         .child(
             h_flex()

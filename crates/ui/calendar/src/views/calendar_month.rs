@@ -1,6 +1,9 @@
 use app_base::format::clock_label;
 use app_base::format::{WeekdayWidth, weekday_name};
 use app_base::month_grid::week_number;
+use std::rc::Rc;
+
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use chatsvc::CalendarEvent;
 use chrono::{Datelike, Local, NaiveDate, Weekday};
 use gpui_kit::component::menu::ContextMenuExt as _;
@@ -10,6 +13,7 @@ use gpui_kit::*;
 
 use super::calendar_event_dialog::{event_tooltip, open_calendar_event};
 use super::calendar_view::event_menu;
+use super::spoken_event::{SpokenEvent, event_key, spoken_day};
 use crate::CalendarState;
 use crate::call::week_grid::{
     AllDayBar, WeekDay, all_day_bars, all_day_lanes, bar_start_time, is_effective_all_day,
@@ -59,7 +63,7 @@ fn event_chip(
     bar: Option<NaiveDate>,
 ) -> AnyElement {
     let open_state = state.clone();
-    let open_event = event.clone();
+    let open_event = Rc::new(event.clone());
     let menu_state = state.clone();
     let menu_event = event.clone();
     // The time is the wall clock of the meeting's own date, also across a daylight saving switch.
@@ -84,6 +88,7 @@ fn event_chip(
         .px(px(6.))
         .gap(px(6.))
         .items_center()
+        .relative()
         .rounded(px(6.))
         .bg(color.opacity(if all_day { 0.28 } else { 0.14 }))
         .hover(move |chip| chip.bg(color.opacity(if all_day { 0.4 } else { 0.24 })))
@@ -98,11 +103,18 @@ fn event_chip(
                 format!("{} · {label}", event.subject)
             }
         }))
+        .child(SpokenEvent {
+            id: "spoken".into(),
+            calendar: state.clone(),
+            event: open_event.clone(),
+            whose: None,
+        })
         .tooltip(event_tooltip(event))
         // The chip opens its meeting; the rest of the cell opens the day.
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            open_calendar_event(open_state.clone(), open_event.clone(), window, cx);
+            let event = CalendarEvent::clone(&open_event);
+            open_calendar_event(open_state.clone(), event, window, cx);
         })
         .context_menu(move |menu, window, cx| {
             event_menu(menu, &menu_state, &menu_event, send_response, window, cx)
@@ -140,6 +152,12 @@ fn day_cell(
         date.day().to_string()
     };
     let open_state = state.clone();
+    let open_day = {
+        let state = state.clone();
+        move |cx: &mut App| state.update(cx, |state, cx| state.show_calendar_day(date, cx))
+    };
+    let open_from_more = open_day.clone();
+    let spoken_date = spoken_day(date, today);
     v_flex()
         .id(SharedString::from(format!("calendar-month-{date}")))
         .flex_1()
@@ -154,6 +172,9 @@ fn day_cell(
         .child(
             h_flex().child(
                 div()
+                    .id("day")
+                    .button_named(spoken_date.clone())
+                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| open_day(cx))
                     .h(px(DAY_NUMBER_SIZE))
                     .min_w(px(DAY_NUMBER_SIZE))
                     .px(px(6.))
@@ -188,13 +209,17 @@ fn day_cell(
                 .take(shown_timed)
                 .filter_map(|index| Some((*index, events.get(*index)?, *colors.get(*index)?)))
                 .map(|(index, event, color)| {
-                    let id = SharedString::from(format!("calendar-month-{date}-event-{index}"));
+                    let id =
+                        SharedString::from(format!("calendar-month-{date}-{}", event_key(event)));
                     event_chip(state, id, event, color, send_response, None)
                 }),
         )
         .when(hidden > 0, |cell| {
             cell.child(
                 div()
+                    .id("more")
+                    .button_named(joined([more_label(hidden), spoken_date]))
+                    .on_a11y_action(AccessibleAction::Click, move |_, _, cx| open_from_more(cx))
                     .px(px(6.))
                     .text_size(theme::text_caption())
                     .text_color(theme::text_muted())
@@ -222,7 +247,7 @@ fn week_bar(
     let first_day = week.get(bar.first)?.date;
     let id = SharedString::from(format!(
         "calendar-month-{first_day}-bar-{}",
-        bar.event_index
+        event_key(event)
     ));
     Some(
         div()

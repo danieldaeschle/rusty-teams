@@ -1,4 +1,6 @@
-use app_ui_kit::spoken::{read_news, read_text};
+use app_ui_kit::spoken::{
+    SpokenControl as _, announcement, joined, read_heading, read_news, read_text,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -41,6 +43,7 @@ use super::shortcuts::{
     CalendarNextWeek, CalendarPreviousMonth, CalendarPreviousPeriod, CalendarPreviousWeek,
     CalendarToToday, CalendarWeekView, CalendarWorkWeekView, Scope, bind_scopes,
 };
+use super::spoken_event::{SpokenEvent, event_key, spoken_day};
 use crate::app_state::{AppEvent, AppState};
 use crate::call::calendar_now::{
     DEFAULT_GRID_VIEWPORT, FollowNow, MANUAL_SCROLL_EPSILON, NOW_BIAS_FRACTION, hour_height,
@@ -261,6 +264,13 @@ struct Panel {
     days: Vec<WeekDay>,
     events: Vec<CalendarEvent>,
     colors: Vec<Hsla>,
+}
+
+impl Panel {
+    /// The colleague of this calendar, `None` for the user's own.
+    fn whose(&self) -> Option<String> {
+        self.person.as_ref().map(|_| self.title.clone())
+    }
 }
 
 /// Narrowest width of the side by side calendars, hour labels included.
@@ -1002,6 +1012,14 @@ impl CalendarView {
             CalendarSpan::Month => ("calendar.view.previous_month", "calendar.view.next_month"),
             _ => ("calendar.view.previous_week", "calendar.view.next_week"),
         };
+        // The title has no weekday for a day, and only a month for a list that moves by weeks.
+        let one_day = matches!(span, CalendarSpan::Day | CalendarSpan::Agenda);
+        let spoken_dates = if one_day {
+            spoken_day(start, Local::now().date_naive())
+        } else {
+            span.title(start, layout)
+        };
+        let pane_shown = !self.calendar.read(cx).calendar_prefs.pane_hidden;
         h_flex()
             .debug_selector(|| CALENDAR_HEADER_TAG.into())
             .h(px(HEADER_HEIGHT))
@@ -1009,6 +1027,7 @@ impl CalendarView {
             .items_center()
             .gap(px(8.))
             .px(px(16.))
+            .child(announcement("calendar-shown", spoken_dates))
             .when(!compact, |header| {
                 header.child(
                     Button::new("calendar-pane-toggle")
@@ -1016,6 +1035,7 @@ impl CalendarView {
                         .ghost()
                         .icon(IconName::PanelLeft)
                         .tooltip(tr("calendar.view.toggle_pane"))
+                        .toggled(pane_shown)
                         .on_click(move |_, _, cx| {
                             pane_state.update(cx, |state, cx| {
                                 state.update_calendar_prefs(
@@ -1090,6 +1110,8 @@ impl CalendarView {
                     .ghost()
                     .icon(IconName::Layers)
                     .selected(merged)
+                    .toggled(merged)
+                    .accessibility_label(tr("calendar.view.merge_tip"))
                     .when_some(secondary("calendar.view.merge"), |button, text| {
                         button.label(text)
                     })
@@ -1112,6 +1134,7 @@ impl CalendarView {
                     .small()
                     .ghost()
                     .icon(IconName::LayoutGrid)
+                    .accessibility_label(span.label())
                     .map(|button| {
                         if labels.primary {
                             button.label(span.label())
@@ -1249,6 +1272,14 @@ impl CalendarView {
                             (theme::text(), theme::text_soft())
                         };
                         v_flex()
+                            .id(SharedString::from(format!(
+                                "calendar-day-{index}-{}",
+                                day.date
+                            )))
+                            .heading_reading(joined([
+                                panel.whose().unwrap_or_default(),
+                                spoken_day(day.date, today),
+                            ]))
                             .relative()
                             .flex_1()
                             .min_w_0()
@@ -1331,24 +1362,28 @@ impl CalendarView {
                     .pl(px(12.))
                     .pr(px(6.))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(theme::text_label())
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(panel.color)
-                            .child(panel.title.clone()),
+                        read_heading(
+                            SharedString::from(format!("calendar-panel-{index}")),
+                            panel.title.clone(),
+                        )
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(theme::text_label())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(panel.color),
                     )
                     .when(panel.loading, |title| {
                         title.child(
-                            div()
-                                .debug_selector(|| PEOPLE_LOADING_TAG.into())
-                                .flex_none()
-                                .px(px(6.))
-                                .text_size(theme::text_small())
-                                .text_color(theme::text_muted())
-                                .child(tr("calendar.view.loading")),
+                            read_text(
+                                SharedString::from(format!("calendar-panel-loading-{index}")),
+                                tr("calendar.view.loading"),
+                            )
+                            .debug_selector(|| PEOPLE_LOADING_TAG.into())
+                            .flex_none()
+                            .px(px(6.))
+                            .text_size(theme::text_small())
+                            .text_color(theme::text_muted()),
                         )
                     })
                     .when(!compact, |title| {
@@ -1361,6 +1396,10 @@ impl CalendarView {
                             .ghost()
                             .icon(IconName::Close)
                             .tooltip(tr("calendar.view.hide_calendar"))
+                            .accessibility_label(joined([
+                                tr("calendar.view.hide_calendar"),
+                                panel.title.clone(),
+                            ]))
                             .on_click(move |_, _, cx| {
                                 state.update(cx, |state, cx| match &person {
                                     Some(id) => state.toggle_person_calendar(id, cx),
@@ -1557,10 +1596,12 @@ impl CalendarView {
                                         .border_color(theme::border())
                                 })))
                                 .children(bars.iter().filter_map(|bar| {
-                                    let event = events.get(bar.event_index)?.clone();
+                                    let event = Rc::new(events.get(bar.event_index)?.clone());
                                     let color = *colors.get(bar.event_index)?;
                                     if own
-                                        && dragging.is_some_and(|drag| drag.event == event)
+                                        && dragging.is_some_and(|drag| {
+ event_key(&drag.event) == event_key(&event)
+ })
                                     {
                                         return None;
                                     }
@@ -1572,13 +1613,13 @@ impl CalendarView {
                                     let open_state = self.calendar.clone();
                                     let click_view = row_view.clone();
                                     let press_view = row_view.clone();
-                                    let press_event = event.clone();
+                                    let press_event = CalendarEvent::clone(&event);
                                     let (menu_state, menu_event) =
-                                        (self.calendar.clone(), event.clone());
+                                        (self.calendar.clone(), CalendarEvent::clone(&event));
                                     // Day-qualified id: a multi-day event has one bar per week.
                                     let id = SharedString::from(format!(
                                         "calendar-all-day-{}-{}",
-                                        event.object_id,
+                                        event_key(&event),
                                         days.get(bar.first)?.date
                                     ));
                                     Some(
@@ -1617,6 +1658,12 @@ impl CalendarView {
                                                             .truncate()
                                                             .child(event_title(&event)),
                                                     )
+                                                    .child(SpokenEvent {
+                                                        id: "spoken".into(),
+                                                        calendar: self.calendar.clone(),
+                                                        event: event.clone(),
+                                                        whose: panel.whose(),
+                                                    })
                                                     .when_some(tooltip, |chip, tooltip| {
                                                         chip.tooltip(tooltip)
                                                     })
@@ -1658,7 +1705,7 @@ impl CalendarView {
                                                         }
                                                         open_calendar_event(
                                                             open_state.clone(),
-                                                            event.clone(),
+                                                            CalendarEvent::clone(&event),
                                                             window,
                                                             cx,
                                                         );
@@ -1712,10 +1759,10 @@ impl CalendarView {
         color: Hsla,
         day: NaiveDate,
         send_response: bool,
-        own: bool,
+        whose: Option<String>,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let movable = own && self.calendar.read(cx).can_move_event(event);
+        let movable = whose.is_none() && self.calendar.read(cx).can_move_event(event);
         let (drag_event, view) = (event.clone(), cx.entity().downgrade());
         let resize_event = event.clone();
         let top = block.start_minute as f32 / 60. * self.hour_height;
@@ -1740,7 +1787,7 @@ impl CalendarView {
             && event.join_url.is_some()
             && (join_time_is_now(event, Utc::now()) || in_meeting);
         let open_state = self.calendar.clone();
-        let open_event = event.clone();
+        let open_event = Rc::new(event.clone());
         let (menu_state, menu_event) = (self.calendar.clone(), event.clone());
         let (join_state, join_url, subject) = (
             self.state.clone(),
@@ -1756,8 +1803,8 @@ impl CalendarView {
         let tooltip = self.event_drag.is_none().then(|| event_tooltip(event));
         div()
             .id(SharedString::from(format!(
-                "calendar-event-{}-{}",
-                event.object_id, day
+                "calendar-event-{}-{day}",
+                event_key(event)
             )))
             .debug_selector(move || subject_tag)
             // Presses on a meeting must not reach the empty-slot layer under it.
@@ -1781,6 +1828,13 @@ impl CalendarView {
             .left(relative(width * block.lane as f32))
             .w(relative(width))
             .px(px(BLOCK_GAP))
+            // Before Join, which is read after it and lies over it.
+            .child(SpokenEvent {
+                id: "spoken".into(),
+                calendar: self.calendar.clone(),
+                event: open_event.clone(),
+                whose,
+            })
             .child(
                 h_flex()
                     .size_full()
@@ -1839,13 +1893,18 @@ impl CalendarView {
                                         })
                                         .child(
                                             Button::new(SharedString::from(format!(
-                                                "calendar-join-{}-{}",
-                                                event.object_id, day
+                                                "calendar-join-{}-{day}",
+                                                event_key(event)
                                             )))
                                             .xsmall()
                                             .primary()
                                             .label(tr("common.join"))
-                                            .on_click(move |_, _, cx| {
+                                            .accessibility_label(joined([
+                                                tr("common.join"),
+                                                event.subject.clone(),
+                                            ]))
+                                            // A narrow block has no room to click it in.
+                                            .on_press(move |_, _, cx| {
                                                 cx.stop_propagation();
                                                 join_state.update(cx, |state, cx| {
                                                     state.join_calendar_meeting(
@@ -1860,6 +1919,7 @@ impl CalendarView {
                             }),
                     ),
             )
+            .when_some(tooltip, |block, tooltip| block.tooltip(tooltip))
             .when(movable, |block| {
                 block.child(
                     div()
@@ -1879,12 +1939,12 @@ impl CalendarView {
                         ),
                 )
             })
-            .when_some(tooltip, |block, tooltip| block.tooltip(tooltip))
             .on_click(move |_, window, cx| {
                 if view.read_with(cx, |view, _| view.dragged).unwrap_or(false) {
                     return;
                 }
-                open_calendar_event(open_state.clone(), open_event.clone(), window, cx);
+                let event = CalendarEvent::clone(&open_event);
+                open_calendar_event(open_state.clone(), event, window, cx);
             })
             .context_menu(move |menu, window, cx| {
                 event_menu(menu, &menu_state, &menu_event, send_response, window, cx)
@@ -1990,6 +2050,14 @@ impl CalendarView {
                                     vec![shade(0., total_height)]
                                 };
                                 div()
+                                    .id(SharedString::from(format!(
+                                        "calendar-column-{index}-{}",
+                                        day.date
+                                    )))
+                                    .group_named(joined([
+                                        panel.whose().unwrap_or_default(),
+                                        spoken_day(day.date, today),
+                                    ]))
                                     .relative()
                                     .flex_1()
                                     .min_w_0()
@@ -2037,9 +2105,10 @@ impl CalendarView {
                                                     .filter(|block| {
                                                         !(own
                                                             && drag.is_some_and(|drag| {
-                                                                drag.event
-                                                                    == panel.events
-                                                                        [block.event_index]
+                                                                let event = &panel.events
+                                                                    [block.event_index];
+                                                                event_key(&drag.event)
+                                                                    == event_key(event)
                                                             }))
                                                     })
                                                     .map(|block| {
@@ -2049,7 +2118,7 @@ impl CalendarView {
                                                             panel.colors[block.event_index],
                                                             day.date,
                                                             send_response,
-                                                            own,
+                                                            panel.whose(),
                                                             cx,
                                                         )
                                                     }),
@@ -2076,7 +2145,7 @@ impl CalendarView {
                                                         drag.color,
                                                         day.date,
                                                         send_response,
-                                                        own,
+                                                        panel.whose(),
                                                         cx,
                                                     )
                                                 }),
