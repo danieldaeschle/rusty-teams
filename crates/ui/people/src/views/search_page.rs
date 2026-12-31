@@ -22,7 +22,7 @@ use super::switcher::{
 };
 use super::switcher_meetings::{found_meetings, in_order, known_meetings, meeting_row};
 use super::switcher_parts::{
-    AVATAR_SIZE, file_row, message_row, person_photo, row_frame, row_text,
+    AVATAR_SIZE, file_row, message_row, person_photo, row_frame, row_ids, row_text,
 };
 use super::switcher_people::PeopleIndex;
 use super::switcher_rows::Row;
@@ -39,6 +39,9 @@ use app_ui_kit::channel_tabs::tab_label;
 use app_ui_kit::date_filter::DateFilter;
 use app_ui_kit::scroll_edge::with_top_edge;
 use app_ui_kit::search_filters::{DateRange, Sender, bare_user_id, file_kind_name};
+use app_ui_kit::spoken::{
+    SpokenControl as _, announcement, counted, joined, read_heading, read_news, read_text,
+};
 use state::search_page::{SearchPage, SearchTab};
 
 pub const SEARCH_PAGE_TAG: &str = "shell/islands/main/search-page";
@@ -86,6 +89,10 @@ pub struct SearchPageView {
     status: Status,
     session: SearchSession,
     generation: u64,
+    /// What this computer has is still being looked up.
+    cache_pending: bool,
+    /// Requests for found chats that are in none of the lists on the left.
+    hidden_lookups: usize,
     scroll: ScrollHandle,
     _subscriptions: [Subscription; 2],
 }
@@ -144,6 +151,8 @@ impl SearchPageView {
             status: Status::Ready,
             session: SearchSession::new(),
             generation: 0,
+            cache_pending: false,
+            hidden_lookups: 0,
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
@@ -283,6 +292,8 @@ impl SearchPageView {
         self.more_available = false;
         self.scroll.set_offset(Default::default());
         self.status = Status::Ready;
+        self.cache_pending = false;
+        self.hidden_lookups = 0;
         cx.notify();
         if self.search_known(cx) {
             self.ask_teams(cx);
@@ -321,6 +332,7 @@ impl SearchPageView {
         let generation = self.generation;
         let filters = self.filters_in_use();
         let conversations = self.conversations.clone();
+        self.cache_pending = true;
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_spawn(async move {
@@ -329,6 +341,7 @@ impl SearchPageView {
                 .await;
             this.update(cx, |view, cx| {
                 if view.generation == generation {
+                    view.cache_pending = false;
                     // The labels of the dates depend on settings of the main thread.
                     view.local_messages = message_results(
                         found,
@@ -566,11 +579,18 @@ impl SearchPageView {
         if unknown.is_empty() {
             return;
         }
+        self.hidden_lookups += 1;
+        let generation = self.generation;
         let receiver = runtime::spawn(async move { engine.chats_outside_the_list(unknown).await });
         cx.spawn(async move |this, cx| {
             let chats = receiver.await.unwrap_or_default();
-            this.update(cx, |view, cx| view.add_hidden_chats(chats, cx))
-                .ok();
+            this.update(cx, |view, cx| {
+                if view.generation == generation {
+                    view.hidden_lookups -= 1;
+                }
+                view.add_hidden_chats(chats, cx)
+            })
+            .ok();
         })
         .detach();
     }
@@ -714,7 +734,7 @@ impl SearchPageView {
             .update(cx, |state, cx| state.show_search_tab(tab, cx));
     }
 
-    fn tabs(&self, cx: &Context<Self>) -> Div {
+    fn tabs(&self, cx: &Context<Self>) -> Stateful<Div> {
         let view = cx.weak_entity();
         let tabs = SearchTab::ALL.map(|tab| {
             let view = view.clone();
@@ -729,6 +749,8 @@ impl SearchPageView {
             )
         });
         h_flex()
+            .id("search-tabs")
+            .role(Role::TabList)
             .h(px(HEADER_HEIGHT))
             .w_full()
             .flex_none()
@@ -738,12 +760,7 @@ impl SearchPageView {
     }
 
     fn filter_bar(&self, cx: &Context<Self>) -> Div {
-        let kind_label = match self.filters.kind {
-            None => tr("search_page.type"),
-            Some(kind) => kind_name(kind),
-        };
         let place = self.filters.place.as_ref();
-        let place_label = place.map_or_else(|| tr("search_page.in"), |place| place.title.clone());
         let from = self.filters.from.as_ref();
         let in_files = self.tab() == SearchTab::Files;
         let person_label = if in_files {
@@ -751,7 +768,6 @@ impl SearchPageView {
         } else {
             "search_page.person"
         };
-        let from_label = from.map_or_else(|| tr(person_label), |from| from.name.clone());
         let kinds = [Kind::Chat, Kind::Channel].map(|kind| (kind_name(kind), kind));
         let places = self
             .place_choices()
@@ -773,7 +789,7 @@ impl SearchPageView {
             .when(!in_files, |bar| {
                 bar.child(self.choice(
                     "search-type",
-                    kind_label,
+                    ChipLabel::new("search_page.type", self.filters.kind.map(kind_name)),
                     self.filters.kind,
                     kinds.into(),
                     |filters| &mut filters.kind,
@@ -782,7 +798,7 @@ impl SearchPageView {
             })
             .child(self.choice(
                 "search-in",
-                place_label,
+                ChipLabel::new("search_page.in", place.map(|place| place.title.clone())),
                 self.filters.place.clone(),
                 places.collect(),
                 |filters| &mut filters.place,
@@ -790,7 +806,7 @@ impl SearchPageView {
             ))
             .child(self.choice(
                 "search-person",
-                from_label,
+                ChipLabel::new(person_label, from.map(|from| from.name.clone())),
                 self.filters.from.clone(),
                 people.collect(),
                 |filters| &mut filters.from,
@@ -798,18 +814,17 @@ impl SearchPageView {
             ))
             .when(in_files, |bar| {
                 let kinds = FileKind::ALL.map(|kind| (file_kind_name(kind), kind));
-                bar.child(
-                    self.choice(
-                        "search-file-type",
-                        self.filters
-                            .file_kind
-                            .map_or_else(|| tr("search_page.file_type"), file_kind_name),
-                        self.filters.file_kind,
-                        kinds.into(),
-                        |filters| &mut filters.file_kind,
-                        cx,
+                bar.child(self.choice(
+                    "search-file-type",
+                    ChipLabel::new(
+                        "search_page.file_type",
+                        self.filters.file_kind.map(file_kind_name),
                     ),
-                )
+                    self.filters.file_kind,
+                    kinds.into(),
+                    |filters| &mut filters.file_kind,
+                    cx,
+                ))
             })
             .when(!in_files, |bar| self.message_chips(bar, cx))
             .when(self.filters_in_use().is_active(), |bar| {
@@ -855,8 +870,8 @@ impl SearchPageView {
     fn date_chip(&self, cx: &Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
         let chosen = self.filters.date;
-        let label = chosen.map_or_else(|| tr("state.find.date"), DateRange::label);
-        let chip = chip_button("search-date", label, chosen.is_some());
+        let label = ChipLabel::new("state.find.date", chosen.map(DateRange::label));
+        let chip = chip_button("search-date", label);
         DateFilter::new(chip, chosen, move |range, _, cx| {
             view.update(cx, |view, cx| {
                 view.change_filters(|filters| filters.date = range, cx)
@@ -869,15 +884,14 @@ impl SearchPageView {
     fn choice<T: Clone + PartialEq + 'static>(
         &self,
         id: &'static str,
-        label: String,
+        label: ChipLabel,
         chosen: Option<T>,
         choices: Vec<(String, T)>,
         field: fn(&mut Filters) -> &mut Option<T>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let view = cx.weak_entity();
-        let selected = chosen.is_some();
-        chip_button(id, label, selected).dropdown_menu(move |menu: PopupMenu, _, _| {
+        chip_button(id, label).dropdown_menu(move |menu: PopupMenu, _, _| {
             choices.iter().fold(menu, |menu, (label, value)| {
                 let checked = chosen.as_ref() == Some(value);
                 let (view, value) = (view.clone(), value.clone());
@@ -919,8 +933,10 @@ impl SearchPageView {
                     .text_color(theme::text_soft())
                     .hover(|chip| chip.bg(theme::border_strong()))
             })
+            .button_named(label.clone())
+            .aria_toggled(selected.into())
             .child(label)
-            .on_click(cx.listener(move |view, _, _, cx| view.change_filters(change, cx)))
+            .on_press(cx.listener(move |view, _, _, cx| view.change_filters(change, cx)))
     }
 
     /// The conversations of the results first, then the latest ones.
@@ -977,9 +993,9 @@ impl SearchPageView {
         people
     }
 
-    fn row_element(&self, index: usize, row: &Row, cx: &Context<Self>) -> AnyElement {
+    fn row_element(&self, id: ElementId, row: &Row, cx: &Context<Self>) -> AnyElement {
         let directory = &self.app.read(cx).directory;
-        let frame = row_frame(row, index, false);
+        let frame = row_frame(id, false);
         let element = match row {
             Row::Conversation(candidate) => frame
                 .child(candidate_avatar(
@@ -1002,7 +1018,8 @@ impl SearchPageView {
         };
         let event = row.pick_event();
         element
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
+            .button_named(row.spoken())
+            .on_press(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
             .into_any_element()
     }
 
@@ -1031,14 +1048,13 @@ impl SearchPageView {
     }
 
     fn section_title(&self, tab: SearchTab) -> impl IntoElement {
-        div()
+        read_heading(("search-section", tab as usize), tab.label())
             .px(px(12.))
             .pt(px(16.))
             .pb(px(6.))
             .text_size(theme::text_body())
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text())
-            .child(tab.label())
     }
 
     fn link(
@@ -1057,8 +1073,10 @@ impl SearchPageView {
             .text_size(theme::text_label())
             .text_color(theme::accent_text())
             .hover(|link| link.underline())
+            .role(Role::Link)
+            .aria_label(label.clone())
             .child(label)
-            .on_click(cx.listener(move |view, _, _, cx| on_click(view, cx)))
+            .on_press(cx.listener(move |view, _, _, cx| on_click(view, cx)))
     }
 
     fn note(&self, is_empty: bool) -> Option<String> {
@@ -1067,6 +1085,40 @@ impl SearchPageView {
             Status::Failed => Some(tr("state.find.load_error")),
             Status::Ready => is_empty.then(|| self.empty_note()),
         }
+    }
+
+    /// False while a lookup can still bring the first results.
+    fn is_settled(&self) -> bool {
+        self.status != Status::Ready || !(self.cache_pending || self.hidden_lookups > 0)
+    }
+
+    /// Said once for each search, and again when more results came. The All tab shows only the
+    /// first rows of each kind, so it names the kinds.
+    fn spoken_results(&self, sections: &[(SearchTab, Vec<Row>, bool)]) -> Option<String> {
+        if self.status == Status::Loading || !self.is_settled() {
+            return None;
+        }
+        let results = tr("fun_picker.results");
+        if self.tab() == SearchTab::All {
+            let kinds = sections.iter().map(|(tab, _, _)| tab.label());
+            return (!sections.is_empty()).then(|| counted(&results, joined(kinds)));
+        }
+        let rows = sections.iter().map(|(_, rows, _)| rows.len());
+        let count = rows.sum::<usize>() + self.pictures().len();
+        let more = more_label(self.tab()).filter(|_| self.has_more());
+        (count > 0).then(|| joined([counted(&results, count), more.unwrap_or_default()]))
+    }
+
+    /// An empty list can be drawn before its first results come, and is not said then.
+    fn note_element(&self, note: String) -> Stateful<Div> {
+        match self.is_settled() {
+            true => read_news(("search-note", self.generation), note),
+            false => read_text("search-early-note", note),
+        }
+        .px(px(12.))
+        .py(px(10.))
+        .text_size(theme::text_label())
+        .text_color(theme::text_muted())
     }
 
     fn empty_note(&self) -> String {
@@ -1092,14 +1144,13 @@ impl SearchPageView {
             .max_w(px(LIST_WIDTH))
             .pt(px(8.))
             .pb(px(24.));
-        let mut index = 0;
+        let mut ids = row_ids(sections.iter().flat_map(|(_, rows, _)| rows)).into_iter();
         for (tab, rows, more) in &sections {
             if in_all {
                 list = list.child(self.section_title(*tab));
             }
-            for row in rows {
-                list = list.child(self.row_element(index, row, cx));
-                index += 1;
+            for (row, id) in rows.iter().zip(ids.by_ref()) {
+                list = list.child(self.row_element(id, row, cx));
             }
             let tab = *tab;
             if *more && let Some(label) = more_label(tab) {
@@ -1112,7 +1163,7 @@ impl SearchPageView {
             }
         }
         if !pictures.is_empty() {
-            let cards = pictures.iter().enumerate();
+            let cards = pictures.iter();
             list = list.child(
                 h_flex()
                     .w_full()
@@ -1120,9 +1171,7 @@ impl SearchPageView {
                     .items_start()
                     .gap(px(CARD_GAP))
                     .p(px(12.))
-                    .children(
-                        cards.map(|(index, found)| picture_card(found, index, &self.app, cx)),
-                    ),
+                    .children(cards.map(|found| picture_card(found, &self.app, cx))),
             );
         }
         if self.has_more()
@@ -1136,22 +1185,38 @@ impl SearchPageView {
                 cx,
             ));
         }
-        list.children(self.note(is_empty).map(|note| {
-            div()
-                .px(px(12.))
-                .py(px(10.))
-                .text_size(theme::text_label())
-                .text_color(theme::text_muted())
-                .child(note)
-        }))
+        let results = self.spoken_results(&sections);
+        list.children(results.map(|text| announcement(("search-results", self.generation), text)))
+            .children(self.note(is_empty).map(|note| self.note_element(note)))
     }
 }
 
-fn chip_button(id: &'static str, label: String, selected: bool) -> Button {
+/// A chip shows the name of its filter, or what is chosen there.
+struct ChipLabel {
+    filter: String,
+    chosen: Option<String>,
+}
+
+impl ChipLabel {
+    fn new(filter: &str, chosen: Option<String>) -> Self {
+        Self {
+            filter: tr(filter),
+            chosen,
+        }
+    }
+
+    fn spoken(&self) -> String {
+        joined([self.filter.clone(), self.chosen.clone().unwrap_or_default()])
+    }
+}
+
+fn chip_button(id: &'static str, label: ChipLabel) -> Button {
+    let selected = label.chosen.is_some();
     Button::new(id)
         .ghost()
         .compact()
-        .label(label)
+        .accessibility_label(label.spoken())
+        .label(label.chosen.unwrap_or(label.filter))
         .dropdown_caret(true)
         .rounded(px(CHIP_HEIGHT / 2.))
         .h(px(CHIP_HEIGHT))
@@ -1404,6 +1469,51 @@ mod tests {
             assert_eq!(view.status, Status::Failed);
         });
         assert_eq!(shown(cx, SearchTab::Messages).len(), 4, "nothing is lost");
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_list_is_final_after_every_lookup(cx: &mut TestAppContext) {
+        let (app, view) = open_page(cx);
+        app.update(cx, |state, cx| {
+            state.open_search_page("nowhere", SearchTab::Messages, cx)
+        });
+        let settled = |cx: &mut TestAppContext| view.read_with(cx, |view, _| view.is_settled());
+        assert!(!settled(cx), "the messages of this computer are missing");
+        cx.run_until_parked();
+        assert!(settled(cx));
+        view.update(cx, |view, _| view.hidden_lookups = 1);
+        assert!(!settled(cx), "a found chat is still unknown");
+        view.update(cx, |view, cx| view.search(cx));
+        cx.run_until_parked();
+        assert!(settled(cx));
+    }
+
+    #[gpui_kit::test]
+    fn the_results_are_said_as_far_as_they_show(cx: &mut TestAppContext) {
+        let _guard = crate::i18n::locale_test_lock();
+        let (app, view) = open_page(cx);
+        let says = |cx: &mut TestAppContext| {
+            view.read_with(cx, |view, cx| view.spoken_results(&view.sections(cx)))
+        };
+        for (tab, words) in [
+            (SearchTab::Messages, Some("Results: 2")),
+            (SearchTab::All, Some("Results: Group chats, Messages")),
+            (SearchTab::Channels, None),
+        ] {
+            app.update(cx, |state, cx| state.open_search_page("budget", tab, cx));
+            cx.run_until_parked();
+            assert_eq!(says(cx).as_deref(), words);
+        }
+        app.update(cx, |state, cx| {
+            state.open_search_page("budget", SearchTab::Messages, cx)
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, _| view.more_available = true);
+        assert_eq!(says(cx).as_deref(), Some("Results: 2, More messages"));
+        view.update(cx, |view, _| view.status = Status::Loading);
+        assert_eq!(says(cx), None);
+        view.update(cx, |view, cx| view.apply_teams(None, cx));
+        assert!(says(cx).is_some(), "what this computer has still shows");
     }
 
     #[gpui_kit::test]

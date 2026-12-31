@@ -21,6 +21,7 @@ use crate::format;
 use crate::i18n::tr;
 use crate::theme;
 use app_ui_kit::image_memory::preview;
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use state::image_view_gallery::{GalleryItem, ViewerRequest};
 
 pub const IMAGE_CARD_TAG: &str = "search-image-card";
@@ -147,7 +148,6 @@ fn today() -> NaiveDate {
 
 pub fn picture_card(
     picture: &FoundPicture,
-    index: usize,
     app: &Entity<AppState>,
     cx: &Context<SearchPageView>,
 ) -> AnyElement {
@@ -181,7 +181,9 @@ pub fn picture_card(
     let (view, open_app, opened) = (cx.weak_entity(), app.clone(), picture.clone());
     let (jump, open_url) = (picture.jump.clone(), picture.open_url.clone());
     v_flex()
-        .id(("search-image", index))
+        .id(ElementId::Name(
+            format!("search-image-{}", picture.image.url).into(),
+        ))
         .debug_selector(|| IMAGE_CARD_TAG.into())
         .w(px(CARD_WIDTH))
         .flex_none()
@@ -190,7 +192,14 @@ pub fn picture_card(
         .bg(theme::surface_raised())
         .cursor_pointer()
         .hover(|card| card.bg(theme::popup_hover()))
-        .on_click(move |_, window, cx| open_viewer(&open_app, &opened, window, cx))
+        .button_named(joined([
+            tr("state.notify.image"),
+            picture.author.clone(),
+            date.clone().unwrap_or_default(),
+            picture.place.clone(),
+            picture.text.clone(),
+        ]))
+        .on_press(move |_, window, cx| open_viewer(&open_app, &opened, window, cx))
         .child(frame)
         .child(
             v_flex()

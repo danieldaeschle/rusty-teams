@@ -1,5 +1,7 @@
 //! Rows that the search dropdown and the results page share.
 
+use std::collections::HashMap;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,35 +15,51 @@ use super::switcher_server::PersonResult;
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::data::Directory;
-use crate::i18n::tr_with;
+use crate::i18n::{tr, tr_with};
 use crate::theme;
 use app_ui_kit::file_badge::file_badge;
 use app_ui_kit::render::elements::emoji_text_with;
+use app_ui_kit::spoken::{read_heading, read_text};
 
 pub const ROW_PADDING: f32 = 6.;
 pub const ROW_INSET: f32 = 6.;
 pub const AVATAR_SIZE: f32 = 32.;
 
-pub fn group_header(label: String) -> AnyElement {
-    div()
-        .flex_none()
+pub fn group_header(id: impl Into<ElementId>, label: String) -> AnyElement {
+    above_rows(read_heading(id, label))
+}
+
+pub fn searching_note() -> AnyElement {
+    above_rows(read_text("switcher-searching", tr("new_chat.searching")))
+}
+
+fn above_rows(text: Stateful<Div>) -> AnyElement {
+    text.flex_none()
         .px(px(ROW_INSET + ROW_PADDING))
         .pt(px(10.))
         .pb(px(4.))
         .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
-        .child(label)
         .into_any_element()
 }
 
-pub fn row_id(row: &Row, index: usize) -> ElementId {
-    ElementId::Name(format!("{}-{index}", row.element_id()).into())
+/// An id goes with what its row opens, so a late press does not reach another row. The same result
+/// can be in two groups.
+pub fn row_ids<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Vec<ElementId> {
+    let mut seen: HashMap<(&str, String), usize> = HashMap::new();
+    let ids = rows.into_iter().map(|row| {
+        let (kind, key) = (row.element_id(), row.key());
+        let earlier = seen.entry((kind, key.clone())).or_default();
+        *earlier += 1;
+        (ElementId::from((kind, *earlier)), key).into()
+    });
+    ids.collect()
 }
 
-pub fn row_frame(row: &Row, index: usize, highlighted: bool) -> Stateful<Div> {
+pub fn row_frame(id: ElementId, highlighted: bool) -> Stateful<Div> {
     h_flex()
-        .id(row_id(row, index))
+        .id(id)
         .flex_none()
         .mx(px(ROW_INSET))
         .px(px(ROW_PADDING))
@@ -98,16 +116,19 @@ pub fn icon_frame(frame: Stateful<Div>, name: IconName) -> Stateful<Div> {
 }
 
 pub fn file_row(frame: Stateful<Div>, file: &FileResult) -> Stateful<Div> {
-    let author = file.author.as_deref().filter(|author| !author.is_empty());
-    let subtitle = author.map_or_else(String::new, |author| {
-        tr_with("switcher.created_by", &[("author", author)])
-    });
     frame
         .child(file_badge(
             teams_core::FileKind::from_name(&file.name),
             AVATAR_SIZE,
         ))
-        .child(row_text(file.name.clone(), subtitle))
+        .child(row_text(file.name.clone(), file_subtitle(file)))
+}
+
+pub fn file_subtitle(file: &FileResult) -> String {
+    let author = file.author.as_deref().filter(|author| !author.is_empty());
+    author.map_or_else(String::new, |author| {
+        tr_with("switcher.created_by", &[("author", author)])
+    })
 }
 
 pub fn person_photo(
@@ -201,4 +222,19 @@ pub fn message_row(
                 .text_color(theme::text_muted())
                 .child(message.date.clone()),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Row, row_ids};
+
+    #[test]
+    fn the_id_of_a_row_stays_when_others_come_before_it() {
+        let search = |text: &str| Row::RecentSearch(text.into());
+        let before = row_ids(&[search("budget"), search("release")]);
+        let more = Row::MoreMessages("budget".into());
+        let after = row_ids(&[more, search("release"), search("budget"), search("budget")]);
+        assert_eq!((&after[2], &after[1]), (&before[0], &before[1]));
+        assert!(!before.contains(&after[0]) && !before.contains(&after[3]));
+    }
 }

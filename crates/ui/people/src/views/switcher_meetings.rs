@@ -84,9 +84,9 @@ pub fn in_order(
     meetings
 }
 
-pub fn meeting_row(frame: Stateful<Div>, meeting: &MeetingResult) -> Stateful<Div> {
-    let start = meeting.start.with_timezone(&Local);
-    let date = start.date_naive();
+/// The day, the time and the organizer.
+pub fn meeting_subtitle(meeting: &MeetingResult) -> String {
+    let date = meeting.start.with_timezone(&Local).date_naive();
     let time = |time: DateTime<Utc>| format::clock_label(&time.with_timezone(&Local));
     let this_year = date.year() == Local::now().year();
     let mut when = if this_year {
@@ -103,6 +103,11 @@ pub fn meeting_row(frame: Stateful<Div>, meeting: &MeetingResult) -> Stateful<Di
     if let Some(organizer) = meeting.organizer.as_deref().filter(|name| !name.is_empty()) {
         when = format!("{when} · {organizer}");
     }
+    when
+}
+
+pub fn meeting_row(frame: Stateful<Div>, meeting: &MeetingResult) -> Stateful<Div> {
+    let date = meeting.start.with_timezone(&Local).date_naive();
     frame
         .child(
             v_flex()
@@ -117,7 +122,7 @@ pub fn meeting_row(frame: Stateful<Div>, meeting: &MeetingResult) -> Stateful<Di
                 .text_color(theme::accent_text())
                 .child(format::calendar_day_number(date)),
         )
-        .child(row_text(meeting.subject.clone(), when))
+        .child(row_text(meeting.subject.clone(), meeting_subtitle(meeting)))
 }
 
 #[cfg(test)]

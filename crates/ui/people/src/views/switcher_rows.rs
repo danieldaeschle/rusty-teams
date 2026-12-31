@@ -3,9 +3,11 @@ use std::ops::Range;
 use crate::app_state::Selection;
 use crate::i18n::tr;
 
-use super::switcher::{Candidate, MessageResult, SwitcherEvent};
-use super::switcher_meetings::MeetingResult;
+use super::switcher::{Candidate, MessageResult, SwitcherEvent, find_label};
+use super::switcher_meetings::{MeetingResult, meeting_subtitle};
+use super::switcher_parts::file_subtitle;
 use super::switcher_server::PersonResult;
+use app_ui_kit::spoken::joined;
 use state::search_page::SearchTab;
 
 /// One result of the switcher.
@@ -83,6 +85,22 @@ impl Row {
         }
     }
 
+    /// What the row opens, apart from the other rows of its kind.
+    pub fn key(&self) -> String {
+        match self {
+            Self::FindInConversation(_) => String::new(),
+            Self::RecentSearch(query) | Self::MoreMessages(query) => query.clone(),
+            Self::Conversation(candidate) => candidate.selection.conversation_id().to_owned(),
+            Self::Person(person) => person.user_id.clone(),
+            Self::Message(message) => {
+                let (conversation, id) = message.key();
+                format!("{conversation}/{id}")
+            }
+            Self::File(file) => file.url.clone(),
+            Self::Meeting(meeting) => format!("{} {}", meeting.start, meeting.subject),
+        }
+    }
+
     pub fn pick_event(&self) -> SwitcherEvent {
         match self {
             Self::RecentSearch(query) => SwitcherEvent::ShowResults {
@@ -104,6 +122,28 @@ impl Row {
                 start: meeting.start,
                 subject: meeting.subject.clone(),
             },
+        }
+    }
+
+    /// What is drawn in the row, as one text.
+    pub fn spoken(&self) -> String {
+        match self {
+            Self::FindInConversation(open) => find_label(open),
+            Self::RecentSearch(query) => joined([tr("common.search"), query.clone()]),
+            Self::MoreMessages(query) => {
+                format!("{} {query}", tr("switcher.more_messages_for"))
+            }
+            Self::Conversation(candidate) => {
+                joined([candidate.title.clone(), candidate.subtitle.clone()])
+            }
+            Self::Person(person) => joined([person.name.clone(), person.subtitle.clone()]),
+            Self::Message(message) => joined([
+                format!("{}: {}", message.author, message.snippet),
+                message.conversation.clone(),
+                message.date.clone(),
+            ]),
+            Self::File(file) => joined([file.name.clone(), file_subtitle(file)]),
+            Self::Meeting(meeting) => joined([meeting.subject.clone(), meeting_subtitle(meeting)]),
         }
     }
 
