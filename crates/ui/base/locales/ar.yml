@@ -4077,6 +4077,8 @@ channel_page:
   reply_everyone: "الجميع"
   reply_author_moderators: "كاتب المنشور والمشرفون"
   apps_and_bots: "التطبيقات والروبوتات"
+  allow_replies: "السماح للأعضاء بالرد على رسائل القناة"
+  allow_pin_posts: "السماح للأعضاء بتثبيت رسائل القناة"
   allow_bots: "السماح للروبوتات بإرسال رسائل القناة"
   allow_connectors: "السماح للموصلات بإرسال رسائل القناة"
   enabled: "مسموح"

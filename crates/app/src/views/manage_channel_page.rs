@@ -1,11 +1,13 @@
 use app_ui_kit::scroll_edge::with_top_edge;
+use app_ui_kit::settings_rows::{Choice, control_row, locked_toggle_row, select, toggle_row};
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use state::manage_channel::ChannelSettingsLoad;
-use teams_core::{ChannelModerationSettings, ReplyRestriction, UserNewMessageRestriction};
+use teams_core::{ChannelModerationChoice, ChannelModerationSettings, ChannelPostPermission};
 
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -143,6 +145,7 @@ impl Render for ManageChannelPage {
             }
             ChannelSettingsLoad::Ready(settings) => self.render_settings(
                 settings,
+                open.is_general,
                 open.can_moderate,
                 open.saving,
                 open.error.as_deref(),
@@ -182,6 +185,7 @@ impl ManageChannelPage {
     fn render_settings(
         &self,
         settings: &ChannelModerationSettings,
+        is_general: bool,
         can_moderate: bool,
         saving: bool,
         error: Option<&str>,
@@ -190,234 +194,154 @@ impl ManageChannelPage {
         let mut root = v_flex().w_full().gap(px(16.));
 
         if !can_moderate {
+            let notice = tr("channel_page.read_only");
             root = root.child(
                 div()
+                    .id("manage-channel-read-only")
                     .p(px(12.))
                     .rounded_md()
                     .bg(theme::surface())
                     .text_size(theme::text_small())
                     .text_color(theme::text_muted())
-                    .child(tr("channel_page.read_only")),
+                    .text_reading(notice.clone())
+                    .child(notice),
             );
         }
 
         if let Some(message) = error {
             root = root.child(
                 div()
+                    .id("manage-channel-error")
                     .p(px(12.))
                     .rounded_md()
                     .bg(theme::surface())
                     .text_size(theme::text_small())
                     .text_color(theme::red_soft())
+                    .text_reading(message.to_owned())
                     .child(message.to_owned()),
             );
         }
 
-        // Who can start a new post
-        let post_section = v_flex()
-            .gap(px(8.))
-            .p(px(16.))
-            .rounded_md()
-            .bg(theme::surface())
-            .child(
-                div()
-                    .text_size(theme::text_body())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(tr("channel_page.who_can_post")),
-            )
-            .child(
-                h_flex()
-                    .gap(px(8.))
-                    .flex_wrap()
-                    .child(self.post_option(
-                        "post-everyone",
-                        tr("channel_page.post_everyone"),
-                        UserNewMessageRestriction::Everyone,
-                        settings,
-                        editable,
-                    ))
-                    .child(self.post_option(
-                        "post-no-guests",
-                        tr("channel_page.post_no_guests"),
-                        UserNewMessageRestriction::EveryoneExceptGuests,
-                        settings,
-                        editable,
-                    ))
-                    .child(self.post_option(
-                        "post-moderators",
-                        tr("channel_page.post_moderators"),
-                        UserNewMessageRestriction::Moderators,
-                        settings,
-                        editable,
-                    )),
-            );
+        let current_post_label = match settings.post_permissions {
+            ChannelPostPermission::Everyone => tr("channel_page.post_everyone"),
+            ChannelPostPermission::EveryoneExceptGuests => tr("channel_page.post_no_guests"),
+            ChannelPostPermission::Moderators => tr("channel_page.post_moderators"),
+        };
 
-        // Who can reply
-        let reply_section = v_flex()
-            .gap(px(8.))
-            .p(px(16.))
-            .rounded_md()
-            .bg(theme::surface())
-            .child(
-                div()
-                    .text_size(theme::text_body())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(tr("channel_page.who_can_reply")),
-            )
-            .child(
-                h_flex()
-                    .gap(px(8.))
-                    .flex_wrap()
-                    .child(self.reply_option(
-                        "reply-everyone",
-                        tr("channel_page.reply_everyone"),
-                        ReplyRestriction::Everyone,
-                        settings,
-                        editable,
-                    ))
-                    .child(self.reply_option(
-                        "reply-moderators",
-                        tr("channel_page.reply_author_moderators"),
-                        ReplyRestriction::AuthorAndModerators,
-                        settings,
-                        editable,
-                    )),
-            );
+        let mut post_choices = vec![self.post_choice(
+            tr("channel_page.post_everyone"),
+            ChannelPostPermission::Everyone,
+            settings,
+        )];
+        if is_general || settings.post_permissions == ChannelPostPermission::EveryoneExceptGuests {
+            post_choices.push(self.post_choice(
+                tr("channel_page.post_no_guests"),
+                ChannelPostPermission::EveryoneExceptGuests,
+                settings,
+            ));
+        }
+        post_choices.push(self.post_choice(
+            tr("channel_page.post_moderators"),
+            ChannelPostPermission::Moderators,
+            settings,
+        ));
 
-        // Bots & connectors
+        let mut replies_next = settings.clone();
+        replies_next.allow_replies = match settings.allow_replies {
+            ChannelModerationChoice::Everyone => ChannelModerationChoice::Moderators,
+            ChannelModerationChoice::Moderators => ChannelModerationChoice::Everyone,
+        };
+
+        let mut pins_next = settings.clone();
+        pins_next.allow_pin_posts = match settings.allow_pin_posts {
+            ChannelModerationChoice::Everyone => ChannelModerationChoice::Moderators,
+            ChannelModerationChoice::Moderators => ChannelModerationChoice::Everyone,
+        };
+
         let mut bots_next = settings.clone();
-        bots_next.allow_new_message_from_bots = !settings.allow_new_message_from_bots;
-        let bots_app = self.app.clone();
+        bots_next.allow_bots_post = !settings.allow_bots_post;
 
         let mut connectors_next = settings.clone();
-        connectors_next.allow_new_message_from_connectors =
-            !settings.allow_new_message_from_connectors;
-        let connectors_app = self.app.clone();
+        connectors_next.allow_connectors_post = !settings.allow_connectors_post;
 
-        let apps_section = v_flex()
-            .gap(px(10.))
-            .p(px(16.))
+        let card = v_flex()
+            .w_full()
+            .gap(px(4.))
+            .p(px(8.))
             .rounded_md()
             .bg(theme::surface())
-            .child(
-                div()
-                    .text_size(theme::text_body())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(tr("channel_page.apps_and_bots")),
-            )
-            .child(toggle_row(
+            .child(control_row(
+                tr("channel_page.who_can_post"),
+                "",
+                select("who-can-post", current_post_label, !editable, post_choices),
+            ))
+            .child(self.setting_toggle(
+                "toggle-replies",
+                tr("channel_page.allow_replies"),
+                settings.allow_replies == ChannelModerationChoice::Everyone,
+                editable,
+                replies_next,
+            ))
+            .child(self.setting_toggle(
+                "toggle-pin-posts",
+                tr("channel_page.allow_pin_posts"),
+                settings.allow_pin_posts == ChannelModerationChoice::Everyone,
+                editable,
+                pins_next,
+            ))
+            .child(self.setting_toggle(
                 "toggle-bots",
                 tr("channel_page.allow_bots"),
-                settings.allow_new_message_from_bots,
+                settings.allow_bots_post,
                 editable,
-                move |_, _, cx| {
-                    bots_app.update(cx, |state, cx| {
-                        state.update_channel_moderation(bots_next.clone(), cx);
-                    });
-                },
+                bots_next,
             ))
-            .child(toggle_row(
+            .child(self.setting_toggle(
                 "toggle-connectors",
                 tr("channel_page.allow_connectors"),
-                settings.allow_new_message_from_connectors,
+                settings.allow_connectors_post,
                 editable,
-                move |_, _, cx| {
-                    connectors_app.update(cx, |state, cx| {
-                        state.update_channel_moderation(connectors_next.clone(), cx);
-                    });
-                },
+                connectors_next,
             ));
 
-        root.child(post_section)
-            .child(reply_section)
-            .child(apps_section)
-            .into_any_element()
+        root.child(card).into_any_element()
     }
 
-    fn post_option(
+    fn post_choice(
         &self,
-        id: &'static str,
         label: String,
-        value: UserNewMessageRestriction,
+        value: ChannelPostPermission,
         settings: &ChannelModerationSettings,
-        editable: bool,
-    ) -> Button {
-        let active = settings.user_new_message_restriction == value;
+    ) -> Choice {
+        let checked = settings.post_permissions == value;
         let mut next = settings.clone();
-        next.user_new_message_restriction = value;
+        next.post_permissions = value;
         let app = self.app.clone();
-        let button = Button::new(id).label(label).disabled(!editable);
-        let button = if active {
-            button.primary()
-        } else {
-            button.ghost()
-        };
-        button.on_click(move |_, _, cx| {
+        Choice::new(label, checked, move |cx| {
+            let next = next.clone();
             app.update(cx, |state, cx| {
-                state.update_channel_moderation(next.clone(), cx);
+                state.update_channel_moderation(next, cx);
             });
         })
     }
 
-    fn reply_option(
+    fn setting_toggle(
         &self,
         id: &'static str,
-        label: String,
-        value: ReplyRestriction,
-        settings: &ChannelModerationSettings,
+        title: String,
+        on: bool,
         editable: bool,
-    ) -> Button {
-        let active = settings.reply_restriction == value;
-        let mut next = settings.clone();
-        next.reply_restriction = value;
+        next: ChannelModerationSettings,
+    ) -> Stateful<Div> {
+        if !editable {
+            return locked_toggle_row(id, title, "", theme::text_muted(), on);
+        }
         let app = self.app.clone();
-        let button = Button::new(id).label(label).disabled(!editable);
-        let button = if active {
-            button.primary()
-        } else {
-            button.ghost()
-        };
-        button.on_click(move |_, _, cx| {
+        toggle_row(id, title, "", theme::text_muted(), on).on_click(move |_, _, cx| {
+            let next = next.clone();
             app.update(cx, |state, cx| {
-                state.update_channel_moderation(next.clone(), cx);
+                state.update_channel_moderation(next, cx);
             });
         })
     }
-}
-
-fn toggle_row(
-    id: &'static str,
-    label: String,
-    enabled: bool,
-    editable: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    let state_label = if enabled {
-        tr("channel_page.enabled")
-    } else {
-        tr("channel_page.disabled")
-    };
-    let button = Button::new(id).label(state_label).disabled(!editable);
-    let button = if enabled {
-        button.primary()
-    } else {
-        button.ghost()
-    };
-    h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap(px(12.))
-        .child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .text_size(theme::text_small())
-                .text_color(theme::text())
-                .child(label),
-        )
-        .child(button.on_click(on_click))
 }

@@ -98,34 +98,24 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
-    pub async fn channel_details(&self, channel_id: &str) -> Result<graph::ChannelDetails> {
-        let channel = self
-            .store
-            .channel(channel_id)?
-            .ok_or_else(|| Error::UnknownConversation(channel_id.to_owned()))?;
-        let host = self.store.channel_host(channel_id)?;
-        self.remote
-            .channel_details(host.as_deref().unwrap_or(&channel.team_id), channel_id)
-            .await
-    }
-
-    pub async fn update_channel_moderation(
+    pub async fn channel_settings(
         &self,
         channel_id: &str,
-        settings: &graph::ChannelModerationSettings,
+    ) -> Result<chatsvc::ChannelSettingsSnapshot> {
+        self.remote.channel_settings(channel_id).await
+    }
+
+    pub async fn update_channel_settings(
+        &self,
+        channel_id: &str,
+        settings: &chatsvc::ChannelModerationSettings,
     ) -> Result<()> {
-        let channel = self
-            .store
-            .channel(channel_id)?
-            .ok_or_else(|| Error::UnknownConversation(channel_id.to_owned()))?;
-        let host = self.store.channel_host(channel_id)?;
         self.remote
-            .update_channel_moderation(
-                host.as_deref().unwrap_or(&channel.team_id),
-                channel_id,
-                settings,
-            )
-            .await
+            .update_channel_settings(channel_id, settings)
+            .await?;
+        let _ = self.refresh_team_layout(self.folder_source()?, true).await;
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
     }
 
     /// Repair missing directory or layout data before opening the editor.

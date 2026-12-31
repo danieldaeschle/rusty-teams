@@ -4077,6 +4077,8 @@ channel_page:
   reply_everyone: "Mọi người"
   reply_author_moderators: "Tác giả bài đăng và người kiểm duyệt"
   apps_and_bots: "Ứng dụng và bot"
+  allow_replies: "Cho phép thành viên trả lời tin nhắn kênh"
+  allow_pin_posts: "Cho phép thành viên ghim tin nhắn kênh"
   allow_bots: "Cho phép bot gửi tin nhắn vào kênh"
   allow_connectors: "Cho phép trình kết nối gửi tin nhắn vào kênh"
   enabled: "Được phép"

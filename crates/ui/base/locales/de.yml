@@ -4077,6 +4077,8 @@ channel_page:
   reply_everyone: "Jeder"
   reply_author_moderators: "Beitragsautor und Moderatoren"
   apps_and_bots: "Apps und Bots"
+  allow_replies: "Mitgliedern erlauben, auf Kanalnachrichten zu antworten"
+  allow_pin_posts: "Mitgliedern erlauben, Kanalnachrichten anzuheften"
   allow_bots: "Bots das Senden von Kanalnachrichten erlauben"
   allow_connectors: "Connectors das Senden von Kanalnachrichten erlauben"
   enabled: "Erlaubt"

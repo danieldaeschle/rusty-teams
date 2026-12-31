@@ -4077,6 +4077,8 @@ channel_page:
   reply_everyone: "Tutti"
   reply_author_moderators: "Autore del post e moderatori"
   apps_and_bots: "App e bot"
+  allow_replies: "Consenti ai membri di rispondere ai messaggi del canale"
+  allow_pin_posts: "Consenti ai membri di fissare i messaggi del canale"
   allow_bots: "Consenti ai bot di inviare messaggi nel canale"
   allow_connectors: "Consenti ai connettori di inviare messaggi nel canale"
   enabled: "Consentito"

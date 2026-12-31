@@ -125,6 +125,50 @@ pub struct ListedChannel {
     pub membership_type: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i64)]
+pub enum ChannelPostPermission {
+    Everyone = 0,
+    Moderators = 1,
+    EveryoneExceptGuests = 2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i64)]
+pub enum ChannelModerationChoice {
+    Everyone = 0,
+    Moderators = 1,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelModerationSettings {
+    pub post_permissions: ChannelPostPermission,
+    pub allow_replies: ChannelModerationChoice,
+    pub allow_pin_posts: ChannelModerationChoice,
+    pub allow_bots_post: bool,
+    pub allow_connectors_post: bool,
+}
+
+impl ChannelModerationSettings {
+    pub fn to_json_text(&self) -> String {
+        serde_json::json!({
+            "postPermissions": self.post_permissions as i64,
+            "allowReplies": self.allow_replies as i64,
+            "allowPinPosts": self.allow_pin_posts as i64,
+            "allowBotsPost": i64::from(self.allow_bots_post),
+            "allowConnectorsPost": i64::from(self.allow_connectors_post),
+        })
+        .to_string()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelSettingsSnapshot {
+    pub settings: ChannelModerationSettings,
+    pub can_manage: bool,
+    pub is_general: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamLayout {
     pub team_id: String,
@@ -172,6 +216,13 @@ impl<T: CsaTransport> Pins<T> {
             .await?;
         ensure_success(&answer)?;
         parse_team_listing(&answer.body)
+    }
+
+    pub async fn channel_settings(&self, channel_id: &str) -> Result<ChannelSettingsSnapshot> {
+        let body = self.teams_body().await?;
+        parse_channel_settings_snapshot(&body, channel_id).ok_or_else(|| {
+            Error::UnexpectedAnswer("channel settings are missing from the team list".into())
+        })
     }
 }
 
@@ -468,6 +519,106 @@ fn parse_about(team: &Value) -> TeamAbout {
             .filter_map(|channel| text(channel, "id"))
             .collect(),
     }
+}
+
+fn bool_or_int_flag(value: &Value) -> Option<bool> {
+    value.as_bool().or_else(|| value.as_i64().map(|n| n != 0))
+}
+
+fn parse_channel_settings_snapshot(
+    body: &Value,
+    channel_id: &str,
+) -> Option<ChannelSettingsSnapshot> {
+    let teams = body.get("teams").and_then(Value::as_array)?;
+    for team in teams {
+        if flag(team, "isDeleted") == Some(true) {
+            continue;
+        }
+        let Some(channels) = team.get("channels").and_then(Value::as_array) else {
+            continue;
+        };
+        for channel in channels {
+            if flag(channel, "isDeleted") == Some(true) {
+                continue;
+            }
+            if channel.get("id").and_then(Value::as_str) != Some(channel_id) {
+                continue;
+            }
+            let general = flag(channel, "isGeneral").unwrap_or_else(|| {
+                team["id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty() && channel["id"] == id)
+            });
+            let settings = channel.get("channelSettings").and_then(Value::as_object)?;
+            let number_in = |key: &str| settings.get(key).and_then(Value::as_i64);
+            let post_code = number_in("channelPostPermissions")
+                .or_else(|| number_in("postPermissions"))
+                .or_else(|| {
+                    general
+                        .then(|| {
+                            team.get("teamSettings")
+                                .and_then(|ts| ts.get("generalChannelPosting"))
+                                .and_then(Value::as_i64)
+                        })
+                        .flatten()
+                })?;
+            let post_permissions = match post_code {
+                MODERATORS_POST => ChannelPostPermission::Moderators,
+                ALL_BUT_GUESTS_POST => ChannelPostPermission::EveryoneExceptGuests,
+                _ => ChannelPostPermission::Everyone,
+            };
+            let allow_replies =
+                match number_in("channelReplyPermissions").or_else(|| number_in("allowReplies")) {
+                    Some(MODERATORS_REPLY) => ChannelModerationChoice::Moderators,
+                    _ => ChannelModerationChoice::Everyone,
+                };
+            let allow_pin_posts =
+                match number_in("channelPinPermissions").or_else(|| number_in("allowPinPosts")) {
+                    Some(MODERATORS_REPLY) => ChannelModerationChoice::Moderators,
+                    _ => ChannelModerationChoice::Everyone,
+                };
+            let allow_bots_post = settings
+                .get("allowBotsPost")
+                .and_then(bool_or_int_flag)
+                .unwrap_or(true);
+            let allow_connectors_post = settings
+                .get("allowConnectorsPost")
+                .and_then(bool_or_int_flag)
+                .unwrap_or(true);
+
+            let archived =
+                flag(team, "isArchived") == Some(true) || flag(channel, "isArchived") == Some(true);
+            let shared = flag(channel, "isShared") == Some(true);
+            let private = !shared
+                && channel.get("channelType").and_then(Value::as_i64) == Some(PRIVATE_CHANNEL);
+            let owns_channel =
+                channel.get("memberRole").and_then(Value::as_i64) == Some(OWNER_ROLE);
+            let owns_team = team.get("memberRole").and_then(Value::as_i64) == Some(OWNER_ROLE);
+            let owns = if shared {
+                owns_channel || owns_team
+            } else if private {
+                owns_channel
+            } else {
+                owns_team
+            };
+            let moderator = flag(channel, "isModerator") == Some(true);
+            let can_manage = !archived
+                && (owns || (moderator && post_permissions == ChannelPostPermission::Moderators));
+
+            return Some(ChannelSettingsSnapshot {
+                settings: ChannelModerationSettings {
+                    post_permissions,
+                    allow_replies,
+                    allow_pin_posts,
+                    allow_bots_post,
+                    allow_connectors_post,
+                },
+                can_manage,
+                is_general: general,
+            });
+        }
+    }
+    None
 }
 
 fn parse_team(team: &Value) -> Option<TeamLayout> {

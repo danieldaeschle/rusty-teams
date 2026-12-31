@@ -1,10 +1,14 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use app_base::ui_locale::tr;
 use gpui_kit::*;
-use teams_core::{ChannelModerationSettings, ReplyRestriction, UserNewMessageRestriction};
+use teams_core::{ChannelModerationChoice, ChannelModerationSettings, ChannelPostPermission};
 
 use crate::app_state::AppState;
 use crate::notice::short_error;
 use crate::runtime;
+
+static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelSettingsLoad {
@@ -15,9 +19,11 @@ pub enum ChannelSettingsLoad {
 
 #[derive(Debug, Clone)]
 pub struct ManageChannel {
+    pub generation: u64,
     pub channel_id: String,
     pub channel_name: String,
     pub team_name: String,
+    pub is_general: bool,
     pub can_moderate: bool,
     pub load: ChannelSettingsLoad,
     pub saving: bool,
@@ -53,17 +59,23 @@ impl AppState {
 
         self.close_pages();
 
+        let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
+        let is_general = channel_name.eq_ignore_ascii_case("General");
+
         if self.mode.demo {
             let demo_settings = ChannelModerationSettings {
-                user_new_message_restriction: UserNewMessageRestriction::Everyone,
-                reply_restriction: ReplyRestriction::Everyone,
-                allow_new_message_from_bots: true,
-                allow_new_message_from_connectors: true,
+                post_permissions: ChannelPostPermission::Everyone,
+                allow_replies: ChannelModerationChoice::Everyone,
+                allow_pin_posts: ChannelModerationChoice::Everyone,
+                allow_bots_post: true,
+                allow_connectors_post: true,
             };
             self.manage_channel = Some(ManageChannel {
+                generation,
                 channel_id: channel_id.to_owned(),
                 channel_name,
                 team_name,
+                is_general,
                 can_moderate,
                 load: ChannelSettingsLoad::Ready(demo_settings),
                 saving: false,
@@ -75,9 +87,11 @@ impl AppState {
 
         let Some(engine) = self.engine.clone() else {
             self.manage_channel = Some(ManageChannel {
+                generation,
                 channel_id: channel_id.to_owned(),
                 channel_name,
                 team_name,
+                is_general,
                 can_moderate: false,
                 load: ChannelSettingsLoad::Failed(tr("conversation.notice.not_connected")),
                 saving: false,
@@ -88,9 +102,11 @@ impl AppState {
         };
 
         self.manage_channel = Some(ManageChannel {
+            generation,
             channel_id: channel_id.to_owned(),
             channel_name,
             team_name,
+            is_general,
             can_moderate,
             load: ChannelSettingsLoad::Loading,
             saving: false,
@@ -101,26 +117,40 @@ impl AppState {
         let owned_id = channel_id.to_owned();
         let request_id = owned_id.clone();
         let epoch = self.org_visibility_epoch();
-        let receiver = runtime::spawn(async move { engine.channel_details(&request_id).await });
+        let receiver = runtime::spawn(async move { engine.channel_settings(&request_id).await });
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
             this.update(cx, |state, cx| {
                 if state.org_visibility_epoch() != epoch {
+                    if state
+                        .manage_channel
+                        .as_ref()
+                        .is_some_and(|open| open.generation == generation)
+                    {
+                        state.manage_channel = None;
+                        cx.notify();
+                    }
                     return;
                 }
                 let Some(open) = state
                     .manage_channel
                     .as_mut()
-                    .filter(|open| open.channel_id == owned_id)
+                    .filter(|open| open.channel_id == owned_id && open.generation == generation)
                 else {
                     return;
                 };
-                open.load = match result {
-                    Ok(Ok(details)) => {
-                        ChannelSettingsLoad::Ready(details.moderation_settings.unwrap_or_default())
+                match result {
+                    Ok(Ok(snapshot)) => {
+                        open.is_general = snapshot.is_general;
+                        open.can_moderate = open.can_moderate && snapshot.can_manage;
+                        open.load = ChannelSettingsLoad::Ready(snapshot.settings);
                     }
-                    Ok(Err(error)) => ChannelSettingsLoad::Failed(short_error(&error)),
-                    Err(_) => ChannelSettingsLoad::Failed(tr("channel_page.load_failed")),
+                    Ok(Err(error)) => {
+                        open.load = ChannelSettingsLoad::Failed(short_error(&error));
+                    }
+                    Err(_) => {
+                        open.load = ChannelSettingsLoad::Failed(tr("channel_page.load_failed"));
+                    }
                 };
                 cx.notify();
             })
@@ -153,6 +183,7 @@ impl AppState {
             return;
         }
         let channel_id = open.channel_id.clone();
+        let generation = open.generation;
         open.load = ChannelSettingsLoad::Ready(next.clone());
         open.error = None;
 
@@ -174,17 +205,25 @@ impl AppState {
         let epoch = self.org_visibility_epoch();
         let owned_id = channel_id.clone();
         let receiver =
-            runtime::spawn(async move { engine.update_channel_moderation(&owned_id, &next).await });
+            runtime::spawn(async move { engine.update_channel_settings(&owned_id, &next).await });
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
             this.update(cx, |state, cx| {
                 if state.org_visibility_epoch() != epoch {
+                    if state
+                        .manage_channel
+                        .as_ref()
+                        .is_some_and(|open| open.generation == generation)
+                    {
+                        state.manage_channel = None;
+                        cx.notify();
+                    }
                     return;
                 }
                 let Some(open) = state
                     .manage_channel
                     .as_mut()
-                    .filter(|open| open.channel_id == channel_id)
+                    .filter(|open| open.channel_id == channel_id && open.generation == generation)
                 else {
                     return;
                 };

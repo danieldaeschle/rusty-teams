@@ -4077,6 +4077,8 @@ channel_page:
   reply_everyone: "모든 사용자"
   reply_author_moderators: "게시물 작성자 및 중재자"
   apps_and_bots: "앱 및 봇"
+  allow_replies: "구성원이 채널 메시지에 회신할 수 있도록 허용"
+  allow_pin_posts: "구성원이 채널 메시지를 고정할 수 있도록 허용"
   allow_bots: "봇이 채널 메시지를 제출하도록 허용"
   allow_connectors: "커넥터가 채널 메시지를 제출하도록 허용"
   enabled: "허용됨"

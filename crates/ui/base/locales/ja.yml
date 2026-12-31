@@ -3605,6 +3605,8 @@ channel_page:
   reply_everyone: "全員"
   reply_author_moderators: "投稿の作成者とモデレーター"
   apps_and_bots: "アプリとボット"
+  allow_replies: "メンバーがチャネルメッセージに返信できるようにする"
+  allow_pin_posts: "メンバーがチャネルメッセージをピン留めできるようにする"
   allow_bots: "ボットがチャネル メッセージを送信することを許可する"
   allow_connectors: "コネクタがチャネル メッセージを送信することを許可する"
   enabled: "許可"

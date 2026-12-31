@@ -4077,6 +4077,8 @@ channel_page:
   reply_everyone: "Everyone"
   reply_author_moderators: "Post author and moderators"
   apps_and_bots: "Apps and bots"
+  allow_replies: "Allow members to reply to channel messages"
+  allow_pin_posts: "Allow members to pin channel messages"
   allow_bots: "Allow bots to submit channel messages"
   allow_connectors: "Allow connectors to submit channel messages"
   enabled: "Allowed"

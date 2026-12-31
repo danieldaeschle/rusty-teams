@@ -4077,6 +4077,8 @@ channel_page:
   reply_everyone: "Všetci"
   reply_author_moderators: "Autor príspevku a moderátori"
   apps_and_bots: "Aplikácie a roboty"
+  allow_replies: "Povoliť členom odpovedať na správy kanála"
+  allow_pin_posts: "Povoliť členom pripnúť správy kanála"
   allow_bots: "Povoliť robotom odosielať správy do kanála"
   allow_connectors: "Povoliť konektorom odosielať správy do kanála"
   enabled: "Povolené"

@@ -4077,6 +4077,8 @@ channel_page:
   reply_everyone: "Herkes"
   reply_author_moderators: "Gönderi yazarı ve moderatörler"
   apps_and_bots: "Uygulamalar ve botlar"
+  allow_replies: "Üyelerin kanal mesajlarına yanıt vermesine izin ver"
+  allow_pin_posts: "Üyelerin kanal mesajlarını sabitlemesine izin ver"
   allow_bots: "Botların kanal iletileri göndermesine izin ver"
   allow_connectors: "Bağlayıcıların kanal iletileri göndermesine izin ver"
   enabled: "İzin verildi"

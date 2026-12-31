@@ -203,8 +203,9 @@ pub use chatsvc::{
 };
 pub use chatsvc::{
     ChannelArchiving, ChannelEmail, ChannelEmailAnswer, ChannelEmailProblem, ChannelEmailSenders,
-    ChannelPrivacy, ChannelShare, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinRefusal,
-    JoinableTeam, JoinedByCode, LeaveTeamOutcome, MessagingPolicy, RecordingPolicy,
+    ChannelModerationChoice, ChannelModerationSettings, ChannelPostPermission, ChannelPrivacy,
+    ChannelSettingsSnapshot, ChannelShare, ChatSection, ChatSectionSettings, CreateTeamOutcome,
+    JoinRefusal, JoinableTeam, JoinedByCode, LeaveTeamOutcome, MessagingPolicy, RecordingPolicy,
     SafeLinksPolicy, ShareProblem, ShareRefusal, StorylinePolicy, TeamChange, TeamCreation,
     TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
 };
@@ -262,13 +263,12 @@ pub use forwarded::{
     ForwardInfo, ForwardState, forwarded_texts, forwards, is_forwarded,
 };
 pub use graph::{
-    ChannelDetails, ChannelModerationSettings, CloudFile, DriveEntry, DriveFolder,
-    DriveItemVersion, FileReference, FolderDownloadError, FolderDownloadOperation,
-    FolderPublicationGuard, HostedImage, KeptAttachment, LibraryFolderManifest,
-    LibraryManifestError, LibraryManifestItem, LibraryManifestKind, LinkAccess,
-    MailboxWorkingHours, MentionTarget, MessageExtras, OutgoingCard, PersonCalendar, QuickSite,
-    Recipient, ReplyRestriction, ShareLinkScope, ShareLinkType, ShareRole, SharedFile,
-    UploadedFile, UserNewMessageRestriction,
+    CloudFile, DriveEntry, DriveFolder, DriveItemVersion, FileReference, FolderDownloadError,
+    FolderDownloadOperation, FolderPublicationGuard, HostedImage, KeptAttachment,
+    LibraryFolderManifest, LibraryManifestError, LibraryManifestItem, LibraryManifestKind,
+    LinkAccess, MailboxWorkingHours, MentionTarget, MessageExtras, OutgoingCard, PersonCalendar,
+    QuickSite, Recipient, ShareLinkScope, ShareLinkType, ShareRole, SharedFile, UploadedFile,
+};
 };
 pub use images::{IMAGE_CACHE_MAX_BYTES, StoredImage, data_url_image, is_account_image_url};
 pub use join_requests::JoinCandidate;

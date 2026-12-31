@@ -116,6 +116,7 @@ fn check(name: &str, request: &Request) {
         .as_str()
         .unwrap()
         .replace("{conversation}", CHAT)
+        .replace("{channel}", CHANNEL)
         .replace("{thread}", &format!("{CHANNEL};messageid=99"))
         .replace("{message}", "42")
         .replace("{draft}", "42")
@@ -1378,4 +1379,22 @@ async fn chat_tabs_are_changed_as_teams_does() {
     let pins = Pins::with_transport(&recorder, "emea");
     pins.remove_tab(CHAT, "tab-1").await.unwrap();
     check("remove a tab", &recorder.write());
+}
+
+#[tokio::test]
+async fn channel_settings_write_uses_thread_property_json() {
+    let recorder = Recorder::answering(json!({}));
+    let members = ThreadMembers::with_transport(&recorder, "emea");
+    let settings = chatsvc::ChannelModerationSettings {
+        post_permissions: chatsvc::ChannelPostPermission::Moderators,
+        allow_replies: chatsvc::ChannelModerationChoice::Moderators,
+        allow_pin_posts: chatsvc::ChannelModerationChoice::Everyone,
+        allow_bots_post: true,
+        allow_connectors_post: false,
+    };
+    members
+        .set_channel_settings(CHANNEL, &settings)
+        .await
+        .unwrap();
+    check("update channel settings", &recorder.only());
 }

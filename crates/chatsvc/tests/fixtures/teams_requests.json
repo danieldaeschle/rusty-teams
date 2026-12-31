@@ -1448,6 +1448,7 @@
         "pinbarOperation": "remove"
       }
     },
+<<<<<<< HEAD
     "change my pronouns": {
       "source": "Microsoft's profile card script in Teams (livepersonacard, postExtendeduserinfopronouns), static trace, 2027-01-01",
       "service": "profile card",
@@ -1507,6 +1508,14 @@
       "method": "DELETE",
       "path": "api/v1/namepronunciation",
       "body": null
+    },
+    "update channel settings": {
+      "source": "Teams web worker, `setThreadPropertyChannelSettings` and `serializeChannelSettings`",
+      "method": "PUT",
+      "path": "v1/threads/{channel}/properties?name=channelSettings",
+      "body": {
+        "channelSettings": "{\"allowBotsPost\":1,\"allowConnectorsPost\":0,\"allowPinPosts\":0,\"allowReplies\":1,\"postPermissions\":1}"
+      }
     }
   }
 }

@@ -4077,6 +4077,8 @@ channel_page:
   reply_everyone: "所有人"
   reply_author_moderators: "发帖人和版主"
   apps_and_bots: "应用和机器人"
+  allow_replies: "允许成员回复频道消息"
+  allow_pin_posts: "允许成员置顶频道消息"
   allow_bots: "允许机器人提交频道消息"
   allow_connectors: "允许连接器提交频道消息"
   enabled: "已允许"
