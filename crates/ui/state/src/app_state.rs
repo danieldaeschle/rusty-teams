@@ -492,6 +492,8 @@ pub struct AppState {
     pub(crate) folder_archive_cancellations:
         HashMap<crate::downloads::DownloadKey, crate::download_actions::FolderArchiveCancellation>,
     pub call_history: Vec<teams_core::CallLogEntry>,
+    /// Calls deleted here, so an answer from before the deletion does not bring them back.
+    pub(crate) deleted_calls: HashSet<String>,
     /// The agenda of the next days: the backend loop fills it for calls, reminders and the recap.
     pub calendar_events: Vec<chatsvc::CalendarEvent>,
     /// Counts the agenda loads, so a meeting reply under way knows the server's copies replaced
@@ -1072,6 +1074,7 @@ impl AppState {
             download_requests: HashMap::new(),
             folder_archive_cancellations: HashMap::new(),
             call_history: Vec::new(),
+            deleted_calls: HashSet::new(),
             calendar_events: Vec::new(),
             calendar_loads: 0,
             grid_events: Default::default(),

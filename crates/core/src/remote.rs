@@ -722,6 +722,10 @@ pub trait Remote {
         Err(Error::Unsupported("call history"))
     }
 
+    async fn delete_call_log(&self, _message_ids: &[String]) -> Result<()> {
+        Err(Error::Unsupported("deleting calls"))
+    }
+
     async fn chat_message_window(
         &self,
         _chat_id: &str,
@@ -2241,6 +2245,12 @@ impl Remote for Graph {
 
     async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {
         Ok(Messages::new(self.session()).list_call_logs().await?)
+    }
+
+    async fn delete_call_log(&self, message_ids: &[String]) -> Result<()> {
+        Ok(Messages::new(self.session())
+            .delete_call_log(message_ids)
+            .await?)
     }
 
     async fn chat_message_window(
