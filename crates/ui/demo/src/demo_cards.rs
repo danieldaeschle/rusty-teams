@@ -16,6 +16,7 @@ pub fn behaviour_cards() -> Vec<Value> {
         people_card(),
         text_runs_card(),
         layout_card(),
+        columns_card(),
         fallback_card(),
         target_width_card(),
         table_card(),
@@ -227,6 +228,37 @@ fn layout_card() -> Value {
                 {"type": "Column", "width": "stretch", "style": "good", "items": [{"type": "TextBlock", "text": "Second column"}]}
             ]},
             {"type": "Image", "url": CARD_ICON_URL, "altText": "Hover for alt text", "size": "small", "horizontalAlignment": "center", "backgroundColor": "#FFB0B0B0"}
+        ]
+    })
+}
+
+fn columns_card() -> Value {
+    let text = |text: &str| json!([{"type": "TextBlock", "text": text}]);
+    json!({
+        "type": "AdaptiveCard",
+        "body": [
+            {"type": "TextBlock", "weight": "bolder", "text": "Column gaps, lines and empty columns"},
+            {"type": "ColumnSet", "columns": [
+                {"type": "Column", "width": "auto", "items": text("Berlin")},
+                {"type": "Column", "width": "auto", "separator": true, "spacing": "large", "items": text("Oslo")},
+                {"type": "Column", "width": "auto", "separator": true, "spacing": "large", "items": text("Porto")}
+            ]},
+            {"type": "ColumnSet", "columns": [
+                {"type": "Column", "width": "stretch", "style": "emphasis", "items": text("No gap")},
+                {"type": "Column", "width": "stretch", "style": "accent", "spacing": "none", "items": text("after this")},
+                {"type": "Column", "width": "stretch", "style": "good", "spacing": "extraLarge", "items": text("Wide gap")}
+            ]},
+            {"type": "ColumnSet", "columns": [
+                {"type": "Column", "width": "4px", "style": "attention"},
+                {"type": "Column", "width": "stretch", "items": [
+                    {"type": "TextBlock", "weight": "bolder", "text": "Build failed"},
+                    {"type": "TextBlock", "spacing": "none", "isSubtle": true, "text": "The colour is an empty column"}
+                ]}
+            ]},
+            {"type": "ColumnSet", "columns": [
+                {"type": "Column", "width": "stretch"},
+                {"type": "Column", "width": "auto", "items": text("Pushed right by an empty column")}
+            ]}
         ]
     })
 }

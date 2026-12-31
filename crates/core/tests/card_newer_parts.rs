@@ -1,4 +1,4 @@
-use teams_core::{AdaptiveCard, CardActionKind, CardElement};
+use teams_core::{AdaptiveCard, CardActionKind, CardElement, CardSpacing};
 
 #[test]
 fn a_person_in_a_card_is_shown_and_read_as_text() {
@@ -42,6 +42,69 @@ fn a_popover_button_opens_its_content_with_the_inputs_inside() {
     );
     let clickable: Vec<bool> = card.actions.iter().map(|one| one.is_clickable()).collect();
     assert_eq!(clickable, [true, false, true, false]);
+}
+
+#[test]
+fn columns_keep_their_gap_their_line_and_their_empty_neighbours() {
+    let card = r#"{"type": "AdaptiveCard", "body": [
+        {"type": "ColumnSet", "columns": [
+            {"type": "Column", "width": "stretch"},
+            {"type": "Column", "separator": true, "spacing": "large", "items": [{"type": "TextBlock", "text": "total"}]},
+            {"type": "Column", "items": []},
+            {"type": "Column", "style": "accent", "items": [{"type": "Hologram"}], "fallback": "drop"},
+            {"type": "Hologram"},
+            null
+        ]},
+        {"type": "ColumnSet", "columns": [
+            {"type": "Column", "items": [{"type": "TextBlock", "text": ""}]},
+            {"type": "Column", "items": [{"type": "TextBlock", "text": "x", "isVisible": false}]},
+            {"type": "Column", "items": [{"type": "Hologram", "fallback": "drop"}]},
+            {"type": "Column", "items": [{"type": "TextBlock", "text": "right"}]}
+        ]},
+        {"type": "ColumnSet", "columns": [{"type": "Column", "style": "accent"}]},
+        {"type": "ColumnSet", "minHeight": "6px", "columns": [{"type": "Column"}]},
+        {"type": "ColumnSet", "columns": [{"type": "Column"}, {"type": "Column", "items": []}]}
+    ]}"#;
+    let card = AdaptiveCard::parse(card).unwrap();
+    assert_eq!(
+        card.items.len(),
+        4,
+        "a set of only empty columns is left out"
+    );
+    let CardElement::Columns { columns, .. } = &card.items[0].element else {
+        panic!("a column set");
+    };
+    let gaps: Vec<_> = columns
+        .iter()
+        .map(|column| (column.items.len(), column.separator, column.spacing))
+        .collect();
+    assert_eq!(
+        gaps,
+        [
+            (0, false, CardSpacing::Default),
+            (1, true, CardSpacing::Large),
+            (0, false, CardSpacing::Default)
+        ]
+    );
+    let CardElement::Columns { columns, .. } = &card.items[1].element else {
+        panic!("a column set");
+    };
+    assert_eq!(
+        columns.len(),
+        4,
+        "blank, hidden and dropped items leave their column"
+    );
+}
+
+#[test]
+fn a_column_with_only_unknown_items_gives_way_to_the_fallback() {
+    let columns = r#"[{"type": "Column", "style": "accent", "items": [{"type": "Hologram"}]}]"#;
+    let card = format!(
+        r#"{{"type": "AdaptiveCard", "fallbackText": "Open it elsewhere", "body": [
+            {{"type": "ColumnSet", "columns": {columns}}}]}}"#
+    );
+    let card = AdaptiveCard::parse(&card).unwrap();
+    assert_eq!(card.plain_text().unwrap(), "Open it elsewhere");
 }
 
 #[test]
