@@ -682,6 +682,7 @@ fn main() {
             views::custom_keys::load(&store);
             bind_keys(cx);
             keyboard_layout::follow_layout_changes(cx);
+            crate::views::shortcuts::follow_layout_changes(cx);
             let mut opened: Vec<_> = sessions
                 .into_iter()
                 .map(|session| OpenedAccount::new(session, arguments.channels_tab, cx))
