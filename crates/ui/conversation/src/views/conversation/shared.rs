@@ -7455,6 +7455,7 @@ mod tests {
         use std::sync::Arc;
         use store::Store;
         cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_reduce_motion(true));
         let store = Arc::new(Store::open_in_memory().unwrap());
         crate::demo::seed(&store);
         let (handle, view) = cx.update(|cx| {
