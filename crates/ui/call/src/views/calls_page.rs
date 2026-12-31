@@ -214,6 +214,8 @@ fn call_row(
             let chat_row = menu_row.clone();
             let dial_state = menu_state.clone();
             let dial_row = menu_row.clone();
+            let delete_state = menu_state.clone();
+            let delete_row = menu_row.clone();
             popup
                 .when(can_call_back, |popup| {
                     popup.item(
@@ -251,6 +253,15 @@ fn call_row(
                             }),
                     )
                 })
+                .item(
+                    PopupMenuItem::new(tr("common.delete"))
+                        .icon(menu_icon(IconName::Delete))
+                        .on_click(move |_, _, cx| {
+                            delete_state.update(cx, |state, cx| {
+                                state.delete_call_from_history(&delete_row, cx)
+                            });
+                        }),
+                )
         })
         .into_any_element()
 }
@@ -467,7 +478,14 @@ impl CallsPage {
                     (this.app).update(cx, |state, cx| state.set_call_history_query(&query, cx));
                 }
             }),
-            cx.subscribe(&app, |_, _, event: &AppEvent, cx| {
+            cx.subscribe(&app, |this, app, event: &AppEvent, cx| {
+                if matches!(event, AppEvent::CallHistory) {
+                    let state = app.read(cx);
+                    let deleted = |row: &CallRow| state.call_is_deleted(row);
+                    if this.details.as_ref().is_some_and(deleted) {
+                        this.details = None;
+                    }
+                }
                 if calls_event(event) {
                     cx.notify();
                 }
@@ -1004,7 +1022,8 @@ mod tests {
     use std::sync::Arc;
 
     use gpui_kit::{
-        AppContext as _, Modifiers, TestAppContext, VisualTestContext, WindowOptions, px, size,
+        AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowOptions,
+        px, size,
     };
     use store::Store;
 
@@ -1057,6 +1076,50 @@ mod tests {
         assert!(visual.debug_bounds(CALLS_SPEED_DIAL_TAG).is_some());
         click(&mut visual, CALLS_SPEED_DIAL_TOGGLE_TAG);
         assert!(visual.debug_bounds(CALLS_SPEED_DIAL_TAG).is_none());
+    }
+
+    #[gpui_kit::test]
+    fn the_details_of_a_call_close_when_that_call_is_deleted(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.new(|_| AppState::new(store, mode));
+        app.update(cx, |state, cx| {
+            state.refresh_call_history(cx);
+            state.rebuild_calls_list(cx);
+        });
+        let page_app = app.clone();
+        let (handle, _) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| CallsPage::new(page_app, window, cx))
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1400.), px(900.)));
+        visual.run_until_parked();
+        let row = visual.debug_bounds("call-demo-call-2").unwrap();
+        visual.simulate_click(row.center(), Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(CALLS_DETAILS_TAG).is_some());
+        // Delete is the last item of the menu.
+        let delete = |visual: &mut VisualTestContext, tag: &'static str| {
+            let position = visual.debug_bounds(tag).expect(tag).center();
+            visual.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
+            visual.simulate_mouse_up(position, MouseButton::Right, Modifiers::default());
+            visual.run_until_parked();
+            visual.simulate_keystrokes("up enter");
+            visual.run_until_parked();
+        };
+        delete(&mut visual, "call-demo-call-1");
+        assert!(visual.debug_bounds("call-demo-call-1").is_none());
+        assert!(visual.debug_bounds(CALLS_DETAILS_TAG).is_some());
+        delete(&mut visual, "call-demo-call-2");
+        assert!(visual.debug_bounds("call-demo-call-2").is_none());
+        assert!(visual.debug_bounds(CALLS_DETAILS_TAG).is_none());
     }
 
     #[gpui_kit::test]

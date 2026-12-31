@@ -1569,6 +1569,11 @@ impl Remote for Handle {
         Ok(())
     }
 
+    async fn delete_call_log(&self, message_ids: &[String]) -> Result<()> {
+        self.record(format!("call deleted {}", message_ids.join(" ")));
+        Ok(())
+    }
+
     async fn mark_all_activity_read(&self, _now_ms: i64) -> Result<()> {
         self.record("activity all read".to_owned());
         Ok(())

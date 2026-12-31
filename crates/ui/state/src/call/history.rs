@@ -151,6 +151,7 @@ pub fn demo_call_log(now: DateTime<Utc>) -> Vec<CallLogEntry> {
                  peer: Option<(&str, &str)>,
                  thread_id: Option<&str>| CallLogEntry {
         call_id: id.to_owned(),
+        message_ids: vec![id.to_owned()],
         started_at: now - Duration::minutes(minutes_ago),
         duration_seconds,
         direction,
@@ -236,10 +237,7 @@ pub fn demo_call_log(now: DateTime<Utc>) -> Vec<CallLogEntry> {
 impl AppState {
     pub fn refresh_call_history(&mut self, cx: &mut Context<Self>) {
         if self.mode.demo {
-            self.call_history = demo_call_log(Utc::now());
-            self.calls_list.invalidate();
-            cx.emit(AppEvent::CallHistory);
-            cx.notify();
+            self.show_call_history(demo_call_log(Utc::now()), cx);
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -250,10 +248,8 @@ impl AppState {
         cx.spawn(async move |this, cx| match receiver.await {
             Ok(Ok((entries, ends_early))) => {
                 this.update(cx, |state, cx| {
-                    state.call_history = entries;
                     state.calls_list.set_ends_early(ends_early);
-                    cx.emit(AppEvent::CallHistory);
-                    cx.notify();
+                    state.show_call_history(entries, cx);
                 })
                 .ok();
             }
@@ -264,6 +260,62 @@ impl AppState {
             Err(_) => {}
         })
         .detach();
+    }
+
+    fn show_call_history(&mut self, mut entries: Vec<CallLogEntry>, cx: &mut Context<Self>) {
+        entries.retain(|entry| !self.deleted_calls.contains(&entry.call_id));
+        self.call_history = entries;
+        self.calls_list.invalidate();
+        cx.emit(AppEvent::CallHistory);
+        cx.notify();
+    }
+
+    pub fn call_is_deleted(&self, row: &CallRow) -> bool {
+        self.deleted_calls.contains(&row.key)
+    }
+
+    /// Without a question before it, as in Teams.
+    pub fn delete_call_from_history(&mut self, row: &CallRow, cx: &mut Context<Self>) {
+        if self.mode.read_only {
+            let notice = app_base::ui_locale::tr("conversation.notice.read_only_nothing_changed");
+            self.raise_notice(notice, None, cx);
+            return;
+        }
+        let engine = self.engine.clone();
+        if engine.is_none() && !self.mode.demo {
+            return;
+        }
+        let Some(position) = (self.call_history.iter()).position(|entry| entry.call_id == row.key)
+        else {
+            return;
+        };
+        let mut entries = std::mem::take(&mut self.call_history);
+        let deleted = entries.remove(position);
+        self.deleted_calls.insert(deleted.call_id.clone());
+        self.show_call_history(entries, cx);
+        let Some(engine) = engine else {
+            return;
+        };
+        let message_ids = deleted.message_ids.clone();
+        self.run_chat_action(
+            app_base::ui_locale::tr("common.delete"),
+            async move { engine.delete_call_log(&message_ids).await },
+            move |state, cx| {
+                state.restore_deleted_call(deleted, cx);
+                // Teams may have marked one of several messages, then the call is gone after all.
+                state.refresh_call_history(cx);
+            },
+            |_, _| {},
+            cx,
+        );
+    }
+
+    fn restore_deleted_call(&mut self, call: CallLogEntry, cx: &mut Context<Self>) {
+        self.deleted_calls.remove(&call.call_id);
+        let mut entries = std::mem::take(&mut self.call_history);
+        entries.push(call);
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.started_at));
+        self.show_call_history(entries, cx);
     }
 
     pub fn refresh_call_history_after_call(&mut self, cx: &mut Context<Self>) {
@@ -337,6 +389,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
+    use gpui_kit::AppContext as _;
     use store::MemberRecord;
 
     use super::*;
@@ -344,6 +397,7 @@ mod tests {
     fn entry(direction: CallDirection, outcome: CallOutcome, seconds: Option<i64>) -> CallLogEntry {
         CallLogEntry {
             call_id: "c".into(),
+            message_ids: vec!["1".into()],
             started_at: Utc.with_ymd_and_hms(2026, 10, 9, 8, 0, 0).unwrap(),
             duration_seconds: seconds,
             direction,
@@ -460,6 +514,65 @@ mod tests {
         let list = rows(&[missed], &[]);
         assert_eq!(list[0].time_label, "08:00");
         assert!(list[0].missed);
+    }
+
+    fn demo_state(cx: &mut gpui_kit::TestAppContext) -> gpui_kit::Entity<AppState> {
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let mode = crate::app_state::Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let app = cx.new(|_| AppState::new(store, mode));
+        app.update(cx, |state, cx| state.refresh_call_history(cx));
+        app
+    }
+
+    fn row_of(state: &AppState, index: usize) -> CallRow {
+        rows(&state.call_history[index..=index], &[]).remove(0)
+    }
+
+    fn call_ids(state: &AppState) -> Vec<String> {
+        let entries = state.call_history.iter();
+        entries.map(|entry| entry.call_id.clone()).collect()
+    }
+
+    #[gpui_kit::test]
+    fn a_deleted_call_stays_away_when_the_history_loads_again(cx: &mut gpui_kit::TestAppContext) {
+        demo_state(cx).update(cx, |state, cx| {
+            let mut left = call_ids(state);
+            let row = row_of(state, 1);
+            assert!(!state.call_is_deleted(&row));
+            state.delete_call_from_history(&row, cx);
+            assert!(state.call_is_deleted(&row));
+            assert_eq!(left.remove(1), row.key);
+            assert_eq!(call_ids(state), left);
+            state.refresh_call_history(cx);
+            assert_eq!(call_ids(state), left);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_call_that_teams_does_not_delete_comes_back_to_its_place(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        demo_state(cx).update(cx, |state, cx| {
+            let all = call_ids(state);
+            let (row, call) = (row_of(state, 2), state.call_history[2].clone());
+            state.delete_call_from_history(&row, cx);
+            state.restore_deleted_call(call, cx);
+            assert!(!state.call_is_deleted(&row));
+            assert_eq!(call_ids(state), all);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn read_only_mode_deletes_no_call(cx: &mut gpui_kit::TestAppContext) {
+        demo_state(cx).update(cx, |state, cx| {
+            let all = call_ids(state);
+            state.mode.read_only = true;
+            state.delete_call_from_history(&row_of(state, 0), cx);
+            assert_eq!(call_ids(state), all);
+        });
     }
 
     #[test]

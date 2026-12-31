@@ -261,6 +261,7 @@ mod tests {
     fn call(id: &str) -> CallLogEntry {
         CallLogEntry {
             call_id: id.into(),
+            message_ids: vec![id.into()],
             started_at: now() - Duration::hours(3),
             duration_seconds: Some(60),
             direction: CallDirection::Outgoing,

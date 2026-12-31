@@ -2938,6 +2938,16 @@ async fn activity_feed_is_stored_and_marked_read_like_teams() {
         "a fetch from before the DELETE does not bring it back"
     );
 }
+
+#[tokio::test]
+async fn deleting_a_call_names_all_its_messages() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let messages = ["1".to_owned(), "2".to_owned()];
+    engine.delete_call_log(&messages).await.unwrap();
+    assert_eq!(fake.calls().last().unwrap(), "call deleted 1 2");
+}
+
 async fn stored_feed_unread(fake: &Arc<Fake>, engine: &SyncEngine<Handle>) {
     fake.activity_feed.lock().unwrap().items[0].read_flag = true;
     engine.refresh_sidebar().await.unwrap();

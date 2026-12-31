@@ -197,6 +197,11 @@ impl<R: Remote> SyncEngine<R> {
         Ok((calls, ends_early))
     }
 
+    /// Takes a call out of the history, on every device of the account.
+    pub async fn delete_call_log(&self, message_ids: &[String]) -> Result<()> {
+        self.remote.delete_call_log(message_ids).await
+    }
+
     pub async fn pinbar(&self, conversation_id: &str) -> Result<Pinbar> {
         match self.resolve_stored(conversation_id)? {
             Conversation::Chat => {

@@ -164,6 +164,24 @@ async fn activities_are_marked_and_removed_as_teams_does() {
 }
 
 #[tokio::test]
+async fn a_call_is_deleted_as_teams_does() {
+    let log = json!({"callId": "call", "callState": "missed"}).to_string();
+    let recorder = Recorder::answering(json!({"properties": {"call-log": log}}));
+    Messages::with_transport(&recorder, "emea")
+        .delete_call_log(&["42".to_owned()])
+        .await
+        .unwrap();
+    let request = recorder.write();
+    check("delete a call from the history", &request);
+    let body = request.body.unwrap();
+    let written: Value = serde_json::from_str(body["call-log"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        written,
+        json!({"callId": "call", "callState": "missed", "isDeleted": true})
+    );
+}
+
+#[tokio::test]
 async fn messages_are_written_as_teams_does() {
     let chat = ConversationRef::chat(CHAT);
     macro_rules! sent {
