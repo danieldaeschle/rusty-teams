@@ -722,7 +722,6 @@ tray:
   return_to_call: "Повернутися до виклику з контактом %{actor}"
   open: Відкрити
   quit: Вийти
-  hide_icon: "Приховати цей значок"
   do_not_disturb: Не турбувати
   notifications: Сповіщення
   mute_sound: Вимкнути звук

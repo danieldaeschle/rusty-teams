@@ -722,7 +722,6 @@ tray:
   return_to_call: "الرجوع إلى الاتصال مع %{actor}"
   open: فتح
   quit: إنهاء
-  hide_icon: "إخفاء هذه الأيقونة"
   do_not_disturb: لا تُزعجني
   notifications: الإشعارات
   mute_sound: كتم الصوت

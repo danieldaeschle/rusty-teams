@@ -722,7 +722,6 @@ tray:
   return_to_call: "Вернуться в звонок с абонентом %{actor}"
   open: Открыть
   quit: Выход
-  hide_icon: "Скрыть этот значок"
   do_not_disturb: Не беспокоить
   notifications: Уведомления
   mute_sound: Выключить звук

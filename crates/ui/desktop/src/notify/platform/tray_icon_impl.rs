@@ -22,7 +22,6 @@ const ID_ALL_EVENTS: &str = "calendar:all";
 #[cfg(target_os = "macos")]
 const ID_MEETING_PREFIX: &str = "meeting:";
 const ID_NOTIFICATIONS: &str = "notifications";
-const ID_HIDE_ICON: &str = "hide_icon";
 const ID_QUIT: &str = "quit";
 const ID_RESET_STATUS: &str = "status:reset";
 
@@ -47,7 +46,6 @@ pub struct Tray {
     duration_menu: Submenu,
     reset: MenuItem,
     notifications: MenuItem,
-    hide_icon: MenuItem,
     quit: MenuItem,
     /// The app icon before the presence dot goes on.
     base: image::RgbaImage,
@@ -176,8 +174,6 @@ impl Tray {
             true,
             None,
         );
-        let hide_icon =
-            MenuItem::with_id(ID_HIDE_ICON, tray_menu_label("tray.hide_icon"), true, None);
         let quit = MenuItem::with_id(ID_QUIT, tray_menu_label("tray.quit"), true, None);
         let menu = Menu::new();
         menu.append_items(&[
@@ -186,7 +182,6 @@ impl Tray {
             &status,
             &notifications,
             &PredefinedMenuItem::separator(),
-            &hide_icon,
             &quit,
         ])
         .ok()?;
@@ -207,7 +202,6 @@ impl Tray {
             duration_menu,
             reset,
             notifications,
-            hide_icon,
             quit,
             base,
             presence: Cell::new(presence.kind),
@@ -233,7 +227,6 @@ impl Tray {
         let _ = self
             .notifications
             .set_text(tray_menu_label("tray.notifications"));
-        let _ = self.hide_icon.set_text(tray_menu_label("tray.hide_icon"));
         let _ = self.quit.set_text(tray_menu_label("tray.quit"));
         let _ = self.reset.set_text(tray_status::reset_label());
         let _ = self
@@ -274,7 +267,6 @@ impl Tray {
                 #[cfg(target_os = "macos")]
                 ID_ALL_EVENTS => TrayCommand::AllEvents,
                 ID_NOTIFICATIONS => TrayCommand::Notifications,
-                ID_HIDE_ICON => TrayCommand::HideIcon,
                 ID_QUIT => TrayCommand::Quit,
                 ID_RESET_STATUS => TrayCommand::ResetStatus,
                 other => {

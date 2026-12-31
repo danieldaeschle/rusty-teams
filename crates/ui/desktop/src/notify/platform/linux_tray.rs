@@ -29,7 +29,6 @@ const SYMBOLIC_GLYPH: &str = include_str!("tray-symbolic.svg");
 struct Labels {
     open: String,
     notifications: String,
-    hide_icon: String,
     quit: String,
     duration: String,
     reset: String,
@@ -41,7 +40,6 @@ impl Labels {
         Labels {
             open: tr("tray.open"),
             notifications: tr("tray.notifications"),
-            hide_icon: tr("tray.hide_icon"),
             quit: tr("tray.quit"),
             duration: tray_status::duration_menu_label(),
             reset: tray_status::reset_label(),
@@ -186,12 +184,6 @@ impl ksni::Tray for Item {
             }
             .into(),
             MenuItem::Separator,
-            StandardItem {
-                label: menu_label(&self.labels.hide_icon),
-                activate: Box::new(|item: &mut Self| item.send(TrayCommand::HideIcon)),
-                ..Default::default()
-            }
-            .into(),
             StandardItem {
                 label: menu_label(&self.labels.quit),
                 icon_name: "application-exit".into(),

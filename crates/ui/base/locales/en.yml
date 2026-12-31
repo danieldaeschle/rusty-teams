@@ -722,7 +722,6 @@ tray:
   return_to_call: "Return to call with %{actor}"
   open: Open
   quit: Quit
-  hide_icon: "Hide this icon"
   do_not_disturb: Do not disturb
   notifications: Notifications
   mute_sound: Mute sound

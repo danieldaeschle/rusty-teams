@@ -722,7 +722,6 @@ tray:
   return_to_call: "Návrat k hovoru s %{actor}"
   open: Otvoriť
   quit: Ukončiť
-  hide_icon: "Skryť túto ikonu"
   do_not_disturb: Nerušiť
   notifications: Upozornenia
   mute_sound: Stíšiť zvuk

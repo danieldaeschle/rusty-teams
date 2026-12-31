@@ -1235,19 +1235,20 @@ fn a_conversation_the_user_asks_for_brings_the_main_window_back_from_the_tray(
 fn the_tray_menu_opens_settings_in_a_window_closed_into_the_tray(cx: &mut TestAppContext) {
     running_app(cx);
     let center = cx.update(|cx| notification_center(cx).unwrap());
-    for hide_icon in [false, true] {
-        cx.update(main_window::hide);
-        cx.run_until_parked();
-        assert!(cx.update(|cx| main_window::is_hidden(cx)));
-        center.update(cx, |center, cx| match hide_icon {
-            true => center.hide_tray_icon(cx),
-            false => center.show_settings(SettingsSection::Notifications, cx),
-        });
-        cx.run_until_parked();
-        assert!(!cx.update(|cx| main_window::is_hidden(cx)));
-        let open = with_main_root(cx, |root, cx| root.shown.read(cx).settings_open());
-        assert!(open, "hide the icon: {hide_icon}");
-    }
+    cx.update(main_window::hide);
+    cx.run_until_parked();
+    assert!(cx.update(|cx| main_window::is_hidden(cx)));
+
+    center.update(cx, |center, cx| {
+        center.show_settings(SettingsSection::Notifications, cx)
+    });
+    cx.run_until_parked();
+
+    assert!(!cx.update(|cx| main_window::is_hidden(cx)));
+    assert!(with_main_root(cx, |root, cx| root
+        .shown
+        .read(cx)
+        .settings_open()));
 }
 
 #[gpui_kit::test]

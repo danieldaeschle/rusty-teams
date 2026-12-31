@@ -722,7 +722,6 @@ tray:
   return_to_call: "%{actor} 님과의 통화로 돌아가기"
   open: "열기"
   quit: "끝내기"
-  hide_icon: "이 아이콘 숨기기"
   do_not_disturb: "방해 금지"
   notifications: "알림"
   mute_sound: "소리 끄기"

@@ -722,7 +722,6 @@ tray:
   return_to_call: "返回到与 %{actor} 的通话"
   open: 打开
   quit: 退出
-  hide_icon: "隐藏此图标"
   do_not_disturb: 请勿打扰
   notifications: 通知
   mute_sound: 静音

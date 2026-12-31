@@ -20,7 +20,7 @@ Run on a real Mac (`.app` from `scripts/build-macos.sh` or a release zip). Unit 
 
 ## Desktop integration
 
-1. Menu-bar tray icon appears; Open / presence / Quit work. "Hide this icon" removes it and opens Settings → General, also when the window was closed into the tray; the switch there brings it back.
+1. Menu-bar tray icon appears; Open / presence / Quit work.
 2. Settings → General → Close to tray: close hides/reopens via the tray (new window path like Linux).
 3. Settings → Notifications → "Use system notifications" on, then "Send test notification": macOS asks for permission and shows the test.
 4. A chat message, a message reminder that comes due, a calendar invitation and a followed person's status each show in Notification Center. A click opens the message, the event or the chat. A new message of the same chat leaves the reminder there.
