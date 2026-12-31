@@ -214,9 +214,14 @@ impl SettingsDialog {
             .detach();
             self.mcp = Some(mcp);
         }
-        if section == SettingsSection::Agents && self.agents.is_none() {
-            self.agents = crate::agents::runs_handle(cx)
-                .map(|runs| cx.new(|cx| AgentsSettings::new(runs, cx)));
+        if section == SettingsSection::Agents {
+            match &self.agents {
+                Some(agents) => agents.update(cx, |agents, _| agents.forget_results()),
+                None => {
+                    self.agents = crate::agents::runs_handle(cx)
+                        .map(|runs| cx.new(|cx| AgentsSettings::new(runs, cx)));
+                }
+            }
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if section == SettingsSection::General {

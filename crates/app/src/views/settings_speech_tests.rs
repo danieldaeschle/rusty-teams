@@ -14,7 +14,7 @@ use crate::layout_guard::frames::collect;
 use crate::settings_section::SettingsSection;
 use state::presence_follow::FollowedPerson;
 
-const PAGES: [(SettingsSection, &str); 14] = [
+const PAGES: [(SettingsSection, &str); 15] = [
     (SettingsSection::General, "General"),
     (SettingsSection::Accounts, "Accounts and orgs"),
     (SettingsSection::Privacy, "Privacy"),
@@ -26,6 +26,7 @@ const PAGES: [(SettingsSection, &str); 14] = [
     (SettingsSection::Calendar, "Calendar"),
     (SettingsSection::CalendarAccounts, "Calendar accounts"),
     (SettingsSection::Devices, "Devices"),
+    (SettingsSection::Agents, "Agents"),
     (SettingsSection::Mcp, "MCP"),
     (SettingsSection::Help, "Help"),
     (SettingsSection::About, "About"),

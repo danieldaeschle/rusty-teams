@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_heading, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
@@ -60,11 +61,13 @@ impl AgentsPanel {
         let session_id = follow_up.session_id.clone();
         let conversation_id = follow_up.conversation_id.clone();
         let runs = self.runs.clone();
+        let text = format!("{title}{}", follow_up.step());
         h_flex()
             .id(format!(
                 "agent-follow-up-row:{}:{}",
                 follow_up.session_id, follow_up.conversation_id
             ))
+            .group_named(text.clone())
             .mx(px(6.))
             .px(px(10.))
             .py(px(4.))
@@ -76,7 +79,7 @@ impl AgentsPanel {
                     .min_w(px(0.))
                     .text_size(theme::text_small())
                     .text_color(theme::text_muted())
-                    .child(format!("{title}{}", follow_up.step())),
+                    .child(text),
             )
             .child(
                 div()
@@ -84,13 +87,14 @@ impl AgentsPanel {
                         "agent-follow-up-cancel:{}:{}",
                         follow_up.session_id, follow_up.conversation_id
                     ))
+                    .button_named(tr("agents.panel.cancel_follow_up"))
                     .flex_none()
                     .cursor_pointer()
                     .text_size(theme::text_small())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::accent_text())
                     .child(tr("agents.panel.cancel_follow_up"))
-                    .on_click(move |_, _, cx| {
+                    .on_press(move |_, _, cx| {
                         runs.update(cx, |runs, cx| {
                             runs.cancel_follow_up(&session_id, &conversation_id, cx)
                         });
@@ -100,6 +104,7 @@ impl AgentsPanel {
 
     fn row(&self, run: &AgentRun, cx: &mut Context<Self>) -> Stateful<Div> {
         let shown = run.clone();
+        let title = format!("{} - {}", run.action_label, run.chat_title);
         let status = match &run.state {
             RunState::Running => div().mt(px(2.)).child(spinner(STATUS_ICON)),
             RunState::Done => {
@@ -130,8 +135,14 @@ impl AgentsPanel {
                 .text_color(theme::accent_text())
                 .child(tr("agents.panel.show"))
         };
+        // Drawn as an icon only.
+        let failed = match run.state {
+            RunState::Failed { .. } => tr("agents.run.failed"),
+            _ => String::new(),
+        };
         h_flex()
             .id(("agent-run-row", run.id as usize))
+            .button_named(joined([title.clone(), failed, run.shown_step()]))
             .mx(px(6.))
             .px(px(10.))
             .py(px(8.))
@@ -151,7 +162,7 @@ impl AgentsPanel {
                             .truncate()
                             .text_size(theme::text_label())
                             .text_color(theme::text())
-                            .child(format!("{} - {}", run.action_label, run.chat_title)),
+                            .child(title),
                     )
                     .child(
                         div()
@@ -162,12 +173,12 @@ impl AgentsPanel {
                     ),
             )
             .child(trailing.flex_none())
-            .on_click(cx.listener(move |this, _, _, cx| this.show(&shown, cx)))
+            .on_press(cx.listener(move |this, _, _, cx| this.show(&shown, cx)))
     }
 }
 
-fn section_header(title: String) -> Div {
-    div()
+fn section_header(title: String) -> Stateful<Div> {
+    read_heading(title.clone(), title)
         .truncate()
         .px(px(16.))
         .pt(px(8.))
@@ -175,7 +186,6 @@ fn section_header(title: String) -> Div {
         .text_size(theme::text_caption())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_faint())
-        .child(title)
 }
 
 pub fn split_runs(runs: Vec<&AgentRun>) -> (Vec<&AgentRun>, Vec<&AgentRun>) {
@@ -258,15 +268,14 @@ impl Render for AgentsPanel {
                 })
                 .when(empty, |list| {
                     list.child(
-                        div()
+                        read_text("agents-empty", tr("agents.panel.empty"))
                             .debug_selector(|| AGENTS_EMPTY.into())
                             .w_full()
                             .py(px(EMPTY_PAD_Y))
                             .px(px(24.))
                             .text_center()
                             .text_size(theme::text_label())
-                            .text_color(theme::text_muted())
-                            .child(tr("agents.panel.empty")),
+                            .text_color(theme::text_muted()),
                     )
                 });
         with_top_edge(list, &self.scroll, AGENTS_SCROLL_DIVIDER)
