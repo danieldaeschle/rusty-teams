@@ -239,7 +239,7 @@ fn overlay_options(role: Role, rect: ScreenRect, scale: f32) -> WindowOptions {
 impl CallWindows {
     /// Points at a main window reopened from the tray.
     pub fn attach_main_window(&mut self, window: &Window) {
-        self.main_native = platform::native_handle(window);
+        self.main_native = platform::call_window_handle(window);
     }
 
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -255,7 +255,7 @@ impl CallWindows {
         let gallery_saved = saved_position(GALLERY_POSITION_KEY, cx);
         let windows = CallWindows {
             app,
-            main_native: platform::native_handle(window),
+            main_native: platform::call_window_handle(window),
             stage: None,
             preview: None,
             stage_native: None,
@@ -630,7 +630,7 @@ impl CallWindows {
             let stage = opened.ok().map(|(handle, _)| handle);
             let native = stage.and_then(|stage| {
                 stage
-                    .update(cx, |_, window, _| platform::native_handle(window))
+                    .update(cx, |_, window, _| platform::call_window_handle(window))
                     .ok()
                     .flatten()
             });
@@ -1128,7 +1128,7 @@ impl CallWindows {
             let placed = opened.ok().map(|handle| {
                 let handle = AnyWindowHandle::from(handle);
                 let native = handle
-                    .update(cx, |_, window, _| platform::native_handle(window))
+                    .update(cx, |_, window, _| platform::call_window_handle(window))
                     .ok()
                     .flatten();
                 if let Some(native) = native {

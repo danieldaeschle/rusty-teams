@@ -25,6 +25,8 @@ mod linux_tray;
 mod macos_audio_device;
 #[cfg(target_os = "macos")]
 mod macos_badge;
+#[cfg(target_os = "macos")]
+mod macos_windows;
 #[cfg(not(windows))]
 mod stub;
 #[cfg(target_os = "linux")]
@@ -40,6 +42,12 @@ pub use linux_notifications::{
 pub use linux_tray::Tray;
 #[cfg(target_os = "macos")]
 pub use macos_badge::{LauncherBadge, is_bundled};
+#[cfg(target_os = "macos")]
+pub use macos_windows::*;
+/// The handle of a window that belongs to a call. On a Mac only those have one: the cards of
+/// notifications are placed through GPUI there.
+#[cfg(not(target_os = "macos"))]
+pub use native_handle as call_window_handle;
 #[cfg(not(windows))]
 pub use stub::*;
 
