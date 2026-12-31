@@ -1482,6 +1482,27 @@ impl Remote for Handle {
         Ok(None)
     }
 
+    async fn add_channel_tab(
+        &self,
+        team_id: &str,
+        channel_id: &str,
+        tab: &teams_core::NewTab,
+    ) -> Result<Option<String>> {
+        self.record(format!("add tab {team_id} {channel_id} {}", tab.name));
+        Ok(Some("tab-new".to_owned()))
+    }
+
+    async fn rename_channel_tab(
+        &self,
+        team_id: &str,
+        channel_id: &str,
+        tab_id: &str,
+        name: &str,
+    ) -> Result<()> {
+        self.record(format!("rename tab {team_id} {channel_id} {tab_id} {name}"));
+        Ok(())
+    }
+
     async fn pin_message(&self, chat_id: &str, message_id: &str) -> Result<()> {
         self.record(format!("pin {chat_id} {message_id}"));
         Ok(())

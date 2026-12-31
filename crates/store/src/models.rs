@@ -504,6 +504,8 @@ impl ChannelLock {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ChannelAccess {
     pub can_leave: bool,
+    /// May add, rename and remove tabs.
+    pub change_tabs: bool,
     pub post_lock: Option<ChannelLock>,
     pub reply_lock: Option<ChannelLock>,
 }

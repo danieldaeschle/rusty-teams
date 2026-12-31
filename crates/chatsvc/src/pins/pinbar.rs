@@ -78,6 +78,38 @@ pub enum TabTarget {
     },
 }
 
+/// The app that shows a tab, with the ID and address it shows.
+pub struct TabContent<'a> {
+    pub app_id: String,
+    pub entity_id: Option<&'a str>,
+    pub url: &'a str,
+}
+
+impl TabTarget {
+    pub fn content(&self) -> TabContent<'_> {
+        if let TabTarget::File {
+            object_id,
+            url,
+            extension,
+            ..
+        } = self
+            && let Some(viewer) = file_tab_viewer(extension)
+        {
+            return TabContent {
+                app_id: format!("{FILE_APP}.{viewer}"),
+                entity_id: Some(object_id),
+                url,
+            };
+        }
+        let (TabTarget::Link(url) | TabTarget::File { url, .. }) = self;
+        TabContent {
+            app_id: WEBSITE_APP.to_owned(),
+            entity_id: None,
+            url,
+        }
+    }
+}
+
 /// The part of Teams that shows this kind of file in a tab. `None` where Teams has none.
 pub fn file_tab_viewer(extension: &str) -> Option<&'static str> {
     Some(match extension.to_ascii_lowercase().as_str() {
@@ -105,33 +137,26 @@ pub fn file_site_url(file_url: &str) -> Option<String> {
 }
 
 pub fn add_tab_body(chat_id: &str, tab: &NewTab, position: usize) -> Value {
-    let link = |url: &str| {
+    let content = tab.target.content();
+    let app_id = &content.app_id;
+    let (directive, configuration) = match (&tab.target, content.entity_id) {
         (
-            WEBSITE_APP.to_owned(),
-            WEBSITE_DIRECTIVE,
-            json!({"websiteUrl": url}),
-        )
-    };
-    let (app_id, directive, configuration) = match &tab.target {
-        TabTarget::Link(url) => link(url),
-        TabTarget::File {
-            object_id,
-            url,
-            site_url,
-            extension,
-        } => match file_tab_viewer(extension) {
-            Some(viewer) => (
-                format!("{FILE_APP}.{viewer}"),
-                FILE_DIRECTIVE,
-                json!({
-                    "entityId": object_id,
-                    "contentUrl": url,
-                    "websiteUrl": site_url,
-                    "fileType": extension.to_ascii_lowercase(),
-                }),
-            ),
-            None => link(url),
-        },
+            TabTarget::File {
+                site_url,
+                extension,
+                ..
+            },
+            Some(entity_id),
+        ) => (
+            FILE_DIRECTIVE,
+            json!({
+                "entityId": entity_id,
+                "contentUrl": content.url,
+                "websiteUrl": site_url,
+                "fileType": extension.to_ascii_lowercase(),
+            }),
+        ),
+        _ => (WEBSITE_DIRECTIVE, json!({"websiteUrl": content.url})),
     };
     // Teams decodes the names it reads: a bare "%" in one breaks that.
     let name = encode(&tab.name);

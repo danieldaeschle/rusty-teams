@@ -30,6 +30,7 @@ const ADD_BUTTON_SIZE: f32 = 28.;
 /// What the "+" after the tabs needs.
 pub const ADD_TAB_WIDTH: f32 = TAB_GAP + ADD_BUTTON_SIZE;
 pub const ADD_TAB_TAG: &str = "shell/islands/main/add-tab";
+pub const TAB_OVERFLOW_TAG: &str = "shell/islands/main/tab-overflow";
 pub const TITLE_TEXT_SIZE: f32 = 15.;
 pub const HEADER_TITLE_MAX_WIDTH: f32 = 240.;
 
@@ -61,6 +62,12 @@ pub struct TabBarActions {
     pub select: SelectPane,
     pub open: OpenTab,
     pub changes: Option<TabChanges>,
+}
+
+impl TabBarActions {
+    fn add_width(&self) -> f32 {
+        self.changes.as_ref().map_or(0., |_| ADD_TAB_WIDTH)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,15 +182,26 @@ fn header_tab_row() -> Div {
 fn overflow_button(hidden: &[(usize, String)], actions: &TabBarActions) -> impl IntoElement {
     let entries = hidden.to_vec();
     let open = actions.open.clone();
+    let changes = actions.changes.as_ref().map(|changes| changes.menu.clone());
     Button::new("channel-tab-overflow")
+        .debug_selector(|| TAB_OVERFLOW_TAG.into())
         .ghost()
         .compact()
         .label(format!("+{}", hidden.len()))
-        .dropdown_menu(move |menu, _, _| {
+        .dropdown_menu(move |menu, window, cx| {
             entries.iter().fold(menu, |menu, (index, name)| {
                 let (open, index) = (open.clone(), *index);
+                let submenu = changes.clone().map(|changes| {
+                    PopupMenu::build(window, cx, move |popup, window, cx| {
+                        changes(popup, index, window, cx)
+                    })
+                });
+                let entry = match submenu.filter(|submenu| !submenu.read(cx).is_empty()) {
+                    Some(submenu) => PopupMenuItem::submenu(name.clone(), submenu),
+                    None => PopupMenuItem::new(name.clone()),
+                };
                 menu.item(
-                    PopupMenuItem::new(name.clone())
+                    entry
                         .icon(menu_icon(IconName::ExternalLink))
                         .on_click(move |_, window, cx| open(index, window, cx)),
                 )
@@ -261,7 +279,7 @@ pub fn render_tab_bar(
     actions: &TabBarActions,
 ) -> AnyElement {
     let built_in = [posts_label.to_owned(), tr("conversation.tab.shared")];
-    let visible = visible_tab_count(&built_in, tabs, available_width);
+    let visible = visible_tab_count(&built_in, tabs, available_width - actions.add_width());
     let select = actions.select.clone();
     let posts = tab_label(
         "channel-tab-posts".into(),
@@ -313,8 +331,7 @@ pub fn render_chat_bar(
     if with_storyline {
         built_in.push(tr("conversation.tab.storyline"));
     }
-    let add_width = actions.changes.as_ref().map_or(0., |_| ADD_TAB_WIDTH);
-    let visible = visible_tab_count(&built_in, tabs, available_width - add_width);
+    let visible = visible_tab_count(&built_in, tabs, available_width - actions.add_width());
     let chat = tab_label(
         "chat-tab-chat".into(),
         &tr("conversation.tab.chat"),

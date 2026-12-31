@@ -1,4 +1,4 @@
-//! Adding, renaming and removing a tab at the top of a chat.
+//! Adding, renaming and removing a tab at the top of a chat or channel.
 use app_ui_kit::spoken::{read_news, read_text};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -113,7 +113,7 @@ fn open_form(
 /// `link` is what the first field starts with.
 pub fn open_add_tab_dialog(
     app: Entity<AppState>,
-    chat_id: String,
+    conversation_id: String,
     link: &str,
     window: &mut Window,
     cx: &mut App,
@@ -137,12 +137,12 @@ pub fn open_add_tab_dialog(
             true => link_tab_name(&address),
             false => typed,
         };
-        if app.read(cx).tab_name_taken(&chat_id, &name, None) {
+        if app.read(cx).tab_name_taken(&conversation_id, &name, None) {
             return Err(tr("chat_tabs.name_taken"));
         }
         let target = TabTarget::Link(address);
         app.update(cx, |state, cx| {
-            state.add_chat_tab(&chat_id, NewTab { name, target }, cx)
+            state.add_tab(&conversation_id, NewTab { name, target }, cx)
         });
         Ok(())
     };
@@ -151,7 +151,7 @@ pub fn open_add_tab_dialog(
 
 pub fn open_rename_tab_dialog(
     app: Entity<AppState>,
-    chat_id: String,
+    conversation_id: String,
     tab: ChannelTabRecord,
     window: &mut Window,
     cx: &mut App,
@@ -168,11 +168,11 @@ pub fn open_rename_tab_dialog(
         if name.is_empty() || name == tab.name {
             return Ok(());
         }
-        if (app.read(cx)).tab_name_taken(&chat_id, &name, Some(&tab.tab_id)) {
+        if (app.read(cx)).tab_name_taken(&conversation_id, &name, Some(&tab.tab_id)) {
             return Err(tr("chat_tabs.name_taken"));
         }
         app.update(cx, |state, cx| {
-            state.rename_chat_tab(&chat_id, &tab.tab_id, &name, cx)
+            state.rename_tab(&conversation_id, &tab.tab_id, &name, cx)
         });
         Ok(())
     };
@@ -181,13 +181,14 @@ pub fn open_rename_tab_dialog(
 
 pub fn confirm_remove_tab(
     app: Entity<AppState>,
-    chat_id: String,
+    conversation_id: String,
     tab: ChannelTabRecord,
     window: &mut Window,
     cx: &mut App,
 ) {
     window.open_alert_dialog(cx, move |alert, _, _| {
-        let (app, chat_id, tab_id) = (app.clone(), chat_id.clone(), tab.tab_id.clone());
+        let (app, conversation_id, tab_id) =
+            (app.clone(), conversation_id.clone(), tab.tab_id.clone());
         let cancel = Button::new("chat-tab-cancel")
             .label(tr("common.cancel"))
             .on_click(|_, window, cx| window.close_dialog(cx));
@@ -196,7 +197,9 @@ pub fn confirm_remove_tab(
             .label(tr("chat_tabs.remove_yes"))
             .primary()
             .on_click(move |_, window, cx| {
-                app.update(cx, |state, cx| state.remove_chat_tab(&chat_id, &tab_id, cx));
+                app.update(cx, |state, cx| {
+                    state.remove_tab(&conversation_id, &tab_id, cx)
+                });
                 window.close_dialog(cx);
             });
         alert

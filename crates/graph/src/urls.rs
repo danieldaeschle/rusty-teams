@@ -188,13 +188,20 @@ pub fn channel_member_list(team_id: &str, channel_id: &str) -> String {
     )
 }
 
-pub fn channel_tab(team_id: &str, channel_id: &str, tab_id: &str) -> String {
+pub fn channel_tabs(team_id: &str, channel_id: &str) -> String {
     format!(
-        "{GRAPH}/v1.0/teams/{}/channels/{}/tabs/{}",
+        "{GRAPH}/v1.0/teams/{}/channels/{}/tabs",
         segment(team_id),
-        segment(channel_id),
-        segment(tab_id)
+        segment(channel_id)
     )
+}
+
+pub fn channel_tab(team_id: &str, channel_id: &str, tab_id: &str) -> String {
+    format!("{}/{}", channel_tabs(team_id, channel_id), segment(tab_id))
+}
+
+pub fn catalog_app(app_id: &str) -> String {
+    format!("{GRAPH}/v1.0/appCatalogs/teamsApps/{}", segment(app_id))
 }
 
 pub const CHILDREN_PAGE_SIZE: usize = 200;

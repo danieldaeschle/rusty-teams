@@ -82,6 +82,8 @@ pub enum PopupMenuItem {
         label: SharedString,
         disabled: bool,
         menu: Entity<PopupMenu>,
+        /// What a click or Enter on the row itself does. The submenu still opens beside it.
+        handler: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
     },
 }
 
@@ -130,6 +132,7 @@ impl PopupMenuItem {
             label: label.into(),
             disabled: false,
             menu,
+            handler: None,
         }
     }
 
@@ -227,6 +230,9 @@ impl PopupMenuItem {
                 *h = Some(Rc::new(handler));
             }
             PopupMenuItem::ElementItem { handler: h, .. } => {
+                *h = Some(Rc::new(handler));
+            }
+            PopupMenuItem::Submenu { handler: h, .. } => {
                 *h = Some(Rc::new(handler));
             }
             _ => {}
@@ -1046,6 +1052,13 @@ impl PopupMenu {
                             self.dismiss(&Cancel, window, cx)
                         }
                     }
+                    Some(PopupMenuItem::Submenu {
+                        handler: Some(handler),
+                        ..
+                    }) => {
+                        handler(&ClickEvent::default(), window, cx);
+                        self.dismiss(&Cancel, window, cx)
+                    }
                     _ => {}
                 }
             }
@@ -1639,9 +1652,15 @@ impl PopupMenu {
                 label,
                 menu,
                 disabled,
+                handler,
             } => this
                 .selected(selected)
                 .disabled(*disabled)
+                .when(handler.is_some() && !*disabled, |this| {
+                    this.on_click(
+                        cx.listener(move |this, _, window, cx| this.on_click(ix, window, cx)),
+                    )
+                })
                 .on_fold_request(
                     self.is_in_submenu(ix, window, cx),
                     cx.listener(move |this, enter, window, cx| {

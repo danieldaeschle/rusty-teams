@@ -1068,7 +1068,7 @@ impl ConversationView {
 
     /// What the tabs of a chat or channel may take, also keeping the title its room.
     pub(super) fn room_for_tabs(&self, window: &Window, cx: &App) -> f32 {
-        let add_width = match self.chat_with_tabs(cx) {
+        let add_width = match self.tabs_to_change(cx) {
             Some(_) => ADD_TAB_WIDTH,
             None => 0.,
         };
@@ -1097,27 +1097,30 @@ impl ConversationView {
                     .ok();
             }),
             changes: self
-                .chat_with_tabs(cx)
-                .map(|chat_id| self.tab_changes(chat_id)),
+                .tabs_to_change(cx)
+                .map(|conversation_id| self.tab_changes(conversation_id)),
         }
     }
 
-    /// The open chat, when the user can change its tabs.
-    pub(super) fn chat_with_tabs(&self, cx: &App) -> Option<String> {
-        self.chat_id()
-            .filter(|chat_id| self.app.read(cx).can_change_tabs(chat_id))
+    /// The open chat or channel, when the user can change its tabs.
+    pub(super) fn tabs_to_change(&self, cx: &App) -> Option<String> {
+        let selection = &self.current.as_ref()?.selection;
+        let allowed = self.app.read(cx).can_change_tabs(selection);
+        allowed.then(|| selection.conversation_id().to_owned())
     }
 
-    fn tab_changes(&self, chat_id: String) -> TabChanges {
-        let (app, chat) = (self.app.clone(), chat_id.clone());
+    fn tab_changes(&self, conversation_id: String) -> TabChanges {
+        let (app, id) = (self.app.clone(), conversation_id.clone());
         let tabs = self.channel_tabs.clone();
         let menu_app = self.app.clone();
         TabChanges {
             add: Rc::new(move |window, cx| {
-                open_add_tab_dialog(app.clone(), chat.clone(), "", window, cx)
+                open_add_tab_dialog(app.clone(), id.clone(), "", window, cx)
             }),
             menu: Rc::new(move |popup, index, _, _| match tabs.get(index) {
-                Some(tab) if !is_storyline(tab) => tab_menu(popup, &menu_app, &chat_id, tab),
+                Some(tab) if !is_storyline(tab) => {
+                    tab_menu(popup, &menu_app, &conversation_id, tab)
+                }
                 _ => popup,
             }),
         }
@@ -1728,7 +1731,7 @@ impl ConversationView {
                         }),
                         has_library: !self.in_chat(),
                         can_upload: self.can_upload_to_chat(cx),
-                        can_add_tab: self.chat_with_tabs(cx).is_some(),
+                        can_add_tab: self.tabs_to_change(cx).is_some(),
                         uploading: self.chat_upload_running,
                         list: &self.shared.message_list,
                         cache_can_expand: current && self.shared.message_cache.expandable(),
@@ -5189,18 +5192,25 @@ fn is_storyline(tab: &ChannelTabRecord) -> bool {
 fn tab_menu(
     popup: PopupMenu,
     app: &Entity<AppState>,
-    chat_id: &str,
+    conversation_id: &str,
     tab: &ChannelTabRecord,
 ) -> PopupMenu {
     let entry =
         |label: &str,
          glyph: IconName,
          open: fn(Entity<AppState>, String, ChannelTabRecord, &mut Window, &mut App)| {
-            let (app, chat_id, tab) = (app.clone(), chat_id.to_owned(), tab.clone());
+            let (app, conversation_id, tab) =
+                (app.clone(), conversation_id.to_owned(), tab.clone());
             PopupMenuItem::new(tr(label))
                 .icon(menu_icon(glyph))
                 .on_click(move |_, window, cx| {
-                    open(app.clone(), chat_id.clone(), tab.clone(), window, cx)
+                    open(
+                        app.clone(),
+                        conversation_id.clone(),
+                        tab.clone(),
+                        window,
+                        cx,
+                    )
                 })
         };
     let link = tab.open_url.clone();

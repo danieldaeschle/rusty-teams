@@ -3117,6 +3117,7 @@ fn demo_access(channel: &ChannelRecord) -> store::ChannelAccess {
     let lock = archived.then_some(store::ChannelLock::ChannelArchived);
     store::ChannelAccess {
         can_leave: channel.name == DEMO_PRIVATE_CHANNEL,
+        change_tabs: !archived,
         post_lock: lock,
         reply_lock: lock,
     }

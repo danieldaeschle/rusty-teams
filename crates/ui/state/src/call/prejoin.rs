@@ -277,7 +277,7 @@ impl AppState {
         })
     }
 
-    fn is_channel(&self, thread: &str) -> bool {
+    pub(crate) fn is_channel(&self, thread: &str) -> bool {
         self.sidebar
             .teams
             .iter()

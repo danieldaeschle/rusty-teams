@@ -999,6 +999,7 @@ fn access_record(access: chatsvc::ChannelAccess) -> store::ChannelAccess {
     };
     store::ChannelAccess {
         can_leave: access.can_leave,
+        change_tabs: access.change_tabs,
         post_lock: access.post_lock.map(lock),
         reply_lock: access.reply_lock.map(lock),
     }

@@ -716,11 +716,13 @@ impl ConversationView {
         let (key, cards) = (message_key.to_owned(), files.to_vec());
         let (preview_cards, preview_view, preview_key) = (cards.clone(), view.clone(), key.clone());
         let open_urls: Vec<&str> = files.iter().map(|card| card.open_url.as_str()).collect();
-        let add_tab = self.chat_with_tabs(cx).map(|chat_id| {
+        let add_tab = self.tabs_to_change(cx).map(|conversation_id| {
             let (app, key, cards) = (self.app.clone(), key.clone(), cards.clone());
             Rc::new(move |index: usize, cx: &mut App| {
                 if let Some(card) = cards.get(index) {
-                    app.update(cx, |state, cx| state.add_file_tab(&chat_id, &key, card, cx));
+                    app.update(cx, |state, cx| {
+                        state.add_file_tab(&conversation_id, &key, card, cx)
+                    });
                 }
             }) as crate::views::attachments::FileActivate
         });
@@ -4438,6 +4440,7 @@ mod tests {
                     CHANNEL.into(),
                     ChannelAccess {
                         can_leave: false,
+                        change_tabs: false,
                         post_lock: Some(ChannelLock::Moderated),
                         reply_lock: Some(ChannelLock::Moderated),
                     },

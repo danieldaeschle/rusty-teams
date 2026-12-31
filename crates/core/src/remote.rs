@@ -765,6 +765,35 @@ pub trait Remote {
         Err(Error::Unsupported("tabs"))
     }
 
+    /// Gives back the ID of the new tab.
+    async fn add_channel_tab(
+        &self,
+        _team_id: &str,
+        _channel_id: &str,
+        _tab: &NewTab,
+    ) -> Result<Option<String>> {
+        Err(Error::Unsupported("tabs"))
+    }
+
+    async fn rename_channel_tab(
+        &self,
+        _team_id: &str,
+        _channel_id: &str,
+        _tab_id: &str,
+        _name: &str,
+    ) -> Result<()> {
+        Err(Error::Unsupported("tabs"))
+    }
+
+    async fn remove_channel_tab(
+        &self,
+        _team_id: &str,
+        _channel_id: &str,
+        _tab_id: &str,
+    ) -> Result<()> {
+        Err(Error::Unsupported("tabs"))
+    }
+
     async fn rename_chat_tab(&self, _chat_id: &str, _tab_id: &str, _name: &str) -> Result<()> {
         Err(Error::Unsupported("tabs"))
     }
@@ -2269,6 +2298,44 @@ impl Remote for Graph {
 
     async fn add_chat_tab(&self, chat_id: &str, tab: &NewTab) -> Result<()> {
         Ok(Pins::new(self.session()).add_tab(chat_id, tab).await?)
+    }
+
+    async fn add_channel_tab(
+        &self,
+        team_id: &str,
+        channel_id: &str,
+        tab: &NewTab,
+    ) -> Result<Option<String>> {
+        let content = tab.target.content();
+        Ok(Graph::add_channel_tab(
+            self,
+            team_id,
+            channel_id,
+            &tab.name,
+            &content.app_id,
+            content.entity_id,
+            content.url,
+        )
+        .await?)
+    }
+
+    async fn rename_channel_tab(
+        &self,
+        team_id: &str,
+        channel_id: &str,
+        tab_id: &str,
+        name: &str,
+    ) -> Result<()> {
+        Ok(Graph::rename_channel_tab(self, team_id, channel_id, tab_id, name).await?)
+    }
+
+    async fn remove_channel_tab(
+        &self,
+        team_id: &str,
+        channel_id: &str,
+        tab_id: &str,
+    ) -> Result<()> {
+        Ok(Graph::remove_channel_tab(self, team_id, channel_id, tab_id).await?)
     }
 
     async fn rename_chat_tab(&self, chat_id: &str, tab_id: &str, name: &str) -> Result<()> {

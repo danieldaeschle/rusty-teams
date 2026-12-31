@@ -134,7 +134,7 @@ impl Graph {
         Ok(serde_json::from_value(answer.body)?)
     }
 
-    async fn write(
+    pub(crate) async fn write(
         &self,
         method: Method,
         url: &str,

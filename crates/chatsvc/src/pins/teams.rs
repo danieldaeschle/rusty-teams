@@ -56,6 +56,7 @@ pub enum ChannelLock {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ChannelAccess {
     pub can_leave: bool,
+    pub change_tabs: bool,
     pub post_lock: Option<ChannelLock>,
     pub reply_lock: Option<ChannelLock>,
 }
@@ -347,6 +348,13 @@ fn parse_access(team: &Value, channel: &Value, general: bool) -> ChannelAccess {
     let moderator = owns || flag(channel, "isModerator") == Some(true);
     let guest =
         number(channel, "memberRole").or_else(|| number(team, "memberRole")) == Some(GUEST_ROLE);
+    let allows_tabs = if shared || private {
+        channel.pointer("/memberSettings/createTab")
+    } else {
+        team.pointer("/teamSettings/createTab")
+    };
+    let archived =
+        flag(team, "isArchived") == Some(true) || flag(channel, "isArchived") == Some(true);
     let settings = channel.get("channelSettings").unwrap_or(&Value::Null);
     let posts_moderated = if general {
         let posting = (team.get("teamSettings"))
@@ -375,6 +383,8 @@ fn parse_access(team: &Value, channel: &Value, general: bool) -> ChannelAccess {
     ChannelAccess {
         can_leave: private
             || (shared && (owns_channel || flag(channel, "explicitlyAdded") == Some(true))),
+        change_tabs: !archived
+            && (owns || (!guest && allows_tabs.and_then(Value::as_bool) == Some(true))),
         post_lock: lock.or(posts_moderated.then_some(ChannelLock::Moderated)),
         reply_lock: lock.or(replies_moderated.then_some(ChannelLock::Moderated)),
     }
@@ -464,7 +474,13 @@ mod tests {
         let locked = access(member.clone(), moderated.clone());
         assert_eq!(locked.post_lock, Some(ChannelLock::Moderated));
         assert_eq!(locked.reply_lock, Some(ChannelLock::Moderated));
-        assert_eq!(access(owner, moderated), ChannelAccess::default());
+        assert_eq!(
+            access(owner, moderated),
+            ChannelAccess {
+                change_tabs: true,
+                ..ChannelAccess::default()
+            }
+        );
         let no_guests = json!({
             "memberRole": 3,
             "channelSettings": {"channelPostPermissions": 2, "channelReplyPermissions": 0},
@@ -494,6 +510,30 @@ mod tests {
         let general = parse_access(&general, &json!({}), true);
         assert_eq!(general.post_lock, Some(ChannelLock::Moderated));
         assert_eq!(general.reply_lock, None);
+    }
+
+    #[test]
+    fn tabs_are_changed_by_owners_and_where_the_settings_allow_it() {
+        let changes =
+            |team: Value, channel: Value| parse_access(&team, &channel, false).change_tabs;
+        let open = json!({"createTab": true});
+        let standard = json!({"channelType": 0});
+        let private = json!({"channelType": 1, "memberRole": 1});
+        let open_private = json!({"channelType": 1, "memberRole": 1, "memberSettings": open});
+        let member = json!({"memberRole": 1, "teamSettings": open});
+        assert!(changes(member.clone(), standard.clone()));
+        assert!(!changes(json!({"memberRole": 1}), standard.clone()));
+        assert!(changes(json!({"memberRole": 2}), standard.clone()));
+        assert!(!changes(
+            json!({"memberRole": 3, "teamSettings": open}),
+            standard
+        ));
+        assert!(!changes(member.clone(), private));
+        assert!(changes(json!({"memberRole": 1}), open_private));
+        assert!(!changes(
+            member,
+            json!({"channelType": 0, "isArchived": true})
+        ));
     }
 
     #[test]

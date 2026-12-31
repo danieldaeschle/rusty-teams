@@ -17,6 +17,10 @@ use crate::teams::channel_from_row;
 
 const GENERAL_FALLBACK_NAME: &str = "General";
 
+const INSERT_CHANNEL_TAB: &str =
+    "INSERT OR REPLACE INTO channel_tabs (channel_id, position, tab_id, name, definition_id, open_url)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+
 struct TeamRow {
     team: TeamRecord,
     position: Option<i64>,
@@ -90,7 +94,8 @@ impl Store {
                         COALESCE(channel_layout.include_replies, 0),
                         COALESCE(channel_layout.threaded, 0),
                         COALESCE(channel_layout.can_leave, 0),
-                        channel_layout.post_lock, channel_layout.reply_lock
+                        channel_layout.post_lock, channel_layout.reply_lock,
+                        COALESCE(channel_layout.change_tabs, 0)
                  FROM channels LEFT JOIN channel_layout ON channel_layout.channel_id = channels.id",
             )?
             .query_map(params![GENERAL_FALLBACK_NAME], |row| {
@@ -107,6 +112,7 @@ impl Store {
                         can_leave: row.get(11)?,
                         post_lock: lock_from_row(row, 12)?,
                         reply_lock: lock_from_row(row, 13)?,
+                        change_tabs: row.get(14)?,
                     },
                 })
             })?
@@ -209,13 +215,10 @@ impl Store {
             )?;
             let mut channel_insert = transaction.prepare_cached(
                 "INSERT OR REPLACE INTO channel_layout
-                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id, threaded, external_members, can_leave, post_lock, reply_lock)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    (channel_id, general, hidden, notification_level, include_replies, substrate_group_id, threaded, external_members, can_leave, post_lock, reply_lock, change_tabs)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             )?;
-            let mut tab_insert = transaction.prepare_cached(
-                "INSERT OR REPLACE INTO channel_tabs (channel_id, position, tab_id, name, definition_id, open_url)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            )?;
+            let mut tab_insert = transaction.prepare_cached(INSERT_CHANNEL_TAB)?;
             for (position, team) in layout.iter().enumerate() {
                 team_insert.execute(params![
                     team.team_id,
@@ -245,7 +248,8 @@ impl Store {
                         channel.external_members,
                         channel.access.can_leave,
                         channel.access.post_lock.map(ChannelLock::key),
-                        channel.access.reply_lock.map(ChannelLock::key)
+                        channel.access.reply_lock.map(ChannelLock::key),
+                        channel.access.change_tabs
                     ])?;
                     for (tab_position, tab) in channel.tabs.iter().enumerate() {
                         tab_insert.execute(params![
@@ -489,6 +493,30 @@ impl Store {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(tabs)
+    }
+
+    pub fn set_channel_tabs(&self, channel_id: &str, tabs: &[ChannelTabRecord]) -> Result<()> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction()?;
+        transaction.execute(
+            "DELETE FROM channel_tabs WHERE channel_id = ?1",
+            [channel_id],
+        )?;
+        for (position, tab) in tabs.iter().enumerate() {
+            transaction.execute(
+                INSERT_CHANNEL_TAB,
+                params![
+                    channel_id,
+                    position as i64,
+                    tab.tab_id,
+                    tab.name,
+                    tab.definition_id,
+                    tab.open_url
+                ],
+            )?;
+        }
+        transaction.commit()?;
+        Ok(())
     }
 }
 

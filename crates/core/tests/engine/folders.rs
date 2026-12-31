@@ -1428,3 +1428,31 @@ async fn channel_layout_requires_rights_and_confirmation() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_new_tab_of_a_channel_is_there_at_once() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    store_alpha_team(&engine);
+    let tab = teams_core::NewTab {
+        name: "Plan".to_owned(),
+        target: teams_core::TabTarget::Link("https://example.com/plan".to_owned()),
+    };
+
+    engine.add_tab(SECRET, &tab).await.unwrap();
+    engine
+        .rename_tab(SECRET, "tab-new", "Roadmap")
+        .await
+        .unwrap();
+
+    let tabs = engine.store().channel_tabs(SECRET).unwrap();
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].tab_id, "tab-new");
+    assert_eq!(
+        tabs[0].open_url.as_deref(),
+        Some("https://example.com/plan")
+    );
+    let calls = fake.calls();
+    assert!(calls.contains(&format!("add tab alpha {SECRET} Plan")));
+    assert!(calls.contains(&format!("rename tab alpha {SECRET} tab-new Roadmap")));
+}
