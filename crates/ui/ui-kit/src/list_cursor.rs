@@ -2,6 +2,7 @@
 //! focus, and a ring marks the row the keys work on.
 
 use std::cell::Cell;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::component::ElementExt as _;
@@ -243,6 +244,33 @@ impl ListCursor {
         self.row.as_ref().filter(|_| self.has_focus(window))
     }
 
+    /// The row with the keys when it lies outside the drawn part of the list. It has to be drawn
+    /// too, a screen reader is on it.
+    pub fn undrawn_row<'a>(
+        &self,
+        rows: &'a [(SharedString, RowSpot)],
+        drawn: Range<f32>,
+        window: &Window,
+    ) -> Option<&'a (SharedString, RowSpot)> {
+        rows.iter().find(|(row, spot)| {
+            let is_outside = spot.top + spot.height <= drawn.start || spot.top >= drawn.end;
+            is_outside && self.is_on(row, window)
+        })
+    }
+
+    /// Where the row with the keys starts in the window, for what opens below it.
+    pub fn corner(&self, rows: &[(SharedString, RowSpot)], scroll: &ScrollHandle) -> Point<Pixels> {
+        let bottom = rows
+            .get(self.place)
+            .map_or(0., |(_, spot)| spot.top + spot.height);
+        let list = scroll.bounds();
+        let start = match mirrored() {
+            true => list.right() - px(RING_INSET),
+            false => list.left() + px(RING_INSET),
+        };
+        point(start, list.top() + scroll.offset().y + px(bottom))
+    }
+
     pub fn is_on(&self, row: &str, window: &Window) -> bool {
         self.row_with_the_keys(window).is_some_and(|on| on == row)
     }
@@ -307,6 +335,38 @@ impl ListCursor {
             .track_focus(&self.focus.clone().tab_stop(!rows.is_empty()))
             .on_any_mouse_down(|_, window, _| window.prevent_default())
     }
+}
+
+/// The part of a scrolling list that the next frame shows. The scroll area is still as large as in
+/// the last frame, so this counts with the window, which can have grown.
+pub fn part_in_view(scroll: &ScrollHandle, list_height: f32, window: &Window) -> Range<f32> {
+    let room = f32::from(window.viewport_size().height - scroll.bounds().top());
+    let end = (list_height - room).max(0.);
+    let top = (-f32::from(scroll.offset().y)).clamp(0., end);
+    top..top + room
+}
+
+/// A row on its own, away from the drawn part of its list.
+pub fn at_spot(spot: RowSpot, side_padding: f32, row: AnyElement) -> Div {
+    div()
+        .absolute()
+        .top(px(spot.top))
+        .left(px(side_padding))
+        .right(px(side_padding))
+        .child(row)
+}
+
+/// The keys go on from a row that was pressed with any mouse button. The menu of a right click
+/// gives the keyboard back to the list.
+pub fn with_mouse_press(
+    row: AnyElement,
+    go_to: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .flex_none()
+        .capture_any_mouse_down(go_to)
+        .child(row)
+        .into_any_element()
 }
 
 /// For a control that Tab stops at. A click leaves the keyboard where it is.

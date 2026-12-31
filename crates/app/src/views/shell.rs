@@ -2075,8 +2075,8 @@ impl AppShell {
                 handle.focus(window, cx);
             }
             None if self.state.read(cx).contacts.open => {
-                let handle = self.contacts_view.read(cx).focus_handle();
-                handle.focus(window, cx);
+                self.contacts_view
+                    .update(cx, |contacts, cx| contacts.focus(window, cx));
             }
             None if self.all_teams_shown => {
                 let handle = self.all_teams_view.read(cx).focus_handle();

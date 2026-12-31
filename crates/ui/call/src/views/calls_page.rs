@@ -10,14 +10,16 @@ use gpui_kit::component::{Disableable as _, Selectable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use app_ui_kit::list_cursor::{ListCursor, ListKey, RowSpot, TabStop as _};
+use app_ui_kit::list_cursor::{
+    ListCursor, ListKey, RowSpot, TabStop as _, at_spot, part_in_view, with_mouse_press,
+};
 use app_ui_kit::spoken::{SpokenControl as _, joined, read_heading, read_text};
 
 use super::avatar::person_avatar;
 use super::call_people::search_box;
 use super::new_chat::{INPUT_MIN_WIDTH, NarrowField, NewChatDraft};
 use super::profile_card::audio_call_tooltip;
-use super::scroll_edge::{scroll_offset, with_top_edge};
+use super::scroll_edge::with_top_edge;
 use super::widgets::{icon, menu_icon, symbol};
 use crate::active_locale::localized_input;
 use crate::app_state::{AppEvent, AppState};
@@ -62,7 +64,6 @@ const DIAL_NARROW_FIELD: NarrowField = NarrowField {
 const HISTORY_HEADER_HEIGHT: f32 = 52.;
 const HISTORY_FILTER_HEIGHT: f32 = 24.;
 const CALL_BUTTON_HEIGHT: f32 = 32.;
-const FALLBACK_VIEWPORT: f32 = 900.;
 const VIEWPORT_MARGIN: f32 = 300.;
 const AVATAR_SIZE: f32 = 36.;
 const DETAILS_AVATAR_SIZE: f32 = 64.;
@@ -332,22 +333,6 @@ fn empty_row(text: &'static str) -> AnyElement {
         .justify_center()
         .text_size(theme::text_label())
         .text_color(theme::text_muted())
-        .into_any_element()
-}
-
-/// The menu of a row gives the keyboard back to the list, which then goes on from that row.
-fn after_right_click(
-    row: AnyElement,
-    go_to: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    div()
-        .flex_none()
-        .capture_any_mouse_down(move |event, window, cx| {
-            if event.button == MouseButton::Right {
-                go_to(event, window, cx);
-            }
-        })
-        .child(row)
         .into_any_element()
 }
 
@@ -773,7 +758,7 @@ impl CallsPage {
                                   _: &mut Context<Self>| {
                     page.speed_dial_cursor.go_to(key.clone())
                 };
-                after_right_click(row, cx.listener(go_to))
+                with_mouse_press(row, cx.listener(go_to))
             })
             .collect::<Vec<_>>();
         let body = if self.adding_speed_dial {
@@ -1040,38 +1025,13 @@ impl CallsPage {
             show_details,
         );
         let key = SharedString::from(row.key.clone());
-        after_right_click(
+        with_mouse_press(
             drawn,
             cx.listener(move |page, _, _, _| page.history_cursor.go_to(key.clone())),
         )
     }
 
-    /// The row with the keyboard is drawn wherever it is: a screen reader is on it.
-    fn far_row_with_the_keys(
-        &self,
-        drawn: &[ListEntry],
-        spots: &[(SharedString, RowSpot)],
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Option<Div> {
-        let key = self.history_cursor.row_with_the_keys(window)?;
-        let is_drawn =
-            |entry: &ListEntry| matches!(entry, ListEntry::Call(row) if row.key == **key);
-        if drawn.iter().any(is_drawn) {
-            return None;
-        }
-        let (_, spot) = spots.iter().find(|(row, _)| row == key)?;
-        let row = self.call_with(key, cx)?;
-        let place = div()
-            .absolute()
-            .top(px(spot.top))
-            .left(px(PAGE_PADDING - 10.))
-            .right(px(PAGE_PADDING - 10.));
-        Some(place.child(self.history_row(&row, window, cx)))
-    }
-
     fn history_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let window_height = f32::from(window.viewport_size().height);
         let spots = self.history_spots(cx);
         self.history_cursor.follow(&spots, &self.scroll, window);
         let now = Utc::now();
@@ -1080,17 +1040,12 @@ impl CallsPage {
             let app = self.app.clone();
             cx.defer(move |cx| app.update(cx, |state, cx| state.rebuild_calls_list(cx)));
         }
-        let top = -f32::from(scroll_offset(&self.scroll).y);
-        let measured = f32::from(self.scroll.bounds().size.height);
-        let height = if measured > 1. {
-            measured
-        } else {
-            window_height.max(FALLBACK_VIEWPORT)
-        };
         let state = self.app.read(cx);
+        let list_height = state.calls_list.total_height() + 2. * LIST_PADDING;
+        let shown = part_in_view(&self.scroll, list_height, window);
         let visible = state
             .calls_list
-            .window(top - VIEWPORT_MARGIN, top + height + VIEWPORT_MARGIN);
+            .window(shown.start - VIEWPORT_MARGIN, shown.end + VIEWPORT_MARGIN);
         let mut list = v_flex()
             .w_full()
             .px(px(PAGE_PADDING - 10.))
@@ -1109,7 +1064,14 @@ impl CallsPage {
         if visible.after > 0. {
             list = list.child(div().h(px(visible.after)).flex_none());
         }
-        list = list.children(self.far_row_with_the_keys(entries, &spots, window, cx));
+        let drawn_from = LIST_PADDING + visible.before;
+        let drawn = drawn_from..drawn_from + entries.iter().map(ListEntry::height).sum::<f32>();
+        if let Some((key, spot)) = self.history_cursor.undrawn_row(&spots, drawn, window)
+            && let Some(row) = self.call_with(key, cx)
+        {
+            let row = self.history_row(&row, window, cx);
+            list = list.child(at_spot(*spot, PAGE_PADDING - 10., row));
+        }
         self.history_cursor
             .hold(
                 list,

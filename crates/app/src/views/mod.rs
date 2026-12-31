@@ -38,6 +38,8 @@ mod chat_tab_tests;
 pub mod cold_start_email;
 pub mod connection_banner;
 #[cfg(test)]
+mod contacts_key_tests;
+#[cfg(test)]
 mod contacts_tests;
 #[cfg(test)]
 mod create_channel_dialog_tests;

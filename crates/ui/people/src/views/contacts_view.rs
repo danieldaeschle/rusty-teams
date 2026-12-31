@@ -1,5 +1,10 @@
 //! The page with the saved contacts, laid out like the list of Teams' People app.
 
+use std::ops::Range;
+
+use app_ui_kit::list_cursor::{
+    ListCursor, ListKey, RowSpot, TabStop as _, at_spot, part_in_view, with_mouse_press,
+};
 use app_ui_kit::spoken::{SpokenControl as _, joined, read_heading, read_text};
 use chatsvc::outlook_contacts::Contact;
 use gpui_kit::assets::IconName;
@@ -22,6 +27,7 @@ use crate::profile_model::mailto_url;
 use crate::theme;
 
 pub const CONTACTS_VIEW_TAG: &str = "shell/islands/main/contacts-view";
+pub const CONTACTS_CURSOR_TAG: &str = "shell/islands/main/contacts-view/cursor";
 const HEADER_HEIGHT: f32 = 48.;
 const TOOLBAR_HEIGHT: f32 = 44.;
 const COLUMNS_HEIGHT: f32 = 32.;
@@ -29,6 +35,8 @@ const PAGE_PADDING: f32 = 24.;
 /// Rows reach into the page's padding, so that their text lines up with the title.
 const ROW_INSET: f32 = 10.;
 const ROW_HEIGHT: f32 = 52.;
+/// Rows this far out of view are drawn too.
+const VIEWPORT_MARGIN: f32 = 300.;
 const AVATAR_SIZE: f32 = 32.;
 const COLUMN_GAP: f32 = 16.;
 const ACTIONS_WIDTH: f32 = 96.;
@@ -50,9 +58,13 @@ pub struct ContactsView {
     sort: ContactSort,
     ascending: bool,
     listed: Vec<Contact>,
+    spots: Vec<(SharedString, RowSpot)>,
     visits: usize,
-    scroll: UniformListScrollHandle,
+    scroll: ScrollHandle,
+    cursor: ListCursor,
     focus_handle: FocusHandle,
+    /// The list had the keyboard before a card or a dialog took it.
+    return_to_list: bool,
     _subscriptions: [Subscription; 3],
 }
 
@@ -62,7 +74,7 @@ impl ContactsView {
         let subscriptions = [
             cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
-                    this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    this.start_at_the_top();
                     this.list_again(cx);
                 }
             }),
@@ -73,6 +85,7 @@ impl ContactsView {
                     AppEvent::Contacts => {
                         let visits = app.read(cx).contacts.visits;
                         if std::mem::replace(&mut this.visits, visits) != visits {
+                            this.start_at_the_top();
                             let search = this.search.clone();
                             search.update(cx, |input, cx| input.set_value("", window, cx));
                         }
@@ -90,30 +103,52 @@ impl ContactsView {
             sort: ContactSort::default(),
             ascending: true,
             listed: Vec::new(),
+            spots: Vec::new(),
             visits: 0,
-            scroll: UniformListScrollHandle::new(),
+            scroll: ScrollHandle::new(),
+            cursor: ListCursor::new(CONTACTS_CURSOR_TAG, cx),
             focus_handle: cx.focus_handle(),
+            return_to_list: false,
             _subscriptions: subscriptions,
         }
     }
 
-    pub fn focus_handle(&self) -> FocusHandle {
-        self.focus_handle.clone()
+    /// Gives the page the keyboard, where it was before something covered the page.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        if self.return_to_list && !self.listed.is_empty() {
+            self.cursor.focus(window, cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
+    fn note_the_focus(&mut self, window: &Window, cx: &App) {
+        if self.has_focus(window, cx) {
+            self.return_to_list = self.cursor.has_focus(window);
+        }
     }
 
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus_handle.contains_focused(window, cx)
     }
 
+    fn start_at_the_top(&mut self) {
+        self.scroll.set_offset(Point::default());
+        self.cursor.reset();
+        self.return_to_list = false;
+    }
+
     fn list_again(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value();
         let contacts = &self.app.read(cx).contacts.list;
         self.listed = listed_contacts(contacts, &query, self.sort, self.ascending);
+        self.spots = spots(&self.listed);
         cx.notify();
     }
 
     fn sort_by(&mut self, sort: ContactSort, ascending: bool, cx: &mut Context<Self>) {
         (self.sort, self.ascending) = (sort, ascending);
+        self.cursor.reset();
         self.list_again(cx);
     }
 
@@ -164,11 +199,11 @@ impl ContactsView {
                     }),
             )
             .child(
-                action_button("contacts-close", IconName::Close, tr("common.close")).on_press(
-                    cx.listener(|this, _, _, cx| {
+                action_button("contacts-close", IconName::Close, tr("common.close"))
+                    .tab_stop_with_ring()
+                    .on_press(cx.listener(|this, _, _, cx| {
                         this.app.update(cx, |state, cx| state.close_contacts(cx));
-                    }),
-                ),
+                    })),
             )
     }
 
@@ -200,34 +235,97 @@ impl ContactsView {
             )
     }
 
-    fn list(&self, columns: Columns, cx: &mut Context<Self>) -> AnyElement {
-        let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-            let app = this.app.clone();
-            let state = this.app.read(cx);
-            let contacts = this.listed.get(range).unwrap_or_default();
-            let rows = contacts
-                .iter()
-                .map(|contact| contact_row(&app, state, contact, columns));
-            rows.collect::<Vec<_>>()
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.cursor.key(event, &self.spots, window) else {
+            return;
+        };
+        cx.stop_propagation();
+        cx.notify();
+        if let ListKey::Press(id) = key
+            && let Some(contact) = self.listed.iter().find(|contact| contact.id == *id)
+        {
+            let position = self.cursor.corner(&self.spots, &self.scroll);
+            open_contact(&self.app, contact, position, window, cx);
+        }
+    }
+
+    fn list_height(&self) -> f32 {
+        self.listed.len() as f32 * ROW_HEIGHT + PAGE_PADDING - ROW_INSET
+    }
+
+    /// The rows in view, and some around them.
+    fn drawn_rows(&self, window: &Window) -> Range<usize> {
+        let shown = part_in_view(&self.scroll, self.list_height(), window);
+        let first = ((shown.start - VIEWPORT_MARGIN).max(0.) / ROW_HEIGHT) as usize;
+        let end = ((shown.end + VIEWPORT_MARGIN) / ROW_HEIGHT).ceil() as usize;
+        first.min(self.listed.len())..end.min(self.listed.len())
+    }
+
+    fn row(
+        &self,
+        contact: &Contact,
+        columns: Columns,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let has_keys = self.cursor.is_on(&contact.id, window);
+        let row = contact_row(&self.app, self.app.read(cx), contact, columns, has_keys);
+        let id = SharedString::from(contact.id.clone());
+        with_mouse_press(
+            row,
+            cx.listener(move |view, _, _, _| view.cursor.go_to(id.clone())),
+        )
+    }
+
+    fn list(&mut self, columns: Columns, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        self.cursor.follow(&self.spots, &self.scroll, window);
+        let drawn = self.drawn_rows(window);
+        let (from, to) = (
+            drawn.start as f32 * ROW_HEIGHT,
+            drawn.end as f32 * ROW_HEIGHT,
+        );
+        let rows = self.listed[drawn].iter();
+        let undrawn = self.cursor.undrawn_row(&self.spots, from..to, window);
+        let undrawn = undrawn.and_then(|(id, spot)| {
+            let contact = self.listed.iter().find(|contact| contact.id == **id)?;
+            let row = self.row(contact, columns, window, cx);
+            Some(at_spot(*spot, PAGE_PADDING - ROW_INSET, row))
         });
-        uniform_list("contacts-list", self.listed.len(), rows)
-            .track_scroll(&self.scroll)
+        let list = v_flex()
+            .w_full()
+            .h(px(self.list_height()))
+            .flex_none()
+            .px(px(PAGE_PADDING - ROW_INSET))
+            .pt(px(from))
+            .children(rows.map(|contact| self.row(contact, columns, window, cx)))
+            .children(undrawn);
+        let held = self.cursor.hold(
+            list,
+            ("contacts-rows", tr("contacts.all")),
+            &self.spots,
+            &self.scroll,
+            window,
+            cx,
+        );
+        div()
+            .id("contacts-list")
             .flex_1()
             .min_h_0()
             .w_full()
-            .px(px(PAGE_PADDING - ROW_INSET))
-            .pb(px(PAGE_PADDING - ROW_INSET))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(held.on_key_down(cx.listener(Self::on_key)))
             .into_any_element()
     }
 
-    fn body(&self, columns: Columns, cx: &mut Context<Self>) -> AnyElement {
+    fn body(&mut self, columns: Columns, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let contacts = &self.app.read(cx).contacts;
         if !self.listed.is_empty() {
             return v_flex()
                 .flex_1()
                 .min_h_0()
                 .child(column_titles(columns))
-                .child(self.list(columns, cx))
+                .child(self.list(columns, window, cx))
                 .into_any_element();
         }
         let app = self.app.clone();
@@ -275,8 +373,18 @@ impl ContactsView {
     }
 }
 
+/// Where the row of each contact lies.
+fn spots(contacts: &[Contact]) -> Vec<(SharedString, RowSpot)> {
+    let spot = |(index, contact): (usize, &Contact)| {
+        let (top, height) = (index as f32 * ROW_HEIGHT, ROW_HEIGHT);
+        (contact.id.clone().into(), RowSpot { top, height })
+    };
+    contacts.iter().enumerate().map(spot).collect()
+}
+
 impl Render for ContactsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.note_the_focus(window, cx);
         let width = f32::from(window.viewport_size().width);
         let columns = Columns {
             company: width >= COMPANY_MIN_WINDOW_WIDTH,
@@ -294,7 +402,7 @@ impl Render for ContactsView {
             .child(self.header(cx))
             .child(div().w_full().h(px(1.)).flex_none().bg(theme::border()))
             .child(self.toolbar(cx))
-            .child(self.body(columns, cx))
+            .child(self.body(columns, window, cx))
     }
 }
 
@@ -486,13 +594,12 @@ fn contact_menu(menu: PopupMenu, app: &Entity<AppState>, contact: &Contact) -> P
 fn open_contact(
     app: &Entity<AppState>,
     contact: &Contact,
-    event: &ClickEvent,
+    position: Point<Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let person = person_behind(app, contact, cx);
     let (app, contact) = (app.clone(), contact.clone());
-    let position = event.position();
     window
         .spawn(cx, async move |cx| {
             let person = person.await;
@@ -514,6 +621,7 @@ fn contact_row(
     state: &AppState,
     contact: &Contact,
     columns: Columns,
+    has_keys: bool,
 ) -> AnyElement {
     let group = SharedString::from(format!("contact-{}", contact.id));
     let title = shown_name(contact);
@@ -562,6 +670,7 @@ fn contact_row(
         .debug_selector(move || selector)
         .group(group.clone())
         .button_named(words)
+        .when(has_keys, |row| row.aria_active_descendant())
         .h(px(ROW_HEIGHT))
         .flex_none()
         .w_full()
@@ -629,6 +738,8 @@ fn contact_row(
                                 .small()
                                 .icon(IconName::Ellipsis)
                                 .accessibility_label(tr("sidebar.more_options"))
+                                // The same menu opens on the row with a key.
+                                .tab_stop(false)
                                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                                     contact_menu(menu, &menu_app, &menu_contact)
                                 }),
@@ -636,7 +747,7 @@ fn contact_row(
                 ),
         )
         .on_press(move |event: &ClickEvent, window, cx| {
-            open_contact(&open_app, &opened, event, window, cx)
+            open_contact(&open_app, &opened, event.position(), window, cx)
         })
         .context_menu(move |menu, _, _| contact_menu(menu, &context_app, &context_contact))
         .into_any_element()
