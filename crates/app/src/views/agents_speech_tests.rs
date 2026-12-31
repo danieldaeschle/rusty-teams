@@ -128,6 +128,29 @@ fn two_presses_at_once_delete_one_folder(cx: &mut TestAppContext) {
     node(&mut visual, "Group", "~/second");
 }
 
+#[gpui_kit::test]
+fn the_next_folder_does_not_take_the_button_of_a_deleted_one(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = agents_page(cx);
+    update_settings(&mut visual, |settings| {
+        settings.session_folders = vec!["~/first".into(), "~/second".into()]
+    });
+    let before = id_of(&mut visual, "Delete, ~/second");
+    click(&mut visual, "Delete, ~/first");
+    assert_eq!(id_of(&mut visual, "Delete, ~/second"), before);
+}
+
+#[gpui_kit::test]
+fn the_second_of_two_actions_with_one_id_moves(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = agents_page(cx);
+    update_settings(&mut visual, |settings| {
+        settings.actions[1].id = settings.actions[0].id.clone()
+    });
+    click(&mut visual, "Move up, Build this");
+    assert_eq!(actions(&mut visual), ["Build this", "Answer this"]);
+}
+
 /// A settings file that was edited by hand.
 #[gpui_kit::test]
 fn actions_and_folders_that_are_there_twice_are_read(cx: &mut TestAppContext) {

@@ -635,12 +635,12 @@ impl AgentsSettings {
             self.refresh_models(cx);
             return;
         }
+        self.probe_request += 1;
         if profile.command.trim().is_empty() {
             self.probe = Probe::Missing(tr("agents.settings.command_empty"));
             cx.notify();
             return;
         }
-        self.probe_request += 1;
         let ticket = self.probe_request;
         self.probe = Probe::Running;
         cx.notify();
@@ -740,15 +740,11 @@ impl AgentsSettings {
         self.open_action(&id, window, cx);
     }
 
-    fn move_action(&mut self, moved: &str, up: bool, cx: &mut Context<Self>) {
+    fn move_action(&mut self, moved: &ActionKey, up: bool, cx: &mut Context<Self>) {
         self.runs.update(cx, |runs, cx| {
             runs.update_settings(
                 |settings| {
-                    let index = settings
-                        .actions
-                        .iter()
-                        .position(|action| action.id == moved);
-                    if let Some(index) = index {
+                    if let Some(index) = moved.index_in(&settings.actions) {
                         move_item(&mut settings.actions, index, up);
                     }
                 },
@@ -902,11 +898,47 @@ fn list_row(
         )
 }
 
-/// Goes with the action when the order changes. A settings file edited by hand can use an id twice.
-fn action_row_id(actions: &[AgentAction], index: usize) -> ElementId {
-    let id = &actions[index].id;
-    let earlier = actions[..index].iter().filter(|action| &action.id == id);
-    (ElementId::from(("action-row", earlier.count())), id.clone()).into()
+/// Finds an action or its row again after others moved. A settings file edited by hand can have
+/// the same id twice.
+#[derive(Clone)]
+struct ActionKey {
+    id: String,
+    earlier: usize,
+}
+
+impl ActionKey {
+    fn of(actions: &[AgentAction], index: usize) -> Self {
+        let id = &actions[index].id;
+        let earlier = actions[..index].iter().filter(|action| &action.id == id);
+        Self {
+            id: id.clone(),
+            earlier: earlier.count(),
+        }
+    }
+
+    fn index_in(&self, actions: &[AgentAction]) -> Option<usize> {
+        let mut same = (0..actions.len()).filter(|index| actions[*index].id == self.id);
+        same.nth(self.earlier)
+    }
+
+    fn row_id(&self) -> ElementId {
+        (
+            ElementId::from(("action-row", self.earlier)),
+            self.id.clone(),
+        )
+            .into()
+    }
+}
+
+/// Goes with the folder, so a late press on "Delete" does not reach the next one.
+fn folder_row_id(folders: &[String], index: usize) -> ElementId {
+    let folder = &folders[index];
+    let earlier = folders[..index].iter().filter(|other| *other == folder);
+    (
+        ElementId::from(("session-folder", earlier.count())),
+        folder.clone(),
+    )
+        .into()
 }
 
 fn small_button(
@@ -1003,7 +1035,8 @@ impl AgentsSettings {
         let action_rows = settings.actions.iter().enumerate().map(|(index, action)| {
             let (open, id) = (cx.entity(), action.id.clone());
             let (up, down) = (cx.entity(), cx.entity());
-            let (raised, lowered) = (action.id.clone(), action.id.clone());
+            let key = ActionKey::of(&settings.actions, index);
+            let (raised, lowered) = (key.clone(), key.clone());
             let label = super::display_action_label(&action.label);
             let agent_name = settings
                 .agents
@@ -1012,7 +1045,7 @@ impl AgentsSettings {
                 .map(|agent| agent.name.clone())
                 .unwrap_or_else(|| tr("agents.settings.unknown_agent"));
             list_row(
-                action_row_id(&settings.actions, index),
+                key.row_id(),
                 None,
                 label.clone(),
                 format!("{agent_name} - {}", action.working_dir),
@@ -1067,7 +1100,7 @@ impl AgentsSettings {
                 let (open, delete) = (cx.entity(), cx.entity());
                 let (original, deleted) = (folder.clone(), folder.clone());
                 list_row(
-                    ("session-folder", index),
+                    folder_row_id(&settings.session_folders, index),
                     None,
                     folder.clone(),
                     format!("{}/sessions", folder.trim_end_matches(['/', '\\'])),
@@ -1079,7 +1112,7 @@ impl AgentsSettings {
                 })
                 .child(
                     small_button(
-                        ("session-folder-delete", index),
+                        "session-folder-delete",
                         joined([tr("common.delete"), folder.clone()]),
                         IconName::Trash,
                         true,
@@ -1234,7 +1267,7 @@ mod tests {
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
     use store::Store;
 
-    use super::{AgentsSettings, Probe, move_item, unique_id};
+    use super::{AgentProfile, AgentsSettings, Probe, move_item, unique_id};
     use crate::agents::AgentRuns;
     use crate::app_state::{AppState, Mode};
 
@@ -1254,6 +1287,30 @@ mod tests {
             assert!(page.probe == Probe::Idle);
             page.finish_test(page.probe_request, Ok("codex 1.0".into()), cx);
             assert!(page.probe == Probe::Found("codex 1.0".into()));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_test_of_an_empty_command_ends_the_one_before(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let page = settings_page(cx);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                let agent = AgentProfile {
+                    command: String::new(),
+                    ..AgentProfile::claude_host()
+                };
+                let id = agent.id.clone();
+                page.runs.update(cx, |runs, cx| {
+                    runs.update_settings(|settings| settings.agents = vec![agent], cx)
+                });
+                page.open_agent(&id, window, cx);
+                let ticket = page.probe_request;
+                page.test_agent(cx);
+                page.finish_test(ticket, Ok("claude 2.0".into()), cx);
+                assert!(matches!(page.probe, Probe::Missing(_)));
+            })
         });
     }
 
