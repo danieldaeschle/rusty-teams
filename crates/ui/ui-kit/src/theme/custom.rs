@@ -9,6 +9,7 @@
 //! | `foreground` | Required. The text color. |
 //! | `accent` | Optional. Buttons, links, the own-message bubble. |
 //! | `danger`, `success`, `warning` | Optional. Errors, presence and online marks, cautions. |
+//! | `read_tick` | Optional. Color of the read (double tick) marks on own messages. Defaults to the accent text color. |
 //! | `mode` | Optional. `"dark"` or `"light"`; guessed from `background` when missing. |
 //! | `name` | Optional. The name shown in Settings; the file name when missing. |
 //!
@@ -239,6 +240,7 @@ pub struct ThemeSpec {
     pub danger: Option<u32>,
     pub success: Option<u32>,
     pub warning: Option<u32>,
+    pub read_tick: Option<u32>,
 }
 
 impl ThemeSpec {
@@ -267,6 +269,7 @@ impl ThemeSpec {
             danger: color("danger"),
             success: color("success"),
             warning: color("warning"),
+            read_tick: color("read_tick"),
         })
     }
 
@@ -374,7 +377,10 @@ impl ThemeSpec {
             mention_background,
             mention_background_own: tint(pick(0.32, 0.24)),
             own_meta: ensure_contrast(mix(text, accent, 0.3), &[bubble_own], extreme, 3.),
-            own_read: accent_text,
+            own_read: match self.read_tick {
+                Some(tick) => readable(tick, 3.),
+                None => accent_text,
+            },
             drop_background: alpha(accent, 0x14),
             selection: alpha(accent, if dark { 0x66 } else { 0x40 }),
             rule_own: tint(pick(0.5, 0.35)),
@@ -655,6 +661,38 @@ accent = "#404040"
             palette_with("blue = \"#112233\"").accent,
             palette_with("").accent
         );
+    }
+
+    #[test]
+    fn read_tick_defaults_to_the_accent_text_color() {
+        let without = palette_with("");
+        let with_accent = palette_with("accent = \"#112233\"");
+        assert_eq!(without.own_read, without.accent_text);
+        assert_eq!(with_accent.own_read, with_accent.accent_text);
+    }
+
+    #[test]
+    fn read_tick_overrides_the_own_read_color_when_present() {
+        let with_tick = palette_with("read_tick = \"#00ff00\"");
+        assert_eq!(with_tick.own_read, 0x00ff00);
+        // Without the key the accent text color is used, so the tick differs.
+        let without = palette_with("accent = \"#112233\"");
+        assert_ne!(with_tick.own_read, without.own_read);
+    }
+
+    #[test]
+    fn read_tick_is_pushed_toward_a_readable_color() {
+        // A tick color with no contrast on the bubbles is adjusted like the text roles.
+        let low = palette_with("read_tick = \"#202020\"");
+        let grounds = [
+            low.bubble_own,
+            low.bubble_other,
+            low.surface,
+            low.background,
+        ];
+        for ground in grounds {
+            assert!(contrast(low.own_read, ground) >= 3.0);
+        }
     }
 
     fn palette_with(extra: &str) -> Palette {

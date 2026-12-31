@@ -88,6 +88,7 @@ fn map(text: &str) -> Option<ThemeSpec> {
         danger: color("red"),
         success: color("green"),
         warning: color("yellow"),
+        read_tick: color("read_tick"),
     })
 }
 
