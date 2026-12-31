@@ -556,24 +556,13 @@ pub(crate) static FIRST_CHROME_START: std::sync::Once = std::sync::Once::new();
 
 #[cfg(target_os = "macos")]
 fn start_chrome_first(executable: &Path, headless: bool) {
-    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-
     let enabled = std::env::var("TEAMS_CHROME_FIRST").as_deref() == Ok("1");
     FIRST_CHROME_START.call_once(|| {
         let Some(bundle) = chrome_bundle(executable, headless, enabled) else {
             return;
         };
-        let mut system = System::new();
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::All,
-            ProcessRefreshKind::new().with_exe(UpdateKind::OnlyIfNotSet),
-        );
-        if system.processes().is_empty()
-            || system
-                .processes()
-                .values()
-                .any(|process| process.exe() == Some(executable))
-        {
+        let running = any_own_process(|process| process.exe() == Some(executable));
+        if running != Some(false) {
             return;
         }
         // Open the bundle in the background, without Teams URLs, profile or debug port.
@@ -686,6 +675,14 @@ fn start_firefox_first(executable: &Path) {
 
 #[cfg(target_os = "macos")]
 fn firefox_already_running(executable: &Path) -> bool {
+    any_own_process(|process| process_matches_executable(process.exe(), process.name(), executable))
+        == Some(true)
+}
+
+/// Whether one of this user's processes matches. The browser of another user who is signed in on
+/// the same Mac does not count. `None` when the processes cannot be read.
+#[cfg(target_os = "macos")]
+fn any_own_process(matches: impl Fn(&sysinfo::Process) -> bool) -> Option<bool> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
     let mut system = System::new();
@@ -693,10 +690,15 @@ fn firefox_already_running(executable: &Path) -> bool {
         ProcessesToUpdate::All,
         ProcessRefreshKind::new().with_exe(UpdateKind::OnlyIfNotSet),
     );
-    system
-        .processes()
-        .values()
-        .any(|process| process_matches_executable(process.exe(), process.name(), executable))
+    let me = system
+        .process(sysinfo::get_current_pid().ok()?)?
+        .effective_user_id()?;
+    Some(
+        system
+            .processes()
+            .values()
+            .any(|process| process.effective_user_id() == Some(me) && matches(process)),
+    )
 }
 
 #[derive(Clone, Copy)]
