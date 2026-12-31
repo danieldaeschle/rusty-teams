@@ -247,3 +247,6 @@ jobs:
 
       - name: Browser listener test
         run: cargo test -p browser process
+
+      - name: WebKit test
+        run: cargo test -p webview --test webkit

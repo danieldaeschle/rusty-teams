@@ -8,6 +8,10 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[[test]]
+name = "webkit"
+harness = false
+
 # Everything but the geometry helpers is for Windows and macOS; tests build the shared modules everywhere.
 [target.'cfg(windows)'.dependencies]
 serde_json.workspace = true

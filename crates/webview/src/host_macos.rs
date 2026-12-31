@@ -188,8 +188,13 @@ impl Host {
             configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(SAFARI_NAME)));
             // WebKit stops the timers of a page that no window shows, and with them Teams'
             // connection for new messages.
-            (configuration.preferences())
-                .setInactiveSchedulingPolicy(WKInactiveSchedulingPolicy::None);
+            let preferences = configuration.preferences();
+            preferences.setInactiveSchedulingPolicy(WKInactiveSchedulingPolicy::None);
+            // The policy leaves the timers of a hidden page on a grid of one second.
+            if preferences.respondsToSelector(sel!(_setHiddenPageDOMTimerThrottlingEnabled:)) {
+                let _: () =
+                    msg_send![&*preferences, _setHiddenPageDOMTimerThrottlingEnabled: false];
+            }
             let webview = WKWebView::initWithFrame_configuration(
                 WKWebView::alloc(main_thread),
                 NSRect::new(NSPoint::ZERO, WINDOW_SIZE),
@@ -681,8 +686,13 @@ fn url_request(url: &str) -> Option<Retained<NSURLRequest>> {
     Some(NSURLRequest::requestWithURL(&url))
 }
 
+/// Not from the bytes: a debug build of objc2 refuses that call on `NSUUID`.
+fn store_id(name: &str) -> Retained<NSUUID> {
+    NSUUID::from_string(&NSString::from_str(&store_uuid(name))).expect("a well formed UUID")
+}
+
 fn data_store(name: &str, main_thread: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
-    let uuid = NSUUID::from_bytes(store_uuid(name));
+    let uuid = store_id(name);
     let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&uuid, main_thread) };
     // Nobody ever clicks in the hidden page, and tracking prevention deletes what such a page
     // stored after a week. It also keeps the hidden sign-in frame of Teams from its cookies.
@@ -779,13 +789,19 @@ pub fn remove_stores(names: &[String]) -> Vec<String> {
     let Some(main_thread) = MainThreadMarker::new() else {
         return names.to_vec();
     };
+    // The two class methods below crash in a process where nothing has started WebKit yet.
+    let _started = unsafe { WKWebsiteDataStore::nonPersistentDataStore(main_thread) };
     let deadline = Instant::now() + REMOVE_STORE_LIMIT;
-    let known: Rc<RefCell<Option<Vec<[u8; 16]>>>> = Rc::default();
+    let known: Rc<RefCell<Option<Vec<String>>>> = Rc::default();
     let found = known.clone();
     let listed = RcBlock::new(move |uuids: std::ptr::NonNull<NSArray<NSUUID>>| {
         // SAFETY: the list lives for the whole call.
         let uuids = unsafe { uuids.as_ref() };
-        *found.borrow_mut() = Some(uuids.iter().map(|uuid| uuid.as_bytes()).collect());
+        *found.borrow_mut() = Some(
+            (uuids.iter())
+                .map(|uuid| uuid.UUIDString().to_string())
+                .collect(),
+        );
     });
     unsafe { WKWebsiteDataStore::fetchAllDataStoreIdentifiers(&listed, main_thread) };
     run_until(deadline, || known.borrow().is_some());
@@ -802,7 +818,7 @@ pub fn remove_stores(names: &[String]) -> Vec<String> {
 /// The previous process may hold the store a moment longer, hence the retries.
 fn remove_store(name: &str, deadline: Instant) -> bool {
     let main_thread = MainThreadMarker::new().expect("checked by the caller");
-    let uuid = NSUUID::from_bytes(store_uuid(name));
+    let uuid = store_id(name);
     while Instant::now() < deadline {
         let outcome: Rc<Cell<Option<bool>>> = Rc::default();
         let answer = outcome.clone();

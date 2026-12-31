@@ -108,13 +108,21 @@ impl Cookie {
 
 /// The UUID WebKit keeps the store `name` under. The same name has to give the same one for
 /// ever: another one is an empty store and a new sign-in.
-pub(crate) fn store_uuid(name: &str) -> [u8; 16] {
+pub(crate) fn store_uuid(name: &str) -> String {
     let digest = Sha256::digest(format!("rusty-teams web store {name}"));
     let mut uuid = [0; 16];
     uuid.copy_from_slice(&digest[..16]);
     uuid[6] = uuid[6] & 0x0f | 0x80;
     uuid[8] = uuid[8] & 0x3f | 0x80;
-    uuid
+    let hex: String = uuid.iter().map(|byte| format!("{byte:02X}")).collect();
+    [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..],
+    ]
+    .join("-")
 }
 
 #[cfg(test)]
@@ -177,12 +185,7 @@ mod tests {
 
     #[test]
     fn a_store_keeps_its_uuid() {
-        let hex = |name: &str| -> String {
-            (store_uuid(name).iter())
-                .map(|byte| format!("{byte:02x}"))
-                .collect()
-        };
-        assert_eq!(hex("work"), "ece933bf788d83ee95bba5e28c6037ef");
-        assert_ne!(hex("work"), hex("personal"));
+        assert_eq!(store_uuid("work"), "ECE933BF-788D-83EE-95BB-A5E28C6037EF");
+        assert_ne!(store_uuid("work"), store_uuid("personal"));
     }
 }
