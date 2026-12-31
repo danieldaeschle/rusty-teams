@@ -182,6 +182,7 @@ settings:
     chat_list: "チャット リスト"
     chats: "チャット"
     diagnostics: "診断"
+    email: "メール"
     install: "インストール"
     meetings_and_calls: "会議と通話"
     people: "ユーザー"
@@ -352,6 +353,7 @@ settings:
     open_meetings: "仮承認または返答なしとしてマークされた会議の会議チャット通知"
     event_invites: "新しい招待、更新、キャンセルが自分に送信されました"
     event_forwards: "ユーザーが、私の開催した会議を転送する場合"
+    missed_activity_emails: "不在時のアクティビティに関するメール"
     likes_reactions: "いいね! とリアクション"
     teams_channels: チームとチャネル
     show_preview: メッセージのプレビューを表示
@@ -445,6 +447,11 @@ settings:
     alert_feed_banner: "アクティビティとバナーに表示"
     density_comfy: "ゆったり"
     density_compact: "コンパクト"
+    emails_immediately: "即時"
+    emails_10_minutes: "10 分ごと"
+    emails_hourly: "1 時間ごと"
+    emails_8_hours: "8 時間ごと"
+    emails_daily: "毎日"
     enter_new_line: "改行する (送信するには [送信] を選ぶか Ctrl+Enter を押します)。"
     enter_send: "メッセージを送信する"
     meeting_mute: "ミュート"

@@ -194,6 +194,7 @@ settings:
     chat_list: "聊天列表"
     chats: "聊天"
     diagnostics: "诊断"
+    email: "电子邮件"
     install: "安装"
     meetings_and_calls: "会议和通话"
     out_of_office: "外出"
@@ -414,6 +415,7 @@ settings:
     open_meetings: "关于标记为暂定或无响应的会议的会议聊天通知"
     event_invites: "已发送给我的新邀请、更新和取消"
     event_forwards: "当人们转发我组织的会议时"
+    missed_activity_emails: "遗漏活动电子邮件"
     likes_reactions: "赞和表情符号"
     teams_channels: 团队和频道
     show_preview: 显示消息预览
@@ -530,6 +532,11 @@ settings:
     alert_feed_banner: "在活动和横幅中显示"
     density_comfy: "舒适"
     density_compact: "紧凑"
+    emails_immediately: "尽快"
+    emails_10_minutes: "每 10 分钟一次"
+    emails_hourly: "每小时一次"
+    emails_8_hours: "每 8 小时一次"
+    emails_daily: "每天"
     enter_new_line: "另起一行（选择“发送”或按 Ctrl+Enter 发送消息）。"
     enter_send: "发送消息"
     meeting_mute: "静音"

@@ -194,6 +194,7 @@ settings:
     chat_list: "СПИСОК ЧАТОВ"
     chats: "ЧАТЫ"
     diagnostics: "ДИАГНОСТИКА"
+    email: "ЭЛЕКТРОННАЯ ПОЧТА"
     install: "УСТАНОВКА"
     meetings_and_calls: "СОБРАНИЯ И ЗВОНКИ"
     out_of_office: "НЕТ НА МЕСТЕ"
@@ -416,6 +417,7 @@ settings:
     open_meetings: "Уведомления в чате о собраниях, помеченных как \"под вопросом\" или \"без ответа\""
     event_invites: "Новые приглашения, обновления и отмены, отправленные мне"
     event_forwards: "Когда люди пересылают встречи, которые я организовал"
+    missed_activity_emails: "Пропущенные сообщения о действиях"
     likes_reactions: "Отметки \"Нравится\" и реакции"
     teams_channels: Команды и каналы
     show_preview: Показывать предварительный просмотр сообщения
@@ -530,6 +532,11 @@ settings:
     alert_feed_banner: "Показать в действиях и баннере"
     density_comfy: "Комфортная"
     density_compact: "Компактная"
+    emails_immediately: "Сразу же"
+    emails_10_minutes: "Каждые 10 мин"
+    emails_hourly: "Каждый час"
+    emails_8_hours: "Каждые восемь часов"
+    emails_daily: "Ежедневно"
     enter_new_line: "начать новую строку (чтобы отправить, выберите «Отправить» или используйте Ctrl+Enter)."
     enter_send: "Отправить сообщение"
     meeting_mute: "Отключить"

@@ -194,6 +194,7 @@ settings:
     chat_list: "LISTA CZATÓW"
     chats: "CZATY"
     diagnostics: "DIAGNOSTYKA"
+    email: "E-MAIL"
     install: "INSTALACJA"
     meetings_and_calls: "SPOTKANIA I POŁĄCZENIA"
     out_of_office: "POZA BIUREM"
@@ -414,6 +415,7 @@ settings:
     open_meetings: "Powiadomienia czatu na spotkaniu dla spotkań oznaczonych jako wstępnie zaakceptowane lub bez odpowiedzi"
     event_invites: "Nowe zaproszenia, aktualizacje i odwołania wysłane do mnie"
     event_forwards: "Gdy inne osoby przekazują zorganizowane przeze mnie spotkania"
+    missed_activity_emails: "Wiadomości e-mail dotyczące pominiętej aktywności"
     likes_reactions: Polubienia i reakcje
     teams_channels: Zespoły i kanały
     show_preview: "Pokaż podgląd wiadomości"
@@ -530,6 +532,11 @@ settings:
     alert_feed_banner: "Pokaż w obszarze Aktywność i na banerze"
     density_comfy: "Wygodna"
     density_compact: "Zwarta"
+    emails_immediately: "Jak najwcześniej"
+    emails_10_minutes: "Co 10 minut"
+    emails_hourly: "Co godzinę"
+    emails_8_hours: "Co 8 godzin"
+    emails_daily: "Codziennie"
     enter_new_line: "Rozpocznij nowy wiersz (aby wysłać, wybierz Wyślij lub naciśnij Ctrl+Enter)."
     enter_send: "Wyślij wiadomość"
     meeting_mute: "Wycisz"

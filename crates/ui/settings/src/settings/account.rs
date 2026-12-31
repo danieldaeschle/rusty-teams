@@ -1,7 +1,7 @@
 use gpui_kit::*;
 use teams_core::{
     ActivityAlert, ChatSettingChange, EnterKeyBehavior, MeetingChatNotifications, MessageDensity,
-    NotificationPreset, UpArrowBehavior,
+    MissedActivityEmails, NotificationPreset, UpArrowBehavior,
 };
 
 use crate::app_state::AppState;
@@ -88,6 +88,50 @@ pub const MEETING_CHATS: [Labeled<MeetingChatNotifications>; 3] = [
     ),
 ];
 
+const EMAILS_HOURLY: Labeled<MissedActivityEmails> = option(
+    "settings.account.emails_hourly",
+    MissedActivityEmails::Hourly,
+);
+const EMAILS_DAILY: Labeled<MissedActivityEmails> =
+    option("settings.account.emails_daily", MissedActivityEmails::Daily);
+const EMAILS_OFF: Labeled<MissedActivityEmails> =
+    option("sidebar.notify_off", MissedActivityEmails::Never);
+
+const MISSED_ACTIVITY_EMAILS: [Labeled<MissedActivityEmails>; 6] = [
+    option(
+        "settings.account.emails_immediately",
+        MissedActivityEmails::Immediately,
+    ),
+    option(
+        "settings.account.emails_10_minutes",
+        MissedActivityEmails::Every10Minutes,
+    ),
+    EMAILS_HOURLY,
+    option(
+        "settings.account.emails_8_hours",
+        MissedActivityEmails::Every8Hours,
+    ),
+    EMAILS_DAILY,
+    EMAILS_OFF,
+];
+
+/// Teams offers fewer choices on a personal account. One that has another choice gets the full list,
+/// so what is set stays visible.
+const PERSONAL_MISSED_ACTIVITY_EMAILS: [Labeled<MissedActivityEmails>; 3] =
+    [EMAILS_HOURLY, EMAILS_DAILY, EMAILS_OFF];
+
+pub fn missed_activity_emails(
+    personal_account: bool,
+    current: MissedActivityEmails,
+) -> &'static [Labeled<MissedActivityEmails>] {
+    let personal = &PERSONAL_MISSED_ACTIVITY_EMAILS;
+    if personal_account && personal.iter().any(|option| option.value == current) {
+        personal
+    } else {
+        &MISSED_ACTIVITY_EMAILS
+    }
+}
+
 pub fn preset_detail(preset: NotificationPreset) -> String {
     tr(match preset {
         NotificationPreset::AllActivity => "settings.account.preset_all_detail",
@@ -133,9 +177,14 @@ pub fn account_select<T: PartialEq + Copy + 'static>(
 
 #[cfg(test)]
 mod tests {
-    use teams_core::{ActivityAlert, MeetingChatNotifications, MessageDensity, UpArrowBehavior};
+    use teams_core::{
+        ActivityAlert, MeetingChatNotifications, MessageDensity, MissedActivityEmails,
+        UpArrowBehavior,
+    };
 
-    use super::{CHAT_MESSAGES, DENSITY, MEETING_CHATS, MENTIONS, UP_ARROW, label_of};
+    use super::{
+        CHAT_MESSAGES, DENSITY, MEETING_CHATS, MENTIONS, UP_ARROW, label_of, missed_activity_emails,
+    };
 
     #[test]
     fn every_value_has_a_teams_label() {
@@ -154,5 +203,37 @@ mod tests {
             "Show in banner"
         );
         assert_eq!(label_of(&MENTIONS, ActivityAlert::Off), "");
+    }
+
+    #[test]
+    fn missed_activity_emails_offer_what_teams_offers() {
+        let _guard = crate::i18n::locale_test_lock();
+        let labels = |personal_account| -> Vec<String> {
+            let default = MissedActivityEmails::default_for(personal_account);
+            missed_activity_emails(personal_account, default)
+                .iter()
+                .map(|option| crate::i18n::tr(option.label))
+                .collect()
+        };
+        assert_eq!(
+            labels(false),
+            [
+                "As soon as possible",
+                "Once every 10 mins",
+                "Once every hour",
+                "Once every 8 hours",
+                "Daily",
+                "Off",
+            ]
+        );
+        assert_eq!(labels(true), ["Once every hour", "Daily", "Off"]);
+        for (personal_account, label) in [(false, "Once every hour"), (true, "Daily")] {
+            let default = MissedActivityEmails::default_for(personal_account);
+            let options = missed_activity_emails(personal_account, default);
+            assert_eq!(label_of(options, default), label);
+        }
+        for choice in MissedActivityEmails::ALL {
+            assert_ne!(label_of(missed_activity_emails(true, choice), choice), "");
+        }
     }
 }

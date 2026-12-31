@@ -118,6 +118,7 @@ settings:
     theme: TEMA
     appearance_and_sound: APARIENCIA Y SONIDO
     sound: SONIDO
+    email: "CORREO ELECTRÓNICO"
   calendar:
     section_google: GOOGLE
     section_caldav: CALDAV
@@ -274,6 +275,7 @@ settings:
     open_meetings: "Notificaciones de chat de reunión para reuniones marcadas como provisionales o sin respuesta"
     event_invites: "Nuevas invitaciones, actualizaciones y cancelaciones que me envíen"
     event_forwards: "Cuando alguien reenvíe las reuniones que he organizado"
+    missed_activity_emails: "Mensajes de correo electrónico de actividad perdidos"
     likes_reactions: Me gusta y reacciones
     teams_channels: Teams y canales
     show_preview: Mostrar vista previa del mensaje
@@ -328,6 +330,12 @@ settings:
     second_call_busy: "Reproducir una señal de ocupado"
     second_call_ring: "Permitir que las nuevas llamadas suenen"
     second_call_redirect: "Redirigir como si la llamada no se hubiera contestado"
+  account:
+    emails_immediately: "Lo antes posible"
+    emails_10_minutes: "Una vez cada 10 minutos"
+    emails_hourly: "Una vez cada hora"
+    emails_8_hours: "Una vez cada 8 horas"
+    emails_daily: "Diariamente"
 rail:
   activity: Actividad
   chat: Chat

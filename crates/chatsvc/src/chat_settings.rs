@@ -23,6 +23,7 @@ const UP_ARROW_FIELD: &str = "upArrowKeyBehavior";
 const TOAST_SETTINGS: &str = "toastSettings";
 const ACTIVITY_SETTINGS: &str = "activityGenerationSettings";
 const EMAIL_SETTINGS: &str = "emailSettings";
+const EMAIL_DELAY_FIELD: &str = "EmailNotificationDelay";
 const CHAT_SETTINGS: &str = "chatSettings";
 const SELECTED_PRESET_FIELD: &str = "selectedPreset";
 /// The last choice in the menu of a 1:1 chat's call button.
@@ -243,6 +244,54 @@ impl MeetingChatNotifications {
     }
 }
 
+/// How often Teams mails the user about activity they have not seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissedActivityEmails {
+    Immediately,
+    Every10Minutes,
+    Hourly,
+    Every8Hours,
+    Daily,
+    Never,
+}
+
+impl MissedActivityEmails {
+    pub const ALL: [MissedActivityEmails; 6] = [
+        MissedActivityEmails::Immediately,
+        MissedActivityEmails::Every10Minutes,
+        MissedActivityEmails::Hourly,
+        MissedActivityEmails::Every8Hours,
+        MissedActivityEmails::Daily,
+        MissedActivityEmails::Never,
+    ];
+
+    /// What Teams does until the user chooses.
+    pub fn default_for(personal_account: bool) -> Self {
+        if personal_account {
+            MissedActivityEmails::Daily
+        } else {
+            MissedActivityEmails::Hourly
+        }
+    }
+
+    pub fn property_value(self) -> &'static str {
+        match self {
+            MissedActivityEmails::Immediately => "Immediately",
+            MissedActivityEmails::Every10Minutes => "Every10Mins",
+            MissedActivityEmails::Hourly => "Hourly",
+            MissedActivityEmails::Every8Hours => "EveryEightHours",
+            MissedActivityEmails::Daily => "Daily",
+            MissedActivityEmails::Never => "Never",
+        }
+    }
+
+    fn from_property(value: &str) -> Option<Self> {
+        MissedActivityEmails::ALL
+            .into_iter()
+            .find(|choice| choice.property_value() == value)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotificationAccountSettings {
     pub preset: NotificationPreset,
@@ -258,6 +307,8 @@ pub struct NotificationAccountSettings {
     pub accepted_meetings: MeetingChatNotifications,
     /// Meetings answered with "tentative" or not at all.
     pub open_meetings: MeetingChatNotifications,
+    /// `None` until the user chooses, then the default depends on the kind of account.
+    pub missed_activity_emails: Option<MissedActivityEmails>,
 }
 
 impl Default for NotificationAccountSettings {
@@ -275,6 +326,7 @@ impl Default for NotificationAccountSettings {
             show_preview: true,
             accepted_meetings: MeetingChatNotifications::Unmute,
             open_meetings: MeetingChatNotifications::MuteUntilJoin,
+            missed_activity_emails: None,
         }
     }
 }
@@ -347,6 +399,7 @@ pub enum ChatSettingChange {
     ShowPreview(bool),
     AcceptedMeetings(MeetingChatNotifications),
     OpenMeetings(MeetingChatNotifications),
+    MissedActivityEmails(MissedActivityEmails),
 }
 
 /// The account properties Teams keeps these settings in, as last read from `users/ME/properties`.
@@ -649,6 +702,8 @@ fn notification_settings(personal: &Map<String, Value>) -> NotificationAccountSe
             .map_or(defaults.show_preview, |value| value != "Off"),
         accepted_meetings: meeting_chats(ACCEPTED_MEETINGS_FIELD, defaults.accepted_meetings),
         open_meetings: meeting_chats(OPEN_MEETINGS_FIELD, defaults.open_meetings),
+        missed_activity_emails: text_at(personal, &[EMAIL_SETTINGS, EMAIL_DELAY_FIELD])
+            .and_then(MissedActivityEmails::from_property),
         ..defaults
     }
 }
@@ -741,6 +796,12 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
             personal,
             CHAT_SETTINGS,
             OPEN_MEETINGS_FIELD,
+            json!(choice.property_value()),
+        ),
+        ChatSettingChange::MissedActivityEmails(choice) => set_field(
+            personal,
+            EMAIL_SETTINGS,
+            EMAIL_DELAY_FIELD,
             json!(choice.property_value()),
         ),
         ChatSettingChange::ProfanityFilter(_)
@@ -1118,6 +1179,30 @@ mod tests {
         let alerts = document.settings().notifications;
         assert_eq!(alerts.event_invites, ActivityAlert::Off);
         assert_eq!(alerts.event_forwards, ActivityAlert::OnlyFeed);
+    }
+
+    #[test]
+    fn missed_activity_emails_are_kept_beside_the_other_email_settings() {
+        let mut document = ChatSettingsDocument::from_properties(&json!({
+            "userPersonalSettings": "{\"emailSettings\":{\"EmailNotificationDelay\":\"Weekly\",\"EmailDigestDelay\":\"Daily\",\"Like\":true}}"
+        }));
+        let chosen = |document: &ChatSettingsDocument| {
+            document.settings().notifications.missed_activity_emails
+        };
+        assert_eq!(chosen(&document), None);
+        for choice in MissedActivityEmails::ALL {
+            let (name, value) = document.apply(ChatSettingChange::MissedActivityEmails(choice));
+            assert_eq!(name, "userPersonalSettings");
+            assert_eq!(
+                parsed(value.as_str().unwrap()),
+                json!({"emailSettings": {
+                    "EmailNotificationDelay": choice.property_value(),
+                    "EmailDigestDelay": "Daily",
+                    "Like": true,
+                }})
+            );
+            assert_eq!(chosen(&document), Some(choice));
+        }
     }
 
     #[test]

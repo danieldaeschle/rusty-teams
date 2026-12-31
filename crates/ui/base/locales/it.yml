@@ -194,6 +194,7 @@ settings:
     chat_list: ELENCO CHAT
     chats: CHAT
     diagnostics: DIAGNOSTICA
+    email: "E-MAIL"
     install: INSTALLAZIONE
     meetings_and_calls: RIUNIONI E CHIAMATE
     out_of_office: "FUORI SEDE"
@@ -414,6 +415,7 @@ settings:
     open_meetings: "Notifiche della chat di riunione per le riunioni contrassegnate come provvisorie o senza risposta"
     event_invites: "Nuovi inviti, aggiornamenti e annullamenti inviati a me"
     event_forwards: "Quando le persone inoltrano le riunioni che ho organizzato"
+    missed_activity_emails: "Messaggi di posta elettronica di riepilogo non letti"
     likes_reactions: Mi piace e reazioni
     teams_channels: Team e canali
     show_preview: "Mostra anteprima del messaggio"
@@ -530,6 +532,11 @@ settings:
     alert_feed_banner: "Mostra in Attività e banner"
     density_comfy: Comoda
     density_compact: Compatta
+    emails_immediately: "Il più presto possibile"
+    emails_10_minutes: "Una volta ogni 10 minuti"
+    emails_hourly: "Una volta all'ora"
+    emails_8_hours: "Una volta ogni 8 ore"
+    emails_daily: "Giornaliero"
     enter_new_line: "Andare a capo (per inviare, seleziona Invia o usa Ctrl+Invio)."
     enter_send: "Invia il messaggio"
     meeting_mute: Disattiva

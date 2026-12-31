@@ -194,6 +194,7 @@ settings:
     chat_list: "ZOZNAM CHATOV"
     chats: "CHATY"
     diagnostics: "DIAGNOSTIKA"
+    email: "E-MAIL"
     install: "INŠTALÁCIA"
     meetings_and_calls: "SCHÔDZKY A HOVORY"
     out_of_office: "MIMO KANCELÁRIE"
@@ -414,6 +415,7 @@ settings:
     open_meetings: "Oznámenie chatu schôdzky pre schôdze označené ako nezáväzne alebo bez odpovede"
     event_invites: "Boli mi odoslané nové pozvánky, aktualizácie a zrušenia"
     event_forwards: "Keď ľudia preposielajú schôdze, ktoré som organizoval/-a"
+    missed_activity_emails: "E-maily o zmeškaných aktivitách"
     likes_reactions: "Označenia Páči sa mi to a reakcie"
     teams_channels: Tímy a kanály
     show_preview: Zobraziť ukážku správy
@@ -530,6 +532,11 @@ settings:
     alert_feed_banner: "Zobraziť v časti Aktivita a pruh s oznámeniami"
     density_comfy: "Pohodlné"
     density_compact: "Kompaktné"
+    emails_immediately: "Čo najskôr"
+    emails_10_minutes: "Každých 10 minút"
+    emails_hourly: "Raz za hodinu"
+    emails_8_hours: "Každých 8 hodín"
+    emails_daily: "Každý deň"
     enter_new_line: "Začať nový riadok (na odoslanie vyberte Odoslať alebo stlačte Ctrl+Enter)."
     enter_send: "Odoslať správu"
     meeting_mute: "Stlmiť"
