@@ -287,7 +287,9 @@ impl AppState {
         mri: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.call.as_ref().is_none_or(|call| call.id != call_id) || !self.can_transfer_call() {
+        let reachable = (self.call.as_ref())
+            .is_some_and(|call| call.id == call_id && !call.commands.is_closed());
+        if !reachable || !self.can_transfer_call() {
             return false;
         }
         let Some(target) = self
@@ -322,7 +324,11 @@ impl AppState {
         let Some(call) = self.call.as_ref() else {
             return false;
         };
-        if call.id != call_id || !call.model.can_react() || !call.model.has_reaction_controls() {
+        if call.id != call_id
+            || call.commands.is_closed()
+            || !call.model.can_react()
+            || !call.model.has_reaction_controls()
+        {
             return false;
         }
         let Some(reaction) = Reaction::from_name(reaction) else {
@@ -339,7 +345,7 @@ impl AppState {
     ) -> Vec<DeviceSummary> {
         let input = calling::devices::in_use(&audio.inputs, &self.call_input);
         let output = calling::devices::in_use(&audio.outputs, &self.call_output);
-        let camera_in_use = calling::camera::camera_present_or_default(&cameras, &self.call_camera);
+        let camera_in_use = calling::camera::listed_choice(&cameras, &self.call_camera);
         let mut items = Vec::new();
         for entry in audio.input_entries() {
             let selected = entry.choice == input;
@@ -556,7 +562,7 @@ mod tests {
     fn a_reaction_needs_a_call_that_is_past_the_lobby(cx: &mut TestAppContext) {
         let store = Arc::new(store::Store::open_in_memory().unwrap());
         let app = cx.new(|_| AppState::new(store, Mode::default()));
-        let (handle, _control) = call_channel();
+        let (handle, control) = call_channel();
         app.update(cx, |state, cx| {
             state.call = Some(ActiveCall::new(
                 10,
@@ -576,6 +582,10 @@ mod tests {
             let connected = CallUpdate::State(CallState::Connected { since });
             assert!(may_react(state, connected));
             assert!(!may_react(state, CallUpdate::Lobby(true)));
+            assert!(may_react(state, CallUpdate::Lobby(false)));
+            drop(control);
+            let sent = state.send_call_reaction_for_call(10, "like", cx);
+            assert!(!sent, "the call is over, only its last update is missing");
         });
     }
 
@@ -591,7 +601,7 @@ mod tests {
             let camera = CameraDevice {
                 key: "cam".to_owned(),
                 name: "Desk camera".to_owned(),
-                dshow_alias: None,
+                dshow_alias: Some("old-cam".to_owned()),
             };
             let desk = calling::AudioDevice {
                 index: 0,
@@ -602,12 +612,17 @@ mod tests {
                 inputs: vec![desk.clone()],
                 outputs: vec![desk],
             };
-            let devices = state.devices_snapshot(audio, vec![camera]);
+            let devices = state.devices_snapshot(audio.clone(), vec![camera.clone()]);
             let selected: Vec<_> = (devices.iter().filter(|device| device.selected))
                 .map(|device| (device.kind, device.id.as_str()))
                 .collect();
             let kinds = ["microphone", "speaker", "camera"];
             assert_eq!(selected, kinds.map(|kind| (kind, "default")));
+
+            state.call_camera = DeviceChoice::Device("old-cam".to_owned());
+            let devices = state.devices_snapshot(audio, vec![camera]);
+            let camera = devices.iter().find(|device| device.id == "cam").unwrap();
+            assert!(camera.selected, "saved under its earlier key");
         });
     }
 }
