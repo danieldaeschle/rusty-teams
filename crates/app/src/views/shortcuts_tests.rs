@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use gpui_kit::{KeyContext, Keystroke, Modifiers, TestAppContext};
 
