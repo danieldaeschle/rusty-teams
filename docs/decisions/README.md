@@ -143,5 +143,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0135](0135-camera-background-on-the-gpu-on-macos.md) | The camera background is composed on the GPU on macOS too |
 | [0136](0136-mirrored-interface.md) | The interface is turned around in GPUI, not in every view |
 | [0137](0137-green-screen-falls-back-to-the-model.md) | Without the green screen in the picture, the model finds the person |
+| [0138](0138-organization-view-reads-the-profile-cache.md) | The Organization view reads the profile cache and follows the Teams card layout |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

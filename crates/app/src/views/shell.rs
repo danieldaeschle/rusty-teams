@@ -31,6 +31,7 @@ use super::join_team_page::{JoinTeamList, JoinTeamPage};
 use super::lightbox::Lightbox;
 use super::manage_team_page::ManageTeamPage;
 use super::notice_toast::NoticeToasts;
+use super::organization_view::OrganizationView;
 use super::profile_card::{ProfileCard, ProfileCardEvent};
 use super::quick_view_pane::{QuickViewEvent, QuickViewPane};
 use super::rail::RailView;
@@ -372,11 +373,13 @@ pub struct AppShell {
     join_team_list: Entity<JoinTeamList>,
     join_team_page: Entity<JoinTeamPage>,
     search_page: Entity<SearchPageView>,
+    organization_view: Entity<OrganizationView>,
     calls_page: Entity<CallsPage>,
     calendar_shown: bool,
     list_shown: bool,
     document_shown: bool,
     calls_shown: bool,
+    organization_shown: bool,
     shown_quick_view: Option<QuickView>,
     conversation: Entity<ConversationView>,
     switcher: Option<Entity<Switcher>>,
@@ -447,6 +450,7 @@ fn shell_event(event: &AppEvent) -> bool {
             | AppEvent::Selection
             | AppEvent::ShowConversation
             | AppEvent::Document
+            | AppEvent::Organization
             | AppEvent::Directory
             | AppEvent::TaskDialog
             | AppEvent::Forward
@@ -583,6 +587,7 @@ impl AppShell {
         let join_team_list = cx.new(|cx| JoinTeamList::new(state.clone(), window, cx));
         let join_team_page = cx.new(|cx| JoinTeamPage::new(state.clone(), window, cx));
         let search_page = cx.new(|cx| SearchPageView::new(state.clone(), cx));
+        let organization_view = cx.new(|cx| OrganizationView::new(state.clone(), window, cx));
         cx.subscribe_in(
             &search_page,
             window,
@@ -848,11 +853,13 @@ impl AppShell {
             join_team_list,
             join_team_page,
             search_page,
+            organization_view,
             calls_page,
             calendar_shown: false,
             list_shown: false,
             document_shown: false,
             calls_shown: false,
+            organization_shown: false,
             shown_quick_view: None,
             conversation,
             switcher: None,
@@ -2123,6 +2130,7 @@ impl AppShell {
         manage_team_open: bool,
         join_team_open: bool,
         search_open: bool,
+        organization_open: bool,
         document_open: bool,
         window: &Window,
         cx: &mut Context<Self>,
@@ -2169,6 +2177,11 @@ impl AppShell {
                 _ if document_open => self.document_page.clone().into_any_element(),
                 _ if search_open => self
                     .search_page
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
+                    .into_any_element(),
+                _ if organization_open => self
+                    .organization_view
                     .clone()
                     .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
                     .into_any_element(),
@@ -2300,10 +2313,13 @@ impl Render for AppShell {
         }
         self.document_shown = document_open;
         let search_open = !document_open && self.state.read(cx).search_page.is_some();
-        let calendar_open = calendar_tab && !search_open && !document_open;
-        let calls_open = calls_tab && !search_open && !document_open;
-        let show_sidebar = !calendar_open && !calls_open && !search_open && !document_open;
-        let quick_view_open = chats_tab && self.state.read(cx).quick_view.is_some();
+        let organization_open = self.state.read(cx).organization.is_some();
+        let calendar_open = calendar_tab && !search_open && !document_open && !organization_open;
+        let calls_open = calls_tab && !search_open && !document_open && !organization_open;
+        let show_sidebar =
+            !calendar_open && !calls_open && !search_open && !document_open && !organization_open;
+        let quick_view_open =
+            chats_tab && self.state.read(cx).quick_view.is_some() && !organization_open;
         let manage_team_open =
             !calendar_tab && !calls_tab && self.state.read(cx).manage_team.is_some();
         let join_team_open = self.sidebar.read(cx).tab() == SidebarTab::Channels
@@ -2315,6 +2331,13 @@ impl Render for AppShell {
         if self.calendar_shown && !calendar_open && self.calendar.read(cx).has_focus(window) {
             window.focus(&self.focus_handle, cx);
         }
+        if self.organization_shown
+            && !organization_open
+            && self.organization_view.read(cx).has_focus(window, cx)
+        {
+            window.focus(&self.focus_handle, cx);
+        }
+        self.organization_shown = organization_open;
         self.list_shown = show_sidebar && !join_team_open && self.sidebar.read(cx).shows_list();
         if !self.list_shown && self.sidebar.read(cx).has_focus(window) {
             window.focus(&self.focus_handle, cx);
@@ -2327,11 +2350,13 @@ impl Render for AppShell {
                 || quick_view_open
                 || team_page_open
                 || search_open
+                || organization_open
                 || document_open,
             calendar_open
                 || calls_open
                 || team_page_open
                 || search_open
+                || organization_open
                 || document_open
                 || !quick_view_open,
             calendar_covered,
@@ -2697,6 +2722,7 @@ impl Render for AppShell {
                             manage_team_open,
                             join_team_open,
                             search_open,
+                            organization_open,
                             document_open,
                             window,
                             cx,

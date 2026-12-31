@@ -3558,6 +3558,13 @@ post_card:
   announcement: "알림"
   post: "게시"
   post_in_channel: "채널에 게시"
+org_view:
+  people_reporting_to: "%{name}에게 보고하는 사람"
+  search_placeholder: "사람 검색"
+  show_less: "접기"
+  show_more_managers: "%{count}명 더 보기"
+  show_more_reports: "보고 대상 더 보기"
+  view_profile: "프로필 보기"
 profile_card:
   audio_call_with: "%{name}에서 음성 통화 시작"
   contact: "연락처"

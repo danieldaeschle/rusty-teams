@@ -3558,6 +3558,13 @@ post_card:
   announcement: "إعلان"
   post: "منشور"
   post_in_channel: "النشر في القناة"
+org_view:
+  people_reporting_to: "الأشخاص الذين يقدمون تقارير إلى %{name}"
+  search_placeholder: "البحث عن شخص"
+  show_less: "عرض أقل"
+  show_more_managers: "عرض %{count} المزيد"
+  show_more_reports: "عرض المزيد من التقارير"
+  view_profile: "عرض الملف الشخصي"
 profile_card:
   audio_call_with: "بدء مكالمة صوتية مع %{name}"
   contact: "جهة اتصال"

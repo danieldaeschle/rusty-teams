@@ -3558,6 +3558,13 @@ post_card:
   announcement: "公告"
   post: "貼文"
   post_in_channel: "在頻道中張貼"
+org_view:
+  people_reporting_to: "向 %{name} 報告的人員"
+  search_placeholder: "搜尋人員"
+  show_less: "顯示較少"
+  show_more_managers: "再顯示 %{count} 個"
+  show_more_reports: "顯示更多下屬"
+  view_profile: "檢視個人資料"
 profile_card:
   audio_call_with: "開始與 %{name} 進行音訊通話"
   contact: "聯絡資訊"

@@ -3558,6 +3558,13 @@ post_card:
   announcement: Duyuru
   post: Gönder
   post_in_channel: "Kanala gönder"
+org_view:
+  people_reporting_to: "%{name} kişisine bağlı kişiler"
+  search_placeholder: "Kişi ara"
+  show_less: "Daha az göster"
+  show_more_managers: "%{count} kişi daha göster"
+  show_more_reports: "Daha fazla rapor göster"
+  view_profile: "Profili görüntüle"
 profile_card:
   audio_call_with: "%{name} adlı kullanıcı ile sesli arama başlat"
   contact: İletişim

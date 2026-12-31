@@ -50,14 +50,14 @@ pub fn user_mail(user_id: &str) -> String {
 
 pub fn user_manager(user_id: &str) -> String {
     format!(
-        "{GRAPH}/v1.0/users/{}/manager?$select=id,displayName,jobTitle",
+        "{GRAPH}/v1.0/users/{}/manager?$select=id,displayName,jobTitle,department,officeLocation",
         segment(user_id)
     )
 }
 
 pub fn user_direct_reports(user_id: &str) -> String {
     format!(
-        "{GRAPH}/v1.0/users/{}/directReports?$select=id,displayName,jobTitle",
+        "{GRAPH}/v1.0/users/{}/directReports?$select=id,displayName,jobTitle,department,officeLocation",
         segment(user_id)
     )
 }

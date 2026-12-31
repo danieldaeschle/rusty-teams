@@ -3558,6 +3558,13 @@ post_card:
   announcement: "Oznámenie"
   post: "Príspevok"
   post_in_channel: "Uverejniť v kanáli"
+org_view:
+  people_reporting_to: "Osoby, ktoré hlásia %{name}"
+  search_placeholder: "Hľadať osobu"
+  show_less: "Zobraziť menej"
+  show_more_managers: "Zobraziť ďalších %{count}"
+  show_more_reports: "Zobraziť viac podriadených"
+  view_profile: "Zobraziť profil"
 profile_card:
   audio_call_with: "Spustiť hlasový hovor s používateľom %{name}"
   contact: "Kontakt"

@@ -216,6 +216,8 @@ pub enum AppEvent {
     },
     Settings(crate::settings_section::SettingsSection),
     Profile,
+    /// The Organization page opened, changed its focus person or closed.
+    Organization,
     /// Somebody clicked a source in the answer of a bot.
     Citation,
     Call,
@@ -458,6 +460,7 @@ pub struct AppState {
     /// Teams was asked for a new team and has not answered. Closing the form does not take it back.
     pub creating_team: bool,
     pub search_page: Option<crate::search_page::SearchPage>,
+    pub organization: Option<crate::organization::OrganizationView>,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
     pub(crate) draft_sync: crate::draft_sync::DraftSyncLock,
@@ -1041,6 +1044,7 @@ impl AppState {
             tag_loads: Default::default(),
             creating_team: false,
             search_page: None,
+            organization: None,
             scheduled: Vec::new(),
             scheduled_polling: false,
             draft_sync: Default::default(),
@@ -2365,8 +2369,14 @@ impl AppState {
         let left_manage_team = self.manage_team.take().is_some();
         let left_join_teams = self.join_teams.take().is_some();
         let left_search_page = self.search_page.take().is_some();
+        let left_organization = self.organization.take().is_some();
         let left_document = self.document.take().is_some();
-        left_quick_view || left_manage_team || left_join_teams || left_search_page || left_document
+        left_quick_view
+            || left_manage_team
+            || left_join_teams
+            || left_search_page
+            || left_organization
+            || left_document
     }
 
     fn on_done(
@@ -3442,6 +3452,7 @@ impl AppState {
         }
         self.new_chat = false;
         self.search_page = None;
+        self.organization = None;
         self.document = None;
         self.quick_view = Some(view);
         match view {
@@ -3463,6 +3474,7 @@ impl AppState {
     pub fn start_new_chat(&mut self, cx: &mut Context<Self>) {
         self.quick_view = None;
         self.search_page = None;
+        self.organization = None;
         self.document = None;
         self.new_chat = true;
         self.pending_jump = None;
