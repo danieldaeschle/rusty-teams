@@ -29,6 +29,7 @@ use crate::renewal_wait::RenewalWait;
 pub type Engine = SyncEngine<Graph>;
 
 const FORWARD_HEAL_PAUSE: Duration = Duration::from_secs(2);
+const CLEANUP_QUIET: Duration = Duration::from_secs(120);
 /// Between two chats whose list line is looked up after a sync.
 const LINE_FILL_PAUSE: Duration = Duration::from_millis(500);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
@@ -531,6 +532,18 @@ pub(crate) fn image_directory(account: &Account) -> Option<std::path::PathBuf> {
     account
         .data_local_dir()
         .map(|folder| folder.join(IMAGE_DIRECTORY))
+}
+
+/// Rebuilds the database once, and saving anything waits for it: only while nobody is there.
+pub(crate) fn clear_deleted_text(store: Arc<Store>, log: SessionDiagnostics) {
+    if !app_base::user_activity::untouched_for(CLEANUP_QUIET) {
+        return;
+    }
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = store.finish_deleted_text_cleanup() {
+            log.record(format!("old deleted messages are cleared later: {error}"));
+        }
+    });
 }
 
 fn shorten(text: &str) -> String {
@@ -1229,6 +1242,7 @@ async fn refresh_loop(
                     let engine = engine.clone();
                     tokio::spawn(async move { engine.heal_all_forwards(FORWARD_HEAL_PAUSE).await });
                 }
+                clear_deleted_text(engine.store().clone(), events.log().clone());
                 // Returns at once while a run is going or when no listed line is unknown and no
                 // listed departure waits for its check. Stops
                 // when the app no longer listens (sign-out, org switch), like the other loops here.

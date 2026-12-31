@@ -74,6 +74,18 @@ impl Store {
         Ok(cleared_until(&connection, chat_id)?.max(retention_until(&connection, chat_id)?))
     }
 
+    /// Deletes the messages of the chats the user is no longer in. Returns how many chats had some.
+    pub fn forget_histories(&self, chat_ids: &[String]) -> Result<usize> {
+        let mut forgotten = 0;
+        for chat_id in chat_ids {
+            if !self.messages(chat_id, None, 1)?.is_empty() {
+                self.forget_history(chat_id)?;
+                forgotten += 1;
+            }
+        }
+        Ok(forgotten)
+    }
+
     /// Deletes every message of a chat the user left. A chat they are added to again loads anew.
     pub fn forget_history(&self, chat_id: &str) -> Result<()> {
         let mut connection = self.lock()?;

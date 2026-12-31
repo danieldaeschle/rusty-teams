@@ -7,6 +7,7 @@ mod calendar_accounts;
 mod calendar_cache;
 mod chat_history;
 mod chats;
+mod deleted_text;
 mod discarded_uploads;
 mod draft_sync;
 mod drafts;

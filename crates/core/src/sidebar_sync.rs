@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use chatsvc::{ConversationState, MentionActivity};
 use chrono::{DateTime, Duration, Utc};
-use store::{ChannelReadState, ChatRecord, MeetingAnswer, MutedState, Store};
+use store::{ChannelReadState, ChatRecord, ChatWriting, MeetingAnswer, MutedState, Store};
 use tokio::sync::broadcast;
 
 use crate::bot_partners::BotPartners;
@@ -16,6 +16,7 @@ use crate::error::{Error, Result};
 use crate::events::CoreEvent;
 use crate::hidden_chats::{LocallyHidden, resolve_hidden};
 use crate::mapping::{channel_record, team_record};
+use crate::notes_chat::is_notes_chat;
 use crate::remote::{ChatsPage, Remote};
 
 const META_CHATS_FULL_AT: &str = "chats_full_refreshed_at";
@@ -200,6 +201,7 @@ impl<R: Remote> SyncEngine<R> {
             HashSet::new()
         };
         let mut kept_ids = HashSet::new();
+        let mut listed_ids = HashSet::new();
         let mut complete = false;
         let mut continuation = None;
         let asked = self.receipts.member_changes.ask();
@@ -236,6 +238,8 @@ impl<R: Remote> SyncEngine<R> {
             self.store_external_people().await?;
             self.fill_kept_previews(&records)?;
             self.store.remove_chats(&hidden)?;
+            self.forget_left_chats(&page.items)?;
+            listed_ids.extend(page.items.iter().map(|chat| chat.id.clone()));
             if states.is_some() {
                 self.apply_known_mutes(&records)?;
             }
@@ -294,6 +298,11 @@ impl<R: Remote> SyncEngine<R> {
                 // Only what was there before: a chat started during the read is on no page of it.
                 let gone: Vec<String> = stored_before.difference(&kept_ids).cloned().collect();
                 self.store.remove_chats(&gone)?;
+                // A hidden chat is gone from the list only. No page has the notes chat.
+                let unlisted: Vec<String> = (gone.into_iter())
+                    .filter(|chat_id| !listed_ids.contains(chat_id) && !is_notes_chat(chat_id))
+                    .collect();
+                self.forget_unopened(unlisted)?;
             }
             self.store.set_meta_time(META_CHATS_FULL_AT, Utc::now())?;
             self.remember_chat_continuation(continuation.filter(|_| !complete))?;
@@ -876,7 +885,25 @@ impl<R: Remote> SyncEngine<R> {
         self.store.upsert_chats(&records)?;
         self.fill_kept_previews(&records)?;
         self.store.remove_chats(&hidden)?;
+        self.forget_left_chats(&page.items)?;
         self.apply_known_mutes(&records)
+    }
+
+    /// Left in another client, or removed by somebody. Teams still lists such a chat and its
+    /// history up to then, which loads again when the chat is opened.
+    fn forget_left_chats(&self, listed: &[graph::Chat]) -> Result<()> {
+        let left = (listed.iter())
+            .filter(|chat| chat.writing.as_deref() == Some(ChatWriting::NotMember.key()))
+            .map(|chat| chat.id.clone())
+            .collect();
+        self.forget_unopened(left)
+    }
+
+    /// A chat opened since the start keeps its messages until the next one: it may be on screen.
+    fn forget_unopened(&self, mut chat_ids: Vec<String>) -> Result<()> {
+        chat_ids.retain(|chat_id| !self.opened_since_start(chat_id));
+        self.store.forget_histories(&chat_ids)?;
+        Ok(())
     }
 
     fn apply_known_mutes(&self, records: &[ChatRecord]) -> Result<()> {

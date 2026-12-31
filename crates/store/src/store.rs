@@ -193,6 +193,7 @@ impl Store {
         connection.pragma_update(None, "cache_size", WRITER_CACHE_SIZE_KIB)?;
         connection.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES)?;
         migrations::migrate(&mut connection)?;
+        connection.pragma_update(None, "secure_delete", "ON")?;
         Ok(Self::with_connection(connection))
     }
 

@@ -382,6 +382,7 @@ pub(crate) async fn supervise_personal(
             ) {
                 SyncPersonalCheck::Continue => {
                     logged_sync_unverified = false;
+                    crate::backend::clear_deleted_text(store.clone(), events.log().clone());
                     if !cache_key_kept {
                         let kept = tokio::time::timeout(KEEP_KEY_LIMIT, session.persist_msal_key());
                         cache_key_kept = matches!(kept.await, Ok(Ok(true)));

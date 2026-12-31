@@ -20,7 +20,8 @@ impl WarmChats {
 }
 
 pub fn recent_chat_ids(chats: &[store::ChatRecord], count: usize) -> Vec<String> {
-    let mut recent: Vec<_> = chats.iter().collect();
+    let left = Some(store::ChatWriting::NotMember);
+    let mut recent: Vec<_> = chats.iter().filter(|chat| chat.writing != left).collect();
     recent.sort_by(|left, right| right.last_message_at.cmp(&left.last_message_at));
     recent
         .into_iter()
@@ -86,6 +87,13 @@ mod tests {
             chat("mid", Some(10)),
         ];
         assert_eq!(recent_chat_ids(&chats, 2), ["new", "mid"]);
+    }
+
+    #[test]
+    fn a_left_chat_is_not_read_ahead() {
+        let mut left = chat("left", Some(12));
+        left.writing = Some(store::ChatWriting::NotMember);
+        assert_eq!(recent_chat_ids(&[left, chat("mid", Some(10))], 2), ["mid"]);
     }
 
     #[test]

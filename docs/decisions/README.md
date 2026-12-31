@@ -148,5 +148,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0140](0140-which-alerts-go-to-the-system.md) | Which alerts go to the system on macOS and Windows |
 | [0141](0141-macos-sign-in-with-webkit.md) | On macOS the sign-in and the hidden Teams page can run inside the app with WebKit, without a browser |
 | [0142](0142-video-clips-are-uploaded-when-added.md) | A recorded video clip is uploaded when it is added to the message |
+| [0143](0143-messages-of-left-chats-go-from-the-computer.md) | The messages of a chat the user is no longer in are deleted here, and deleted text is overwritten |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).
