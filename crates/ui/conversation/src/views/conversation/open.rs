@@ -102,6 +102,7 @@ impl ConversationView {
             mode,
             pending_reply_jump: None,
             loaded_count: 0,
+            oldest_shown: None,
             has_older: false,
             missing_thread: false,
             more_cached: false,
@@ -1200,6 +1201,11 @@ impl ConversationView {
             is_chat: matches!(current.selection, Selection::Chat(_)),
             mode: current.mode.clone(),
             limit,
+            loaded_limit: current.loaded_limit,
+            oldest_shown: current.oldest_shown.filter(|_| {
+                let in_chat = current.mode == ViewMode::Flat && current.detached.is_none();
+                in_chat && !reset && !current.opening
+            }),
             loading_post: thread_root.is_some() && thread_root == self.loading_post
                 || self.pinned_thread.is_some() && syncing_messages,
             thread_root,
@@ -1222,7 +1228,7 @@ impl ConversationView {
     }
     pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {
         let mut context = self.row_context(cx);
-        let unnamed_ids: Vec<String> = records
+        let unnamed_ids: HashSet<String> = records
             .iter()
             .flat_map(teams_core::reactions)
             .filter(|reaction| reaction.user_name.is_none())
@@ -1231,6 +1237,7 @@ impl ConversationView {
             .filter(|user_id| !context.names.contains_key(user_id))
             .collect();
         if !unnamed_ids.is_empty() {
+            let unnamed_ids: Vec<String> = unnamed_ids.into_iter().collect();
             // `context.names` already holds every name the sidebar knows, so only the cache is left.
             for (user_id, name) in stored_names(&self.app.read(cx).store, &unnamed_ids) {
                 context.names.entry(user_id).or_insert(name);
@@ -1265,7 +1272,13 @@ impl ConversationView {
         let first_unread = current.first_unread.clone();
         let new_after = current.new_after;
         let opened_at = current.opened_at;
-        current.loaded_limit = plan.limit;
+        if plan.mode == ViewMode::Flat && plan.window.is_none() {
+            current.loaded_limit = plan.loaded_limit.max(records.len());
+            let oldest = records.first().map(|record| record.created_at);
+            current.oldest_shown = [plan.oldest_shown, oldest].into_iter().flatten().min();
+        } else if plan.thread_root.is_none() {
+            current.loaded_limit = plan.limit;
+        }
         if plan.thread_root.is_none() {
             current.loaded_count = records.len();
         }
