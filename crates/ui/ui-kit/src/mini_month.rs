@@ -10,6 +10,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::spoken::{SpokenControl as _, joined, read_news};
 use crate::theme;
 use app_base::month_grid::{MONTH_GRID_DAYS, month_grid_start, week_number};
 use app_base::ui_locale::tr;
@@ -47,6 +48,14 @@ pub fn mini_month_cell(
         shown: shown.contains(&date),
         today: date == today,
     }
+}
+
+fn spoken_day(cell: &MiniMonthCell) -> String {
+    let today = cell.today.then(|| tr("calendar.view.today"));
+    joined([
+        app_base::format::weekday_long_date_label(cell.date),
+        today.unwrap_or_default(),
+    ])
 }
 
 /// Weekday initials and six weeks of day cells; the shown range is a band, today a circle.
@@ -94,6 +103,8 @@ pub fn mini_month_grid(
                     div()
                         .id(SharedString::from(id.clone()))
                         .debug_selector(|| id)
+                        .button_named(spoken_day(&cell))
+                        .aria_toggled(cell.shown.into())
                         .size(px(cell_size))
                         .flex()
                         .items_center()
@@ -125,8 +136,9 @@ pub fn mini_month_grid(
                                 .child(date.day().to_string()),
                         )
                         .when(allowed, |day| {
-                            day.on_click(move |_, window, cx| pick(date, window, cx))
+                            day.on_press(move |_, window, cx| pick(date, window, cx))
                         })
+                        .when(!allowed, |day| day.aria_disabled(true))
                 }))
         })
         .collect::<Vec<_>>();
@@ -177,12 +189,14 @@ pub fn month_header(
         .justify_between()
         .pb(px(4.))
         .child(
-            div()
-                .pl(px(6.))
-                .text_size(theme::text_body())
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::text())
-                .child(app_base::format::month_year_label(month)),
+            read_news(
+                "date-picker-month",
+                app_base::format::month_year_label(month),
+            )
+            .pl(px(6.))
+            .text_size(theme::text_body())
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme::text()),
         )
         .child(
             h_flex()

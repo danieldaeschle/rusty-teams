@@ -3,14 +3,14 @@ use std::ops::Range;
 use std::time::Duration;
 
 use crate::active_locale::localized_input;
-use crate::i18n::tr;
-use chrono::{DateTime, Local, NaiveDate, Utc};
+use crate::i18n::{tr, tr_with};
+use chrono::{DateTime, Datelike as _, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::{MessageRecord, Store};
@@ -28,6 +28,7 @@ use crate::format;
 use crate::runtime;
 use crate::theme;
 use app_ui_kit::date_filter::DateFilter;
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_heading, read_text};
 
 mod files;
 
@@ -52,6 +53,8 @@ const SENDER_SCAN_LIMIT: usize = 200;
 pub enum FindPanelEvent {
     Close,
     Jump(MessageJump),
+    /// For a screen reader only.
+    Say(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +103,8 @@ pub struct FindPanel {
     hits: Vec<FindHit>,
     status: Status,
     generation: u64,
+    /// The generation that `hits` and `status` belong to.
+    searched: u64,
     current_index: Option<usize>,
     search_session: SearchSession,
     scroll: ScrollHandle,
@@ -140,6 +145,7 @@ impl FindPanel {
             hits: Vec::new(),
             status: Status::Idle,
             generation: 0,
+            searched: 0,
             current_index: None,
             search_session: SearchSession::new(),
             scroll: ScrollHandle::new(),
@@ -179,7 +185,33 @@ impl FindPanel {
     }
 
     fn step(&mut self, backwards: bool, cx: &mut Context<Self>) {
+        // The hits are still those of the text before.
+        if self.searched != self.generation {
+            return;
+        }
         if let Some(index) = step_index(self.current_index, self.hits.len(), backwards) {
+            self.pick(index, cx);
+            cx.emit(FindPanelEvent::Say(self.spoken_step(index)));
+        }
+    }
+
+    fn spoken_step(&self, index: usize) -> String {
+        let (today, offset) = today_and_offset();
+        joined([
+            self.spoken_position(index),
+            spoken_hit(&self.hits[index], today, offset),
+        ])
+    }
+
+    fn spoken_position(&self, index: usize) -> String {
+        let (position, total) = ((index + 1).to_string(), self.hits.len().to_string());
+        let place = [("position", position.as_str()), ("total", total.as_str())];
+        tr_with("conversation.pin.position", &place)
+    }
+
+    fn pick_message(&mut self, message_id: &str, cx: &mut Context<Self>) {
+        let mut hits = self.hits.iter();
+        if let Some(index) = hits.position(|hit| hit.message_id == message_id) {
             self.pick(index, cx);
         }
     }
@@ -222,6 +254,7 @@ impl FindPanel {
     }
 
     fn run_search(&mut self, cx: &mut Context<Self>) {
+        self.searched = self.generation;
         self.current_index = None;
         self.local_search = None;
         self.hits.clear();
@@ -354,6 +387,7 @@ impl FindPanel {
             ServerHits::Failed if self.hits.is_empty() => Status::Failed,
             ServerHits::Failed | ServerHits::Found(_) => Status::Ready,
         };
+        self.say_outcome(cx);
         cx.notify();
     }
 
@@ -378,10 +412,12 @@ impl FindPanel {
             .items_center()
             .justify_between()
             .child(
-                div()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(panel_title(&self.selection, self.post.as_ref())),
+                read_heading(
+                    "find-title",
+                    panel_title(&self.selection, self.post.as_ref()),
+                )
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
                 div()
@@ -393,9 +429,9 @@ impl FindPanel {
                     .rounded(px(7.))
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::row_hover()))
-                    .tooltip(|window, cx| Tooltip::new(tr("common.close")).build(window, cx))
+                    .icon_button_named(tr("common.close"))
                     .child(icon(IconName::Close, 14., theme::text_muted()))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FindPanelEvent::Close))),
+                    .on_press(cx.listener(|_, _, _, cx| cx.emit(FindPanelEvent::Close))),
             )
     }
 
@@ -451,15 +487,13 @@ impl FindPanel {
 
     fn from_chip(&self, panel: WeakEntity<FindPanel>) -> impl IntoElement {
         let selected = self.filters.from.clone();
-        let label = selected.as_ref().map_or_else(
-            || match self.tab {
-                FindTab::Messages => from_label(),
-                FindTab::Files => tr("search_page.modified_by"),
-            },
-            |sender| sender.name.clone(),
-        );
+        let filter = match self.tab {
+            FindTab::Messages => from_label(),
+            FindTab::Files => tr("search_page.modified_by"),
+        };
+        let name = selected.as_ref().map(|sender| sender.name.clone());
         let senders = self.senders.clone();
-        chip_button("find-from", label, selected.is_some()).dropdown_menu(move |menu, _, _| {
+        chip_button("find-from", filter, name).dropdown_menu(move |menu, _, _| {
             senders.iter().fold(menu, |menu, sender| {
                 let checked = selected
                     .as_ref()
@@ -483,8 +517,7 @@ impl FindPanel {
 
     fn date_chip(&self, panel: WeakEntity<FindPanel>) -> impl IntoElement {
         let selected = self.filters.date;
-        let label = selected.map_or_else(date_label, DateRange::label);
-        let chip = chip_button("find-date", label, selected.is_some());
+        let chip = chip_button("find-date", date_label(), selected.map(DateRange::label));
         DateFilter::new(chip, selected, move |range, _, cx| {
             panel
                 .update(cx, |panel, cx| {
@@ -520,8 +553,10 @@ impl FindPanel {
                     .text_color(theme::text_soft())
                     .hover(|chip| chip.bg(theme::border_strong()))
             })
+            .button_named(label.clone())
+            .aria_toggled(selected.into())
             .child(label)
-            .on_click(cx.listener(move |panel, _, _, cx| panel.update_filters(change, cx)))
+            .on_press(cx.listener(move |panel, _, _, cx| panel.update_filters(change, cx)))
     }
 
     fn message_line(&self) -> Option<String> {
@@ -549,17 +584,26 @@ impl FindPanel {
         }
     }
 
+    /// How much the search found, once no answer is missing.
+    fn say_outcome(&self, cx: &mut Context<Self>) {
+        if !matches!(self.status, Status::Ready | Status::Failed) {
+            return;
+        }
+        let count = self.hits.len() + self.files.shown.len();
+        let found = counted(&tr("fun_picker.results"), count);
+        cx.emit(FindPanelEvent::Say(self.message_line().unwrap_or(found)));
+    }
+
     fn results(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (today, offset) = today_and_offset();
         let mut list = v_flex().w_full().pt(px(8.)).pb(px(SIDE_INSET));
         if let Some(message) = self.message_line() {
             list = list.child(
-                div()
+                read_text("find-message", message)
                     .px(px(SIDE_INSET))
                     .py(px(8.))
                     .text_size(theme::text_label())
-                    .text_color(theme::text_muted())
-                    .child(message),
+                    .text_color(theme::text_muted()),
             );
         }
         let mut index = 0;
@@ -606,8 +650,13 @@ impl FindPanel {
                 )
             })
             .collect();
+        let message_id = hit.message_id.clone();
         v_flex()
-            .id(ElementId::NamedInteger("find-hit".into(), index as u64))
+            .id(format!("find-hit-{message_id}"))
+            .button_named(spoken_hit(hit, today, offset))
+            .when(current, |row| {
+                row.aria_description(self.spoken_position(index))
+            })
             .mx(px(8.))
             .px(px(8.))
             .py(px(8.))
@@ -644,7 +693,7 @@ impl FindPanel {
                     .text_ellipsis()
                     .child(StyledText::new(hit.text.clone()).with_highlights(marks)),
             )
-            .on_click(cx.listener(move |panel, _, _, cx| panel.pick(index, cx)))
+            .on_press(cx.listener(move |panel, _, _, cx| panel.pick_message(&message_id, cx)))
     }
 }
 
@@ -684,11 +733,30 @@ fn is_valid_highlight_range(text: &str, range: &Range<usize>) -> bool {
     range.start <= range.end && text.get(range.clone()).is_some()
 }
 
-fn chip_button(id: &'static str, label: String, selected: bool) -> Button {
+fn spoken_hit(hit: &FindHit, today: NaiveDate, offset: app_base::format::Zone) -> String {
+    let time = spoken_time(hit.sent_at, today, offset);
+    joined([hit.sender_name.clone(), hit.text.clone(), time])
+}
+
+/// The month above a row tells the year, but only to those who see it.
+fn spoken_time(at: DateTime<Utc>, today: NaiveDate, offset: app_base::format::Zone) -> String {
+    let day = offset.at(at).date_naive();
+    if day.year() == today.year() {
+        format::list_time_label(at, today, offset)
+    } else {
+        format::date_label(day)
+    }
+}
+
+/// Shows the name of its filter, or what is chosen there.
+fn chip_button(id: &'static str, filter: String, chosen: Option<String>) -> Button {
+    let selected = chosen.is_some();
+    let spoken = joined([filter.clone(), chosen.clone().unwrap_or_default()]);
     Button::new(id)
         .ghost()
         .compact()
-        .label(label)
+        .accessibility_label(spoken)
+        .label(chosen.unwrap_or(filter))
         .dropdown_caret(true)
         .rounded(px(CHIP_HEIGHT / 2.))
         .h(px(CHIP_HEIGHT))
@@ -703,14 +771,13 @@ fn chip_button(id: &'static str, label: String, selected: bool) -> Button {
 }
 
 fn month_heading(label: String) -> AnyElement {
-    div()
+    read_heading(format!("find-month-{label}"), label)
         .px(px(SIDE_INSET))
         .pt(px(12.))
         .pb(px(4.))
         .text_size(theme::text_small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_muted())
-        .child(label)
         .into_any_element()
 }
 
@@ -859,7 +926,9 @@ mod tests {
     use store::Store;
     use teams_core::substrate_search::{QueryResults, SearchMessage};
 
-    use super::{FILTER_SCAN_LIMIT, FIND_PANEL_TAG, FindPanel, FindPanelEvent, FindPost, Status};
+    use super::{
+        FILTER_SCAN_LIMIT, FIND_PANEL_TAG, FindPanel, FindPanelEvent, FindPost, ServerHits, Status,
+    };
     use crate::app_state::{AppState, Selection};
     use app_ui_kit::search_filters::DateRange;
 
@@ -925,9 +994,12 @@ mod tests {
             assert_eq!(&older.text[older.highlights[0].clone()], "48217");
             panel.pick(1, cx);
         });
-        let FindPanelEvent::Jump(jump) = events.try_recv().unwrap() else {
-            panic!("expected a jump to the older reply");
-        };
+        let jump = std::iter::from_fn(|| events.try_recv().ok())
+            .find_map(|event| match event {
+                FindPanelEvent::Jump(jump) => Some(jump),
+                _ => None,
+            })
+            .expect("a jump to the older reply");
         assert_eq!(jump.selection, Selection::Channel(channel.into()));
         assert_eq!(jump.message_id, "older");
         assert_eq!(jump.root_message_id.as_deref(), Some("root"));
@@ -946,6 +1018,83 @@ mod tests {
             cx.run_until_parked();
             panel.update(cx, |panel, _| assert_eq!(found(panel), ["old"], "{query}"));
         }
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_of_teams_after_a_step_says_the_new_number(cx: &mut TestAppContext) {
+        let _english = crate::i18n::locale_test_lock();
+        let (_, panel) = open_panel(cx);
+        let mut events = cx.events(&panel);
+        let mut said = || {
+            let events = std::iter::from_fn(|| events.try_recv().ok());
+            events
+                .filter_map(|event| match event {
+                    FindPanelEvent::Say(words) => Some(words),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let day = days_ago(40).with_timezone(&chrono::Local).date_naive();
+        panel.update(cx, |panel, cx| {
+            panel.query = "release".into();
+            panel.filters.date = Some(DateRange::Between(day, day));
+            panel.run_search(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(said(), ["Results: 1"]);
+
+        panel.update(cx, |panel, cx| {
+            panel.server_hits = ServerHits::Waiting;
+            panel.show_hits(cx);
+            panel.step(false, cx);
+        });
+        let step = said();
+        assert_eq!(step.len(), 1, "no number before Teams answers: {step:?}");
+        assert!(step[0].starts_with("1 of 1, Release, "), "{step:?}");
+
+        let mut results = QueryResults::default();
+        results.messages.items = vec![SearchMessage {
+            conversation_id: CHANNEL.into(),
+            message_id: "older".into(),
+            sent_at: Some(days_ago(40)),
+            ..Default::default()
+        }];
+        let today = chrono::Local::now().date_naive();
+        panel.update(cx, |panel, cx| {
+            panel.apply_server(panel.generation, today, Some(results), cx)
+        });
+        assert_eq!(said(), ["Results: 2"]);
+    }
+
+    #[gpui_kit::test]
+    fn enter_waits_for_the_hits_of_the_new_text(cx: &mut TestAppContext) {
+        let (_, panel) = open_panel(cx);
+        panel.update(cx, |panel, cx| {
+            panel.query = "release".into();
+            panel.run_search(cx);
+        });
+        cx.run_until_parked();
+        let mut events = cx.events(&panel);
+        panel.update(cx, |panel, cx| {
+            panel.query = "releasex".into();
+            panel.schedule_search(cx);
+            panel.step(false, cx);
+        });
+        assert!(
+            events.try_recv().is_err(),
+            "a jump to a hit of the old text"
+        );
+    }
+
+    #[test]
+    fn a_hit_of_another_year_says_its_year() {
+        let time = |date: &str| {
+            let at = format!("{date}T12:00:00Z").parse().unwrap();
+            let today = chrono::NaiveDate::from_ymd_opt(2026, 2, 20).unwrap();
+            super::spoken_time(at, today, app_base::format::Zone::Local)
+        };
+        assert!(!time("2026-01-03").contains("2026"));
+        assert!(time("2025-10-03").contains("2025"));
     }
 
     #[gpui_kit::test]

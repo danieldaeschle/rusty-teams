@@ -106,6 +106,7 @@ impl ConversationView {
             window,
             move |this, _, event: &FindPanelEvent, window, cx| match event {
                 FindPanelEvent::Close => this.close_find(window, cx),
+                FindPanelEvent::Say(words) => this.say(words.clone(), cx),
                 FindPanelEvent::Jump(jump) => {
                     this.app
                         .update(cx, |state, cx| state.jump_to(jump.clone(), cx));
