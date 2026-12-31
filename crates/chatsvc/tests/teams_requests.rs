@@ -295,6 +295,25 @@ async fn the_profanity_filter_is_saved_beside_the_other_accessibility_settings()
 }
 
 #[tokio::test]
+async fn suggested_replies_are_switched_off() {
+    let recorder = Recorder::answering(json!({}));
+    let settings =
+        ChatSettingsClient::with_settings(UserSettings::with_transport(&recorder, "emea"));
+    let saved = settings
+        .write(ChatSettingChange::SuggestedReplies(false))
+        .await
+        .unwrap();
+    assert!(!saved.settings().suggested_replies);
+    let request = recorder.write();
+    check("switch suggested replies", &request);
+    let body = request.body.unwrap();
+    assert_eq!(
+        body["suggestedRepliesSettings"],
+        json!("{\"suggestionsEnabled\":false}")
+    );
+}
+
+#[tokio::test]
 async fn missed_activity_emails_are_saved_beside_the_other_personal_settings() {
     let stored = json!({
         "toastSettings": {"Like": true},

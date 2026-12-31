@@ -297,6 +297,7 @@ settings:
       detail: Kalenderweken, maanden en datumkiezers beginnen op deze dag
       auto: "Automatisch (%{day})"
   chats:
+    suggested_replies_detail: "Voorgestelde antwoorden weergeven in chat"
     customize_view: "Weergave aanpassen"
     viewing_chats_channels: "Chats en kanalen weergeven"
     viewing_chats_channels_detail: "Kies hoe chats, teams en kanalen worden weergegeven in de zijbalk."
@@ -1214,6 +1215,8 @@ shared_tab:
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
 conversation:
+  suggested_replies: "Voorgestelde antwoorden"
+  suggested_file: "Een bestand delen"
   notice:
     message_too_large: "Bericht is te groot voor verzending."
 chat_pop_out:

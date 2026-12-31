@@ -1617,6 +1617,9 @@ async fn realtime_loop(
                                 receipt_engine.handle_receipt_status(&receipt_status).await
                             });
                         }
+                        RealtimeEvent::SuggestedReplies(replies) => {
+                            engine.handle_suggested_replies(&replies);
+                        }
                         RealtimeEvent::Presence(updates) => {
                             engine.apply_presence(&updates);
                             if engine.concerns_me(&updates) {

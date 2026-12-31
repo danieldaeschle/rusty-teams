@@ -513,6 +513,7 @@ settings:
     markdown_detail: İletilerin yapısını ve görünümünü belirlemek için markdown dilini kullanın. Biçimlendirmeniz iletinizi gönderdiğinizde uygulanır. Bu açıkken biçimlendirme seçenekleri menüsü görünmez.
     density_detail: Sohbetlerinizi sıkıştırın ve daha fazla ileti görün
     enter_detail: Bu ayar ileti biçimlendirmesi etkinken uygulanmaz.
+    suggested_replies_detail: "Önerilen yanıtları sohbette göster"
     message_actions_detail: Tepkiler ve Diğer seçenekler, bir iletinin üzerine geldiğinizde değil sağ tıkladığınızda görünür.
     read_from_account: Teams hesabınızdan okunur
     read_receipts_detail: İletilerini gördüğünüzde kişilerin bunu bilmesini ve sizinkileri gördüklerinde bunu bilmenizi sağlar. Ayarın açık sohbet pencerelerinde geçerli olması için bu pencereleri kapatıp yeniden açın.
@@ -2498,6 +2499,8 @@ conversation:
   beginning: Konuşmanın başlangıcı burası
   locked_moderated_reply: "Sadece kanal moderatörleri cevap verebilir."
   suggested_by_bot: "Önerilen yanıtlar bot tarafından oluşturuldu"
+  suggested_replies: "Önerilen yanıtlar"
+  suggested_file: "Dosya paylaş"
   locked_chat_not_member: "Sohbetin bir üyesi olmadığınızdan ileti gönderemezsiniz."
   locked_chat_during_meeting: "Sohbet yalnızca toplantı sırasında kullanılabilir"
   locked_chat_off: "Sohbet bu toplantı için devre dışı"

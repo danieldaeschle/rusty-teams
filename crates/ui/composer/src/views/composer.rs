@@ -2071,6 +2071,17 @@ impl Composer {
         cx.notify();
     }
 
+    /// Types `text` at the end, after a space.
+    pub fn add_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            let before = input.value();
+            let gap = !before.is_empty() && !before.ends_with(char::is_whitespace);
+            let end = before.len();
+            input.set_selected_range(end..end, cx);
+            input.insert(format!("{}{text}", if gap { " " } else { "" }), window, cx);
+        });
+    }
+
     pub fn unsent(&self, cx: &App) -> Option<Outgoing> {
         (!self.draft.is_blank() && self.editing.is_none()).then(|| self.compose(cx))
     }

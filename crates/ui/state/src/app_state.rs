@@ -178,6 +178,8 @@ pub enum AppEvent {
     },
     Scheduled,
     Pins(String),
+    /// Teams suggests other answers in this chat.
+    SuggestedReplies(String),
     Saved,
     /// A local message reminder was set, removed or came due.
     Reminders,
@@ -596,6 +598,9 @@ pub struct AppState {
     pub allow_priority_messages: bool,
     pub allow_video_messages: bool,
     pub(crate) allow_channel_email: bool,
+    pub(crate) suggests_replies: bool,
+    /// By chat, what Teams last suggested there.
+    pub(crate) suggested_replies: HashMap<String, teams_core::SuggestedReplies>,
     pub(crate) student: bool,
     pub(crate) safe_links: crate::safe_links::SafeLinks,
     /// The user ids of the people who come through "Do not disturb".
@@ -1184,6 +1189,8 @@ impl AppState {
             allow_priority_messages: true,
             allow_video_messages: false,
             allow_channel_email: false,
+            suggests_replies: false,
+            suggested_replies: HashMap::new(),
             student: false,
             safe_links: Default::default(),
             priority_contacts: Default::default(),
@@ -4067,6 +4074,10 @@ impl AppState {
                 conversation_id,
                 message_ids,
             }) => self.late_arrivals.insert(&conversation_id, message_ids),
+            BackendEvent::Core(CoreEvent::SuggestedReplies {
+                conversation_id,
+                replies,
+            }) => self.keep_suggested_replies(&conversation_id, replies, cx),
             BackendEvent::Core(CoreEvent::DraftsChanged) => self.sync_drafts_soon(true, cx),
             BackendEvent::Core(CoreEvent::PinsChanged { conversation_id }) => {
                 self.refresh_pins(&conversation_id, cx);
@@ -4175,6 +4186,9 @@ impl AppState {
                 self.live = live;
                 if matches!(live, LiveState::Live | LiveState::MessageLoss) {
                     self.rediscover_meetings();
+                    if let Some(Selection::Chat(chat_id)) = self.selection.clone() {
+                        self.refresh_suggested_replies(&chat_id, cx);
+                    }
                 } else {
                     self.rediscover_sooner(Utc::now());
                 }

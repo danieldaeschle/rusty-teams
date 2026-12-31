@@ -95,6 +95,7 @@ mod sidebar_sync;
 mod skin_tone;
 mod spans;
 mod stored;
+mod suggested_replies;
 mod table;
 mod team_admin;
 mod team_tags;
@@ -325,6 +326,7 @@ pub use stored::{
     message_spans, preview_language, quote_html, quotes, reaction_summaries, reactions,
     readable_text, rename_quoted_senders, set_quote_time_formatter, translated_spans,
 };
+pub use suggested_replies::{SuggestedReplies, Suggestion};
 pub use table::{
     Cell, CellPlace, MergedCell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit,
 };

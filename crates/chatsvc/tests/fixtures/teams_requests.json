@@ -250,6 +250,14 @@
         "callAccessibilitySettings": "<string>"
       }
     },
+    "switch suggested replies": {
+      "source": "Teams web, settings-app section General: `updateUserPreferences` with the category `suggestedRepliesSettings` and `{\"suggestionsEnabled\": ...}`",
+      "method": "PUT",
+      "path": "v1/users/ME/properties?name=suggestedRepliesSettings",
+      "body": {
+        "suggestedRepliesSettings": "<string>"
+      }
+    },
     "choose when to be mailed about missed activity": {
       "source": "Teams web, worker chunk `data-resolvers-activity-settings`: `emailNotificationDelay` sets `emailSettings.EmailNotificationDelay` and saves the whole `userPersonalSettings` with `setUserPreference`",
       "method": "PUT",

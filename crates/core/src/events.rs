@@ -30,6 +30,10 @@ pub enum CoreEvent {
     PinsChanged {
         conversation_id: String,
     },
+    SuggestedReplies {
+        conversation_id: String,
+        replies: crate::SuggestedReplies,
+    },
     AvatarsChanged {
         user_ids: Vec<String>,
     },

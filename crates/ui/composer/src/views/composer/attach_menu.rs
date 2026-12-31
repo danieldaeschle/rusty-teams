@@ -153,6 +153,16 @@ impl Composer {
             .on_click(cx.listener(|this, _, window, cx| this.toggle_attach_menu(window, cx)))
     }
 
+    pub fn takes_files(&self, cx: &App) -> bool {
+        !self.files_refused(cx) && self.can_add_attachments(cx)
+    }
+
+    pub fn open_attach_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.attach_menu.open {
+            self.toggle_attach_menu(window, cx);
+        }
+    }
+
     fn toggle_attach_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.attach_menu.open {
             self.close_attach_menu(window, cx);

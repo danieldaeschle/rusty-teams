@@ -32,6 +32,8 @@ pub struct MessagingPolicy {
     /// Channels can have an email address.
     pub allow_channel_email: bool,
     pub student: bool,
+    /// Teams suggests answers to the latest message of a chat.
+    pub suggests_replies: bool,
 }
 
 /// Without an answer Teams web allows urgent messages, no video clips and no email into channels.
@@ -46,11 +48,15 @@ pub fn parse_messaging_policy(body: &Value) -> MessagingPolicy {
     };
     // Some client settings come as text.
     let is_on = |value: Value| value == true || value.as_str() == Some("true");
+    let licence = told("userResourcesSettings", "licenseType");
+    let licence = licence.as_ref().and_then(Value::as_str);
     MessagingPolicy {
         allow_priority_messages: flag("allowPriorityMessages").unwrap_or(true),
         allow_video_messages: flag("allowVideoMessages").unwrap_or(false),
         allow_channel_email: told("clientSettings", "allowEmailIntoChannel").is_some_and(is_on),
-        student: told("userResourcesSettings", "licenseType").is_some_and(|kind| kind == "Student"),
+        student: licence == Some("Student"),
+        suggests_replies: flag("allowSmartReply").unwrap_or(false)
+            && !matches!(licence, Some("Student" | "Teacher")),
     }
 }
 
@@ -102,6 +108,8 @@ mod tests {
         let turned = policy(json!({"allowPriorityMessages": false, "allowVideoMessages": true}));
         assert!(!turned.allow_priority_messages);
         assert!(turned.allow_video_messages);
+        assert!(policy(json!({"allowSmartReply": true})).suggests_replies);
+        assert!(!turned.suggests_replies);
         let silent = policy(json!({}));
         assert!(silent.allow_priority_messages);
         assert!(!silent.allow_video_messages);

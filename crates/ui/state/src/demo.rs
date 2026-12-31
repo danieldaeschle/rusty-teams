@@ -2156,6 +2156,41 @@ fn bot_messages() -> Vec<MessageRecord> {
     messages
 }
 
+/// `TEAMS_DEMO_SUGGESTED_REPLIES`: Teams suggests answers in every chat.
+pub(crate) fn suggested_replies(
+    store: &Store,
+    chat_id: &str,
+) -> Option<teams_core::SuggestedReplies> {
+    std::env::var_os("TEAMS_DEMO_SUGGESTED_REPLIES")?;
+    let newest = store.messages(chat_id, None, 1).ok()?.pop()?;
+    Some(suggested_answers(&newest.message_id))
+}
+
+/// Three answers and a file, as Teams keeps them with the chat.
+pub fn suggested_answers(message_id: &str) -> teams_core::SuggestedReplies {
+    let now = Utc::now().to_rfc3339();
+    let action = |kind: &str, title: &str| {
+        serde_json::json!({"type": "imBack", "title": title, "value": title, "channelData": {
+            "id": title, "utcTime": now, "type": kind, "targetMessageId": message_id,
+        }})
+    };
+    let actions = [
+        action("file_sharing", "File"),
+        action("reply", "Yes, that works for me"),
+        action("reply", "I will have a look"),
+        action("reply", "Thanks!"),
+    ];
+    let activity = serde_json::json!({
+        "type": "suggestion",
+        "from": {"id": "28:30005246-e706-444f-ba61-8647ef09db75", "name": "Cortana"},
+        "timestamp": now,
+        "replyToId": message_id,
+        "suggestedActions": {"actions": actions},
+    });
+    let kept = serde_json::json!({ "suggestedActivities": [activity] });
+    teams_core::SuggestedReplies::parse(&kept.to_string())
+}
+
 /// `TEAMS_DEMO_SEND_SUGGESTION`: the other person works tomorrow, not today.
 pub(crate) fn send_suggestion() -> Option<teams_core::SendSuggestion> {
     std::env::var_os("TEAMS_DEMO_SEND_SUGGESTION")?;

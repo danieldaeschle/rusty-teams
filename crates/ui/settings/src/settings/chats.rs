@@ -224,6 +224,23 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
             settings.enter_key,
             ChatSettingChange::EnterKey,
         ))
+        .when(state.has_suggested_replies(), |panel| {
+            let (app, shown) = (app.clone(), settings.suggested_replies);
+            panel.child(
+                toggle_row(
+                    "settings-suggested-replies",
+                    tr("conversation.suggested_replies"),
+                    tr("settings.chats.suggested_replies_detail"),
+                    theme::text_muted(),
+                    shown,
+                )
+                .on_press(move |_, _, cx| {
+                    app.update(cx, |state, cx| {
+                        state.save_chat_setting(ChatSettingChange::SuggestedReplies(!shown), cx)
+                    })
+                }),
+            )
+        })
         .child(
             toggle_row(
                 "settings-markdown",

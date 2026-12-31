@@ -109,6 +109,7 @@ mod spellcheck_actions;
 pub mod stickers;
 pub mod stored_outgoing;
 pub mod storyline;
+mod suggested_replies;
 pub mod support_actions;
 pub mod support_bundle;
 pub mod task_dialog;

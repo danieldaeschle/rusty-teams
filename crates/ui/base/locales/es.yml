@@ -308,6 +308,7 @@ settings:
       detail: Las semanas, los meses y los selectores de fecha del calendario empiezan este día
       auto: "Automático (%{day})"
   chats:
+    suggested_replies_detail: "Mostrar respuestas sugeridas en el chat"
     customize_view: "Personalizar vista"
     viewing_chats_channels: "Visualización de chats y canales"
     viewing_chats_channels_detail: "Elige cómo se muestran los chats, equipos y canales en la barra lateral."
@@ -1229,6 +1230,8 @@ proposal:
   composer_busy: Termina o borra el borrador actual antes de editar este.
   needs_review: "ahora necesita tu revisión"
 conversation:
+  suggested_replies: "Respuestas sugeridas"
+  suggested_file: "Compartir un archivo"
   notice:
     message_too_large: "El mensaje es demasiado grande para enviarlo."
 chat_pop_out:

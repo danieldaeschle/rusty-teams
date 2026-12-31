@@ -425,6 +425,10 @@ pub struct ConversationView {
     /// The text a link put into the compose box. Unchanged, the next link may replace it.
     link_text: Option<String>,
     draft_active: bool,
+    /// The message whose suggested answers are gone: one of them went into the box.
+    suggestions_put_away: Option<String>,
+    /// Whether the drawn suggestions are hidden, because the user reads older messages.
+    suggestions_hidden: std::cell::Cell<Option<bool>>,
     feedback: Option<proposal::Feedback>,
     draft_created: Option<(Vec<String>, String)>,
     unsent_new_chat: Option<send::UnsentNewChat>,
@@ -1315,6 +1319,8 @@ impl ConversationView {
             draft,
             link_text: None,
             draft_active: false,
+            suggestions_put_away: None,
+            suggestions_hidden: Default::default(),
             feedback: None,
             draft_created: None,
             unsent_new_chat: None,
@@ -1704,6 +1710,7 @@ impl ConversationView {
                 }
             }
             AppEvent::Pins(conversation_id) => self.on_pins_changed(conversation_id, cx),
+            AppEvent::SuggestedReplies(chat_id) => self.follow_suggested_replies(chat_id, cx),
             // Ignore repeated typing events and activity in other chats.
             AppEvent::Typing => {
                 if self.typing_faces(cx) != self.typing_shown {
@@ -4614,6 +4621,99 @@ mod tests {
             assert_eq!(ask(1).as_deref(), Some("Release handbook"));
             assert_eq!(ask(3), None);
         });
+    }
+
+    #[gpui_kit::test]
+    fn teams_suggests_answers_to_the_newest_message(cx: &mut TestAppContext) {
+        const CHAT: &str = "demo-chat-mara";
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let newest = |store: &Store| store.messages(CHAT, None, 1).unwrap().pop().unwrap();
+        let mut asked = newest(&store);
+        asked.message_id = "asked".into();
+        asked.sender_id = Some("demo-mara".into());
+        asked.created_at += chrono::Duration::seconds(5);
+        asked.edited_at = None;
+        let mut messages = vec![asked.clone()];
+        messages.extend((0..40).map(|index| {
+            let mut older = asked.clone();
+            older.message_id = format!("before-{index}");
+            older.created_at -= chrono::Duration::seconds(60 + index);
+            older
+        }));
+        store.upsert_messages(&messages).unwrap();
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (handle, app, view) = cx.update(|cx| {
+            let app = cx.new(|_| {
+                let mut state = AppState::new(store.clone(), mode);
+                crate::demo::seed_directory(&mut state);
+                state.sidebar = state.store.sidebar().unwrap();
+                state.selection = Some(Selection::Chat(CHAT.into()));
+                state
+            });
+            cx.set_global(crate::app_state::AppHandle(app.clone()));
+            let shared = app.clone();
+            let (handle, view) =
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new(shared, window, cx))
+                })
+                .unwrap();
+            (handle, app, view)
+        });
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("suggested-replies").is_none());
+        let suggest = |visual: &mut gpui_kit::VisualTestContext, message_id: &str| {
+            let replies = crate::demo::suggested_answers(message_id);
+            app.update(visual, |state, cx| {
+                state.keep_suggested_replies(CHAT, replies, cx)
+            });
+            visual.run_until_parked();
+        };
+        suggest(&mut visual, "older");
+        assert!(visual.debug_bounds("suggested-replies").is_none());
+        suggest(&mut visual, "asked");
+        assert!(visual.debug_bounds("suggested-replies/2").is_some());
+        assert!(visual.debug_bounds("suggested-replies/3").is_none());
+
+        let hidden = |visual: &gpui_kit::VisualTestContext| {
+            view.read_with(visual, |view, _| view.suggestions_hidden.get())
+        };
+        assert_eq!(hidden(&visual), Some(false));
+        let scroller = view.read_with(&visual, |view, _| view.scroller.clone());
+        scroller.update(&mut visual, |scroller, cx| scroller.scroll_to_item(0, cx));
+        visual.run_until_parked();
+        assert_eq!(hidden(&visual), Some(true), "not beside older messages");
+        scroller.update(&mut visual, |scroller, cx| scroller.scroll_to_end(cx));
+        visual.run_until_parked();
+        assert_eq!(hidden(&visual), Some(false));
+
+        // The first one shares a file, the second one sends its text; the demo puts it back.
+        let answer = visual.debug_bounds("suggested-replies/1").unwrap().center();
+        visual.simulate_click(answer, Modifiers::default());
+        visual.run_until_parked();
+        let text = |visual: &gpui_kit::VisualTestContext| {
+            view.read_with(visual, |view, cx| {
+                let unsent = view.composer.read(cx).unsent(cx);
+                unsent.map(|unsent| unsent.text()).unwrap_or_default()
+            })
+        };
+        assert_eq!(text(&visual), "Yes, that works for me");
+
+        handle
+            .update(&mut visual, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.edit_suggested("asked", "Thanks!", window, cx)
+                })
+            })
+            .unwrap();
+        visual.run_until_parked();
+        assert_eq!(text(&visual), "Yes, that works for me Thanks!");
+        assert!(visual.debug_bounds("suggested-replies").is_none());
     }
 
     #[gpui_kit::test]

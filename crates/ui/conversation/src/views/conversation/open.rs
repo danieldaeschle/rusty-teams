@@ -158,8 +158,10 @@ impl ConversationView {
         self.details_people_expanded = false;
         self.details_updates_expanded = false;
         if let Some(conversation_id) = self.pin_conversation_id() {
-            self.app
-                .update(cx, |state, cx| state.refresh_pins(&conversation_id, cx));
+            self.app.update(cx, |state, cx| {
+                state.refresh_pins(&conversation_id, cx);
+                state.refresh_suggested_replies(&conversation_id, cx);
+            });
         }
         self.composer.update(cx, |composer, cx| {
             composer.set_conversation_thread(
@@ -946,6 +948,7 @@ impl ConversationView {
         let conversation_id = selection.conversation_id().to_owned();
         self.app.update(cx, |state, cx| {
             state.refresh_pins(&conversation_id, cx);
+            state.refresh_suggested_replies(&conversation_id, cx);
             state.refresh_partner_absence(&conversation_id, cx);
             state.refresh_language_stamps(&conversation_id, cx);
         });
@@ -1082,7 +1085,7 @@ impl ConversationView {
         }
         let subscription = cx.observe(&self.scroller, |this, _, cx| {
             this.transcript_changed = true;
-            if this.feed_newest_first(cx) {
+            if this.feed_newest_first(cx) || this.suggestions_follow_scroll(cx) {
                 cx.notify();
             }
         });
