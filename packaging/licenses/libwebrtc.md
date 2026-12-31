@@ -1,4 +1,4 @@
-<!-- webrtc-89d790b: LICENSE.md of the prebuilt libwebrtc archives for Linux, Windows and macOS (x64 and arm64), merged. -->
+<!-- webrtc-a545de4: LICENSE.md of the prebuilt libwebrtc archives for Linux, Windows and macOS (x64 and arm64), merged. -->
 
 # webrtc
 ```
