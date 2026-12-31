@@ -156,7 +156,7 @@ pub use message_reminders::{MessageReminder, ReminderChange};
 pub use messages::{
     ConversationRef, EditChanges, Messages, client_message_id, new_client_message_id,
 };
-pub use messaging_policy::StorylinePolicy;
+pub use messaging_policy::{MessagingPolicy, StorylinePolicy};
 pub use pins::{
     ChannelAccess, ChannelFeed, ChannelLayout, ChannelLock, ChannelTab, ChatPinbar, FeedFollow,
     Folder, FolderKind, Folders, ListedChannel, ListedTeam, NewTab, PinnedChannels, PinnedChats,

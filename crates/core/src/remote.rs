@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
+use chatsvc::ams::ClipUpload;
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
 use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTagSettings, TeamTags};
@@ -20,12 +21,12 @@ use chatsvc::{
     ConversationRef, ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability,
     ForwardResult, Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language,
     LanguageSettings, LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions,
-    MessageLanguage, MessageLinks, MessageReminder, MessageWindow, Messages, NewTab, PinnedMessage,
-    Pins, PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy,
-    ReminderChange, SafeLinksClient, SafeLinksPolicy, SavedMessage, ScheduledDraft,
-    ScheduledDrafts, StatusNote, StorylinePolicy, ThreadActivity, ThreadMembers, TranslateRequest,
-    Translation, TranslationTrigger, Translator, WindowDirection, WorkLocationKind, WorkflowPlace,
-    WorkflowTemplates,
+    MessageLanguage, MessageLinks, MessageReminder, MessageWindow, Messages, MessagingPolicy,
+    NewTab, PinnedMessage, Pins, PresenceLookup, PresenceService, PresenceStatus, Receipts,
+    RecordingPolicy, ReminderChange, SafeLinksClient, SafeLinksPolicy, SavedMessage,
+    ScheduledDraft, ScheduledDrafts, StatusNote, StorylinePolicy, ThreadActivity, ThreadMembers,
+    TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
+    WorkLocationKind, WorkflowPlace, WorkflowTemplates,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -190,6 +191,14 @@ pub trait Remote {
         _filename: &str,
     ) -> Result<chatsvc::ams::AmsImage> {
         Err(Error::Unsupported("a voice message"))
+    }
+    /// A recorded video clip, for the members of `conversation_id`. Answers its `video` view.
+    async fn upload_ams_clip(
+        &self,
+        _conversation_id: &str,
+        _clip: &ClipUpload,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        Err(Error::Unsupported("a video clip"))
     }
     async fn set_message_cards(
         &self,
@@ -1018,7 +1027,7 @@ pub trait Remote {
         Err(Error::Unsupported("safe links policy"))
     }
 
-    async fn allow_priority_messages(&self) -> Result<bool> {
+    async fn messaging_policy(&self) -> Result<MessagingPolicy> {
         Err(Error::Unsupported("messaging policy"))
     }
 
@@ -1393,6 +1402,16 @@ impl Remote for Graph {
     ) -> Result<chatsvc::ams::AmsImage> {
         Ok(chatsvc::ams::Ams::new(self.session())
             .upload_voice(conversation_id, bytes, filename)
+            .await?)
+    }
+
+    async fn upload_ams_clip(
+        &self,
+        conversation_id: &str,
+        clip: &ClipUpload,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        Ok(chatsvc::ams::Ams::new(self.session())
+            .upload_clip(conversation_id, clip)
             .await?)
     }
 
@@ -2626,9 +2645,9 @@ impl Remote for Graph {
             .await?)
     }
 
-    async fn allow_priority_messages(&self) -> Result<bool> {
+    async fn messaging_policy(&self) -> Result<MessagingPolicy> {
         Ok(LanguageSettingsClient::new(self.session())
-            .read_allow_priority_messages()
+            .messaging_policy()
             .await?)
     }
 

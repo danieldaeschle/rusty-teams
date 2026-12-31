@@ -944,6 +944,19 @@ impl Remote for Handle {
         })
     }
 
+    async fn upload_ams_clip(
+        &self,
+        conversation_id: &str,
+        clip: &chatsvc::ams::ClipUpload,
+    ) -> Result<chatsvc::ams::AmsImage> {
+        self.record(format!("ams clip {conversation_id} {}", clip.video.len()));
+        Ok(chatsvc::ams::AmsImage {
+            object_id: "0-ams".to_owned(),
+            url: "https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-ams/views/video"
+                .to_owned(),
+        })
+    }
+
     async fn set_message_cards(
         &self,
         conversation: &chatsvc::ConversationRef,

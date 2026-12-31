@@ -1643,6 +1643,7 @@ impl<R: Remote> SyncEngine<R> {
         let uploaded: Vec<_> = crate::stored::images(record)
             .into_iter()
             .filter(|image| external_image_url(&image.url).is_none())
+            .filter(|image| crate::ams_video::thumbnail_video_url(&image.url).is_none())
             .collect();
         let order = hosted_image_order(html, extras);
         if uploaded.len() != order.len() {

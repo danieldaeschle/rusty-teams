@@ -19,11 +19,20 @@ pub fn storyline_policy_body() -> Value {
     })
 }
 
-/// Teams reads `messagingPolicy.allowPriorityMessages` and allows urgent messages unless it is `false`.
-pub fn parse_allow_priority_messages(body: &Value) -> bool {
-    body.pointer("/messagingPolicy/value/allowPriorityMessages")
-        .and_then(Value::as_bool)
-        .unwrap_or(true)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessagingPolicy {
+    pub allow_priority_messages: bool,
+    /// Recording a video clip.
+    pub allow_video_messages: bool,
+}
+
+/// Without an answer Teams web allows urgent messages and no video clips.
+pub fn parse_messaging_policy(body: &Value) -> MessagingPolicy {
+    let flag = |name: &str| body["messagingPolicy"]["value"][name].as_bool();
+    MessagingPolicy {
+        allow_priority_messages: flag("allowPriorityMessages").unwrap_or(true),
+        allow_video_messages: flag("allowVideoMessages").unwrap_or(false),
+    }
 }
 
 /// Teams web keeps an image pasted from another site unless
@@ -68,12 +77,15 @@ mod tests {
     }
 
     #[test]
-    fn priority_messages_follow_the_policy_and_default_to_allowed() {
-        let denied = json!({"messagingPolicy": {"value": {"allowPriorityMessages": false}}});
-        let allowed = json!({"messagingPolicy": {"value": {"allowPriorityMessages": true}}});
-        assert!(!parse_allow_priority_messages(&denied));
-        assert!(parse_allow_priority_messages(&allowed));
-        assert!(parse_allow_priority_messages(&json!({})));
+    fn without_an_answer_urgent_messages_are_allowed_and_video_clips_are_not() {
+        let policy =
+            |value: Value| parse_messaging_policy(&json!({"messagingPolicy": {"value": value}}));
+        let turned = policy(json!({"allowPriorityMessages": false, "allowVideoMessages": true}));
+        assert!(!turned.allow_priority_messages);
+        assert!(turned.allow_video_messages);
+        let silent = policy(json!({}));
+        assert!(silent.allow_priority_messages);
+        assert!(!silent.allow_video_messages);
     }
 
     #[test]

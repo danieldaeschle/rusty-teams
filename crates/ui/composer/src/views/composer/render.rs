@@ -42,7 +42,6 @@ use super::rule::{is_rule_token, render_rule_token};
 use super::table::{SelectTableLine, TableKey, TableLineMenu, is_table_token};
 use super::toolbar;
 use crate::i18n::{platform_keys, tr, tr_with};
-use crate::remote_image::RemoteKind;
 use crate::runtime;
 use crate::scheduled_rows::scheduled_label;
 use crate::theme::{self};
@@ -191,7 +190,7 @@ impl Composer {
         let PreviewImage::Remote(remote) = &picture else {
             return Some(picture);
         };
-        if !matches!(remote.kind, RemoteKind::Sent(_)) {
+        if !remote.is_teams_media() {
             return Some(picture);
         }
         let entry = self.app.read(cx).directory.image(&remote.url)?;
@@ -201,7 +200,15 @@ impl Composer {
         })
     }
 
-    /// The pictures of the edited message that are not loaded yet.
+    pub(super) fn load_missing_pictures(&self, cx: &mut Context<Self>) {
+        let missing: Vec<_> = self.missing_pictures(cx).collect();
+        if !missing.is_empty() {
+            self.app
+                .update(cx, |state, cx| state.request_images(missing, cx));
+        }
+    }
+
+    /// Teams' own pictures in the box that are not loaded yet.
     pub(super) fn missing_pictures<'a>(
         &'a self,
         cx: &'a App,
@@ -212,8 +219,7 @@ impl Composer {
             .iter()
             .filter_map(|item| match &item.kind {
                 ItemKind::Remote(remote)
-                    if matches!(remote.kind, RemoteKind::Sent(_))
-                        && directory.image(&remote.url).is_none() =>
+                    if remote.is_teams_media() && directory.image(&remote.url).is_none() =>
                 {
                     Some(remote.image_ref())
                 }

@@ -25,13 +25,15 @@ const ITEM_ICON_SIZE: f32 = 20.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlusAction {
+    RecordClip,
     ScheduleMessage,
     DeliveryOptions,
     ScheduleMeeting,
 }
 
 impl PlusAction {
-    pub const ALL: [PlusAction; 3] = [
+    pub const ALL: [PlusAction; 4] = [
+        PlusAction::RecordClip,
         PlusAction::ScheduleMessage,
         PlusAction::DeliveryOptions,
         PlusAction::ScheduleMeeting,
@@ -39,6 +41,7 @@ impl PlusAction {
 
     pub fn label(self) -> String {
         match self {
+            PlusAction::RecordClip => tr("composer.clip.title"),
             PlusAction::ScheduleMessage => tr("composer.plus.schedule_message"),
             PlusAction::DeliveryOptions => delivery_button_title(),
             PlusAction::ScheduleMeeting => tr("composer.plus.schedule_meeting"),
@@ -47,6 +50,7 @@ impl PlusAction {
 
     pub fn tag(self) -> &'static str {
         match self {
+            PlusAction::RecordClip => "composer-plus/record-clip",
             PlusAction::ScheduleMessage => "composer-plus/schedule-message",
             PlusAction::DeliveryOptions => "composer-plus/delivery-options",
             PlusAction::ScheduleMeeting => "composer-plus/schedule-meeting",
@@ -55,6 +59,7 @@ impl PlusAction {
 
     fn symbol(self) -> &'static str {
         match self {
+            PlusAction::RecordClip => "videocam",
             PlusAction::ScheduleMessage => "schedule_send",
             PlusAction::DeliveryOptions => "priority_high",
             PlusAction::ScheduleMeeting => "calendar_add_on",
@@ -116,9 +121,11 @@ impl Composer {
             return None;
         }
         let editing = self.editing.is_some();
+        let offers_clip = self.offers_clip(cx);
         let rows = PlusAction::ALL
             .into_iter()
             .filter(|action| !editing || matches!(action, PlusAction::DeliveryOptions))
+            .filter(|action| *action != PlusAction::RecordClip || offers_clip)
             .map(|action| self.render_plus_item(action, cx))
             .collect::<Vec<_>>();
         Some(
@@ -182,6 +189,7 @@ impl Composer {
     fn run_plus_action(&mut self, action: PlusAction, window: &mut Window, cx: &mut Context<Self>) {
         self.plus_menu = false;
         match action {
+            PlusAction::RecordClip => self.open_clip_dialog(window, cx),
             PlusAction::ScheduleMessage => self.open_schedule_picker(cx),
             PlusAction::DeliveryOptions => self.delivery_menu = true,
             PlusAction::ScheduleMeeting => {

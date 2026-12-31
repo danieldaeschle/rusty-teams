@@ -12,7 +12,8 @@ use super::cookie_fetch::PERSONAL_COOKIE_FETCH;
 use super::presence::mri_for_user_id;
 use super::protocol::{PersonalOperation, PersonalProtocol};
 use crate::ams::{
-    AmsImage, IMAGE_UPLOAD, UploadKind, VOICE_UPLOAD, upload_allowance, uploaded_object_id,
+    AmsImage, Aside, CLIP_UPLOAD, ClipUpload, IMAGE_UPLOAD, UploadKind, VOICE_UPLOAD,
+    aside_arguments, create_body, parts, upload_allowance, uploaded_object_id,
 };
 use crate::error::{Error, Result};
 use crate::links::{
@@ -431,7 +432,15 @@ pub async fn upload_image(
     bytes: &[u8],
     filename: &str,
 ) -> Result<AmsImage> {
-    upload(session, IMAGE_UPLOAD, conversation_id, bytes, filename).await
+    upload(
+        session,
+        IMAGE_UPLOAD,
+        conversation_id,
+        bytes,
+        Some(filename),
+        &[],
+    )
+    .await
 }
 
 /// The recording of a voice message, for the members of `conversation_id`.
@@ -441,7 +450,33 @@ pub async fn upload_voice(
     bytes: &[u8],
     filename: &str,
 ) -> Result<AmsImage> {
-    upload(session, VOICE_UPLOAD, conversation_id, bytes, filename).await
+    upload(
+        session,
+        VOICE_UPLOAD,
+        conversation_id,
+        bytes,
+        Some(filename),
+        &[],
+    )
+    .await
+}
+
+/// A recorded video clip, for the members of `conversation_id`. Answers its `video` view.
+pub async fn upload_clip(
+    session: &Session,
+    conversation_id: &str,
+    clip: &ClipUpload,
+) -> Result<AmsImage> {
+    let asides = clip.asides();
+    upload(
+        session,
+        CLIP_UPLOAD,
+        conversation_id,
+        &clip.video,
+        None,
+        &asides,
+    )
+    .await
 }
 
 /// The page script takes the AMS host from the account's authz answer and keeps the SkypeToken in
@@ -451,15 +486,16 @@ async fn upload(
     kind: UploadKind,
     conversation_id: &str,
     bytes: &[u8],
-    filename: &str,
+    filename: Option<&str>,
+    asides: &[Aside<'_>],
 ) -> Result<AmsImage> {
     PersonalProtocol::new().ensure_researched(PersonalOperation::UploadChatMedia)?;
     let args = json!({
         "upload": {
-            "conversationId": conversation_id,
-            "filename": filename,
-            "object": kind.object,
+            "create": create_body(kind, conversation_id, filename),
             "content": kind.content,
+            "asides": aside_arguments(asides),
+            "parts": parts(kind.content, bytes.len()),
             "base64": STANDARD.encode(bytes),
         },
         // A little less than the caller below waits, so the page's own answer arrives.
@@ -485,10 +521,10 @@ async fn upload(
 fn uploaded(kind: UploadKind, body: &Value) -> Result<AmsImage> {
     let object_id = uploaded_object_id(body)?;
     let base = body.get("base").and_then(Value::as_str).unwrap_or_default();
-    let view = if kind == VOICE_UPLOAD {
-        "audio"
-    } else {
+    let view = if kind == IMAGE_UPLOAD {
         "imgo"
+    } else {
+        kind.view
     };
     let url = format!("{base}/v1/objects/{object_id}/views/{view}");
     let url = trusted_ams_image_url(&url)
@@ -573,10 +609,10 @@ mod tests {
 
     #[test]
     fn the_upload_stays_readable_by_the_conversation_only() {
-        assert!(
-            PERSONAL_COOKIE_FETCH
-                .contains(r#"permissions: { [args.upload.conversationId]: ["read"] }"#)
-        );
+        assert!(PERSONAL_COOKIE_FETCH.contains("body: JSON.stringify(args.upload.create)"));
+        let body = create_body(IMAGE_UPLOAD, "19:chat@thread.v2", Some("image.png"));
+        assert_eq!(body["permissions"], json!({"19:chat@thread.v2": ["read"]}));
+        assert_eq!(body["filename"], "image.png");
         assert!(PERSONAL_COOKIE_FETCH.contains(r#"endsWith(".asm.skype.com")"#));
     }
 

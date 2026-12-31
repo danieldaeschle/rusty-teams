@@ -1,5 +1,5 @@
 use chatsvc::workplace::WorkplacePolicy;
-use chatsvc::{RecordingPolicy, SafeLinksPolicy, StorylinePolicy};
+use chatsvc::{MessagingPolicy, RecordingPolicy, SafeLinksPolicy, StorylinePolicy};
 
 use crate::engine::SyncEngine;
 use crate::error::Result;
@@ -26,8 +26,8 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.safe_links_policy().await
     }
 
-    pub async fn allow_priority_messages(&self) -> Result<bool> {
-        self.remote.allow_priority_messages().await
+    pub async fn messaging_policy(&self) -> Result<MessagingPolicy> {
+        self.remote.messaging_policy().await
     }
 
     pub async fn storyline_policy(&self) -> Result<StorylinePolicy> {

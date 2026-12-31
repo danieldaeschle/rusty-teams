@@ -592,6 +592,17 @@ fn links_in(links: &Value, html: &str) -> Value {
     }
 }
 
+/// The media objects of the video clips in `html`, as Teams web lists them.
+pub(crate) fn clip_references(html: &str) -> Vec<&str> {
+    html.split("<video ")
+        .skip(1)
+        .filter_map(|clip| {
+            let (object, _) = clip.split_once("/views/video\"")?;
+            Some(object.rsplit_once("/objects/")?.1)
+        })
+        .collect()
+}
+
 pub(crate) fn message_body(
     client_message_id: &str,
     html: &str,
@@ -605,7 +616,7 @@ pub(crate) fn message_body(
         "messagetype": "RichText/Html",
         "contenttype": "text",
         "imdisplayname": display_name,
-        "amsreferences": [],
+        "amsreferences": clip_references(html),
         "properties": properties,
     });
     if let Some(id) = message_id {

@@ -5440,6 +5440,65 @@ pub(crate) mod frames {
         );
     }
 
+    #[gpui_kit::test]
+    fn a_recorded_clip_is_cut_and_goes_into_the_message_box(cx: &mut TestAppContext) {
+        use crate::views::composer::clip_dialog::{CLIP_ADD_TAG, CLIP_DIALOG_TAG, CLIP_RECORD_TAG};
+        cx.executor().allow_parking();
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            cx.set_reduce_motion(true);
+            state.update(cx, |state, cx| {
+                state.select(Selection::Chat(MEMBERS_CHAT.to_owned()), cx)
+            })
+        });
+        for tag in [COMPOSER_PLUS_TAG, PlusAction::RecordClip.tag()] {
+            collect(&mut visual, Some(tag));
+            let entry = visual.debug_bounds(tag).expect("menu entry");
+            visual.simulate_click(entry.center(), Default::default());
+        }
+        let pause = |visual: &mut VisualTestContext, time: u64| {
+            std::thread::sleep(std::time::Duration::from_millis(time));
+            visual
+                .executor()
+                .advance_clock(std::time::Duration::from_millis(150));
+            visual.run_until_parked();
+        };
+        let press = |visual: &mut VisualTestContext, tag: &'static str| {
+            collect(visual, Some(tag));
+            let button = visual.debug_bounds(tag).expect(tag);
+            visual.simulate_click(button.center(), Default::default());
+        };
+        pause(&mut visual, 400);
+        press(&mut visual, CLIP_RECORD_TAG);
+        pause(&mut visual, 1500);
+        press(&mut visual, CLIP_RECORD_TAG);
+        for _ in 0..50 {
+            pause(&mut visual, 100);
+            collect(&mut visual, None);
+            if visual.debug_bounds(CLIP_ADD_TAG).is_some() {
+                break;
+            }
+        }
+        for (width, height) in SIZES {
+            visual.simulate_resize(size(px(width), px(height)));
+            collect(&mut visual, Some(CLIP_ADD_TAG));
+            let body = visual.debug_bounds(CLIP_DIALOG_TAG).expect("clip dialog");
+            let add = visual.debug_bounds(CLIP_ADD_TAG).expect("add button");
+            assert!(
+                body.right() <= px(width) && add.bottom() <= px(height),
+                "{body:?} {add:?} leave the window {width}x{height}"
+            );
+        }
+        press(&mut visual, CLIP_ADD_TAG);
+        pause(&mut visual, 100);
+        collect(&mut visual, None);
+        assert!(
+            visual.debug_bounds(CLIP_DIALOG_TAG).is_none(),
+            "the dialog stays open while the clip is not in the message box"
+        );
+    }
+
     const FORWARD_CHAT: &str = "demo-chat-release";
     const FORWARD_FOOTER_TAGS: [&str; 4] = [
         FORWARD_FOOTER_TAG,

@@ -225,6 +225,7 @@ The action is in the query, the JSON payload URL-encoded in the header `x-owa-ur
 | Path | Method | Module | Used for | R/W | Graph? |
 |---|---|---|---|---|---|
 | `/v1/objects` (type `avatar/group`), `/v1/objects/{id}/content/avatar` (AMS makes the `avatar_fullsize` and `avatar_fullsize_transparent` views; those take no upload) | POST, PUT | `crates/chatsvc/src/ams.rs` (`upload_group_picture`), `crates/chatsvc/assets/ams_group_picture.js` | upload a group chat picture, readable by the chat's members | W | no |
+| `/v1/objects` (type `sharing/videototranscode`, `sharingMode: Unknown`), `/v1/objects/{id}/content/{transcript_info,thumbnail,original}` (`original` in 4 MiB parts with `Content-Range`) | POST, PUT | `crates/chatsvc/src/ams.rs` (`upload_clip`), `crates/chatsvc/assets/ams_upload.js`; personal accounts `crates/chatsvc/src/personal/media.rs` | upload a recorded video clip | W | no - Graph has no upload for clips |
 
 ## Link previews (`*.asyncgw.teams.microsoft.com/urlp/v1/url`)
 

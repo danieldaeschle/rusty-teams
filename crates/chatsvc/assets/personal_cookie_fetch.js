@@ -372,32 +372,49 @@ try {
       retryAfter: response.headers.get("Retry-After"),
       body: step + "_" + (await response.text()).slice(0, 300),
     });
+    const mode = args.upload.content === "original" && args.upload.create.sharingMode;
     const created = await fetch(objects, {
       method: "POST",
-      headers: { ...auth, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({
-        type: args.upload.object,
-        permissions: { [args.upload.conversationId]: ["read"] },
-        sharingMode: "Inline",
-        filename: args.upload.filename,
-      }),
+      headers: {
+        ...auth,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        ...(mode && { "x-ams-post-sharing-mode": mode }),
+      },
+      body: JSON.stringify(args.upload.create),
       signal,
     });
     if (!created.ok) return refused("create", created);
     const id = (await created.json()).id;
-    const bytes = Uint8Array.from(atob(args.upload.base64), (character) => character.charCodeAt(0));
-    const stored = await fetch(objects + encodeURIComponent(id) + "/content/" + args.upload.content, {
-      method: "PUT",
-      headers: {
-        ...auth,
-        "Content-Type": "application/octet-stream",
-        "Content-Range": `bytes 0-${bytes.length - 1}/${bytes.length}`,
-      },
-      body: bytes,
-      signal,
-    });
-    if (!stored.ok) return refused("put", stored);
-    return { status: stored.status, body: { id, base: ams.origin } };
+    const decoded = (base64) => Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+    const put = (content, headers, body) =>
+      fetch(objects + encodeURIComponent(id) + "/content/" + content, {
+        method: "PUT",
+        headers: { ...auth, "Content-Type": "application/octet-stream", ...headers },
+        body,
+        signal,
+      });
+    for (const aside of args.upload.asides) {
+      try {
+        const headers = aside.language ? { "x-ams-meta-user-languages": aside.language } : {};
+        await put(aside.content, headers, decoded(aside.base64));
+      } catch (error) {
+        // The message goes out without it, as in Teams.
+        signal.throwIfAborted();
+      }
+    }
+    const bytes = decoded(args.upload.base64);
+    let status = 0;
+    for (const [first, last] of args.upload.parts) {
+      const range = {
+        "Content-Range": `bytes ${first}-${last}/${bytes.length}`,
+        ...(mode && { "X-AMS-Resumable-Upload-Supported": "true" }),
+      };
+      const stored = await put(args.upload.content, range, bytes.slice(first, last + 1));
+      if (!stored.ok) return refused("put", stored);
+      status = stored.status;
+    }
+    return { status, body: { id, base: ams.origin } };
   };
 
   const readResponse = async (response) => {

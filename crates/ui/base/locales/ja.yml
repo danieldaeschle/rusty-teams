@@ -2201,6 +2201,26 @@ proposal:
   edit: 編集
   discard: 破棄
 composer:
+  clip:
+    camera: "カメラ"
+    windows: "ウィンドウ"
+    screens: "画面"
+    uploading: "アップロードしています..."
+    source: "ソース"
+    microphone: "マイク"
+    play: "再生"
+    pause: "一時停止"
+    add: "追加"
+    in_call: "会議や通話中はレコーディングを作成できません"
+    retake: "やり直し"
+    stop: "レコーディングを停止"
+    start: "レコーディングの開始"
+    title: "ビデオ クリップを録画する"
+    name: "ビデオ クリップ"
+    trim: "クリップをトリミング"
+    not_added: "ビデオ クリップは追加されませんでした: %{detail}"
+    pick: "システムのウィンドウで記録する対象を選択してください。"
+    silent: "マイクから音声が得られなかったため、クリップは無音です。"
   alt:
     title: "代替テキストの追加"
     edit: "代替テキストの編集"

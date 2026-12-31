@@ -38,7 +38,7 @@ const FEATURES: &[(&str, &[&str])] = &[
     ("app-agents", &[]),
     ("app-calendar", &["app-calendar-state", "app-people"]),
     ("app-calendar-state", &[]),
-    ("app-composer", &["app-people"]),
+    ("app-composer", &["app-people", "app-viewers"]),
     (
         "app-conversation",
         &[

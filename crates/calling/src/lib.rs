@@ -21,6 +21,7 @@ mod camera_pipewire_linux;
 pub mod candidates;
 pub mod captions;
 pub mod capture;
+pub mod clip_recording;
 mod co_organizers;
 pub mod composite;
 pub mod content_camera;
@@ -55,6 +56,7 @@ pub mod matte;
 #[cfg(windows)]
 mod mic_windows;
 pub mod motion;
+mod mp4;
 pub mod notices;
 #[cfg(windows)]
 pub use loopback_windows::start_process_capture;

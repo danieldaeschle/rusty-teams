@@ -109,6 +109,7 @@ pub mod translation;
 pub mod translation_actions;
 pub mod typing;
 pub mod urgent_ack;
+pub mod video_clips;
 pub mod voice_messages;
 mod warm_chats;
 mod warm_thread_states;

@@ -7,6 +7,7 @@ pub mod calendar_list;
 pub mod calendar_now;
 pub mod calendar_prefs;
 pub mod caption_style;
+pub mod clip_preview;
 pub mod demo;
 pub mod demo_scene;
 pub mod end_screen;

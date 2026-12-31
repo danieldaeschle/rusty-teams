@@ -579,6 +579,7 @@ pub struct AppState {
     pub recording_policy: teams_core::RecordingPolicy,
     pub workplace: crate::workplace_link::Workplace,
     pub allow_priority_messages: bool,
+    pub allow_video_messages: bool,
     pub(crate) safe_links: crate::safe_links::SafeLinks,
     /// The user ids of the people who come through "Do not disturb".
     pub priority_contacts: std::collections::HashSet<String>,
@@ -1155,6 +1156,7 @@ impl AppState {
             recording_policy: teams_core::RecordingPolicy::default(),
             workplace: Default::default(),
             allow_priority_messages: true,
+            allow_video_messages: false,
             safe_links: Default::default(),
             priority_contacts: Default::default(),
             priority_contacts_task: None,

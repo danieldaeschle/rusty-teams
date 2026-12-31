@@ -34,6 +34,12 @@ static SEARCHABLE_GIFS: OnceLock<Vec<Gif>> = OnceLock::new();
 
 pub const DEMO_USER_ID: &str = "demo-me";
 /// The recording of the demo voice messages, which the player knows.
+/// The video and the still picture of a clip recorded in the demo.
+pub(crate) fn recorded_clip_urls(number: i64) -> (String, String) {
+    let views = format!("https://eu-api.asm.skype.com/v1/objects/0-weu-d1-clip{number}/views");
+    (format!("{views}/video"), format!("{views}/thumbnail"))
+}
+
 pub const VOICE_URL: &str = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-demo/views/audio";
 pub const DEMO_HOME_ORG: &str = "00000000-0000-4000-8000-00000000c050";
 pub const DEMO_FABRIKAM_ORG: &str = "00000000-0000-4000-8000-00000000fab1";

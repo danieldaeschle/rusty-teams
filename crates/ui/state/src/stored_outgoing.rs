@@ -25,6 +25,11 @@ enum StoredObject {
     Inline,
     Gif(StoredRemote),
     Sticker(StoredRemote),
+    Clip {
+        still: StoredRemote,
+        video: String,
+        seconds: u32,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -105,8 +110,13 @@ fn stored_object(image: &OutgoingImage) -> StoredObject {
         width: remote.width,
         height: remote.height,
     };
-    match remote.kind {
+    match &remote.kind {
         RemoteKind::Gif => StoredObject::Gif(stored),
+        RemoteKind::Clip { video, seconds } => StoredObject::Clip {
+            still: stored,
+            video: video.clone(),
+            seconds: *seconds,
+        },
         // An edit is not stored; its picture would stay a link.
         RemoteKind::Sticker | RemoteKind::Sent(_) => StoredObject::Sticker(stored),
     }
@@ -188,6 +198,11 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
             }
             StoredObject::Gif(stored) => Some(remote_image(RemoteKind::Gif, stored)),
             StoredObject::Sticker(stored) => Some(remote_image(RemoteKind::Sticker, stored)),
+            StoredObject::Clip {
+                still,
+                video,
+                seconds,
+            } => Some(remote_image(RemoteKind::Clip { video, seconds }, still)),
         })
         .collect();
     Some(Outgoing {

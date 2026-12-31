@@ -12,6 +12,11 @@ const STICKER_ITEMTYPE: &str = "http://schema.skype.com/Sticker";
 pub enum RemoteKind {
     Gif,
     Sticker,
+    /// A recorded video clip that is uploaded, with its address; the picture is its first one.
+    Clip {
+        video: String,
+        seconds: u32,
+    },
     /// A picture or clip of the message that is edited, with its element.
     Sent(String),
 }
@@ -51,6 +56,9 @@ impl RemoteImage {
     pub fn html(&self) -> String {
         let itemtype = match &self.kind {
             RemoteKind::Sent(html) => return html.clone(),
+            RemoteKind::Clip { video, seconds } => {
+                return teams_core::clip_html(video, *seconds, (self.width, self.height));
+            }
             RemoteKind::Gif => GIF_ITEMTYPE,
             RemoteKind::Sticker => STICKER_ITEMTYPE,
         };
@@ -71,6 +79,11 @@ impl RemoteImage {
             width: picture.width.unwrap_or_default(),
             height: picture.height.unwrap_or_default(),
         }
+    }
+
+    /// Its picture needs the sign-in, so it comes from the app's picture cache.
+    pub fn is_teams_media(&self) -> bool {
+        matches!(self.kind, RemoteKind::Sent(_) | RemoteKind::Clip { .. })
     }
 
     pub fn image_ref(&self) -> ImageRef {

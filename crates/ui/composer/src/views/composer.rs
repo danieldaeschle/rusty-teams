@@ -24,6 +24,7 @@ use teams_core::{
 pub mod agent_actions;
 mod alt_text;
 mod attach_menu;
+pub mod clip_dialog;
 mod cloud_picker;
 mod code_language;
 mod custom_emoji;
@@ -1549,11 +1550,6 @@ impl Composer {
         if draft.edit.as_ref().is_some_and(|edit| edit.post) {
             self.begin_post_edit(draft.subject.as_deref(), window, cx);
         }
-        let missing: Vec<_> = self.missing_pictures(cx).collect();
-        if !missing.is_empty() {
-            self.app
-                .update(cx, |state, cx| state.request_images(missing, cx));
-        }
         self.focus(window, cx);
     }
 
@@ -1948,6 +1944,7 @@ impl Composer {
             }
         };
         self.restore_content(outgoing, image_ids, window, cx);
+        self.load_missing_pictures(cx);
     }
 
     fn restore_content(

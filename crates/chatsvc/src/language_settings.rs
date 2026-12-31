@@ -5,8 +5,8 @@ use crate::CLIENT_VERSION;
 use crate::error::{Error, Result};
 use crate::messages::ensure_success;
 use crate::messaging_policy::{
-    StorylinePolicy, messaging_policy_body, parse_allow_paste_internet_image,
-    parse_allow_priority_messages, parse_storyline_policy, storyline_policy_body,
+    MessagingPolicy, StorylinePolicy, messaging_policy_body, parse_allow_paste_internet_image,
+    parse_messaging_policy, parse_storyline_policy, storyline_policy_body,
 };
 use crate::pins::{CsaTransport, DEFAULT_REGION, SessionTransport};
 use crate::recording_policy::{RecordingPolicy, parse_recording_policy, recording_policy_body};
@@ -232,10 +232,8 @@ impl<T: CsaTransport> LanguageSettingsClient<T> {
         Ok(workplace::parse_policy(&answer.body))
     }
 
-    pub async fn read_allow_priority_messages(&self) -> Result<bool> {
-        Ok(parse_allow_priority_messages(
-            &self.read_messaging_policy().await?,
-        ))
+    pub async fn messaging_policy(&self) -> Result<MessagingPolicy> {
+        Ok(parse_messaging_policy(&self.read_messaging_policy().await?))
     }
 
     pub async fn read_allow_paste_internet_image(&self) -> Result<bool> {
@@ -511,10 +509,10 @@ mod tests {
             requests: Mutex::new(Vec::new()),
         };
         let allowed = LanguageSettingsClient::with_transport(&transport, "emea")
-            .read_allow_priority_messages()
+            .messaging_policy()
             .await
             .unwrap();
-        assert!(!allowed);
+        assert!(!allowed.allow_priority_messages);
         let requests = transport.requests.lock().unwrap();
         assert_eq!(
             requests[0].url,

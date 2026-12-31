@@ -347,6 +347,7 @@ impl Composer {
         if let Some(id) = self.tray.add_remote(image) {
             self.insert_image_token(id, window, cx);
         }
+        self.load_missing_pictures(cx);
         self.focus(window, cx);
         cx.notify();
     }

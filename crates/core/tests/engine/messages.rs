@@ -296,6 +296,25 @@ async fn a_first_voice_message_makes_the_chat_before_the_upload() {
 }
 
 #[tokio::test]
+async fn a_first_video_clip_makes_the_chat_before_the_upload() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, small_pages());
+    let old = engine.create_one_on_one("user-ada").await.unwrap();
+    let new = format!("19:{ME}_user-ada@unq.gbl.spaces");
+    *fake.created_one_on_one_id.lock().unwrap() = Some(new.clone());
+    let clip = teams_core::ClipUpload {
+        video: vec![1, 2, 3],
+        thumbnail: vec![4],
+        language: "en-us".to_owned(),
+    };
+    let uploaded = engine.upload_clip(&old, &clip).await.unwrap();
+    assert_eq!(uploaded.conversation_id, new);
+    assert!(uploaded.thumbnail_url.ends_with("/views/thumbnail"));
+    assert!(fake.calls().ends_with(&[format!("ams clip {new} 3")]));
+    assert!(fake.chatsvc_posts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn unknown_one_on_one_sends_and_caches_under_the_canonical_id() {
     let old = format!("19:{ME}_user-ada@unq.gbl.spaces");
     let new = format!("19:user-ada_{ME}@unq.gbl.spaces");

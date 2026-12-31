@@ -74,26 +74,112 @@ pub(crate) fn uploaded_object_id(body: &Value) -> Result<String> {
 pub(crate) struct UploadKind {
     pub object: &'static str,
     pub content: &'static str,
+    pub view: &'static str,
+}
+
+/// A recorded video clip on its way to a chat.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClipUpload {
+    pub video: Vec<u8>,
+    /// A JPEG that stands for the clip until it plays.
+    pub thumbnail: Vec<u8>,
+    /// Such as `en-us`, for the captions Teams makes.
+    pub language: String,
+}
+
+/// A content beside the main one. Teams web goes on when one of them fails.
+pub(crate) struct Aside<'a> {
+    content: &'static str,
+    language: Option<&'a str>,
+    bytes: &'a [u8],
+}
+
+const TRANSCRIPT_INFO: &str = "transcript_info";
+const CLIP_SHARING_MODE: &str = "Unknown";
+/// Teams web sends a clip in parts of this size.
+const PART_BYTES: usize = 4 * 1024 * 1024;
+
+impl ClipUpload {
+    pub(crate) fn asides(&self) -> [Aside<'_>; 2] {
+        [
+            Aside {
+                content: TRANSCRIPT_INFO,
+                language: Some(&self.language),
+                bytes: TRANSCRIPT_INFO.as_bytes(),
+            },
+            Aside {
+                content: "thumbnail",
+                language: None,
+                bytes: &self.thumbnail,
+            },
+        ]
+    }
+}
+
+pub(crate) fn aside_arguments(asides: &[Aside]) -> Value {
+    (asides.iter())
+        .map(|aside| {
+            json!({
+                "content": aside.content,
+                "language": aside.language,
+                "base64": STANDARD.encode(aside.bytes),
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn create_body(
+    kind: UploadKind,
+    conversation_id: &str,
+    filename: Option<&str>,
+) -> Value {
+    let mut body = json!({
+        "type": kind.object,
+        "permissions": { conversation_id: ["read"] },
+        "sharingMode": if kind == CLIP_UPLOAD { CLIP_SHARING_MODE } else { "Inline" },
+    });
+    if let Some(filename) = filename {
+        body["filename"] = json!(filename);
+    }
+    body
+}
+
+/// The first and the last byte of every part. Only a clip goes up in several.
+pub(crate) fn parts(content: &str, length: usize) -> Vec<(usize, usize)> {
+    let part = match content == CLIP_UPLOAD.content {
+        true => PART_BYTES,
+        false => length.max(1),
+    };
+    (0..length)
+        .step_by(part)
+        .map(|start| (start, (start + part).min(length) - 1))
+        .collect()
 }
 
 pub(crate) const IMAGE_UPLOAD: UploadKind = UploadKind {
     object: "pish/image",
     content: "imgpsh",
+    view: "imgpsh_fullsize",
 };
 
 pub(crate) const VOICE_UPLOAD: UploadKind = UploadKind {
     object: "sharing/audio",
     content: "audio",
+    view: "audio",
+};
+
+pub(crate) const CLIP_UPLOAD: UploadKind = UploadKind {
+    object: "sharing/videototranscode",
+    content: "original",
+    view: "video",
 };
 
 fn uploaded_on(base: &str, kind: UploadKind, body: &Value) -> Result<AmsImage> {
     let object_id = uploaded_object_id(body)?;
-    let url = if kind == VOICE_UPLOAD {
-        format!("{base}v1/objects/{object_id}/views/audio")
-    } else {
-        full_size_url_on(base, &object_id)
-    };
-    Ok(AmsImage { url, object_id })
+    Ok(AmsImage {
+        url: format!("{base}v1/objects/{object_id}/views/{}", kind.view),
+        object_id,
+    })
 }
 
 fn uploaded_group_picture_on(base: &str, body: &Value) -> Result<AmsImage> {
@@ -132,7 +218,7 @@ impl Ams {
         bytes: &[u8],
         filename: &str,
     ) -> Result<AmsImage> {
-        self.upload(IMAGE_UPLOAD, conversation_id, bytes, filename)
+        self.upload(IMAGE_UPLOAD, conversation_id, bytes, Some(filename), &[])
             .await
     }
 
@@ -143,8 +229,20 @@ impl Ams {
         bytes: &[u8],
         filename: &str,
     ) -> Result<AmsImage> {
-        self.upload(VOICE_UPLOAD, conversation_id, bytes, filename)
+        self.upload(VOICE_UPLOAD, conversation_id, bytes, Some(filename), &[])
             .await
+    }
+
+    /// A recorded video clip, for the members of `conversation_id`. Answers its `video` view.
+    pub async fn upload_clip(&self, conversation_id: &str, clip: &ClipUpload) -> Result<AmsImage> {
+        self.upload(
+            CLIP_UPLOAD,
+            conversation_id,
+            &clip.video,
+            None,
+            &clip.asides(),
+        )
+        .await
     }
 
     async fn upload(
@@ -152,7 +250,8 @@ impl Ams {
         kind: UploadKind,
         conversation_id: &str,
         bytes: &[u8],
-        filename: &str,
+        filename: Option<&str>,
+        asides: &[Aside<'_>],
     ) -> Result<AmsImage> {
         let endpoints = crate::endpoints::resolve(&self.session).await;
         let base = endpoints.ams_base();
@@ -163,24 +262,20 @@ impl Ams {
                 .upload_native(
                     &base,
                     &authz_urls,
-                    json!({
-                        "type": kind.object,
-                        "permissions": { conversation_id: ["read"] },
-                        "sharingMode": "Inline",
-                        "filename": filename,
-                    }),
+                    create_body(kind, conversation_id, filename),
                     kind.content,
                     bytes,
+                    asides,
                 )
                 .await?;
             return uploaded_on(&base, kind, &json!({ "id": object_id }));
         }
         let arguments = json!({
             "base": base,
-            "object": kind.object,
+            "create": create_body(kind, conversation_id, filename),
             "content": kind.content,
-            "conversationId": conversation_id,
-            "filename": filename,
+            "asides": aside_arguments(asides),
+            "parts": parts(kind.content, bytes.len()),
             "base64": STANDARD.encode(bytes),
         });
         // A large upload can take minutes; on the shared queue it would hold up sync and token refreshes.
@@ -226,6 +321,7 @@ impl Ams {
                     }),
                     "avatar",
                     jpeg,
+                    &[],
                 )
                 .await?;
             return uploaded_group_picture_on(&base, &json!({ "id": object_id }));
@@ -321,11 +417,14 @@ impl Ams {
         create_body: Value,
         content_slot: &str,
         bytes: &[u8],
+        asides: &[Aside<'_>],
     ) -> Result<String> {
         let scope = Scope::new(CSA_RESOURCE, CSA_SCOPE);
         // Keep the same CSA sign-in gate as the page path (hits NativeHttp's RAM cache while signed in).
         let _ = self.session.access_token(App::Teams, &scope, false).await?;
         let objects = format!("{base}v1/objects/");
+        let sharing_mode =
+            (create_body["sharingMode"].as_str()).filter(|_| content_slot == CLIP_UPLOAD.content);
         let mut created = None;
         let mut created_with = None;
         for attempt in 0..2 {
@@ -345,6 +444,9 @@ impl Ams {
             create_req
                 .headers
                 .push(("Accept".to_owned(), "application/json".to_owned()));
+            create_req.headers.extend(
+                sharing_mode.map(|mode| ("x-ams-post-sharing-mode".to_owned(), mode.to_owned())),
+            );
             let answer = self.session.batch(&[create_req], &scope).await?.remove(0);
             if answer.status == 401 {
                 crate::authz::invalidate(&self.session, &skype_token).await;
@@ -363,9 +465,55 @@ impl Ams {
         // AMS already accepted the object, and a token with no reusable expiry would force that lookup.
         let mut skype_token = created_with.expect("create stored its skype token");
 
-        let put_url = format!("{objects}{object_id}/content/{content_slot}");
+        for aside in asides {
+            let mut headers = Vec::new();
+            headers.extend(
+                (aside.language)
+                    .map(|language| ("x-ams-meta-user-languages".to_owned(), language.to_owned())),
+            );
+            let url = format!("{objects}{object_id}/content/{}", aside.content);
+            // The message goes out without its captions or its still picture, as in Teams.
+            let _ = self
+                .put_content(&url, authz_urls, &mut skype_token, headers, aside.bytes)
+                .await;
+        }
+        let url = format!("{objects}{object_id}/content/{content_slot}");
+        if bytes.is_empty() {
+            self.put_content(&url, authz_urls, &mut skype_token, Vec::new(), bytes)
+                .await?;
+        }
+        for (first, last) in parts(content_slot, bytes.len()) {
+            let range = format!("bytes {first}-{last}/{}", bytes.len());
+            let mut headers = vec![("Content-Range".to_owned(), range)];
+            headers.extend(sharing_mode.map(|_| {
+                (
+                    "X-AMS-Resumable-Upload-Supported".to_owned(),
+                    "true".to_owned(),
+                )
+            }));
+            self.put_content(
+                &url,
+                authz_urls,
+                &mut skype_token,
+                headers,
+                &bytes[first..=last],
+            )
+            .await?;
+        }
+        Ok(object_id)
+    }
+
+    /// Renews `skype_token` once when the service refuses it.
+    async fn put_content(
+        &self,
+        url: &str,
+        authz_urls: &[String],
+        skype_token: &mut String,
+        headers: Vec<(String, String)>,
+        bytes: &[u8],
+    ) -> Result<()> {
+        let scope = Scope::new(CSA_RESOURCE, CSA_SCOPE);
         let encoded = STANDARD.encode(bytes);
-        let mut stored = None;
         for attempt in 0..2 {
             if attempt > 0 {
                 // The page path's image retry runs the CSA token lookup again before a new
@@ -373,7 +521,7 @@ impl Ams {
                 // that same sign-in gate, including after reconnect advanced the Skype cache.
                 let _ = self.session.access_token(App::Teams, &scope, false).await?;
                 let (fresh, _) = crate::authz::skype_token(&self.session, authz_urls).await?;
-                skype_token = fresh;
+                *skype_token = fresh;
             }
             let mut put_headers = vec![
                 (
@@ -389,31 +537,19 @@ impl Ams {
                     "application/octet-stream".to_owned(),
                 ),
             ];
-            if !bytes.is_empty() {
-                put_headers.push((
-                    "Content-Range".to_owned(),
-                    format!("bytes 0-{}/{}", bytes.len() - 1, bytes.len()),
-                ));
-            }
-            let put_req = Request::anonymous_bytes(
-                Method::Put,
-                put_url.clone(),
-                put_headers,
-                encoded.clone(),
-            );
+            put_headers.extend(headers.iter().cloned());
+            let put_req =
+                Request::anonymous_bytes(Method::Put, url.to_owned(), put_headers, encoded.clone());
             let answer = self.session.batch(&[put_req], &scope).await?.remove(0);
             if answer.status == 401 {
-                crate::authz::invalidate(&self.session, &skype_token).await;
+                crate::authz::invalidate(&self.session, skype_token).await;
                 if attempt == 0 {
                     continue;
                 }
             }
-            stored = Some(answer);
-            break;
+            return ensure_success(&answer);
         }
-        let stored = stored.expect("loop ran at least once");
-        ensure_success(&stored)?;
-        Ok(object_id)
+        unreachable!("loop returns on attempt 1")
     }
 }
 
@@ -431,6 +567,36 @@ mod tests {
                 .ends_with("/v1/objects/0-weu-d4-abc123/views/audio")
         );
         assert!(crate::is_ams_object_url(&voice.url), "{}", voice.url);
+    }
+
+    #[test]
+    fn a_clip_is_created_as_teams_does_and_goes_up_in_parts() {
+        let body = create_body(CLIP_UPLOAD, "19:chat@thread.v2", None);
+        assert_eq!(
+            body,
+            json!({
+                "type": "sharing/videototranscode",
+                "permissions": {"19:chat@thread.v2": ["read"]},
+                "sharingMode": "Unknown",
+            })
+        );
+        let clip = ClipUpload {
+            language: "de-ch".to_owned(),
+            ..ClipUpload::default()
+        };
+        let asides = aside_arguments(&clip.asides());
+        assert_eq!(asides[0]["content"], "transcript_info");
+        assert_eq!(asides[0]["language"], "de-ch");
+        assert_eq!(asides[1]["content"], "thumbnail");
+        assert_eq!(parts("original", 3), [(0, 2)]);
+        assert_eq!(parts("imgpsh", PART_BYTES + 1), [(0, PART_BYTES)]);
+        assert_eq!(parts("imgpsh", 0), []);
+        assert_eq!(
+            parts("original", PART_BYTES + 1),
+            [(0, PART_BYTES - 1), (PART_BYTES, PART_BYTES)]
+        );
+        let clip = uploaded_on(AMS_BASE, CLIP_UPLOAD, &json!({"id": "0-a"})).unwrap();
+        assert!(clip.url.ends_with("/v1/objects/0-a/views/video"));
     }
 
     #[test]
