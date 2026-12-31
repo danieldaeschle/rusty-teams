@@ -203,9 +203,9 @@ pub use substrate_search::{
     Suggestions,
 };
 pub use team_admin::{
-    ChannelEdit, ChannelPrivacy, CreateTeamOutcome, ExistingChannel, JoinableTeam, JoinedByCode,
-    LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, TeamAdmin, TeamChange,
-    TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy,
+    ChannelArchiving, ChannelEdit, ChannelPrivacy, CreateTeamOutcome, ExistingChannel,
+    JoinableTeam, JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam,
+    TeamAdmin, TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy,
 };
 pub use team_settings::{
     GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange, TeamSettings,

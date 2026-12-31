@@ -4379,3 +4379,12 @@ channel_email:
   ask_educator: "Kênh này hiện chưa có địa chỉ email. Vui lòng liên hệ với giảng viên của bạn để thiết lập."
   failed: "Chúng tôi không thể tải địa chỉ email của kênh này."
   offline: "Hãy đảm bảo rằng bạn đã kết nối với internet và thử nhận địa chỉ email cho kênh một lần nữa."
+channel_archive:
+  archive: "Lưu trữ kênh"
+  restore: "Khôi phục kênh"
+  title: "Lưu trữ kênh %{channel}?"
+  text: "Thao tác này sẽ đóng băng tất cả các cuộc hội thoại trong kênh. Bạn có thể khôi phục kênh bất kỳ lúc nào."
+  archived: "Đã lưu trữ kênh thành công"
+  restored: "Đã khôi phục kênh thành công"
+  archive_failed: "Chúng tôi không thể lưu trữ kênh của bạn vì đã xảy ra lỗi. Vui lòng thử lại sau"
+  restore_failed: "Chúng tôi không thể khôi phục kênh của bạn vì đã xảy ra lỗi. Vui lòng thử lại sau"

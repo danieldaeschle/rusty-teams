@@ -1,12 +1,14 @@
 use super::widgets::icon;
-use app_ui_kit::spoken::read_news;
+use app_ui_kit::spoken::{read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use teams_core::ChannelArchiving;
 
 use super::new_meeting_dialog::labeled;
 use crate::app_state::AppState;
@@ -612,6 +614,58 @@ pub fn confirm_leave_channel(
             .description(text.clone())
             .footer(DialogFooter::new().child(cancel).child(leave))
             .on_ok(|_, _, _| false)
+    });
+}
+
+pub fn confirm_archive_channel(
+    state: Entity<AppState>,
+    channel_id: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let channel_name = state.read(cx).channel_name(channel_id).unwrap_or_default();
+    let title = tr_with("channel_archive.title", &[("channel", &channel_name)]);
+    let channel_id = channel_id.to_owned();
+    let read_only_site = cx.new(|_| false);
+    window.open_dialog(cx, move |dialog: Dialog, _, cx| {
+        let (state, channel_id) = (state.clone(), channel_id.clone());
+        let (checked, checkbox) = (*read_only_site.read(cx), read_only_site.clone());
+        let cancel = Button::new("archive-channel-cancel")
+            .label(tr("common.cancel"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let archive = Button::new("archive-channel-confirm")
+            .debug_selector(|| "archive-channel-confirm".into())
+            .label(tr("team_dialog.archive"))
+            .primary()
+            .on_click(move |_, window, cx| {
+                let change = ChannelArchiving::Archive {
+                    read_only_site: checked,
+                };
+                state.update(cx, |state, cx| {
+                    state.archive_channel(&channel_id, change, cx)
+                });
+                window.close_dialog(cx);
+            });
+        let site = Checkbox::new("archive-channel-site")
+            .label(tr("team_dialog.archive_check"))
+            .checked(checked)
+            .on_click(move |now, window, cx| {
+                checkbox.update(cx, |checked, _| *checked = *now);
+                window.refresh();
+            });
+        let text = tr("channel_archive.text");
+        dialog
+            .title(title.clone())
+            .accessibility_description(text.clone())
+            .w(px(DIALOG_WIDTH))
+            .child(
+                v_flex()
+                    .gap_4()
+                    .child(read_text("archive-channel-text", text))
+                    .child(site),
+            )
+            .on_ok(|_, _, _| false)
+            .footer(DialogFooter::new().child(cancel).child(archive))
     });
 }
 

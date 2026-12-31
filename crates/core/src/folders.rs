@@ -10,13 +10,13 @@ use chatsvc::settings::{
     parse_chat_sections, parse_default_reactions, parse_skin_tone, parse_teams_order,
 };
 use chatsvc::{
-    ChannelEdit, ChannelEmailAnswer, ChannelEmailSenders, ChannelNotificationLevel,
-    ChannelNotifications, ChannelSettings, ChannelTarget, ChannelVisibility, ChatListing,
-    ChatSection, ChatSectionSettings, CreateTeamOutcome, DeletedChannel, ExistingChannel,
-    JoinCodeRequest, JoinRefusal, JoinRequest, JoinableTeam, JoinedByCode, LeaveTeamOutcome,
-    LinkedFolder, Mailbox, NewChannel, NewTeam, Pins, TeamAdmin, TeamChange, TeamCreation,
-    TeamMemberChange, TeamMemberOutcome, TeamSettingChange, TeamSettings, UserSettings,
-    pins::SessionTransport,
+    ChannelArchiving, ChannelEdit, ChannelEmailAnswer, ChannelEmailSenders,
+    ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelTarget,
+    ChannelVisibility, ChatListing, ChatSection, ChatSectionSettings, CreateTeamOutcome,
+    DeletedChannel, ExistingChannel, JoinCodeRequest, JoinRefusal, JoinRequest, JoinableTeam,
+    JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, Pins, TeamAdmin,
+    TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamSettingChange, TeamSettings,
+    UserSettings, pins::SessionTransport,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -325,6 +325,14 @@ pub trait FolderSource: Send + Sync {
         _mailbox: Mailbox<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(Error::Unsupported("deleted channels without chatsvc")) })
+    }
+    fn archive_channel<'a>(
+        &'a self,
+        _group_id: &'a str,
+        _channel_id: &'a str,
+        _change: ChannelArchiving,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("channel archiving without chatsvc")) })
     }
     fn channel_email<'a>(
         &'a self,
@@ -649,6 +657,16 @@ impl FolderSource for ChatsvcFolderSource {
         mailbox: Mailbox<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { Ok(self.team_admin.restore_channel(channel, mailbox).await?) })
+    }
+
+    fn archive_channel<'a>(
+        &'a self,
+        group_id: &'a str,
+        channel_id: &'a str,
+        change: ChannelArchiving,
+    ) -> BoxFuture<'a, Result<()>> {
+        let write = (self.team_admin).archive_channel(group_id, channel_id, change);
+        Box::pin(async move { Ok(write.await?) })
     }
 
     fn channel_email<'a>(

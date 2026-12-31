@@ -4379,3 +4379,12 @@ channel_email:
   ask_educator: "此頻道尚未具有電子郵件地址。請聯繫您的授課者以進行設定。"
   failed: "我們無法取得這個頻道的電子郵件地址。"
   offline: "請確定您已連線至網際網路，然後再次嘗試取得頻道的電子郵件地址。"
+channel_archive:
+  archive: "封存頻道"
+  restore: "還原頻道"
+  title: "要封存 %{channel} 頻道嗎?"
+  text: "這會凍結頻道中的所有交談。您可以隨時還原頻道。"
+  archived: "已成功封存團隊"
+  restored: "已成功還原頻道"
+  archive_failed: "因為發生錯誤，我們無法封存您的頻道。請稍後再試一次"
+  restore_failed: "因為發生錯誤，我們無法還原您的頻道。請稍後再試一次"

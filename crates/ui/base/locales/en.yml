@@ -4379,3 +4379,12 @@ channel_email:
   ask_educator: "This channel doesn't have an email address yet. Please reach out to your educator to set it up."
   failed: "We couldn't get the email address of this channel."
   offline: "Make sure you're connected to the internet and try getting the email address for the channel again."
+channel_archive:
+  archive: "Archive channel"
+  restore: "Restore channel"
+  title: "Archive the %{channel} channel?"
+  text: "This will freeze all conversations in the channel. You can restore the channel any time."
+  archived: "Successfully archived channel"
+  restored: "Successfully restored channel"
+  archive_failed: "We couldn't archive your channel because something went wrong. Please try again later"
+  restore_failed: "We couldn't restore your channel because something went wrong. Please try again later"

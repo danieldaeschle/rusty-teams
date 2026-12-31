@@ -4380,3 +4380,12 @@ channel_email:
   ask_educator: "Ce canal n'a pas encore d'adresse e-mail. Pour la configurer, veuillez contacter votre enseignant."
   failed: "Nous n'avons pas pu obtenir l'adresse e-mail de ce canal."
   offline: "Veuillez vérifier que vous êtes connecté(e) à Internet et réessayer de récupérer l'adresse e-mail du canal."
+channel_archive:
+  archive: "Canal d'archivage"
+  restore: "Restaurer le canal"
+  title: "Archiver le canal %{channel} ?"
+  text: "Cela figera toutes les conversations dans le canal. Vous pouvez restaurer le canal à tout moment."
+  archived: "Canal archivé"
+  restored: "Canal restauré"
+  archive_failed: "Nous n'avons pas pu archiver votre canal en raison d'un problème. Veuillez réessayer plus tard"
+  restore_failed: "Nous n'avons pas pu restaurer votre canal en raison d'un problème. Veuillez réessayer plus tard"

@@ -2,10 +2,12 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 use store::{ChannelNotificationLevel, ChannelNotifications};
+use teams_core::ChannelArchiving;
 
 use super::app_hooks::pop_out_conversation;
 use super::channel_admin_dialogs::{
-    confirm_delete_channel, confirm_leave_channel, open_edit_channel_dialog,
+    confirm_archive_channel, confirm_delete_channel, confirm_leave_channel,
+    open_edit_channel_dialog,
 };
 use super::channel_email_dialog::open_channel_email;
 use super::notifications_dialog::CHANNEL_LEVELS;
@@ -68,6 +70,10 @@ pub fn channel_menu(
                             confirm_leave_channel(action_state.clone(), &action_id, window, cx);
                             return;
                         }
+                        ChannelMenuItem::ArchiveChannel => {
+                            confirm_archive_channel(action_state.clone(), &action_id, window, cx);
+                            return;
+                        }
                         ChannelMenuItem::DeleteChannel => {
                             confirm_delete_channel(action_state.clone(), &action_id, window, cx);
                             return;
@@ -75,6 +81,9 @@ pub fn channel_menu(
                         _ => {}
                     }
                     action_state.update(cx, |state, cx| match item {
+                        ChannelMenuItem::RestoreChannel => {
+                            state.archive_channel(&action_id, ChannelArchiving::Restore, cx);
+                        }
                         ChannelMenuItem::Pin => state.set_channel_pinned(&action_id, true, cx),
                         ChannelMenuItem::Unpin => state.set_channel_pinned(&action_id, false, cx),
                         ChannelMenuItem::RemoveFromSection => state.move_chat(&action_id, None, cx),
@@ -91,6 +100,7 @@ pub fn channel_menu(
                         | ChannelMenuItem::EditChannel
                         | ChannelMenuItem::Workflows
                         | ChannelMenuItem::LeaveChannel
+                        | ChannelMenuItem::ArchiveChannel
                         | ChannelMenuItem::DeleteChannel => {}
                     });
                 }),
@@ -179,6 +189,8 @@ fn channel_menu_icon(item: ChannelMenuItem) -> IconName {
         ChannelMenuItem::CopyLinkAndEmail | ChannelMenuItem::CopyLink => IconName::Link,
         ChannelMenuItem::Workflows => IconName::Zap,
         ChannelMenuItem::LeaveChannel => IconName::LogOut,
+        ChannelMenuItem::ArchiveChannel => IconName::Archive,
+        ChannelMenuItem::RestoreChannel => IconName::ArchiveRestore,
         ChannelMenuItem::DeleteChannel => IconName::Trash,
     }
 }

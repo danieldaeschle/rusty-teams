@@ -4379,3 +4379,12 @@ channel_email:
   ask_educator: "Tento kanál zatiaľ nemá e-mailovú adresu. Obráťte sa na svojho učiteľa, aby ju nastavil."
   failed: "Nemohli sme získať e-mailovú adresu tohto kanála."
   offline: "Uistite sa, že ste pripojení na internet, a skúste znova získať e-mailovú adresu kanála."
+channel_archive:
+  archive: "Archivovať kanál"
+  restore: "Obnoviť kanál"
+  title: "Archivovať kanál %{channel}?"
+  text: "Týmto sa ukotvia všetky konverzácie v kanáli. Kanál môžete kedykoľvek obnoviť."
+  archived: "Kanál sa úspešne archivoval"
+  restored: "Kanál sa úspešne obnovil"
+  archive_failed: "Váš kanál sa nám nepodarilo archivovať, pretože sa vyskytla chyba. Skúste to znova neskôr"
+  restore_failed: "Váš kanál sa nám nepodarilo obnoviť, pretože sa vyskytla chyba. Skúste to znova neskôr"

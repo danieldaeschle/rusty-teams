@@ -4379,3 +4379,12 @@ channel_email:
   ask_educator: "Questo canale non ha ancora un indirizzo e-mail. Contatta il tuo docente per configurarlo."
   failed: "Impossibile recuperare l'indirizzo email di questo canale."
   offline: "Assicurati di essere connesso a Internet e prova a recuperare di nuovo l'indirizzo di posta elettronica per il canale."
+channel_archive:
+  archive: "Archivia canale"
+  restore: "Ripristina canale"
+  title: "Archiviare il canale %{channel}?"
+  text: "Tutte le conversazioni nel canale verranno bloccate. È possibile ripristinare il canale in qualsiasi momento."
+  archived: "Il canale è stato archiviato"
+  restored: "Il canale è stato ripristinato"
+  archive_failed: "Non è stato possibile archiviare il canale perché si è verificato un problema. Riprova più tardi"
+  restore_failed: "Non è stato possibile ripristinare il canale perché si è verificato un problema. Riprova più tardi"

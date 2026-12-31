@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use chatsvc::{
-    ChannelEdit, ChannelEmailAnswer, ChannelEmailSenders, ChannelPrivacy, CreateTeamOutcome,
-    DeletedChannel, ExistingChannel, JoinCodeRequest, JoinableTeam, LeaveTeamOutcome, Mailbox,
-    NewChannel, NewTeam, TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome,
-    TeamPrivacy, TeamSettingChange, TeamSettings,
+    ChannelArchiving, ChannelEdit, ChannelEmailAnswer, ChannelEmailSenders, ChannelPrivacy,
+    CreateTeamOutcome, DeletedChannel, ExistingChannel, JoinCodeRequest, JoinableTeam,
+    LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, TeamChange, TeamCreation, TeamMemberChange,
+    TeamMemberOutcome, TeamPrivacy, TeamSettingChange, TeamSettings,
 };
 use chrono::{Duration, Utc};
 
@@ -432,6 +432,20 @@ impl<R: Remote> SyncEngine<R> {
         if let Err(error) = self.refresh_team_layout(source, true).await {
             self.report(format!("cannot refresh the team layout: {error}"));
         }
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
+    /// Teams works on it after its answer and lists the old state meanwhile, so the store is
+    /// changed here.
+    pub async fn archive_channel(&self, channel_id: &str, change: ChannelArchiving) -> Result<()> {
+        let address = self.existing_channel(channel_id)?;
+        let _write = self.layout_writes.begin();
+        self.folder_source()?
+            .archive_channel(&address.group_id, channel_id, change)
+            .await?;
+        self.store
+            .set_channel_archived(channel_id, change != ChannelArchiving::Restore)?;
         let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(())
     }

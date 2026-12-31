@@ -1512,3 +1512,12 @@ channel_email:
   ask_educator: "Dit kanaal heeft nog geen e-mailadres. Neem contact op met je docent om dit in te stellen."
   failed: "Kan het e-mailadres van dit kanaal niet ophalen."
   offline: "Zorg ervoor dat u bent verbonden met internet en probeer het e-mailadres opnieuw op te halen voor het kanaal."
+channel_archive:
+  archive: "Kanaal archiveren"
+  restore: "Kanaal herstellen"
+  title: "Kanaal %{channel} archiveren?"
+  text: "Hierdoor worden alle gesprekken in het kanaal geblokkeerd. U kunt het kanaal op elk gewenst moment herstellen."
+  archived: "Kanaal is gearchiveerd"
+  restored: "Kanaal is hersteld"
+  archive_failed: "Uw kanaal kan niet worden gearchiveerd omdat er iets is misgegaan. Probeer het later opnieuw"
+  restore_failed: "Uw kanaal kan niet worden hersteld omdat er iets is misgegaan. Probeer het later opnieuw"

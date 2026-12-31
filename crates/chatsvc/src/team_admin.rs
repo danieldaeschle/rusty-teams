@@ -97,6 +97,13 @@ pub enum TeamChange {
     Delete,
 }
 
+/// What an owner does with one channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelArchiving {
+    Archive { read_only_site: bool },
+    Restore,
+}
+
 fn team_edit_body(
     name: Option<&str>,
     description: Option<&str>,
@@ -577,6 +584,35 @@ impl<T: CsaTransport> TeamAdmin<T> {
         ensure_success(&answer)
     }
 
+    /// `group_id` names the team that owns the channel.
+    pub async fn archive_channel(
+        &self,
+        group_id: &str,
+        channel_id: &str,
+        change: ChannelArchiving,
+    ) -> Result<()> {
+        let action = match change {
+            ChannelArchiving::Archive {
+                read_only_site: true,
+            } => "archive?setSpoSiteReadOnlyForMembers=true",
+            ChannelArchiving::Archive { .. } => "archive",
+            ChannelArchiving::Restore => "unarchive",
+        };
+        let url = format!(
+            "https://teams.cloud.microsoft/fabric/{}/templates/api/teams/{}/channels/{}/{action}",
+            self.region,
+            encode(group_id),
+            encode(channel_id)
+        );
+        let request = Request::with_body(Method::Post, url, Value::Null);
+        let answer = self.provisioning.send(with_headers(request)).await?;
+        if answer.status == 400 && already_so(&answer.body) {
+            return Ok(());
+        }
+        refusal(&answer.body, "archive channel")?;
+        ensure_success(&answer)
+    }
+
     pub async fn change_team_member(
         &self,
         team_thread_id: &str,
@@ -815,6 +851,12 @@ impl<T: CsaTransport> TeamAdmin<T> {
             encode(&substrate_channel_id(substrate_group_id, mailbox.tenant_id))
         )
     }
+}
+
+/// Somebody else was faster.
+fn already_so(body: &Value) -> bool {
+    let text = body.to_string();
+    text.contains("Channel already archived.") || text.contains("Channel already unarchived.")
 }
 
 /// A refusal can also come with status 200 and only the code in the body.

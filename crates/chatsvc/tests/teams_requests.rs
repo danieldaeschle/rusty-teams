@@ -791,6 +791,26 @@ async fn a_deleted_channel_is_restored_as_teams_does() {
 }
 
 #[tokio::test]
+async fn archiving_a_channel_is_written_as_teams_does() {
+    use chatsvc::ChannelArchiving;
+
+    let recorder = Recorder::default();
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let archive = |read_only_site| ChannelArchiving::Archive { read_only_site };
+    for (fixture, change) in [
+        ("archive a channel", archive(false)),
+        ("archive a channel and its site", archive(true)),
+        ("bring an archived channel back", ChannelArchiving::Restore),
+    ] {
+        admin
+            .archive_channel("group", CHANNEL, change)
+            .await
+            .unwrap();
+        check(fixture, &recorder.only());
+    }
+}
+
+#[tokio::test]
 async fn the_email_address_of_a_channel_is_written_as_teams_does() {
     use chatsvc::ChannelEmailSenders;
 

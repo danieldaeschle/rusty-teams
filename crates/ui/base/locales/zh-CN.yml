@@ -4379,3 +4379,12 @@ channel_email:
   ask_educator: "此频道尚无电子邮件地址。请联系你的教师进行设置。"
   failed: "无法获取此频道的电子邮件地址。"
   offline: "请确保你已连接到 Internet，然后再次尝试获取该频道的电子邮件地址。"
+channel_archive:
+  archive: "存档频道"
+  restore: "还原频道"
+  title: "是否存档 %{channel} 频道?"
+  text: "这将冻结频道中的所有对话。你可以随时还原频道。"
+  archived: "已成功存档频道"
+  restored: "已成功还原频道"
+  archive_failed: "出错了，我们无法存档你的频道。请稍后再试"
+  restore_failed: "出错了，我们无法存档你的频道。请稍后再试"

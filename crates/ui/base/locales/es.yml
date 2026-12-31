@@ -1527,3 +1527,12 @@ channel_email:
   ask_educator: "Este canal aún no tiene una dirección de correo electrónico. Póngase en contacto con su formador para configurarlo."
   failed: "No se pudo obtener la dirección de correo electrónico de este canal."
   offline: "Asegúrese de que tiene conexión a Internet y vuelva a intentar obtener la dirección de correo electrónico del canal."
+channel_archive:
+  archive: "Archivar canal"
+  restore: "Restaurar canal"
+  title: "¿Archivar el canal de %{channel} ?"
+  text: "Esto inmovilizará todas las conversaciones del canal. Puedes restaurar el canal en cualquier momento."
+  archived: "Canal archivado correctamente"
+  restored: "El canal se restauró correctamente"
+  archive_failed: "No pudimos archivar el canal porque se produjo un error. Vuelve a intentarlo más tarde."
+  restore_failed: "Un error impidió restaurar el canal. Inténtelo de nuevo más tarde"

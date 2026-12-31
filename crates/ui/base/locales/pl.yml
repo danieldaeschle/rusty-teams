@@ -4379,3 +4379,12 @@ channel_email:
   ask_educator: "Ten kanał nie ma jeszcze adresu e-mail. Skontaktuj się z nauczycielem, aby go skonfigurować."
   failed: "Nie udało nam się uzyskać adresu e-mail tego kanału."
   offline: "Upewnij się, że masz połączenie z Internetem, i spróbuj ponownie uzyskać adres e-mail kanału."
+channel_archive:
+  archive: "Archiwizuj kanał"
+  restore: "Przywróć kanał"
+  title: "Zarchiwizować kanał %{channel}?"
+  text: "To spowoduje zablokowanie wszystkich konwersacji w kanale. Możesz przywrócić kanał w dowolnym momencie."
+  archived: "Pomyślnie zarchiwizowano kanał"
+  restored: "Pomyślnie przywrócono kanał"
+  archive_failed: "Nie można zarchiwizować kanału, ponieważ wystąpił problem. Spróbuj ponownie później"
+  restore_failed: "Nie można przywrócić kanału, ponieważ wystąpił problem. Spróbuj ponownie później"

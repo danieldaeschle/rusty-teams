@@ -4379,3 +4379,12 @@ channel_email:
   ask_educator: "Este canal ainda não tem um endereço de email. Entre em contato com seu educador para configurá-lo."
   failed: "Não foi possível obter o endereço de email deste canal."
   offline: "Verifique se você está conectado à Internet e tente obter o endereço de email do canal novamente."
+channel_archive:
+  archive: "Arquivar canal"
+  restore: "Restaurar canal"
+  title: "Arquivar o canal %{channel}?"
+  text: "Isso congelará todas as conversas no canal. Você pode restaurar o canal a qualquer momento."
+  archived: "Canal arquivado com sucesso"
+  restored: "Canal restaurado com êxito"
+  archive_failed: "Não foi possível arquivar seu canal porque algo deu errado. Tente novamente mais tarde"
+  restore_failed: "Não foi possível restaurar seu canal porque algo deu errado. Tente novamente mais tarde"

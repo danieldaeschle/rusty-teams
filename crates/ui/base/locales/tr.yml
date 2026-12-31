@@ -4379,3 +4379,12 @@ channel_email:
   ask_educator: "Bu kanalın henüz bir e-posta adresi yok. Bunu ayarlamak için lütfen eğitmeninizle iletişime geçin."
   failed: "Bu kanalın e-posta adresini alamadık."
   offline: "İnternet'e bağlı olduğunuzdan emin olun ve kanalın e-posta adresini almayı yeniden deneyin."
+channel_archive:
+  archive: "Kanalı arşivle"
+  restore: "Kanalı geri yükle"
+  title: "%{channel} kanalı arşivlensin mi?"
+  text: "Bu, kanaldaki tüm konuşmaları dondurur. Kanalı istediğiniz zaman geri yükleyebilirsiniz."
+  archived: "Kanal başarıyla arşivlendi"
+  restored: "Kanal başarıyla geri yüklendi"
+  archive_failed: "Bir sorun oluştuğundan kanalınız arşivlenemedi. Lütfen daha sonra yeniden deneyin"
+  restore_failed: "Bir sorun oluştuğundan kanalınızı geri yükleyemedik. Lütfen daha sonra yeniden deneyin"
