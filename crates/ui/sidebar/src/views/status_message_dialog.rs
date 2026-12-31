@@ -5,7 +5,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
-    input::{InputEvent, Textarea, TextareaState},
+    input::{Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
@@ -350,46 +350,50 @@ impl StatusMessageDialog {
         cx.emit(StatusMessageDialogEvent::Close);
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key.as_str() == "escape" && self.suggestions.is_some() {
-            self.suggestions = None;
-            cx.stop_propagation();
-            cx.notify();
+    fn move_highlight(&mut self, step: isize, cx: &mut Context<Self>) {
+        let Some(open) = self.open_suggestions() else {
             return;
-        }
-        if let Some(open) = self
-            .suggestions
+        };
+        let last = open.people.len() - 1;
+        open.highlighted = open.highlighted.saturating_add_signed(step).min(last);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn pick_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.open_suggestions().map(|open| open.highlighted) else {
+            return false;
+        };
+        self.pick(index, window, cx);
+        cx.stop_propagation();
+        true
+    }
+
+    fn open_suggestions(&mut self) -> Option<&mut Suggestions> {
+        self.suggestions
             .as_mut()
             .filter(|open| !open.people.is_empty())
-        {
-            match event.keystroke.key.as_str() {
-                "down" => {
-                    open.highlighted = (open.highlighted + 1).min(open.people.len() - 1);
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
-                "up" => {
-                    open.highlighted = open.highlighted.saturating_sub(1);
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
-                "enter" | "tab" => {
-                    let index = open.highlighted;
-                    self.pick(index, window, cx);
-                    cx.stop_propagation();
-                    return;
-                }
-                _ => {}
-            }
-        }
-        match event.keystroke.key.as_str() {
-            "escape" => cx.emit(StatusMessageDialogEvent::Close),
-            "enter" if event.keystroke.modifiers.control => self.finish(cx),
-            _ => return,
-        }
+    }
+
+    fn on_escape(&mut self, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        if self.open_suggestions().is_some() {
+            self.suggestions = None;
+            cx.notify();
+        } else {
+            cx.emit(StatusMessageDialogEvent::Close);
+        }
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "escape" => self.on_escape(cx),
+            "enter" if event.keystroke.modifiers.secondary() => {
+                cx.stop_propagation();
+                self.finish(cx);
+            }
+            _ => {}
+        }
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
@@ -420,18 +424,44 @@ impl StatusMessageDialog {
             )
     }
 
-    fn field(&self) -> Div {
+    fn field(&self, cx: &mut Context<Self>) -> Div {
         v_flex()
             .w_full()
             .gap(px(4.))
+            .capture_action(cx.listener(|this, _: &Escape, _, cx| this.on_escape(cx)))
+            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.move_highlight(-1, cx)))
+            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.move_highlight(1, cx)))
+            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                this.pick_highlighted(window, cx);
+            }))
+            .capture_action(cx.listener(|this, enter: &Enter, window, cx| {
+                if enter.secondary {
+                    cx.stop_propagation();
+                    this.finish(cx);
+                } else if !enter.shift {
+                    this.pick_highlighted(window, cx);
+                }
+            }))
             .child(
                 div()
+                    .relative()
                     .w_full()
                     .px(px(10.))
                     .py(px(6.))
                     .rounded(px(6.))
                     .bg(theme::popup_hover())
-                    .child(Textarea::new(&self.input).appearance(false).bordered(false)),
+                    .child(Textarea::new(&self.input).appearance(false).bordered(false))
+                    .children(self.suggestion_list(cx).map(|list| {
+                        deferred(
+                            div()
+                                .absolute()
+                                .top(relative(1.))
+                                .left_0()
+                                .right_0()
+                                .pt(px(4.))
+                                .child(list),
+                        )
+                    })),
             )
             .child(
                 div()
@@ -451,8 +481,9 @@ impl StatusMessageDialog {
             .filter(|open| !open.people.is_empty())?;
         let mut list = v_flex()
             .w_full()
+            .occlude()
             .rounded(px(6.))
-            .bg(theme::popup_hover())
+            .flyout_surface()
             .p(px(4.))
             .gap(px(2.));
         for (index, (_, name, subtitle)) in open.people.iter().enumerate() {
@@ -468,8 +499,8 @@ impl StatusMessageDialog {
                     .items_center()
                     .rounded(px(4.))
                     .cursor_pointer()
-                    .when(highlighted, |row| row.bg(theme::surface()))
-                    .hover(|row| row.bg(theme::surface()))
+                    .when(highlighted, |row| row.bg(theme::popup_hover()))
+                    .hover(|row| row.bg(theme::popup_hover()))
                     .child(div().flex_1().truncate().child(name.clone()))
                     .when(!subtitle.is_empty(), |row| {
                         row.child(
@@ -557,8 +588,7 @@ impl Render for StatusMessageDialog {
             .p(px(CARD_PADDING))
             .gap(px(SECTION_GAP))
             .child(self.header(cx))
-            .child(self.field())
-            .children(self.suggestion_list(cx))
+            .child(self.field(cx))
             .child(
                 Checkbox::new("status-message-pinned")
                     .label(tr("status.show_when_messaged"))
@@ -625,6 +655,7 @@ impl Render for StatusMessageDialog {
                     .dialog_surface()
                     .text_color(theme::text())
                     .occlude()
+                    .debug_selector(|| "status-message-card".into())
                     .capture_key_down(cx.listener(Self::on_key_down))
                     .child(top_content)
                     .when(can_schedule_out_of_office, |card| {
