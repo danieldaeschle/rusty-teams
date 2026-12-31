@@ -1096,35 +1096,37 @@ impl SearchPageView {
             .on_press(cx.listener(move |view, _, _, cx| on_click(view, cx)))
     }
 
-    /// "Did you mean release?" The whole question is the link, so it stays in one piece in every
-    /// language and writing direction.
+    /// "Did you mean release?" Only the word is the link.
     fn suggestion(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         let words = self.suggested_text.as_ref()?;
-        let start = tr("search_page.did_you_mean").find(SUGGESTION_PLACEHOLDER)?;
-        let question = tr_with("search_page.did_you_mean", &[("suggestion", words)]);
-        let style = HighlightStyle {
-            color: Some(theme::accent_text()),
-            font_weight: Some(FontWeight::SEMIBOLD),
-            ..Default::default()
-        };
-        let drawn = StyledText::new(question.clone())
-            .with_highlights([(start..start + words.len(), style)]);
+        let question = tr("search_page.did_you_mean");
+        let (before, after) = question.split_once(SUGGESTION_PLACEHOLDER)?;
+        let gap = |spaced: bool| px(if spaced { 4. } else { 0. });
         let link = div()
             .id("search-suggestion")
-            .self_start()
-            .max_w_full()
-            .mx(px(12.))
-            .my(px(6.))
+            .min_w_0()
+            .ml(gap(before.ends_with(' ')))
+            .mr(gap(after.starts_with(' ')))
             .cursor_pointer()
-            .text_size(theme::text_label())
-            .text_color(theme::text())
+            .text_color(theme::accent_text())
+            .font_weight(FontWeight::SEMIBOLD)
             .hover(|link| link.underline())
             .role(Role::Link)
-            .aria_label(question.clone())
-            .child(drawn)
+            .aria_label(words.clone())
+            .child(words.clone())
             .on_press(cx.listener(|view, _, _, cx| view.search_suggested(cx)));
+        let row = h_flex()
+            .flex_wrap()
+            .px(px(12.))
+            .py(px(6.))
+            .text_size(theme::text_label())
+            .text_color(theme::text())
+            .child(before.trim_end().to_owned())
+            .child(link)
+            .child(after.trim_start().to_owned());
+        let question = tr_with("search_page.did_you_mean", &[("suggestion", words)]);
         let said = announcement(("search-suggestion-said", self.generation), question);
-        Some(v_flex().w_full().child(said).child(link))
+        Some(v_flex().w_full().child(said).child(row))
     }
 
     fn note(&self, is_empty: bool) -> Option<String> {

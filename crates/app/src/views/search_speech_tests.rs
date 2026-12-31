@@ -225,8 +225,8 @@ fn a_suggested_spelling_is_said_and_searched(cx: &mut TestAppContext) {
     results(&mut visual, &app, "relase", SearchTab::Files);
     let question = "Did you mean release?";
     assert_eq!(announced(&mut visual, question).len(), 1);
-    assert_eq!(labels(&mut visual, "Link"), [question]);
-    click(&mut visual, question);
+    assert_eq!(labels(&mut visual, "Link"), ["release"]);
+    click(&mut visual, "release");
     settle(&mut visual);
     assert_eq!(announced(&mut visual, "Results: 2").len(), 1);
     assert_eq!(labels(&mut visual, "Link"), Vec::<String>::new());
