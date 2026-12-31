@@ -50,6 +50,9 @@ pub struct Tray {
     /// The app icon before the presence dot goes on.
     base: image::RgbaImage,
     presence: Cell<TrayPresenceKind>,
+    /// The count beside the icon in the menu bar.
+    #[cfg(target_os = "macos")]
+    title: RefCell<String>,
     #[cfg(target_os = "macos")]
     upcoming: RefCell<UpcomingSection>,
 }
@@ -203,6 +206,8 @@ impl Tray {
             base,
             presence: Cell::new(presence.kind),
             #[cfg(target_os = "macos")]
+            title: RefCell::default(),
+            #[cfg(target_os = "macos")]
             upcoming: RefCell::new(UpcomingSection::default()),
         })
     }
@@ -309,7 +314,11 @@ impl Tray {
             1..=99 => count.to_string(),
             _ => "99+".to_owned(),
         };
-        self.icon.set_title(Some(title));
+        // Called after every change of the chat list, mostly with the same count.
+        if *self.title.borrow() != title {
+            self.icon.set_title(Some(&title));
+            self.title.replace(title);
+        }
     }
 
     pub fn sync_meetings(&self, meetings: &[MeetingShortcut]) {
