@@ -3,6 +3,9 @@
 
 use std::net::SocketAddr;
 
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+use std::net::IpAddr;
+
 /// `peer` is the other end of a connection that `server` accepted. False when the system does not
 /// say whose it is.
 pub(crate) async fn is_same_user(peer: SocketAddr, server: SocketAddr) -> bool {
@@ -52,21 +55,126 @@ fn table_addresses(address: SocketAddr) -> Option<[String; 2]> {
     Some([end, mapped])
 }
 
-/// Without root, lsof lists only the sockets of its own user. `-u` keeps that true for root.
+/// `insi_vflag` bits in Darwin `in_sockinfo` (`sys/proc_info.h`).
+#[cfg(target_os = "macos")]
+const INI_IPV4: u8 = 0x1;
+#[cfg(target_os = "macos")]
+const INI_IPV6: u8 = 0x2;
+
+/// Whether a process owned by `user` holds a TCP connection from `peer` to `server`.
+#[cfg(target_os = "macos")]
+fn process_has_connection(pid: u32, user: u32, peer: SocketAddr, server: SocketAddr) -> bool {
+    use libproc::bsd_info::BSDInfo;
+    use libproc::file_info::{ListFDs, ProcFDType, pidfdinfo};
+    use libproc::net_info::SocketFDInfo;
+    use libproc::proc_pid::{listpidinfo, pidinfo};
+
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    let Ok(info) = pidinfo::<BSDInfo>(pid, 0) else {
+        return false;
+    };
+    if info.pbi_uid != user {
+        return false;
+    }
+    let Ok(fds) = listpidinfo::<ListFDs>(pid, info.pbi_nfiles as usize) else {
+        return false;
+    };
+    fds.iter().any(|fd| {
+        matches!(ProcFDType::from(fd.proc_fdtype), ProcFDType::Socket)
+            && pidfdinfo::<SocketFDInfo>(pid, fd.proc_fd)
+                .is_ok_and(|socket| tcp_socket_matches(&socket, peer, server))
+    })
+}
+
+/// Whether `socket` is an established TCP connection running from `peer` to `server`.
+#[cfg(target_os = "macos")]
+fn tcp_socket_matches(
+    socket: &libproc::net_info::SocketFDInfo,
+    peer: SocketAddr,
+    server: SocketAddr,
+) -> bool {
+    use libproc::net_info::{SocketInfoKind, TcpSIState};
+
+    if !matches!(
+        SocketInfoKind::from(socket.psi.soi_kind),
+        SocketInfoKind::Tcp
+    ) {
+        return false;
+    }
+    // SAFETY: `soi_kind` is TCP (checked above), so `soi_proto` holds a `pri_tcp`, and
+    // `pidfdinfo` has fully initialized the struct.
+    let tcp = unsafe { socket.psi.soi_proto.pri_tcp };
+    if !matches!(TcpSIState::from(tcp.tcpsi_state), TcpSIState::Established) {
+        return false;
+    }
+    let ini = tcp.tcpsi_ini;
+    let (Some(local), Some(remote)) = (
+        socket_addr(ini.insi_vflag, &ini.insi_laddr, ini.insi_lport),
+        socket_addr(ini.insi_vflag, &ini.insi_faddr, ini.insi_fport),
+    ) else {
+        return false;
+    };
+    connection_matches(peer, server, local, remote)
+}
+
+/// A socket endpoint from a Darwin `in_sockinfo` address and network-order port.
+#[cfg(target_os = "macos")]
+fn socket_addr(
+    vflag: u8,
+    address: &libproc::net_info::InSIAddr,
+    port: std::ffi::c_int,
+) -> Option<SocketAddr> {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    let port = u16::from_be(port as u16);
+    // SAFETY: `InSIAddr` is a union of the IPv4 form at offset 12 and the full IPv6 form; the
+    // `vflag` bits select which form the kernel filled in, and both share the same buffer.
+    let ip = if vflag & INI_IPV6 != 0 {
+        IpAddr::V6(Ipv6Addr::from(unsafe { address.ina_6.s6_addr }))
+    } else if vflag & INI_IPV4 != 0 {
+        // `s_addr` is network byte order; its native bytes are the address octets.
+        IpAddr::V4(Ipv4Addr::from(
+            unsafe { address.ina_46.i46a_addr4.s_addr }.to_ne_bytes(),
+        ))
+    } else {
+        return None;
+    };
+    Some(SocketAddr::new(ip, port))
+}
+
+/// Whether `local`/`remote` are the `peer`/`server` ends of a connection, treating an
+/// IPv4-mapped IPv6 address as the IPv4 address it carries.
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+fn connection_matches(
+    peer: SocketAddr,
+    server: SocketAddr,
+    local: SocketAddr,
+    remote: SocketAddr,
+) -> bool {
+    let normalize = |address: SocketAddr| {
+        let ip = match address.ip() {
+            IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
+            ip => ip,
+        };
+        (ip, address.port())
+    };
+    normalize(local) == normalize(peer) && normalize(remote) == normalize(server)
+}
+
+/// Lists only this user's processes via libproc, keeping the old `lsof -u` restriction.
 #[cfg(target_os = "macos")]
 fn owned_by_this_user(peer: SocketAddr, server: SocketAddr) -> bool {
+    use libproc::processes::{ProcFilter, pids_by_type};
+
     // SAFETY: geteuid has no preconditions and cannot fail.
     let user = unsafe { libc::geteuid() };
-    let listed = std::process::Command::new("/usr/sbin/lsof")
-        .args(["-nP", "-a", "-u", &user.to_string(), "-Fn"])
-        .arg(format!("-iTCP:{}", peer.port()))
-        .output();
-    let wanted = format!("n{peer}->{server}");
-    listed.is_ok_and(|listed| {
-        String::from_utf8_lossy(&listed.stdout)
-            .lines()
-            .any(|line| line == wanted)
-    })
+    let Ok(pids) = pids_by_type(ProcFilter::ByUID { uid: user }) else {
+        return false;
+    };
+    pids.iter()
+        .any(|&pid| process_has_connection(pid, user, peer, server))
 }
 
 /// Other users cannot read the command line of a process on Windows, so they never learn the
@@ -78,7 +186,7 @@ fn owned_by_this_user(_peer: SocketAddr, _server: SocketAddr) -> bool {
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
-    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+    use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 
     use super::*;
 
@@ -91,6 +199,45 @@ mod tests {
         assert!(is_same_user(peer, server).await);
         let nobody = SocketAddr::from((Ipv4Addr::LOCALHOST, 1));
         assert!(!is_same_user(nobody, server).await);
+    }
+
+    #[test]
+    fn connection_matches_treats_mapped_ipv6_as_ipv4() {
+        let at4 = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let at6 = |port| SocketAddr::from((Ipv4Addr::LOCALHOST.to_ipv6_mapped(), port));
+        assert!(connection_matches(
+            at6(1111),
+            at6(2222),
+            at4(1111),
+            at4(2222)
+        ));
+        assert!(connection_matches(
+            at4(1111),
+            at4(2222),
+            at6(1111),
+            at6(2222)
+        ));
+        // The ends must not be swapped, and both ports must match.
+        assert!(!connection_matches(
+            at4(1111),
+            at4(2222),
+            at4(2222),
+            at4(1111)
+        ));
+        assert!(!connection_matches(
+            at4(1111),
+            at4(2222),
+            at4(1111),
+            at4(3333)
+        ));
+        let v6 = |port| SocketAddr::from((Ipv6Addr::LOCALHOST, port));
+        assert!(connection_matches(v6(1111), v6(2222), v6(1111), v6(2222)));
+        assert!(!connection_matches(
+            at4(1111),
+            at4(2222),
+            v6(1111),
+            v6(2222)
+        ));
     }
 
     #[cfg(target_os = "linux")]

@@ -241,3 +241,6 @@ jobs:
 
       - name: Recording test
         run: cargo test -p calling --test mac_capture_buffer
+
+      - name: Peer user test
+        run: cargo test -p app-base peer_user
