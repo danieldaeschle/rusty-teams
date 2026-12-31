@@ -1007,6 +1007,9 @@ calls:
     call_options: خيارات المكالمة
     meet_now: "الاجتماع الآن"
     stop_sharing: إيقاف المشاركة
+    pause_sharing: "إيقاف المشاركة مؤقتاً"
+    resume_sharing: "استئناف المشاركة"
+    sharing_paused: "المشاركة متوقفة مؤقتاً"
     raise_hand: رفع اليد
     lower_hand: خفض اليد
     end_meeting_for_all: إنهاء الاجتماع للجميع

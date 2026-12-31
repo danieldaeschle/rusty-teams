@@ -546,6 +546,9 @@ calls:
     call_options: Gespreksopties
     meet_now: Nu vergaderen
     stop_sharing: Stoppen met delen
+    pause_sharing: "Delen pauzeren"
+    resume_sharing: "Delen hervatten"
+    sharing_paused: "Delen is onderbroken"
     raise_hand: Hand opsteken
     lower_hand: "Hand laten zakken"
     end_meeting_for_all: Vergadering voor iedereen beëindigen

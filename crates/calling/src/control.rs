@@ -60,6 +60,8 @@ pub enum CallCommand {
     /// try again later.
     ShareLost(u64),
     SetShareSound(bool),
+    /// The others keep the last picture of the share and no computer sound.
+    PauseShare(bool),
     SetShareMotion(bool),
     SetShareStandout(bool),
     /// Lists the screens and windows and takes a thumbnail of each.
@@ -218,6 +220,7 @@ pub enum CallUpdate {
         picture: Arc<VideoPicture>,
     },
     ShareSound(bool),
+    SharePaused(bool),
     OwnHand(Option<u64>),
     Reaction {
         mri: String,

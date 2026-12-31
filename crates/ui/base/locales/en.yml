@@ -1007,6 +1007,9 @@ calls:
     call_options: Call options
     meet_now: Meet now
     stop_sharing: Stop sharing
+    pause_sharing: "Pause sharing"
+    resume_sharing: "Resume sharing"
+    sharing_paused: "Sharing is paused"
     raise_hand: Raise hand
     lower_hand: Lower hand
     end_meeting_for_all: End meeting for everyone

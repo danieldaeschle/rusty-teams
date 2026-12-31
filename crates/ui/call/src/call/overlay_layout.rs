@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use crate::notify::platform::{ScreenRect, WorkArea};
 
-pub const BAR_WIDTH: f32 = 380.;
+pub const BAR_WIDTH: f32 = 412.;
 pub const BAR_HEIGHT: f32 = 40.;
 pub const HANDLE_WIDTH: f32 = 120.;
 pub const HANDLE_HEIGHT: f32 = 6.;

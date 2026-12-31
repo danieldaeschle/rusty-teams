@@ -1639,6 +1639,12 @@ impl AppState {
         self.send_call_command(CallCommand::StopShare);
     }
 
+    pub fn pause_call_share(&mut self, paused: bool, _cx: &mut Context<Self>) {
+        self.diagnostics
+            .record(format!("calls: pause_call_share {paused}"));
+        self.send_call_command(CallCommand::PauseShare(paused));
+    }
+
     /// Captures a thumbnail of every screen and window for the Share menu. Only when the menu
     /// opens, or while nothing is listed: on Windows each capture draws the yellow capture border
     /// around its window, and Windows 10 cannot turn that border off.
@@ -3637,6 +3643,26 @@ mod tests {
             })
         });
         assert!(!shown(&app, cx));
+    }
+
+    #[gpui_kit::test]
+    fn pausing_the_share_asks_the_call_and_shows_what_it_answers(cx: &mut TestAppContext) {
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        let paused = |cx: &mut TestAppContext| {
+            cx.update(|cx| app.read(cx).call.as_ref().unwrap().model.share_paused)
+        };
+        cx.update(|cx| app.update(cx, |state, cx| state.pause_call_share(true, cx)));
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::PauseShare(true))
+        );
+        assert!(!paused(cx), "only once the call says so");
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(7, CallUpdate::SharePaused(true), cx)
+            })
+        });
+        assert!(paused(cx));
     }
 
     #[gpui_kit::test]

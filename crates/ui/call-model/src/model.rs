@@ -430,6 +430,7 @@ pub struct CallModel {
     pub(super) content_aside: bool,
     pub last_sample: Option<StatsSample>,
     pub share_sound: bool,
+    pub share_paused: bool,
     pub own_hand: Option<u64>,
     pub own_spotlight: Option<u64>,
     pub organizer: bool,
@@ -529,6 +530,7 @@ impl CallModel {
             content_aside: false,
             last_sample: None,
             share_sound: false,
+            share_paused: false,
             own_hand: None,
             own_spotlight: None,
             organizer: false,
@@ -692,6 +694,7 @@ impl CallModel {
             CallUpdate::LocalShare(source) => {
                 if source.is_none() {
                     self.share_sound = false;
+                    self.share_paused = false;
                 }
                 self.local_share_source = source;
             }
@@ -719,6 +722,7 @@ impl CallModel {
                 }
             }
             CallUpdate::ShareSound(active) => self.share_sound = active,
+            CallUpdate::SharePaused(paused) => self.share_paused = paused,
             CallUpdate::OwnHand(rank) => self.own_hand = rank,
             CallUpdate::Reaction { mri, reaction } => {
                 self.note_reaction(mri, reaction, Instant::now())
@@ -2848,8 +2852,10 @@ mod tests {
         assert_eq!(model.local_share_source.as_ref(), Some(&selected));
         model.apply(CallUpdate::ShareSound(true));
         assert!(model.share_sound);
+        model.apply(CallUpdate::SharePaused(true));
+        assert!(model.share_paused);
         model.apply(CallUpdate::LocalShare(None));
-        assert!(!model.share_sound);
+        assert!(!model.share_sound && !model.share_paused);
         assert!(model.local_share_source.is_none());
     }
 
