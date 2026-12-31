@@ -65,7 +65,7 @@ fn propose_change(visual: &mut VisualTestContext, conversation: &str, change: Re
     collect(visual, None);
 }
 
-fn live_texts(visual: &mut VisualTestContext) -> impl Iterator<Item = String> {
+pub(super) fn live_texts(visual: &mut VisualTestContext) -> impl Iterator<Item = String> {
     tree(visual)
         .into_values()
         .filter(|node| node["aria"]["live"] == "Polite")
