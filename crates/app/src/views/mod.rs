@@ -16,6 +16,8 @@ mod calendar_speech_tests;
 #[cfg(test)]
 mod call_speech_tests;
 #[cfg(test)]
+mod calls_page_key_tests;
+#[cfg(test)]
 mod calls_page_speech_tests;
 #[cfg(test)]
 mod captions_settings_tests;

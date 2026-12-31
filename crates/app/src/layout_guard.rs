@@ -10719,9 +10719,14 @@ const STATE_RING_COLORS: &[&str] = &[
 ];
 const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
     (
-        "views/sidebar/list_cursor.rs",
+        "list_cursor.rs",
         "theme::accent()",
         "state signal (the row the keyboard is on), as in Teams",
+    ),
+    (
+        "list_cursor.rs",
+        "theme::text()",
+        "state signal (the button the keyboard is on), not a resting outline",
     ),
     (
         "views/quick_view_pane.rs",
