@@ -1,6 +1,8 @@
 //! The running call in plain words, for the `teams` command.
 
 use app_base::ui_locale::tr;
+use calling::camera::CameraDevice;
+use calling::devices::DeviceLists;
 use calling::{
     CallCommand, CallState, DeviceChoice, HoldState, MeetingRole, MuteCommand, Reaction, ShareKind,
     ShareSource,
@@ -330,9 +332,11 @@ impl AppState {
         true
     }
 
-    pub fn devices_snapshot(&self) -> Vec<DeviceSummary> {
-        let audio = calling::devices::list_devices(&calling::devices::shared_factory());
-        let cameras = calling::camera::list_cameras();
+    pub fn devices_snapshot(
+        &self,
+        audio: DeviceLists,
+        cameras: Vec<CameraDevice>,
+    ) -> Vec<DeviceSummary> {
         let mut items = Vec::new();
         for entry in audio.input_entries() {
             let selected = entry.choice == self.call_input;

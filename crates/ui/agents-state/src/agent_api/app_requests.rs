@@ -1,6 +1,6 @@
 //! What the `teams` command asks the app itself, mostly about the running call.
 
-use gpui_kit::{App, Global};
+use gpui_kit::{App, Global, Task};
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
 use state::call::summary::{
@@ -42,6 +42,27 @@ fn control(request: &AppRequest, cx: &mut App) -> Option<AppAnswer> {
             .map(|state| json!({"state": state}))
             .map_err(str::to_owned),
     )
+}
+
+/// Listing the devices takes too long for the thread of the window.
+pub(super) fn list_devices(cx: &App) -> Task<AppAnswer> {
+    cx.spawn(async move |cx| {
+        let (audio, cameras) = cx
+            .background_executor()
+            .spawn(async {
+                (
+                    calling::devices::list_devices(&calling::devices::shared_factory()),
+                    calling::camera::list_cameras(),
+                )
+            })
+            .await;
+        cx.update(|cx| {
+            let Some(app) = super::changes::home(cx) else {
+                return Err("another organization is open in Rusty Teams".to_owned());
+            };
+            Ok(devices_json(app.read(cx).devices_snapshot(audio, cameras)))
+        })
+    })
 }
 
 pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
@@ -141,10 +162,6 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             let snapshot = app.read(cx).call_react_snapshot();
             return serde_json::to_value(snapshot.map(react_json))
                 .map_err(|error| error.to_string());
-        }
-        AppRequest::Devices => {
-            let items = app.read(cx).devices_snapshot();
-            return Ok(devices_json(items));
         }
         AppRequest::Report => {
             let written = app.read(cx).create_support_bundle()?;

@@ -331,6 +331,7 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
             ..
         } => {
             let title = (!call_title.is_empty()).then(|| call_title.as_str());
+            let reaction = tr(&format!("calls.reaction.{reaction}"));
             let lines: Vec<&str> = title.into_iter().chain([reaction.as_str()]).collect();
             Some(lines.join("\n"))
         }
@@ -532,8 +533,9 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         call_id, target, ..
     } = change
     {
-        let transferred =
-            app.update(cx, |state, cx| state.transfer_call_by_mri(call_id, &target.user_id, cx));
+        let transferred = app.update(cx, |state, cx| {
+            state.transfer_call_by_mri(call_id, &target.user_id, cx)
+        });
         let (outcome, feedback) = if transferred {
             (ChangeOutcome::Done, None)
         } else {
@@ -1208,15 +1210,16 @@ mod tests {
             reaction: "like".to_owned(),
         })
         .unwrap();
-        assert_eq!(react_detail, "Standup\nlike");
+        assert_eq!(react_detail, "Standup\nLike");
 
         // Wrong call_id must not transfer or react.
         let wrong_transfer = app.update(cx, |state, cx| {
             state.transfer_call_by_mri(99, "8:orgid:ada", cx)
         });
         assert!(!wrong_transfer);
-        let wrong_react =
-            app.update(cx, |state, cx| state.send_call_reaction_for_call(99, "like", cx));
+        let wrong_react = app.update(cx, |state, cx| {
+            state.send_call_reaction_for_call(99, "like", cx)
+        });
         assert!(!wrong_react);
         assert!(control.try_recv_command().is_none());
     }

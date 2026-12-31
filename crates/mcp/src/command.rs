@@ -752,30 +752,21 @@ fn call_snapshot_meta(snapshot: &Value) -> Result<(u64, String), Failure> {
     Ok((call_id, title))
 }
 
-fn normalize_call_reaction(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mapped = match trimmed.to_ascii_lowercase().as_str() {
-        "👍" | "thumbsup" | "thumbs_up" | "+1" => "like",
-        "❤️" | "❤" | "♥" => "heart",
-        "👏" | "clap" => "applause",
-        "😂" | "😄" | "😆" => "laugh",
-        "😮" | "😲" | "wow" => "surprised",
-        "🎉" | "tada" => "celebrate",
-        "💯" => "hundred",
-        "🔥" => "fire",
-        "🤩" => "starstruck",
-        "🚀" => "rocket",
-        "🤝" => "handshake",
-        "👌" => "okay",
-        "👋" => "wave",
-        "🤯" => "mindblown",
-        "🤔" => "thinking",
-        other => return Some(other.to_owned()),
-    };
-    Some(mapped.to_owned())
+/// The five reactions of a call by the names Teams sends. The others in the call would not see
+/// any other name.
+fn call_reaction(asked: &str) -> Option<&'static str> {
+    // The emoji can come with a skin tone or a variation selector.
+    let plain: String = (asked.trim().to_lowercase().chars())
+        .filter(|letter| !matches!(letter, '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}'))
+        .collect();
+    Some(match plain.as_str() {
+        "like" | "👍" => "like",
+        "heart" | "❤" => "heart",
+        "applause" | "👏" => "applause",
+        "laugh" | "😂" | "😆" => "laugh",
+        "surprised" | "😮" => "surprised",
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -3259,8 +3250,9 @@ impl Commands {
 
     async fn react_call(&self, asked: ReactCallAsked) -> Answer {
         self.may_use_calls()?;
-        let reaction = normalize_call_reaction(&asked.emoji)
-            .ok_or_else(|| Failure::argument("name a reaction"))?;
+        let reaction = call_reaction(&asked.emoji).ok_or_else(|| {
+            Failure::argument("a call has the reactions like, heart, applause, laugh and surprised")
+        })?;
         let snapshot = self.ask_app(AppRequest::CallReactState).await?;
         if snapshot.is_null() {
             return Err(Failure::not_found("there is no call"));
@@ -3276,7 +3268,7 @@ impl Commands {
             ReviewedChange::CallReact {
                 call_id,
                 call_title,
-                reaction,
+                reaction: reaction.to_owned(),
             },
         )
     }
@@ -4004,4 +3996,24 @@ fn files_of(message: &Value) -> Vec<Value> {
         ))
     });
     pictures.chain(files).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_call_takes_only_the_reactions_of_teams() {
+        for (asked, reaction) in [
+            ("like", "like"),
+            ("👍", "like"),
+            ("👏🏽", "applause"),
+            ("❤️", "heart"),
+            (" Laugh ", "laugh"),
+            ("😮", "surprised"),
+        ] {
+            assert_eq!(super::call_reaction(asked), Some(reaction), "{asked}");
+        }
+        for other in ["", "🚀", "hello"] {
+            assert_eq!(super::call_reaction(other), None, "{other}");
+        }
+    }
 }

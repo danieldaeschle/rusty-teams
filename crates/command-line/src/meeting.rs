@@ -196,6 +196,7 @@ pub enum CallVerb {
     },
     /// Sends a reaction in the active call. You confirm it in the app.
     React {
+        /// like, heart, applause, laugh or surprised, or the emoji of it.
         emoji: String,
         #[command(flatten)]
         review: Review,
