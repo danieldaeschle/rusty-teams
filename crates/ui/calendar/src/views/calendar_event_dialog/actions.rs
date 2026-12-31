@@ -338,6 +338,29 @@ impl EventPeek {
             .into_any_element()
     }
 
+    /// Teams' only button on the card of a cancelled event. It removes the event without asking.
+    pub(super) fn remove_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.state.read(cx).mode.read_only || self.event.source.is_read_only() {
+            return None;
+        }
+        Some(
+            Button::new("calendar-peek-remove")
+                .outline()
+                .label(tr("calendar.peek.remove_event"))
+                .on_click(cx.listener(|this, _, _, cx| this.remove(cx)))
+                .into_any_element(),
+        )
+    }
+
+    /// Only this event, not the rest of its series.
+    fn remove(&mut self, cx: &mut Context<Self>) {
+        let key = self.event.object_id.clone();
+        self.calendar.update(cx, |calendar, cx| {
+            calendar.delete_calendar_event(&key, false, None, cx)
+        });
+        self.close(cx);
+    }
+
     fn duplicate_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let event = &self.event;
         if self.state.read(cx).mode.read_only || event.source.is_read_only() {

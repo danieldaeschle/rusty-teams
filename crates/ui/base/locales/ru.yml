@@ -1649,6 +1649,7 @@ calendar:
     open_in_google: Открыть в Google Calendar
     email_guests: Написать гостям
     canceled_prefix: "Отменено: "
+    remove_event: "Удалить событие"
     no_title: (Без названия)
     forward: Переслать
     forward_occurrence: Переслать экземпляр

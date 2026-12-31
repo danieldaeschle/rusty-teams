@@ -1341,14 +1341,16 @@ fn demo_other_calendars(
 
 fn demo_show_as(subject: &str, response: ResponseType) -> ShowAs {
     match response {
-        _ if subject.starts_with("Following: ") => ShowAs::Free,
+        _ if subject.starts_with("Following: ") || subject.starts_with("Canceled: ") => {
+            ShowAs::Free
+        }
         ResponseType::Tentative | ResponseType::NotResponded => ShowAs::Tentative,
         _ => ShowAs::Busy,
     }
 }
 
 fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
-    let slots: [(&str, &str, i64, i64, i64, ResponseType); 8] = [
+    let slots: [(&str, &str, i64, i64, i64, ResponseType); 9] = [
         (
             "Team standup",
             "Mara Lindqvist",
@@ -1413,6 +1415,14 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
             60,
             ResponseType::Accepted,
         ),
+        (
+            "Canceled: Vendor check-in",
+            "Priya Nair",
+            2,
+            11 * 60,
+            30,
+            ResponseType::NotResponded,
+        ),
     ];
     slots
         .iter()
@@ -1426,7 +1436,7 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
                 start,
                 end: start + Duration::minutes(*length),
                 all_day: false,
-                cancelled: false,
+                cancelled: subject.starts_with("Canceled: "),
                 online: true,
                 join_url: Some(format!(
                     "https://teams.microsoft.com/l/meetup-join/19%3ameeting_demoweek{index}%40thread.v2/0?context=%7b%22Tid%22%3a%22demo-tenant%22%2c%22Oid%22%3a%22demo-me%22%7d"
@@ -1447,6 +1457,14 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
         .map(|mut event| {
             if event.subject == "Q4 all-hands" {
                 with_demo_details(&mut event);
+            }
+            if event.cancelled {
+                event.location = Some("Microsoft Teams meeting".to_owned());
+                event.thread_id = Some("19:meeting_demovendor@thread.v2".to_owned());
+                event.response_counts = Some(chatsvc::AttendeeResponseCounts {
+                    not_responded: 4,
+                    ..Default::default()
+                });
             }
             event
         })

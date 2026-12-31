@@ -1649,6 +1649,7 @@ calendar:
     open_in_google: Otwórz w Kalendarzu Google
     email_guests: Wyślij e-mail do gości
     canceled_prefix: "Odwołane: "
+    remove_event: "Usuń wydarzenie"
     no_title: (Bez tytułu)
     forward: Prześlij dalej
     forward_occurrence: Prześlij dalej wystąpienie

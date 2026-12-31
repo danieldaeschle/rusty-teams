@@ -1649,6 +1649,7 @@ calendar:
     open_in_google: "Google 캘린더에서 열기"
     email_guests: "참석자에게 이메일 보내기"
     canceled_prefix: "취소됨: "
+    remove_event: "이벤트 제거"
     no_title: "(제목 없음)"
     forward: "전달"
     forward_occurrence: "항목 전달"

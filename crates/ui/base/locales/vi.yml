@@ -1649,6 +1649,7 @@ calendar:
     open_in_google: "Mở trong Google Calendar"
     email_guests: "Gửi email cho khách"
     canceled_prefix: "Đã hủy: "
+    remove_event: "Xóa sự kiện"
     no_title: "(Không có tiêu đề)"
     forward: "Chuyển tiếp"
     forward_occurrence: "Chuyển tiếp lần này"

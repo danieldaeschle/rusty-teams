@@ -1453,6 +1453,7 @@ calendar:
     open_in_google: Google カレンダーで開く
     email_guests: ゲストにメールを送信
     canceled_prefix: "キャンセル済み: "
+    remove_event: "イベントを削除"
     no_title: (タイトルなし)
   view:
     title: 予定表

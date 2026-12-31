@@ -117,6 +117,23 @@ fn a_press_on_a_meeting_opens_it_in_every_view(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui_kit::test]
+fn the_card_of_a_cancelled_event_only_removes_it_and_does_not_ask(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = calendar_page(cx);
+    let meeting = "Canceled: Vendor check-in, Wed 11/18/2026 11:00 AM - 11:30 AM, Priya Nair, Microsoft Teams meeting, Free";
+    click(&mut visual, meeting);
+    for hidden in ["Chat", "RSVP"] {
+        assert!(nodes(&mut visual, "Button", hidden).is_empty(), "{hidden}");
+    }
+    let texts = spoken_texts(&mut visual);
+    assert!(texts.contains(&"Priya Nair".to_owned()), "{texts:?}");
+    assert!(!texts.contains(&"Microsoft Teams meeting".to_owned()));
+    click(&mut visual, "Remove event");
+    assert!(nodes(&mut visual, "Button", "Remove event").is_empty());
+    assert!(nodes(&mut visual, "Button", meeting).is_empty());
+}
+
 fn news(visual: &mut VisualTestContext) -> Vec<String> {
     let nodes = tree(visual).into_values().map(|node| node["aria"].clone());
     nodes

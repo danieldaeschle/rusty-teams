@@ -1649,6 +1649,7 @@ calendar:
     open_in_google: فتح في تقويم Google
     email_guests: مراسلة الضيوف
     canceled_prefix: "ملغى: "
+    remove_event: "إزالة الحدث"
     no_title: (بدون عنوان)
     forward: إعادة توجيه
     forward_occurrence: إعادة توجيه هذه المرة
