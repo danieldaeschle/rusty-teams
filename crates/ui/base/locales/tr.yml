@@ -905,6 +905,7 @@ calls:
     deny_failed: Bu kişi reddedilemedi
     remove_participant_failed: Bu kişi çıkarılamadı
     mute_participant_failed: Bu kişinin sesi kapatılamadı
+    rename_failed: "Görünen ad güncelleştirilemedi"
     muted_by_someone: "Sesiniz kapatıldı. Toplantıdaki biri sesinizi kapattı."
     speaking_while_muted: "Mikrofonunuzun sesi kapalı."
     unmute: "Sesi aç"
@@ -1498,6 +1499,11 @@ calls:
     remove_detail: Aramadan ayrılırlar ve yalnızca yeniden katılırlarsa geri gelebilirler.
     remove_from_meeting: "Toplantıdan kaldır..."
     remove_title: "%{name} toplantıdan çıkarılsın mı?"
+    rename: "Görünen adı düzenle"
+    rename_invalid: "Geçersiz karakter"
+    rename_label: "Görünen ad"
+    rename_new: "Yeni Ad"
+    rename_note: "Özgün adınız katılım raporu ve profil bilgilerinizin gösterildiği yerler gibi başka yerlerde de görünmeye devam eder."
     spotlight: Öne çıkar
     spotlight_all: Herkes için öne çıkar
     stop_spotlight: Öne çıkarmayı durdur
@@ -1512,6 +1518,7 @@ calls:
     muted: "Sesi kapalı"
     guest: "Konuk"
     unverified: "Doğrulanmamış"
+    edited: "Düzenlenen"
     admit_all: Tümünü kabul et
     allow_attendee_camera: "Katılımcıların kameraya erişimine izin ver"
     allow_attendee_mic: "Katılımcıların mikrofona erişimine izin ver"

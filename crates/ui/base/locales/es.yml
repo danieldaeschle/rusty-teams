@@ -543,6 +543,7 @@ calls:
     deny_failed: No se ha podido denegar a esa persona
     remove_participant_failed: No se ha podido quitar a esa persona
     mute_participant_failed: No se ha podido silenciar a esa persona
+    rename_failed: "No se pudo actualizar el nombre para mostrar"
     mute_all_failed: No se ha podido silenciar a todo el mundo
     meeting_lock_failed: No se ha podido cambiar el bloqueo de la reunión
     change_role_failed: No se ha podido cambiar ese rol
