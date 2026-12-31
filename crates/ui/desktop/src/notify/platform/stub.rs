@@ -9,7 +9,9 @@ use calling::ShareKind;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use super::TrayCommand;
-use super::{NativeHandle, ScreenRect, ShareGeometry, WorkArea};
+use super::{NativeHandle, ShareGeometry};
+#[cfg(not(target_os = "macos"))]
+use super::{ScreenRect, WorkArea};
 use crate::notify::badge::Badge;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use crate::notify::second_ringer::SecondRinger;
@@ -22,14 +24,17 @@ pub fn prepare_toast_window(_handle: NativeHandle) {}
 
 pub fn set_activatable(_handle: NativeHandle, _activatable: bool) {}
 
+#[cfg(not(target_os = "macos"))]
 pub fn work_area(_handle: NativeHandle) -> Option<WorkArea> {
     None
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn work_area_at(_x: i32, _y: i32) -> Option<WorkArea> {
     None
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn place(_handle: NativeHandle, _x: i32, _y: i32, _width: i32, _height: i32) {}
 
 pub fn place_rect(_handle: NativeHandle, _x: i32, _y: i32, _width: i32, _height: i32) {}
@@ -38,6 +43,7 @@ pub fn stack_group_above(_shared: NativeHandle, _group: &[NativeHandle]) {}
 
 pub fn show_window_inactive(_handle: NativeHandle) {}
 
+#[cfg(not(target_os = "macos"))]
 pub fn exclude_from_capture(_handle: NativeHandle) {}
 
 #[cfg(target_os = "linux")]
@@ -71,10 +77,12 @@ pub fn set_window_icon(_window: &Window, _png: &[u8]) {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn set_window_icon(_window: &Window, _png: &[u8]) {}
 
+#[cfg(not(target_os = "macos"))]
 pub fn window_minimized(_handle: NativeHandle) -> bool {
     false
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn window_rect(_handle: NativeHandle) -> Option<ScreenRect> {
     None
 }
