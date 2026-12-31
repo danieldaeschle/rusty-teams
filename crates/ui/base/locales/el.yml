@@ -722,6 +722,7 @@ tray:
   return_to_call: "Επιστροφή στην κλήση με το χρήστη %{actor}"
   open: Άνοιγμα
   quit: Έξοδος
+  hide_icon: "Απόκρυψη αυτού του εικονιδίου"
   do_not_disturb: Μην ενοχλείτε
   notifications: Ειδοποιήσεις
   mute_sound: Σίγαση ήχου

@@ -722,6 +722,7 @@ tray:
   return_to_call: "Quay lại cuộc gọi với %{actor}"
   open: "Mở"
   quit: "Thoát"
+  hide_icon: "Ẩn biểu tượng này"
   do_not_disturb: "Không làm phiền"
   notifications: "Thông báo"
   mute_sound: "Tắt âm thanh"

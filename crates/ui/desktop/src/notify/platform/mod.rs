@@ -105,6 +105,7 @@ pub enum TrayCommand {
     SetStatusDuration(crate::status_choice::StatusDuration),
     ResetStatus,
     Notifications,
+    HideIcon,
     AllEvents,
     Meeting(u64),
     Quit,

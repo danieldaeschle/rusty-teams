@@ -491,6 +491,11 @@ impl AppShell {
     }
 
     #[cfg(test)]
+    pub(crate) fn settings_open(&self) -> bool {
+        self.settings_dialog.is_some()
+    }
+
+    #[cfg(test)]
     pub(crate) fn sidebar(&self) -> &Entity<SidebarView> {
         &self.sidebar
     }

@@ -403,6 +403,7 @@ tray:
   return_to_call: "Terug naar gesprek met %{actor}"
   open: Openen
   quit: Afsluiten
+  hide_icon: "Dit pictogram verbergen"
   do_not_disturb: Niet storen
   notifications: Meldingen
   mute_sound: Geluid dempen

@@ -627,6 +627,7 @@ tray:
   return_to_call: "%{actor} との通話に戻る"
   open: 開く
   quit: 終了
+  hide_icon: "このアイコンを非表示にする"
   do_not_disturb: 応答不可
   notifications: 通知
   mute_sound: サウンドをミュート

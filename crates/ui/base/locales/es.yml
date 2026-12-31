@@ -414,6 +414,7 @@ tray:
   return_to_call: "Volver a la llamada con %{actor}"
   open: Abrir
   quit: Salir
+  hide_icon: "Ocultar este icono"
   do_not_disturb: No molestar
   notifications: Notificaciones
   mute_sound: Silenciar el sonido

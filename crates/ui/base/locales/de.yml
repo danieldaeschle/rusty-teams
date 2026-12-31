@@ -722,6 +722,7 @@ tray:
   return_to_call: "Zurück zum Anruf mit %{actor}"
   open: Öffnen
   quit: Beenden
+  hide_icon: "Dieses Symbol ausblenden"
   do_not_disturb: Nicht stören
   notifications: Benachrichtigungen
   mute_sound: Ton stumm schalten

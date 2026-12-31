@@ -911,6 +911,7 @@ mod tests {
         apply_locale("en");
         assert_eq!(tr("tray.open"), "Open");
         assert_eq!(tr("tray.quit"), "Quit");
+        assert_eq!(tr("tray.hide_icon"), "Hide this icon");
         assert_eq!(tr("tray.notifications"), "Notifications");
         apply_locale("de");
         assert_eq!(tr("tray.notifications"), "Benachrichtigungen");

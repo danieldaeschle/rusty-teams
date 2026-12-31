@@ -3224,11 +3224,9 @@ impl NotificationCenter {
                     self.sync_tray(cx);
                 }
                 TrayCommand::Notifications => {
-                    self.raise_main_window(cx);
-                    self.app.update(cx, |state, cx| {
-                        state.open_settings(SettingsSection::Notifications, cx)
-                    });
+                    self.show_settings(SettingsSection::Notifications, cx)
                 }
+                TrayCommand::HideIcon => self.hide_tray_icon(cx),
                 TrayCommand::AllEvents => self.show_calendar_page(&self.shown_home(cx), cx),
                 TrayCommand::Meeting(key) => {
                     let home = self.shown_home(cx);
@@ -3264,6 +3262,19 @@ impl NotificationCenter {
                 }
             }
         }
+    }
+
+    /// Without the icon a hidden window may have no way back, so it shows on the page with the switch.
+    pub fn hide_tray_icon(&mut self, cx: &mut Context<Self>) {
+        self.update_settings(cx, |settings| settings.show_in_tray = false);
+        self.show_settings(SettingsSection::General, cx);
+    }
+
+    pub fn show_settings(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        self.raise_main_window(cx);
+        // A window that was closed into the tray only opens now and has to listen before the event comes.
+        let app = self.app.clone();
+        cx.defer(move |cx| app.update(cx, |state, cx| state.open_settings(section, cx)));
     }
 
     fn toggle_main_window(&mut self, cx: &mut Context<Self>) {
@@ -4769,6 +4780,7 @@ mod tests {
     use crate::agent_api::pending::PendingKind;
     use crate::app_state::{AppEvent, Mode, Selection};
     use crate::notify::desktop_targets::DesktopTarget;
+    use crate::settings_section::SettingsSection;
     use crate::views::app_hooks::{AppHooks, PopOutTarget};
     use state::org_actions::{OpenTarget, OrgRequest};
     use store::{Sidebar, Store};
@@ -5523,6 +5535,37 @@ mod tests {
         let shown = center.read_with(window, |center, _| center.settings().sounds.clone());
         assert_eq!(shown.notification_sound_type, AlertSound::Tap);
         assert_eq!(crate::notify::settings::load(&store).sounds, shown);
+    }
+
+    #[gpui_kit::test]
+    fn hiding_the_tray_icon_is_kept_and_opens_the_page_that_brings_it_back(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = opened.clone();
+        window.update(|_, cx| {
+            cx.subscribe(&app, move |_, event: &AppEvent, _| {
+                if let AppEvent::Settings(section) = event {
+                    seen.borrow_mut().push(*section);
+                }
+            })
+            .detach();
+        });
+        assert!(center.read_with(window, |center, _| center.settings().show_in_tray));
+
+        center.update(window, |center, cx| center.hide_tray_icon(cx));
+        window.run_until_parked();
+
+        assert!(!center.read_with(window, |center, _| center.settings().show_in_tray));
+        let store = app.read_with(window, |state, _| state.store.clone());
+        assert!(!crate::notify::settings::load(&store).show_in_tray);
+        assert!(matches!(
+            opened.borrow().as_slice(),
+            [SettingsSection::General]
+        ));
     }
 
     #[gpui_kit::test]

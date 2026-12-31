@@ -722,6 +722,7 @@ tray:
   return_to_call: "%{actor} ile yapılan aramaya dön"
   open: Aç
   quit: Çık
+  hide_icon: "Bu simgeyi gizle"
   do_not_disturb: Rahatsız etmeyin
   notifications: Bildirimler
   mute_sound: Sesi kapat
