@@ -936,6 +936,7 @@ impl Render for CallsPage {
                     .h(px(HEADER_HEIGHT))
                     .flex_none()
                     .px(px(PAGE_PADDING))
+                    .gap(px(8.))
                     .items_center()
                     .child(
                         read_heading("calls-title", tr("calls.page.title"))
@@ -943,8 +944,19 @@ impl Render for CallsPage {
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme::text()),
                     )
+                    .child(div().flex_1())
+                    .when(self.app.read(cx).supports_contacts(), |header| {
+                        header.child(
+                            Button::new("calls-view-contacts")
+                                .debug_selector(|| "calls-view-contacts".into())
+                                .label(tr("contacts.view"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.app.update(cx, |state, cx| state.open_contacts(cx));
+                                })),
+                        )
+                    })
                     .when(!wide, |header| {
-                        header.child(div().flex_1()).child(
+                        header.child(
                             Button::new("calls-speed-dial-toggle")
                                 .debug_selector(|| CALLS_SPEED_DIAL_TOGGLE_TAG.into())
                                 .ghost()

@@ -44,6 +44,7 @@ pub mod message_reminders;
 pub mod messages;
 pub mod messaging_policy;
 pub mod outlook_cloud_settings;
+pub mod outlook_contacts;
 pub mod outlook_people_calendars;
 pub mod personal;
 pub mod pins;

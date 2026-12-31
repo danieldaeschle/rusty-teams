@@ -35,6 +35,7 @@ impl AppState {
         self.join_teams = None;
         self.document = None;
         self.search_page = None;
+        self.contacts.open = false;
         self.organization = Some(OrganizationView {
             focus_user_id: user_id.to_owned(),
         });

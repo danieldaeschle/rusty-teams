@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use chatsvc::outlook_contacts::Contact;
 use chrono::{DateTime, Duration, Local, TimeZone, Utc};
 use gpui_kit::{App, Entity};
 use store::{
@@ -114,6 +115,59 @@ const PEOPLE_DIRECTORY: [(&str, &str, &str, &str); 5] = [
         "tobias.klein@example.com",
     ),
 ];
+
+/// Two colleagues and people from outside, one with a phone number only.
+pub fn contacts() -> Vec<Contact> {
+    let outside = [
+        ("Amelia", "Stone", "Fabrikam", "Buyer", "+1 555 0142"),
+        (
+            "Diego",
+            "Marin",
+            "Northwind Traders",
+            "Logistics",
+            "+1 555 0127",
+        ),
+        ("Hanna", "Berg", "Fabrikam", "Head of Sales", "+1 555 0163"),
+        ("Samir", "Haddad", "Contoso", "Consultant", "+1 555 0118"),
+    ];
+    let outside = outside.map(|(first, last, company, title, phone)| Contact {
+        first_name: first.into(),
+        last_name: last.into(),
+        company: company.into(),
+        job_title: title.into(),
+        emails: vec![format!("{first}.{last}@example.com").to_lowercase()],
+        business_phones: vec![phone.into()],
+        ..Contact::default()
+    });
+    let colleagues = PEOPLE_DIRECTORY.iter().take(2).map(|person| {
+        let (first, last) = person.1.split_once(' ').unwrap_or((person.1, ""));
+        Contact {
+            first_name: first.into(),
+            last_name: last.into(),
+            company: "Contoso".into(),
+            job_title: person.2.into(),
+            office: "Zurich".into(),
+            emails: vec![person.3.into()],
+            notes: "Knows the release plan".into(),
+            ..Contact::default()
+        }
+    });
+    let reception = Contact {
+        display_name: "Reception".into(),
+        business_phones: vec!["+1 555 0100".into()],
+        office: "Ground floor".into(),
+        ..Contact::default()
+    };
+    let mut contacts: Vec<Contact> = colleagues.chain(outside).chain([reception]).collect();
+    for (index, contact) in contacts.iter_mut().enumerate() {
+        contact.id = format!("demo-contact-{index}");
+        contact.created = format!("2026-01-{:02}T08:00:00Z", 28 - index);
+        if contact.display_name.is_empty() {
+            contact.display_name = format!("{} {}", contact.first_name, contact.last_name);
+        }
+    }
+    contacts
+}
 
 pub struct Palette {
     background: [u8; 3],

@@ -1,0 +1,663 @@
+//! The page with the saved contacts, laid out like the list of Teams' People app.
+
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_heading, read_text};
+use chatsvc::outlook_contacts::Contact;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::avatar::person_avatar;
+use super::contact_dialog::{confirm_delete_contact, open_contact_form, shown_name};
+use super::new_chat::{Pick, find_people};
+use super::widgets::{icon, menu_icon};
+use crate::active_locale::{ActiveLocale, localized_input};
+use crate::app_state::{AppEvent, AppState};
+use crate::contacts::{ContactSort, listed_contacts};
+use crate::i18n::tr;
+use crate::profile_model::mailto_url;
+use crate::theme;
+
+pub const CONTACTS_VIEW_TAG: &str = "shell/islands/main/contacts-view";
+const HEADER_HEIGHT: f32 = 48.;
+const TOOLBAR_HEIGHT: f32 = 44.;
+const COLUMNS_HEIGHT: f32 = 32.;
+const PAGE_PADDING: f32 = 24.;
+/// Rows reach into the page's padding, so that their text lines up with the title.
+const ROW_INSET: f32 = 10.;
+const ROW_HEIGHT: f32 = 52.;
+const AVATAR_SIZE: f32 = 32.;
+const COLUMN_GAP: f32 = 16.;
+const ACTIONS_WIDTH: f32 = 96.;
+const ACTION_SIZE: f32 = 28.;
+const SEARCH_WIDTH: f32 = 220.;
+const OFFICE_MIN_WINDOW_WIDTH: f32 = 1000.;
+const COMPANY_MIN_WINDOW_WIDTH: f32 = 800.;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Chat,
+    Call,
+    SpeedDial,
+}
+
+pub struct ContactsView {
+    app: Entity<AppState>,
+    search: Entity<InputState>,
+    sort: ContactSort,
+    ascending: bool,
+    listed: Vec<Contact>,
+    visits: usize,
+    scroll: UniformListScrollHandle,
+    focus_handle: FocusHandle,
+    _subscriptions: [Subscription; 3],
+}
+
+impl ContactsView {
+    pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = localized_input(|| tr("contacts.find"), window, cx);
+        let subscriptions = [
+            cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    this.list_again(cx);
+                }
+            }),
+            cx.subscribe_in(
+                &app,
+                window,
+                |this, app, event: &AppEvent, window, cx| match event {
+                    AppEvent::Contacts => {
+                        let visits = app.read(cx).contacts.visits;
+                        if std::mem::replace(&mut this.visits, visits) != visits {
+                            let search = this.search.clone();
+                            search.update(cx, |input, cx| input.set_value("", window, cx));
+                        }
+                        this.list_again(cx)
+                    }
+                    AppEvent::Refresh => cx.notify(),
+                    _ => {}
+                },
+            ),
+            cx.observe_global::<ActiveLocale>(|_, cx| cx.notify()),
+        ];
+        ContactsView {
+            app,
+            search,
+            sort: ContactSort::default(),
+            ascending: true,
+            listed: Vec::new(),
+            visits: 0,
+            scroll: UniformListScrollHandle::new(),
+            focus_handle: cx.focus_handle(),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.focus_handle.contains_focused(window, cx)
+    }
+
+    fn list_again(&mut self, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).value();
+        let contacts = &self.app.read(cx).contacts.list;
+        self.listed = listed_contacts(contacts, &query, self.sort, self.ascending);
+        cx.notify();
+    }
+
+    fn sort_by(&mut self, sort: ContactSort, ascending: bool, cx: &mut Context<Self>) {
+        (self.sort, self.ascending) = (sort, ascending);
+        self.list_again(cx);
+    }
+
+    fn header(&self, cx: &mut Context<Self>) -> Div {
+        let app = self.app.clone();
+        h_flex()
+            .h(px(HEADER_HEIGHT))
+            .flex_none()
+            .px(px(PAGE_PADDING))
+            .gap(px(8.))
+            .items_center()
+            .child(
+                read_heading("contacts-title", tr("contacts.title"))
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(div().flex_1())
+            .child(
+                h_flex()
+                    .debug_selector(|| "contacts-find".into())
+                    .w(px(SEARCH_WIDTH))
+                    .min_w_0()
+                    .h(px(32.))
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .items_center()
+                    .rounded(px(8.))
+                    .bg(theme::surface_raised())
+                    .child(icon(IconName::Search, 14., theme::text_muted()))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.search)
+                                .appearance(false)
+                                .bordered(false)
+                                .aria_label(tr("contacts.find")),
+                        ),
+                    ),
+            )
+            .child(
+                Button::new("contacts-add")
+                    .debug_selector(|| "contacts-add".into())
+                    .primary()
+                    .flex_none()
+                    .icon(IconName::Plus)
+                    .label(tr("contacts.add_contact"))
+                    .on_click(move |_, window, cx| {
+                        open_contact_form(&app, None, Contact::default(), window, cx)
+                    }),
+            )
+            .child(
+                action_button("contacts-close", IconName::Close, tr("common.close")).on_press(
+                    cx.listener(|this, _, _, cx| {
+                        this.app.update(cx, |state, cx| state.close_contacts(cx));
+                    }),
+                ),
+            )
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let (view, sort, ascending) = (cx.weak_entity(), self.sort, self.ascending);
+        let label = format!("{} ({})", tr("contacts.all"), self.listed.len());
+        h_flex()
+            .h(px(TOOLBAR_HEIGHT))
+            .flex_none()
+            .px(px(PAGE_PADDING))
+            .items_center()
+            .justify_between()
+            .child(
+                read_heading("contacts-count", label)
+                    .text_size(theme::text_body())
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .child(
+                div().debug_selector(|| "contacts-sort".into()).child(
+                    Button::new("contacts-sort")
+                        .ghost()
+                        .small()
+                        .icon(IconName::ArrowUpDown)
+                        .label(tr("contacts.sort_by"))
+                        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                            sort_menu(menu, &view, sort, ascending)
+                        }),
+                ),
+            )
+    }
+
+    fn list(&self, columns: Columns, cx: &mut Context<Self>) -> AnyElement {
+        let rows = cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+            let app = this.app.clone();
+            let state = this.app.read(cx);
+            let contacts = this.listed.get(range).unwrap_or_default();
+            let rows = contacts
+                .iter()
+                .map(|contact| contact_row(&app, state, contact, columns));
+            rows.collect::<Vec<_>>()
+        });
+        uniform_list("contacts-list", self.listed.len(), rows)
+            .track_scroll(&self.scroll)
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .px(px(PAGE_PADDING - ROW_INSET))
+            .pb(px(PAGE_PADDING - ROW_INSET))
+            .into_any_element()
+    }
+
+    fn body(&self, columns: Columns, cx: &mut Context<Self>) -> AnyElement {
+        let contacts = &self.app.read(cx).contacts;
+        if !self.listed.is_empty() {
+            return v_flex()
+                .flex_1()
+                .min_h_0()
+                .child(column_titles(columns))
+                .child(self.list(columns, cx))
+                .into_any_element();
+        }
+        let app = self.app.clone();
+        let message = v_flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap(px(12.))
+            .px(px(PAGE_PADDING));
+        if contacts.failed {
+            return message
+                .child(message_title(tr("contacts.load_failed")))
+                .child(
+                    Button::new("contacts-refresh")
+                        .label(tr("contacts.refresh"))
+                        .on_click(move |_, _, cx| {
+                            app.update(cx, |state, cx| state.load_contacts(cx))
+                        }),
+                )
+                .into_any_element();
+        }
+        if !contacts.loaded {
+            return message
+                .child(
+                    read_text("contacts-loading", tr("contacts.loading"))
+                        .text_size(theme::text_label())
+                        .text_color(theme::text_muted()),
+                )
+                .into_any_element();
+        }
+        if contacts.list.is_empty() {
+            return message
+                .child(message_title(tr("contacts.empty")))
+                .into_any_element();
+        }
+        message
+            .gap(px(4.))
+            .child(message_title(tr("contacts.no_match")))
+            .child(
+                read_text("contacts-try-again", tr("contacts.try_again"))
+                    .text_size(theme::text_label())
+                    .text_color(theme::text_muted()),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for ContactsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = f32::from(window.viewport_size().width);
+        let columns = Columns {
+            company: width >= COMPANY_MIN_WINDOW_WIDTH,
+            office: width >= OFFICE_MIN_WINDOW_WIDTH,
+        };
+        v_flex()
+            .id("contacts-view")
+            .debug_selector(|| CONTACTS_VIEW_TAG.into())
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .rounded(px(10.))
+            .overflow_hidden()
+            .bg(theme::surface())
+            .text_color(theme::text())
+            .child(self.header(cx))
+            .child(div().w_full().h(px(1.)).flex_none().bg(theme::border()))
+            .child(self.toolbar(cx))
+            .child(self.body(columns, cx))
+    }
+}
+
+/// Which columns a window has room for, beside the name and the ways to reach somebody.
+#[derive(Debug, Clone, Copy)]
+struct Columns {
+    company: bool,
+    office: bool,
+}
+
+fn message_title(text: String) -> impl IntoElement {
+    read_text("contacts-message", text)
+        .text_center()
+        .text_size(theme::text_body())
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
+fn action_button(id: &'static str, glyph: IconName, label: String) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .size(px(ACTION_SIZE))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(|button| button.bg(theme::popup_hover()))
+        .icon_button_named(label)
+        .child(icon(glyph, 16., theme::text_soft()))
+}
+
+fn column(share: f32) -> Div {
+    div().flex_basis(relative(0.)).flex_grow(share).min_w_0()
+}
+
+fn column_titles(columns: Columns) -> Div {
+    let title = |key: &str, share: f32| column(share).truncate().child(tr(key));
+    h_flex()
+        .h(px(COLUMNS_HEIGHT))
+        .flex_none()
+        .px(px(PAGE_PADDING))
+        .gap(px(COLUMN_GAP))
+        .items_center()
+        .text_size(theme::text_small())
+        .text_color(theme::text_muted())
+        .child(title("contacts.name", 3.))
+        .child(title("contacts.contact_info", 3.))
+        .when(columns.company, |row| {
+            row.child(title("contacts.company", 2.))
+        })
+        .when(columns.office, |row| {
+            row.child(title("contacts.office", 2.))
+        })
+        .child(div().w(px(ACTIONS_WIDTH)).flex_none())
+}
+
+fn sort_menu(
+    menu: PopupMenu,
+    view: &WeakEntity<ContactsView>,
+    sort: ContactSort,
+    ascending: bool,
+) -> PopupMenu {
+    let choice = |key: &str, checked: bool, to: (ContactSort, bool)| {
+        let view = view.clone();
+        PopupMenuItem::new(tr(key))
+            .checked(checked)
+            .on_click(move |_, _, cx| {
+                view.update(cx, |view, cx| view.sort_by(to.0, to.1, cx))
+                    .ok();
+            })
+    };
+    let menu =
+        ContactSort::ALL
+            .into_iter()
+            .fold(menu.label(tr("contacts.sort_by")), |menu, field| {
+                let key = match field {
+                    ContactSort::FirstName => "contacts.first_name",
+                    ContactSort::LastName => "contacts.last_name",
+                    ContactSort::Company => "contacts.company",
+                    ContactSort::RecentlyAdded => "contacts.recently_added",
+                };
+                // The newest contact is the one looked for in that order.
+                let first = field != ContactSort::RecentlyAdded;
+                menu.item(choice(key, field == sort, (field, first)))
+            });
+    let (up, down) = match sort {
+        ContactSort::RecentlyAdded => ("contacts.old_to_new", "contacts.new_to_old"),
+        _ => ("contacts.a_to_z", "contacts.z_to_a"),
+    };
+    menu.separator()
+        .label(tr("contacts.sort_order"))
+        .item(choice(up, ascending, (sort, true)))
+        .item(choice(down, !ascending, (sort, false)))
+}
+
+/// The Teams account behind one of the contact's addresses.
+fn person_behind(app: &Entity<AppState>, contact: &Contact, cx: &App) -> Task<Option<Pick>> {
+    let demo = app.read(cx).mode.demo;
+    let searches: Vec<(String, Task<Vec<Pick>>)> = contact
+        .emails
+        .iter()
+        .map(|email| {
+            // The sample people are found by name only.
+            let query = if demo { contact.title() } else { email };
+            (email.clone(), find_people(app, query, cx))
+        })
+        .collect();
+    cx.background_spawn(async move {
+        for (email, found) in searches {
+            let mut people = found.await.into_iter();
+            if let Some(person) = people.find(|person| has_address(person, &email)) {
+                return Some(person);
+            }
+        }
+        None
+    })
+}
+
+fn reach(app: &Entity<AppState>, contact: &Contact, way: Reach, cx: &mut App) {
+    let person = person_behind(app, contact, cx);
+    let app = app.downgrade();
+    cx.spawn(async move |cx| {
+        let person = person.await;
+        app.update(cx, |state, cx| match (person, way) {
+            (Some(person), Reach::Chat) => state.open_chat_with(&person.user_id, cx),
+            (Some(person), Reach::Call) => state.call_person(&person.user_id, false, cx),
+            (Some(person), Reach::SpeedDial) => {
+                state.add_to_speed_dial(&person.user_id, &person.name, cx)
+            }
+            (None, _) => state.raise_notice(tr("contacts.no_match"), None, cx),
+        })
+        .ok();
+    })
+    .detach();
+}
+
+fn has_address(person: &Pick, email: &str) -> bool {
+    let mut addresses = person.mail.iter().chain(&person.aliases);
+    addresses.any(|address| address.eq_ignore_ascii_case(email))
+}
+
+fn contact_menu(menu: PopupMenu, app: &Entity<AppState>, contact: &Contact) -> PopupMenu {
+    let way = |key: &str, glyph: IconName, way: Reach| {
+        let (app, contact) = (app.clone(), contact.clone());
+        PopupMenuItem::new(tr(key))
+            .icon(menu_icon(glyph))
+            .on_click(move |_, _, cx| reach(&app, &contact, way, cx))
+    };
+    let (edit_app, edited) = (app.clone(), contact.clone());
+    let (delete_app, deleted) = (app.clone(), contact.clone());
+    let menu = menu.item(
+        PopupMenuItem::new(tr("contacts.edit"))
+            .icon(menu_icon(IconName::Pencil))
+            .on_click(move |_, window, cx| {
+                open_contact_form(&edit_app, Some(edited.clone()), edited.clone(), window, cx)
+            }),
+    );
+    let menu = match contact.emails.first().cloned() {
+        Some(email) => menu
+            .item(way(
+                "calls.page.speed_dial_add",
+                IconName::Star,
+                Reach::SpeedDial,
+            ))
+            .separator()
+            .item(way("common.chat", IconName::MessageSquare, Reach::Chat))
+            .item(way("calls.chrome.audio_call", IconName::Phone, Reach::Call))
+            .item(
+                PopupMenuItem::new(tr("profile_card.email"))
+                    .icon(menu_icon(IconName::Mail))
+                    .on_click(move |_, _, cx| {
+                        app_base::open_link::open_url(cx, &mailto_url(&email));
+                    }),
+            ),
+        None => menu,
+    };
+    menu.separator().item(
+        PopupMenuItem::new(tr("common.delete"))
+            .icon(menu_icon(IconName::Delete))
+            .on_click(move |_, window, cx| {
+                confirm_delete_contact(&delete_app, &deleted, window, cx)
+            }),
+    )
+}
+
+/// Teams opens the profile card of somebody with an account. Everybody else has the contact.
+fn open_contact(
+    app: &Entity<AppState>,
+    contact: &Contact,
+    event: &ClickEvent,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let person = person_behind(app, contact, cx);
+    let (app, contact) = (app.clone(), contact.clone());
+    let position = event.position();
+    window
+        .spawn(cx, async move |cx| {
+            let person = person.await;
+            cx.update(|window, cx| match person {
+                // A second click was faster, or the page is left.
+                _ if window.has_active_dialog(cx) || !app.read(cx).contacts.open => {}
+                Some(person) => app.update(cx, |state, cx| {
+                    state.open_profile_card(&person.user_id, position, cx)
+                }),
+                None => open_contact_form(&app, Some(contact.clone()), contact, window, cx),
+            })
+            .ok();
+        })
+        .detach();
+}
+
+fn contact_row(
+    app: &Entity<AppState>,
+    state: &AppState,
+    contact: &Contact,
+    columns: Columns,
+) -> AnyElement {
+    let group = SharedString::from(format!("contact-{}", contact.id));
+    let title = shown_name(contact);
+    let email = contact.emails.first().cloned().unwrap_or_default();
+    let phone = contact.phones().next().unwrap_or_default().to_owned();
+    let selector = format!("contact/{title}");
+    let words = joined([
+        title.clone(),
+        contact.job_title.clone(),
+        email.clone(),
+        phone.clone(),
+        contact.company.clone(),
+        contact.office.clone(),
+    ]);
+    let line = |text: &str, muted: bool| {
+        (!text.is_empty()).then(|| {
+            div()
+                .truncate()
+                .text_size(match muted {
+                    true => theme::text_small(),
+                    false => theme::text_label(),
+                })
+                .text_color(match muted {
+                    true => theme::text_muted(),
+                    false => theme::text(),
+                })
+                .child(text.to_owned())
+        })
+    };
+    let can_reach = !email.is_empty();
+    let action = |id: &'static str, glyph: IconName, label: String, way: Reach| {
+        let (app, contact) = (app.clone(), contact.clone());
+        action_button(id, glyph, label)
+            .invisible()
+            .group_hover(group.clone(), |button| button.visible())
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                reach(&app, &contact, way, cx)
+            })
+    };
+    let (menu_app, menu_contact) = (app.clone(), contact.clone());
+    let (context_app, context_contact) = (app.clone(), contact.clone());
+    let (open_app, opened) = (app.clone(), contact.clone());
+    h_flex()
+        .id(group.clone())
+        .debug_selector(move || selector)
+        .group(group.clone())
+        .button_named(words)
+        .h(px(ROW_HEIGHT))
+        .flex_none()
+        .w_full()
+        .px(px(ROW_INSET))
+        .gap(px(COLUMN_GAP))
+        .items_center()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .hover(|row| row.bg(theme::row_hover()))
+        .child(
+            column(3.).child(
+                h_flex()
+                    .gap(px(10.))
+                    .items_center()
+                    .child(person_avatar(&state.directory, None, &title, AVATAR_SIZE))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .children(line(&title, false))
+                            .children(line(&contact.job_title, true)),
+                    ),
+            ),
+        )
+        .child(
+            column(3.)
+                .children(line(&email, email.is_empty()))
+                .children(line(&phone, !email.is_empty())),
+        )
+        .when(columns.company, |row| {
+            row.child(column(2.).children(line(&contact.company, false)))
+        })
+        .when(columns.office, |row| {
+            row.child(column(2.).children(line(&contact.office, false)))
+        })
+        .child(
+            h_flex()
+                .w(px(ACTIONS_WIDTH))
+                .flex_none()
+                .gap(px(4.))
+                .justify_end()
+                .when(can_reach, |actions| {
+                    actions
+                        .child(action(
+                            "contact-chat",
+                            IconName::MessageSquare,
+                            tr("common.chat"),
+                            Reach::Chat,
+                        ))
+                        .child(action(
+                            "contact-call",
+                            IconName::Phone,
+                            tr("calls.chrome.audio_call"),
+                            Reach::Call,
+                        ))
+                })
+                .child(
+                    div()
+                        .debug_selector(|| "contact-more".into())
+                        // A press on the button must not open the contact under it.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            Button::new(SharedString::from(format!("{group}-more")))
+                                .ghost()
+                                .small()
+                                .icon(IconName::Ellipsis)
+                                .accessibility_label(tr("sidebar.more_options"))
+                                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                                    contact_menu(menu, &menu_app, &menu_contact)
+                                }),
+                        ),
+                ),
+        )
+        .on_press(move |event: &ClickEvent, window, cx| {
+            open_contact(&open_app, &opened, event, window, cx)
+        })
+        .context_menu(move |menu, _, _| contact_menu(menu, &context_app, &context_contact))
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_address;
+    use crate::views::new_chat::Pick;
+
+    #[test]
+    fn a_contact_is_the_person_with_the_same_address_only() {
+        let person = Pick {
+            user_id: "ada".into(),
+            name: "Ada Example".into(),
+            mail: Some("Ada@example.com".into()),
+            aliases: vec!["a.example@example.com".into()],
+            organization: None,
+        };
+        assert!(has_address(&person, "ada@example.com"));
+        assert!(has_address(&person, "A.Example@example.com"));
+        assert!(!has_address(&person, "adam@example.com"));
+    }
+}

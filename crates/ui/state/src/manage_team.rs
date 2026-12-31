@@ -178,6 +178,7 @@ impl AppState {
         let archived = crate::team_admin::is_archived(team);
         self.quick_view = None;
         self.search_page = None;
+        self.contacts.open = false;
         self.organization = None;
         self.document = None;
         self.join_teams = None;

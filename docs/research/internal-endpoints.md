@@ -212,6 +212,13 @@ The action is in the query, the JSON payload URL-encoded in the header `x-owa-ur
 | `?action=CreateCalendarGroup&app=Calendar`, `RenameCalendarGroup`, `DeleteCalendarGroup` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | the user's own calendar groups; only an empty one is deleted | W | yes - `/me/calendarGroups`, but it lists the people's entries as missing, so an empty group cannot be told apart |
 | `/api/v2.0/me/calendars/{id}/reorder`, `/api/v2.0/me/calendarGroups/{id}/reorder` | POST | `crates/chatsvc/src/outlook_people_calendars.rs` | Move up, Move down, Arrange by name (`PreviousDisplayOrder`, `NextDisplayOrder`) and Move to (`CalendarGroupId`); header `Prefer: exchange.behavior="ReorderCalendars"`; host `outlook.office.com` | W | no |
 
+## Outlook contacts (`outlook.office.com/api/v2.0`, token `https://outlook.office.com/.default`)
+
+| Path | Method | Code | Use | R/W | Graph instead |
+|---|---|---|---|---|---|
+| `/me/contacts?$top=&$skip=&$select=` | GET | `crates/chatsvc/src/outlook_contacts.rs` | the People page and "Add to contacts" | R | yes, `/me/contacts`, but our token has no `Contacts.ReadWrite` (403) |
+| `/me/contacts`, `/me/contacts/{id}` | POST, PATCH, DELETE | `crates/chatsvc/src/outlook_contacts.rs` | add, change (only the changed fields) and delete a contact of the own mailbox | W | as above |
+
 ## AMS (`de-prod.asyncgw.teams.microsoft.com/v1/objects`, Skype token)
 
 | Path | Method | Module | Used for | R/W | Graph? |

@@ -1584,6 +1584,7 @@ impl ConversationView {
             | AppEvent::ShowConversation
             | AppEvent::Document
             | AppEvent::Organization
+            | AppEvent::Contacts
             | AppEvent::LocalPreviews
             | AppEvent::Forward
             | AppEvent::MediaViewer { .. }

@@ -14,10 +14,12 @@ use gpui_kit::*;
 use teams_core::{OrgPerson, PROFILE_LINK_PREFIX, PersonProfile, WorkLocationKind};
 
 use super::avatar::{person_avatar, with_presence};
+use super::contact_dialog::open_contact_form;
 use super::new_chat::Pick;
 use super::new_meeting_dialog::open_new_meeting_with;
 use super::widgets::icon;
 use crate::app_state::{AppEvent, AppHandle, AppState};
+use crate::contacts::contact_of_profile;
 use crate::data::{Presence, PresenceKind, presence_kind_of};
 use crate::people::resolve_names;
 use crate::presence_follow::{notify_when_available, turn_off_notifications};
@@ -158,6 +160,7 @@ impl ProfileCard {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        app.update(cx, |state, cx| state.load_contacts_once(cx));
         let focus_handle = cx.focus_handle();
         let observation = cx.observe(&app, |_, _, cx| cx.notify());
         let profile_opened = anchor.is_none().then(|| {
@@ -239,6 +242,7 @@ impl ProfileCard {
         self.app.update(cx, |state, cx| {
             state.request_profile(&id, false, cx);
             state.request_avatars(vec![id.clone()], cx);
+            state.load_contacts_once(cx);
         });
         cx.notify();
     }
@@ -558,6 +562,46 @@ impl ProfileCard {
             })
     }
 
+    /// "Add to contacts", or "Edit contact" for somebody who is saved already. It stands beside
+    /// "Contact": the line of buttons is full.
+    fn contact_action(
+        &self,
+        profile: &PersonProfile,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let state = self.app.read(cx);
+        let me = state.directory.me.as_ref();
+        if me.is_some_and(|me| me.user_id == self.user_id) {
+            return None;
+        }
+        let email = profile.email.as_deref()?;
+        if !state.supports_contacts() || !state.contacts.loaded {
+            return None;
+        }
+        let saved = state.contacts.with_email(email).cloned();
+        let start = (saved.clone())
+            .unwrap_or_else(|| contact_of_profile(profile, &self.display_name(Some(profile), cx)));
+        let label = tr(match &saved {
+            Some(_) => "contacts.edit_contact",
+            None => "contacts.add_to_contacts",
+        });
+        let button = div()
+            .id("profile-save-contact")
+            .debug_selector(|| "profile-save-contact".into())
+            .button_named(label.clone())
+            .cursor_pointer()
+            .truncate()
+            .text_size(theme::text_small())
+            .text_color(theme::accent_text())
+            .hover(|button| button.underline())
+            .child(label)
+            .on_press(cx.listener(move |this, _, window, cx| {
+                open_contact_form(&this.app, saved.clone(), start.clone(), window, cx);
+                this.close(cx);
+            }));
+        Some(button)
+    }
+
     fn icon_action(
         &self,
         id: &'static str,
@@ -635,11 +679,22 @@ impl ProfileCard {
             )
     }
 
-    fn contact_section(&self, rows: Vec<ContactRow>, cx: &mut Context<Self>) -> Div {
+    fn contact_section(
+        &self,
+        rows: Vec<ContactRow>,
+        save: Option<Stateful<Div>>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let open = self.contact_open;
         v_flex()
             .gap(px(6.))
-            .child(self.section_header(CONTACT_HEADER, tr("profile_card.contact"), cx))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(self.section_header(CONTACT_HEADER, tr("profile_card.contact"), cx))
+                    .children(save),
+            )
             .when(open, |section| {
                 section.children(
                     rows.into_iter()
@@ -903,7 +958,8 @@ impl ProfileCard {
         parts.push(self.actions(profile.email.clone(), cx).into_any_element());
         let rows = contact_rows(&profile);
         if !rows.is_empty() {
-            parts.push(self.contact_section(rows, cx).into_any_element());
+            let save = self.contact_action(&profile, cx);
+            parts.push(self.contact_section(rows, save, cx).into_any_element());
         }
         if has_organization(&profile) {
             parts.push(self.organization_section(&profile, cx).into_any_element());

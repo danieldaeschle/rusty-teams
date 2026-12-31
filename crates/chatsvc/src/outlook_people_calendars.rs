@@ -11,9 +11,9 @@ use session::{Method, Request, Scope, Session};
 use crate::calendar::Calendar;
 use crate::error::{Error, Result};
 
-const OUTLOOK: &str = "https://outlook.office.com";
+pub(crate) const OUTLOOK: &str = "https://outlook.office.com";
 /// The service answers 500 to a request without a browser's User-Agent.
-const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36";
+pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36";
 const LIST: &str = "GetCalendarFoldersV2";
 const READ_VIEW_STATE: &str = "GetUserConfiguration";
 const WRITE_VIEW_STATE: &str = "UpdateUserConfiguration";
@@ -583,7 +583,7 @@ pub fn error_summary(error: &Error) -> String {
 }
 
 /// `Session::send` puts the answer into its error; only the status goes on.
-fn status_only(what: &str, error: session::Error) -> Error {
+pub(crate) fn status_only(what: &str, error: session::Error) -> Error {
     match error {
         session::Error::Api { status, .. } => {
             Error::UnexpectedAnswer(format!("Outlook {what}: HTTP {status}"))
@@ -630,7 +630,7 @@ fn people_group_id(list: &PeopleList) -> Option<&str> {
 }
 
 /// Outlook's own API writes ids for an address this way.
-fn address_id(id: &str) -> String {
+pub(crate) fn address_id(id: &str) -> String {
     id.replace('+', "_").replace('/', "-")
 }
 

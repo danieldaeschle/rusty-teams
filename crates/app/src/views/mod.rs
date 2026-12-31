@@ -20,6 +20,8 @@ mod chat_tab_tests;
 pub mod cold_start_email;
 pub mod connection_banner;
 #[cfg(test)]
+mod contacts_tests;
+#[cfg(test)]
 mod create_channel_dialog_tests;
 #[cfg(test)]
 mod dialog_speech_tests;
@@ -86,7 +88,7 @@ pub(crate) use app_conversation::views::{
 #[cfg(test)]
 pub(crate) use app_people::views::new_chat;
 pub(crate) use app_people::views::{
-    citation_card, organization_view, profile_card, search_page, switcher,
+    citation_card, contacts_view, organization_view, profile_card, search_page, switcher,
 };
 #[cfg(test)]
 pub(crate) use app_sidebar::views::org_activity;

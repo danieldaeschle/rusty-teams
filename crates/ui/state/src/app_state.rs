@@ -218,6 +218,8 @@ pub enum AppEvent {
     Profile,
     /// The Organization page opened, changed its focus person or closed.
     Organization,
+    /// The page with the saved contacts opened or closed, or its list changed.
+    Contacts,
     /// Somebody clicked a source in the answer of a bot.
     Citation,
     Call,
@@ -467,6 +469,7 @@ pub struct AppState {
     pub creating_team: bool,
     pub search_page: Option<crate::search_page::SearchPage>,
     pub organization: Option<crate::organization::OrganizationView>,
+    pub contacts: crate::contacts::Contacts,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
     pub(crate) draft_sync: crate::draft_sync::DraftSyncLock,
@@ -1054,6 +1057,7 @@ impl AppState {
             creating_team: false,
             search_page: None,
             organization: None,
+            contacts: crate::contacts::Contacts::default(),
             scheduled: Vec::new(),
             scheduled_polling: false,
             draft_sync: Default::default(),
@@ -2373,7 +2377,8 @@ impl AppState {
         cx.emit(AppEvent::ShowConversation);
     }
 
-    fn close_pages(&mut self) -> bool {
+    pub(crate) fn close_pages(&mut self) -> bool {
+        let left_contacts = std::mem::take(&mut self.contacts.open);
         let left_quick_view = self.quick_view.take().is_some();
         let left_manage_team = self.manage_team.take().is_some();
         let left_join_teams = self.join_teams.take().is_some();
@@ -2385,6 +2390,7 @@ impl AppState {
             || left_join_teams
             || left_search_page
             || left_organization
+            || left_contacts
             || left_document
     }
 
@@ -3462,6 +3468,7 @@ impl AppState {
         self.new_chat = false;
         self.search_page = None;
         self.organization = None;
+        self.contacts.open = false;
         self.document = None;
         self.quick_view = Some(view);
         match view {
@@ -3484,6 +3491,7 @@ impl AppState {
         self.quick_view = None;
         self.search_page = None;
         self.organization = None;
+        self.contacts.open = false;
         self.document = None;
         self.new_chat = true;
         self.pending_jump = None;

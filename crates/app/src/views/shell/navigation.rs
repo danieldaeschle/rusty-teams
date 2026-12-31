@@ -202,6 +202,7 @@ impl AppShell {
             && state.manage_team.is_none()
             && state.search_page.is_none()
             && state.organization.is_none()
+            && !state.contacts.open
             && state.document.is_none()
     }
 
@@ -217,6 +218,7 @@ impl AppShell {
             state.close_manage_team(cx);
             state.close_search_page(cx);
             state.close_organization(cx);
+            state.close_contacts(cx);
         });
     }
 

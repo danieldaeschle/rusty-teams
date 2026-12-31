@@ -25,6 +25,7 @@ pub mod chat_members;
 pub mod chat_settings_actions;
 pub mod chat_tabs;
 pub mod connection_banner;
+pub mod contacts;
 mod copilot_licence;
 pub mod create_team;
 pub mod data;

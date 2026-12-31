@@ -927,6 +927,7 @@ impl SidebarView {
         self.state.update(cx, |state, cx| {
             state.close_search_page(cx);
             state.close_organization(cx);
+            state.close_contacts(cx);
             state.close_document(cx);
         });
         let changed = self.tab != tab;
