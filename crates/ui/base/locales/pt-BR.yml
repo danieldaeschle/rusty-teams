@@ -2207,6 +2207,7 @@ shortcuts:
     open_saved: "Abrir Salvos"
     open_the_lobby_list: "Abrir a lista do lobby"
     open_the_share_menu_or_stop_sharing: "Abrir o menu de compartilhamento ou parar de compartilhar"
+    go_to_the_sharing_toolbar: "Ir para a barra de ferramentas de compartilhamento"
     pan_shared_content_up: "Aplicar panorâmica ao conteúdo compartilhado para cima"
     pan_shared_content_down: "Aplicar panorâmica ao conteúdo compartilhado para baixo"
     pan_shared_content_left: "Aplicar panorâmica ao conteúdo compartilhado à esquerda"

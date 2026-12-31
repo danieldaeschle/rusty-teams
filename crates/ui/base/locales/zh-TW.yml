@@ -2207,6 +2207,7 @@ shortcuts:
     open_saved: "開啟已儲存項目"
     open_the_lobby_list: "開啟大廳清單"
     open_the_share_menu_or_stop_sharing: "開啟分享選單或停止分享"
+    go_to_the_sharing_toolbar: "移至分享工具列"
     pan_shared_content_up: "向上平移共用的內容"
     pan_shared_content_down: "向下平移共用的內容"
     pan_shared_content_left: "向左平移共用的內容"

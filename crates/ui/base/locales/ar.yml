@@ -2207,6 +2207,7 @@ shortcuts:
     open_saved: "فتح المحفوظات"
     open_the_lobby_list: "فتح قائمة ساحة الانتظار"
     open_the_share_menu_or_stop_sharing: "فتح قائمة المشاركة أو إيقاف المشاركة"
+    go_to_the_sharing_toolbar: "الانتقال إلى شريط أدوات المشاركة"
     pan_shared_content_up: "تحريك المحتوى المشترك لأعلى"
     pan_shared_content_down: "تحريك المحتوى المشترك لأسفل"
     pan_shared_content_left: "تحريك المحتوى المشترك لليسار"

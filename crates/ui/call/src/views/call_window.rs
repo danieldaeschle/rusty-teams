@@ -13,8 +13,9 @@ use super::conversation::{CallChat, ConversationView, hosted_conversation};
 use super::image_viewer_host::ImageViewerHost;
 use super::prejoin_view::PrejoinView;
 use super::shortcuts::{
-    HangUpCall, OpenLobbyList, PushToTalk, ToggleCallCamera, ToggleCallFullscreen, ToggleCallHand,
-    ToggleCallShare, ToggleCallSpeaker, ends_push_to_talk, push_to_talk_modifier_held,
+    GoToShareBar, HangUpCall, OpenLobbyList, PushToTalk, ToggleCallCamera, ToggleCallFullscreen,
+    ToggleCallHand, ToggleCallShare, ToggleCallSpeaker, ends_push_to_talk,
+    push_to_talk_modifier_held,
 };
 use super::title_bar::{TITLE_BAR_HEIGHT, app_icon_image};
 use crate::app_state::AppState;
@@ -305,7 +306,7 @@ fn title_bar(
         )
 }
 
-fn call_action<A: Action>(
+pub(super) fn call_action<A: Action>(
     app: &Entity<AppState>,
     action: fn(&mut AppState, &mut Context<AppState>),
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
@@ -442,6 +443,10 @@ impl Render for CallWindowView {
             .on_action(call_action::<ToggleCallShare>(
                 &self.app,
                 AppState::toggle_call_share,
+            ))
+            .on_action(call_action::<GoToShareBar>(
+                &self.app,
+                AppState::go_to_share_bar,
             ))
             .on_action(call_action::<ToggleCallHand>(
                 &self.app,

@@ -2207,6 +2207,7 @@ shortcuts:
     open_saved: "Ouvrir Enregistrés"
     open_the_lobby_list: "Ouvrir la liste de la salle d'attente"
     open_the_share_menu_or_stop_sharing: "Ouvrir le menu de partage ou arrêter le partage"
+    go_to_the_sharing_toolbar: "Accéder à la barre d'outils de partage"
     pan_shared_content_up: "Panoramique du contenu partagé vers le haut"
     pan_shared_content_down: "Panoramique du contenu partagé vers le bas"
     pan_shared_content_left: "Panoramique du contenu partagé à gauche"

@@ -2207,6 +2207,7 @@ shortcuts:
     open_saved: Kaydedilenler'i aç
     open_the_lobby_list: Lobi listesini aç
     open_the_share_menu_or_stop_sharing: Paylaşım menüsünü aç veya paylaşımı durdur
+    go_to_the_sharing_toolbar: "Paylaşım araç çubuğuna git"
     pan_shared_content_up: "Paylaşılan içeriği yukarı kaydırma"
     pan_shared_content_down: "Paylaşılan içeriği aşağı kaydırma"
     pan_shared_content_left: "Paylaşılan içeriği sola kaydırma"

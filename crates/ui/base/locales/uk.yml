@@ -2207,6 +2207,7 @@ shortcuts:
     open_saved: "Відкрити «Збережені»"
     open_the_lobby_list: "Відкрити список фойє"
     open_the_share_menu_or_stop_sharing: "Відкрити меню демонстрації або зупинити демонстрацію"
+    go_to_the_sharing_toolbar: "Перейти до панелі інструментів демонстрації"
     pan_shared_content_up: "Перемістити спільний вміст вгору"
     pan_shared_content_down: "Перемістити спільний вміст вниз"
     pan_shared_content_left: "Перемістити спільний вміст ліворуч"

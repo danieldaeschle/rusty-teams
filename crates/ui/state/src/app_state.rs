@@ -411,6 +411,8 @@ pub struct AppState {
     pub call_elsewhere: bool,
     /// The call window comes to the front at its next check, also when it is open already.
     pub raise_call_window: bool,
+    /// The keyboard should go to the bar of the own share.
+    pub focus_share_bar: bool,
     /// A ringing call was accepted and is not there yet.
     pub answering: bool,
     /// When a call last stopped ringing or was answered.
@@ -1009,6 +1011,7 @@ impl AppState {
             org_opener: None,
             call_elsewhere: false,
             raise_call_window: false,
+            focus_share_bar: false,
             answering: false,
             ring_ended: None,
             pending_jump: None,
