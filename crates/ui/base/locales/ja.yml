@@ -2306,7 +2306,6 @@ composer:
     share_contact: "他のユーザーの連絡先情報を共有"
     channel: "チャネル"
     everyone: "チャットの全員に通知する"
-    not_in_chat: "このチャットにいません"
     suggestions: "候補"
     tag: "タグ"
     team: "チーム"

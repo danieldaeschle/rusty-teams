@@ -2663,7 +2663,6 @@ composer:
     share_contact: "مشاركة معلومات جهة الاتصال الخاصة بشخص ما"
     channel: "قناة"
     everyone: "إعلام الجميع في الدردشة"
-    not_in_chat: "ليس في هذه المحادثة"
     suggestions: "اقتراحات"
     tag: "وسم"
     team: "فريق"

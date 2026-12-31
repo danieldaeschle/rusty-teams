@@ -48,8 +48,6 @@ fn missing_graph_scope(error: &Error) -> bool {
 pub enum PersonSource {
     Member,
     Directory,
-    /// A directory hit for a chat whose members are known and do not include them.
-    NotInChat,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,11 +88,6 @@ pub enum MentionCandidate {
 }
 
 impl MentionCandidate {
-    /// A mention would reach no one: they are not in the chat.
-    pub fn is_not_in_chat(&self) -> bool {
-        matches!(self, MentionCandidate::Person(person) if person.source == PersonSource::NotInChat)
-    }
-
     /// Whether the name or address holds what was typed after the `@`, or it starts the channel's
     /// or team's keyword. `@` alone matches no channel, team or tag, as the lookup lists none:
     /// the open list drops them while the lookup runs.
@@ -331,9 +324,9 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
-    /// Channel mentions are scoped to that channel's roster and team tags. Only chats
-    /// admit people from the directory without first confirming membership.
-    /// In a chat with known members a directory hit is marked `NotInChat`.
+    /// Channel mentions are scoped to that channel's roster and team tags. As in Teams a chat
+    /// offers only its members. The directory finds them by alias or address, and stands in for
+    /// a member list that is not known.
     pub async fn mention_candidates(
         &self,
         conversation_id: &str,
@@ -472,6 +465,7 @@ impl<R: Remote> SyncEngine<R> {
                 .into_iter()
                 // A typed address names one account, and chat members stay even without mail.
                 .filter(|user| query.contains('@') || has_mail_address(user) || is_member(&user.id))
+                .filter(|user| !members_known || is_member(&user.id))
                 .filter(|user| seen.insert(user.id.clone()))
                 .map(|mut user| {
                     if user
@@ -484,11 +478,7 @@ impl<R: Remote> SyncEngine<R> {
                     {
                         user.display_name = Some(local_name.clone());
                     }
-                    let mut person = directory_person(user);
-                    if members_known && !is_member(&person.user_id) {
-                        person.source = PersonSource::NotInChat;
-                    }
-                    MentionCandidate::Person(person)
+                    MentionCandidate::Person(directory_person(user))
                 });
             let (mut member_hits, other_hits): (Vec<_>, Vec<_>) = ranked(directory, &query)
                 .into_iter()

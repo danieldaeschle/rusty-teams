@@ -2663,7 +2663,6 @@ composer:
     share_contact: "다른 사람의 연락처 정보 공유"
     channel: "채널"
     everyone: "채팅의 모든 사용자에게 알림"
-    not_in_chat: "이 채팅에 없음"
     suggestions: "제안"
     tag: "태그"
     team: "팀"

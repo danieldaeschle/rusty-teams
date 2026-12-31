@@ -539,7 +539,7 @@ fn demo_chats() -> Vec<DemoChat> {
     ]
 }
 
-/// `members`: who is in the chat now. `None` for a channel or a new chat, which mark nobody.
+/// `members`: who is in the chat now. `None` for a channel or a new chat.
 pub fn mention_candidates(
     conversation_id: &str,
     query: &str,
@@ -547,35 +547,23 @@ pub fn mention_candidates(
 ) -> Vec<MentionCandidate> {
     let needle = query.trim().to_lowercase();
     let matches = |name: &str| needle.is_empty() || name.to_lowercase().contains(&needle);
-    let not_in_chat = |user_id: &str| {
-        members.is_some_and(|members| {
-            !members
+    let offered = |user_id: &str| {
+        members.is_none_or(|members| {
+            members
                 .iter()
                 .any(|member| member.user_id.as_deref() == Some(user_id))
         })
     };
-    // Like the engine: members first, the directory from two letters on.
-    let (outsiders, members): (Vec<_>, Vec<_>) = PEOPLE_DIRECTORY
+    let people = PEOPLE_DIRECTORY
         .iter()
-        .filter(|(_, name, _, _)| matches(name))
-        .partition(|(user_id, ..)| not_in_chat(user_id));
-    let outsiders = outsiders
-        .into_iter()
-        .filter(|_| needle.chars().count() >= 2);
-    let people = members
-        .into_iter()
-        .chain(outsiders)
+        .filter(|(user_id, name, _, _)| matches(name) && offered(user_id))
         .map(|(user_id, name, job_title, mail)| {
             MentionCandidate::Person(PersonCandidate {
                 user_id: (*user_id).to_owned(),
                 display_name: (*name).to_owned(),
                 mail: Some((*mail).to_owned()),
                 job_title: Some((*job_title).to_owned()),
-                source: if not_in_chat(user_id) {
-                    PersonSource::NotInChat
-                } else {
-                    PersonSource::Member
-                },
+                source: PersonSource::Member,
             })
         });
     let everyone = demo_chats()
@@ -4361,12 +4349,14 @@ mod tests {
         let all = mention_candidates("demo-chat-release", "", None);
         assert_eq!(all.len(), 6);
         assert!(matches!(all[5], MentionCandidate::Everyone { .. }));
-        assert!(all.iter().all(|candidate| !candidate.is_not_in_chat()));
         let mara = [member(MARA_ID, "Mara Lindqvist")];
         let offered = |query| mention_candidates("demo-chat-release", query, Some(&mara));
         assert_eq!(offered("").len(), 2);
-        assert!(!offered("mara")[0].is_not_in_chat());
-        assert!(offered("tobias")[0].is_not_in_chat());
+        assert_eq!(offered("mara")[0].display_name(), "Mara Lindqvist");
+        assert!(matches!(
+            offered("tobias")[..],
+            [MentionCandidate::Everyone { .. }]
+        ));
         let in_bot_chat = mention_candidates(BOT_CHAT, "wiki", None);
         assert!(matches!(in_bot_chat[..], [MentionCandidate::Bot { .. }]));
         assert!(

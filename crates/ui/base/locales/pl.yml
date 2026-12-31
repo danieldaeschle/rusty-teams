@@ -2663,7 +2663,6 @@ composer:
     share_contact: "Udostępnij informacje kontaktowe innej osoby"
     channel: "Kanał"
     everyone: "Powiadom wszystkich uczestników czatu"
-    not_in_chat: "Nie ma w tym czacie"
     suggestions: "Sugestie"
     tag: "Tag"
     team: "Zespół"

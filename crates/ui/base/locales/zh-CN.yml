@@ -2663,7 +2663,6 @@ composer:
     share_contact: "共享某人的联系人信息"
     channel: "频道"
     everyone: "通知聊天中的所有人"
-    not_in_chat: "不在此聊天中"
     suggestions: "建议"
     tag: "标记"
     team: "团队"

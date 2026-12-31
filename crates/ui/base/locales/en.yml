@@ -2663,7 +2663,6 @@ composer:
     share_contact: "Share someone's contact info"
     channel: "Channel"
     everyone: "Notify everyone in the chat"
-    not_in_chat: "Not in this chat"
     suggestions: "Suggestions"
     tag: "Tag"
     team: "Team"

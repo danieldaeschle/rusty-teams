@@ -2663,7 +2663,6 @@ composer:
     share_contact: "Chia sẻ thông tin liên hệ của ai đó"
     channel: "Kênh"
     everyone: "Thông báo cho mọi người trong cuộc trò chuyện"
-    not_in_chat: "Không có trong cuộc trò chuyện này"
     suggestions: "Đề xuất"
     tag: "Thẻ"
     team: "Nhóm"

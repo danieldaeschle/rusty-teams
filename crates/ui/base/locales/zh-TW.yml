@@ -2663,7 +2663,6 @@ composer:
     share_contact: "分享某人的連絡資訊"
     channel: "頻道"
     everyone: "通知聊天中的每個人"
-    not_in_chat: "不在此聊天中"
     suggestions: "建議"
     tag: "標籤"
     team: "團隊"

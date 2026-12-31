@@ -575,7 +575,7 @@ fn pick_from_candidate(candidate: MentionCandidate) -> Option<Pick> {
     }
 }
 
-pub(super) fn pick_from_person(person: PersonCandidate) -> Pick {
+fn pick_from_person(person: PersonCandidate) -> Pick {
     Pick {
         user_id: person.user_id,
         name: person.display_name,

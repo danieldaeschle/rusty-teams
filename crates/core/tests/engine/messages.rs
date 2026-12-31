@@ -1609,7 +1609,7 @@ fn directory_user(id: &str, name: &str) -> User {
     .unwrap()
 }
 #[tokio::test]
-async fn people_candidates_list_members_first_then_the_directory_without_duplicates() {
+async fn people_candidates_are_the_members_of_the_chat_without_duplicates() {
     let fake = Arc::new(Fake::default());
     *fake.directory_users.lock().unwrap() = vec![
         directory_user("user-me", "Me Myself"),
@@ -1635,12 +1635,10 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
         .iter()
         .map(|candidate| candidate.display_name())
         .collect();
-    assert_eq!(names, ["Ada Example", "Adam Directory", "Everyone"]);
+    assert_eq!(names, ["Ada Example", "Everyone"]);
     assert!(
         matches!(&found[0], MentionCandidate::Person(person) if person.source == PersonSource::Member)
     );
-    assert!(!found[0].is_not_in_chat());
-    assert!(found[1].is_not_in_chat());
 
     engine.mention_candidates(CHAT, "ada", 10).await.unwrap();
     engine.search_people("ADA").await.unwrap();
@@ -1655,19 +1653,10 @@ async fn people_candidates_list_members_first_then_the_directory_without_duplica
     assert_eq!(candidate_names(&cut), ["Ada Example", "Everyone"]);
     assert!(engine.mention_candidates("unknown", "a", 5).await.is_err());
 
-    // Fake::search_people ignores the query, so return only the non-member directory hit here.
+    // Fake::search_people ignores the query.
     *fake.directory_users.lock().unwrap() = vec![directory_user("user-adam", "Adam Directory")];
-    let everyone = engine.mention_candidates(CHAT, "every", 10).await.unwrap();
-    assert!(
-        matches!(
-            everyone[..],
-            [
-                MentionCandidate::Person(_),
-                MentionCandidate::Everyone { .. }
-            ]
-        ),
-        "below the directory hits too: {everyone:?}"
-    );
+    let outsider = engine.mention_candidates(CHAT, "adam", 10).await.unwrap();
+    assert_eq!(candidate_names(&outsider), ["Everyone"]);
 }
 #[tokio::test]
 async fn everyone_is_last_in_group_and_meeting_chats_whatever_is_typed() {
@@ -1711,7 +1700,7 @@ async fn an_everyone_mention_is_sent_in_a_meeting_chat() {
     assert_eq!(mentions[0]["mentionType"], "everyone");
 }
 #[tokio::test]
-async fn directory_hits_are_not_marked_where_the_members_are_unknown() {
+async fn directory_hits_are_offered_only_where_the_members_are_unknown() {
     let fake = Arc::new(Fake::default());
     *fake.directory_users.lock().unwrap() = vec![directory_user("user-adam", "Adam Directory")];
     let engine = chat_engine(&fake, small_pages()).await;
@@ -1720,16 +1709,16 @@ async fn directory_hits_are_not_marked_where_the_members_are_unknown() {
         user_id: Some(user_id.to_owned()),
         display_name: user_id.to_owned(),
     };
-    for (members, marked) in [
-        (vec![], false),
-        (vec![member("user-bob")], false),
-        (vec![member(ME)], true),
+    for (members, offered) in [
+        (vec![], true),
+        (vec![member("user-bob")], true),
+        (vec![member(ME)], false),
     ] {
         chat.members = members;
         engine.store().upsert_chats(&[chat.clone()]).unwrap();
         let found = engine.mention_candidates(CHAT, "adam", 10).await.unwrap();
-        assert_eq!(candidate_names(&found), ["Adam Directory", "Everyone"]);
-        assert_eq!(found[0].is_not_in_chat(), marked);
+        let names = candidate_names(&found);
+        assert_eq!(names.contains(&"Adam Directory"), offered, "{names:?}");
     }
 }
 #[tokio::test]
@@ -1750,6 +1739,10 @@ async fn directory_accounts_without_an_email_address_are_not_offered() {
         directory_user("user-adam", "Adam Directory"),
     ];
     let engine = chat_engine(&fake, small_pages()).await;
+    // Without its members a chat offers people from the directory.
+    let mut chat = engine.store().chat(CHAT).unwrap().unwrap();
+    let members = std::mem::take(&mut chat.members);
+    engine.store().upsert_chats(&[chat.clone()]).unwrap();
     let found = engine.mention_candidates(CHAT, "adam", 10).await.unwrap();
     let names: Vec<&str> = found
         .iter()
@@ -1757,9 +1750,7 @@ async fn directory_accounts_without_an_email_address_are_not_offered() {
         .collect();
     assert_eq!(names, ["Adam Directory", "Everyone"]);
 
-    // The chat member holds no address locally and stays; a typed address keeps its hit.
-    let member = engine.mention_candidates(CHAT, "ada ex", 10).await.unwrap();
-    assert_eq!(member[0].display_name(), "Ada Example");
+    // A typed address keeps its hit.
     let by_address = engine
         .mention_candidates(CHAT, "adm-adam@example.test", 10)
         .await
@@ -1769,9 +1760,15 @@ async fn directory_accounts_without_an_email_address_are_not_offered() {
             .iter()
             .any(|candidate| candidate.display_name() == "Adam Directory (Admin)")
     );
+
+    // The chat member holds no address locally and stays.
+    chat.members = members;
+    engine.store().upsert_chats(&[chat]).unwrap();
+    let member = engine.mention_candidates(CHAT, "ada ex", 10).await.unwrap();
+    assert_eq!(member[0].display_name(), "Ada Example");
 }
 #[tokio::test]
-async fn chat_members_are_found_by_directory_id_and_alias_without_not_in_chat_mark() {
+async fn chat_members_are_found_by_directory_id_and_alias() {
     let fake = Arc::new(Fake::default());
     let member_with_alias: User = serde_json::from_value(json!({
         "id": "user-member-cjk",
@@ -1806,24 +1803,20 @@ async fn chat_members_are_found_by_directory_id_and_alias_without_not_in_chat_ma
     ];
     engine.store().upsert_chats(&[chat]).unwrap();
 
-    // Alias match where neither displayName nor mail contains the query ("li") ranks member
-    // before a non-member directory hit even when the outsider arrives first, and keeps
-    // PersonSource::Member.
+    // Neither the name nor the mail of the member has the query ("li"). The other person whose
+    // name has it is not in the chat.
     *fake.directory_users.lock().unwrap() = vec![outsider, member_with_alias.clone()];
     let by_alias = engine.mention_candidates(CHAT, "@li", 10).await.unwrap();
     let names: Vec<&str> = by_alias
         .iter()
         .map(|candidate| candidate.display_name())
         .collect();
-    assert_eq!(names, ["林偉", "Lin Outsider", "Everyone"]);
+    assert_eq!(names, ["林偉", "Everyone"]);
     assert!(
         matches!(&by_alias[0], MentionCandidate::Person(person) if person.source == PersonSource::Member)
     );
-    assert!(!by_alias[0].is_not_in_chat());
-    assert!(by_alias[1].is_not_in_chat());
 
-    // Member with no mail address still matches by query because they belong to the chat,
-    // while an outsider without mail is still filtered out.
+    // A member without a mail address still matches by query because they belong to the chat.
     let outsider_without_mail: User = serde_json::from_value(json!({
         "id": "user-outsider-nomail",
         "displayName": "An Outsider",
@@ -1844,7 +1837,7 @@ async fn chat_members_are_found_by_directory_id_and_alias_without_not_in_chat_ma
     assert_eq!(candidate_names(&by_name), ["林偉", "Everyone"]);
 }
 #[tokio::test]
-async fn chat_member_found_by_alias_comes_before_an_outsider_and_everyone() {
+async fn chat_member_found_by_alias_comes_before_everyone() {
     let fake = Arc::new(Fake::default());
     let member: User = serde_json::from_value(json!({
         "id": "user-every-member",
@@ -1893,11 +1886,8 @@ async fn chat_member_found_by_alias_comes_before_an_outsider_and_everyone() {
         found.as_slice(),
         [
             MentionCandidate::Person(member),
-            MentionCandidate::Person(outsider),
             MentionCandidate::Everyone { .. },
-        ] if member.user_id == "user-every-member"
-            && member.source == PersonSource::Member
-            && outsider.source == PersonSource::NotInChat
+        ] if member.user_id == "user-every-member" && member.source == PersonSource::Member
     ));
 }
 fn confirm_team_thread(engine: &SyncEngine<Handle>) {

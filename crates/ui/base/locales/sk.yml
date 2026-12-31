@@ -2663,7 +2663,6 @@ composer:
     share_contact: "Zdieľať niečie kontaktné informácie"
     channel: "Kanál"
     everyone: "Upozorniť všetkých v chate"
-    not_in_chat: "Nie je v tomto chate"
     suggestions: "Návrhy"
     tag: "Značka"
     team: "Tím"

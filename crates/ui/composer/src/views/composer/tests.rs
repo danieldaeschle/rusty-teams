@@ -4037,9 +4037,7 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
-    fn picking_someone_who_is_not_in_the_chat_offers_to_add_them(cx: &mut TestAppContext) {
-        use gpui_kit::component::WindowExt as _;
-
+    fn someone_who_is_not_in_the_chat_is_not_listed(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let composer = typist.composer.clone();
         typist.act(|_, cx| {
@@ -4056,28 +4054,25 @@ two https://c.d"
                 composer.conversation_id = Some("demo-chat-mara".into())
             });
         });
-        typist.type_text("ask @tobias");
-        typist.press("enter");
-        let text = typist.value();
-        assert!(
-            text.starts_with("ask Tobias") && text.ends_with(' '),
-            "a 1:1 chat gets the plain name: {text}"
-        );
-        assert!(typist.outgoing().mentions.is_empty());
-
-        typist.act(|_, cx| {
-            composer.update(cx, |composer, _| {
-                composer.conversation_id = Some("demo-chat-release".into())
-            })
-        });
-        typist.type_text("and @tobias");
-        let before = typist.value();
-        typist.press("enter");
-        let mut open = false;
-        typist.act(|window, cx| open = window.has_active_dialog(cx));
-        assert!(open, "a group offers to add them");
-        assert_eq!(typist.value(), before, "the typed text stays");
-        assert!(typist.outgoing().mentions.is_empty());
+        for chat in ["demo-chat-mara", "demo-chat-release"] {
+            for (typed, listed) in [("ask @mara", true), ("ask @tobias", false)] {
+                typist.act(|_, cx| {
+                    composer.update(cx, |composer, _| {
+                        composer.conversation_id = Some(chat.into())
+                    })
+                });
+                typist.type_text(typed);
+                let people = typist.cx.update(|cx| {
+                    let popup = composer.read(cx).popup.as_ref().expect("an open picker");
+                    let is_person = |row: &&teams_core::MentionCandidate| {
+                        matches!(row, teams_core::MentionCandidate::Person(_))
+                    };
+                    popup.candidates.iter().filter(is_person).count()
+                });
+                assert_eq!(people, usize::from(listed), "{chat} {typed}");
+                typist.press("secondary-a backspace");
+            }
+        }
     }
 
     #[gpui_kit::test]
@@ -4390,7 +4385,7 @@ two https://c.d"
                 display_name: "Ryan Example".into(),
                 mail: None,
                 job_title: None,
-                source: teams_core::PersonSource::NotInChat,
+                source: teams_core::PersonSource::Directory,
             })
         };
         for (answer, mentions) in [(vec![everyone()], 1), (vec![ryan(), everyone()], 0)] {
