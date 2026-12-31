@@ -1,3 +1,4 @@
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use session::{Method, Request, Session};
 
@@ -16,6 +17,7 @@ const ALERTS_OFF: &str = "false";
 const CLEAR_HISTORY_PROPERTY: &str = "clearHistoryTime";
 const RETENTION_PROPERTY: &str = "retentionHorizonV2";
 const HIDDEN_TIME_PROPERTY: &str = "unpinnedTime";
+const SUGGESTION_QUIET_PROPERTY: &str = "chatScheduleSuggestionSuppressUntil";
 const HISTORY_HIDDEN_TIME_PROPERTY: &str = "historyHiddenTime";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -192,6 +194,17 @@ impl<T: MessageTransport> Conversations<T> {
         .await
     }
 
+    /// No suggestion to send at the start of the other person's working hours until then.
+    pub async fn quiet_send_suggestion(
+        &self,
+        conversation_id: &str,
+        until: DateTime<Utc>,
+    ) -> Result<()> {
+        let until = until.to_rfc3339_opts(SecondsFormat::Millis, true);
+        self.put_property(conversation_id, SUGGESTION_QUIET_PROPERTY, json!(until))
+            .await
+    }
+
     async fn put_property(&self, conversation_id: &str, name: &str, value: Value) -> Result<()> {
         let url = format!(
             "{}/{}/properties?name={name}",
@@ -237,6 +250,11 @@ pub fn clear_history_request(
         ),
         json!({ CLEAR_HISTORY_PROPERTY: cleared_until_ms }),
     )
+}
+
+pub fn send_suggestion_quiet_until(conversation: &Value) -> Option<DateTime<Utc>> {
+    let until = conversation["properties"][SUGGESTION_QUIET_PROPERTY].as_str()?;
+    until.parse().ok()
 }
 
 fn history_cleared_ms(conversation: &Value) -> Option<i64> {

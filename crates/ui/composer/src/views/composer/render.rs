@@ -1175,6 +1175,7 @@ impl Render for Composer {
             .children(self.render_link_preview(cx))
             .children(self.render_app_cards(cx))
             .children(self.render_link_access(cx))
+            .children(self.render_send_suggestion(cx))
             .child(
                 div()
                     .relative()

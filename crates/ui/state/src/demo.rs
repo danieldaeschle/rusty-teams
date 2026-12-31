@@ -2148,6 +2148,22 @@ fn bot_messages() -> Vec<MessageRecord> {
     messages
 }
 
+/// `TEAMS_DEMO_SEND_SUGGESTION`: the other person works tomorrow, not today.
+pub(crate) fn send_suggestion() -> Option<teams_core::SendSuggestion> {
+    std::env::var_os("TEAMS_DEMO_SEND_SUGGESTION")?;
+    let tomorrow = Utc::now().date_naive().succ_opt()?;
+    Some(teams_core::SendSuggestion {
+        hours: graph::MailboxWorkingHours {
+            days: vec![chrono::Datelike::weekday(&tomorrow)],
+            start: chrono::NaiveTime::from_hms_opt(7, 0, 0)?,
+            end: chrono::NaiveTime::from_hms_opt(16, 0, 0)?,
+            time_zone: Some("UTC".to_owned()),
+            locale: None,
+        },
+        quiet_until: None,
+    })
+}
+
 /// A card asking for the full width as Teams documents it, with a stretched bar across it.
 fn full_width_card() -> serde_json::Value {
     let (option, _, percent) = POLL_RESULTS[0];

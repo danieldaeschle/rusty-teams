@@ -5,10 +5,14 @@ use session::{ApiResponse, Method, Request, Scope};
 
 use crate::client::Graph;
 use crate::error::Result;
+use crate::mailbox::{MailboxWorkingHours, parse_working_hours};
 use crate::urls;
 
 const PROFILE_SCOPE: &str = "User.ReadBasic.All";
 const SCHEDULE_SCOPE: &str = "Calendars.Read.Shared";
+const LICENCE_SCOPE: &str = "User.Read";
+/// The service plan of Viva Insights premium, the one Teams web looks for.
+const VIVA_INSIGHTS_PLAN: &str = "b622badb-1b45-48d5-920f-4b27a2c0996c";
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -70,6 +74,22 @@ impl Graph {
     }
 
     pub async fn time_zone_name(&self, mail: &str) -> Result<Option<String>> {
+        Ok(parse_time_zone_name(&self.schedule_of(mail).await?))
+    }
+
+    pub async fn working_hours_of(&self, mail: &str) -> Result<Option<MailboxWorkingHours>> {
+        let schedule = self.schedule_of(mail).await?;
+        Ok(schedule.pointer("/value/0").and_then(parse_working_hours))
+    }
+
+    pub async fn has_viva_insights(&self) -> Result<bool> {
+        let body = self
+            .get(&urls::own_licences(), &Scope::graph(LICENCE_SCOPE))
+            .await?;
+        Ok(includes_viva_insights(&body))
+    }
+
+    async fn schedule_of(&self, mail: &str) -> Result<Value> {
         let body = schedule_body(mail, Utc::now());
         let answer = self
             .session()
@@ -78,7 +98,7 @@ impl Graph {
                 &Scope::graph(SCHEDULE_SCOPE),
             )
             .await?;
-        Ok(parse_time_zone_name(&answer.body))
+        Ok(answer.body)
     }
 }
 
@@ -130,6 +150,16 @@ pub(crate) fn parse_mail(body: &Value) -> Option<String> {
         .map(str::trim)
         .find(|address| !address.is_empty())
         .map(str::to_owned)
+}
+
+fn includes_viva_insights(body: &Value) -> bool {
+    let licences = body["value"].as_array().into_iter().flatten();
+    licences
+        .filter_map(|licence| licence["servicePlans"].as_array())
+        .flatten()
+        .any(|plan| {
+            plan["servicePlanId"] == VIVA_INSIGHTS_PLAN && plan["provisioningStatus"] == "Success"
+        })
 }
 
 fn parse_time_zone_name(body: &Value) -> Option<String> {
@@ -245,6 +275,22 @@ mod tests {
             json!({"dateTime": "2026-10-09T12:00:00", "timeZone": "UTC"})
         );
         assert_eq!(body["endTime"]["dateTime"], "2026-10-09T13:00:00");
+    }
+
+    #[test]
+    fn viva_insights_counts_only_when_it_is_set_up() {
+        let licences = |status: &str| {
+            json!({"value": [
+                {"servicePlans": []},
+                {"servicePlans": [
+                    {"servicePlanId": "other", "provisioningStatus": "Success"},
+                    {"servicePlanId": VIVA_INSIGHTS_PLAN, "provisioningStatus": status},
+                ]},
+            ]})
+        };
+        assert!(includes_viva_insights(&licences("Success")));
+        assert!(!includes_viva_insights(&licences("Disabled")));
+        assert!(!includes_viva_insights(&json!({})));
     }
 
     #[test]

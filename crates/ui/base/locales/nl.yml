@@ -1427,6 +1427,8 @@ contacts:
 search_page:
   did_you_mean: "Bedoelde u %{suggestion}?"
 composer:
+  schedule:
+    suggestion: "Een bericht verzenden wanneer hun werkuren beginnen op %{day} om %{time}?"
   apps:
     title: "Apps"
     back: "Terug"

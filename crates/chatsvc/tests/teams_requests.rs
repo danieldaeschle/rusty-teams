@@ -414,6 +414,9 @@ async fn chats_are_marked_as_teams_does() {
     };
     check("hide a chat, time", time);
     check("hide a chat, history", history);
+    let monday = "2026-10-12T06:00:00Z".parse().unwrap();
+    (conversations.quiet_send_suggestion(CHAT, monday).await).unwrap();
+    check("no suggested send time for a while", &recorder.only());
 }
 
 #[tokio::test]

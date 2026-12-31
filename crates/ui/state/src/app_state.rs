@@ -399,6 +399,7 @@ pub struct AppState {
     pub copilot_refused: bool,
     /// Whether the licence includes Copilot: what Teams last said, `None` before it ever did.
     pub copilot_licence: Option<bool>,
+    pub send_suggestions: crate::send_suggestion::SendSuggestions,
     pub directory: Directory,
     pub collapsed: HashSet<String>,
     pub expanded_lists: HashSet<String>,
@@ -1022,6 +1023,7 @@ impl AppState {
             mode,
             copilot_refused: false,
             copilot_licence,
+            send_suggestions: Default::default(),
             directory: Directory::default(),
             collapsed: HashSet::new(),
             expanded_lists: HashSet::new(),

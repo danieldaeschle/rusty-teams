@@ -1442,6 +1442,8 @@ contacts:
 search_page:
   did_you_mean: "¿Quiso decir %{suggestion}?"
 composer:
+  schedule:
+    suggestion: "¿Desea enviar un mensaje cuando su horario laboral comience el %{day} a las %{time}?"
   apps:
     title: "Aplicaciones"
     back: "Atrás"

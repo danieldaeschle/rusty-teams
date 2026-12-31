@@ -49,6 +49,7 @@ pub use post::{
 };
 mod rule;
 mod schedule;
+pub mod send_suggestion;
 mod slash;
 mod table;
 
@@ -348,6 +349,7 @@ pub struct Composer {
     scheduled_files: Vec<(u64, teams_core::UploadedFile)>,
     scheduling_for: Option<String>,
     scheduling_thread: Option<String>,
+    drawn_suggestion: send_suggestion::DrawnSuggestion,
     /// The subject of a post draft just loaded, until the view has put it in its field.
     restored_subject: Option<Option<String>>,
     /// With the pictures in it and the places of those still loading.
@@ -450,6 +452,7 @@ impl Composer {
             cx.notify();
         });
         let image_observer = cx.observe(&app, |this, _, cx| {
+            this.follow_send_suggestion(cx);
             if this.link_image_pending(cx) || this.missing_pictures(cx).next().is_some() {
                 cx.notify();
             }
@@ -543,6 +546,7 @@ impl Composer {
             scheduled_files: Vec::new(),
             scheduling_for: None,
             scheduling_thread: None,
+            drawn_suggestion: Default::default(),
             restored_subject: None,
             draft_before_edit: None,
             pending_anchors: HashMap::new(),
@@ -621,6 +625,7 @@ impl Composer {
             self.update_slash(cx);
             self.update_link_preview(cx);
             self.schedule_draft_save(cx);
+            self.ask_send_suggestion(cx);
             self.schedule_spellcheck(true, cx);
             cx.emit(ComposerEvent::Edited);
         }
@@ -1884,6 +1889,7 @@ impl Composer {
         let Some(outgoing) = self.outgoing(cx) else {
             return;
         };
+        self.put_suggestion_away(self.suggested_send_time(cx), cx);
         self.typing.reset();
         self.load_draft(Draft::default(), InputContent::new(""), window, cx);
         self.mention_inputs.clear();

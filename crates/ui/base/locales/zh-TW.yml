@@ -2766,6 +2766,7 @@ composer:
     blocked_new_chat: "尚未支援在新建聊天中排程"
     blocked_notes: "您的私人空間不支援排程傳送"
     blocked_read_only: "唯讀模式"
+    suggestion: "是否在工作時間於 %{day} %{time} 開始時傳送訊息?"
     confirm: "排程"
     custom: "自訂..."
     send: "排程傳送"

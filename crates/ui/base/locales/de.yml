@@ -2766,6 +2766,7 @@ composer:
     blocked_new_chat: "In einem neuen Chat noch nicht verfügbar"
     blocked_notes: "In Ihren Notizen nicht verfügbar"
     blocked_read_only: "Schreibgeschützter Modus"
+    suggestion: "Eine Nachricht senden, wenn ihre Arbeitszeit am %{day} um %{time} beginnt?"
     confirm: "Planen"
     custom: "Benutzerdefiniert..."
     send: "Sendeplanung"

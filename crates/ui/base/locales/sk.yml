@@ -2766,6 +2766,7 @@ composer:
     blocked_new_chat: "Zatiaľ nie je dostupné v novom chate"
     blocked_notes: "Nie je dostupné v poznámkach"
     blocked_read_only: "Režim iba na čítanie"
+    suggestion: "Chcete odoslať správu, keď ich pracovný čas začína v %{day} o %{time}?"
     confirm: "Naplánovať"
     custom: "Vlastné..."
     send: "Naplánovať odoslanie"

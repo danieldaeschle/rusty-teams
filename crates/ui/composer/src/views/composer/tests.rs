@@ -6194,6 +6194,76 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_time_is_suggested_while_the_other_person_does_not_work(cx: &mut TestAppContext) {
+        use super::ComposerEvent;
+        use chrono::Datelike as _;
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        let (handle, composer) = demo_composer(cx);
+        let chat = "demo-chat-mara";
+        let tomorrow = chrono::Utc::now().date_naive().succ_opt().unwrap();
+        let known = teams_core::SendSuggestion {
+            hours: graph::MailboxWorkingHours {
+                days: vec![tomorrow.weekday()],
+                start: chrono::NaiveTime::from_hms_opt(7, 0, 0).unwrap(),
+                end: chrono::NaiveTime::from_hms_opt(16, 0, 0).unwrap(),
+                time_zone: Some("UTC".to_owned()),
+                locale: None,
+            },
+            quiet_until: None,
+        };
+        let answer = teams_core::SendSuggestionAnswer::Known(known);
+        let app = cx.update(|cx| composer.read(cx).app.clone());
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation(chat, window, cx);
+                composer.set_text("Can you look at the plan?", window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let redrawn = Rc::new(Cell::new(false));
+        let redraws = redrawn.clone();
+        let _redraws = cx.update(|cx| cx.observe(&composer, move |_, _| redraws.set(true)));
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.send_suggestions.keep(chat, answer);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        assert!(redrawn.get(), "the answer came after the last key press");
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let events = sent.clone();
+        let _events = cx.update(|cx| {
+            cx.subscribe(&composer, move |_, event: &ComposerEvent, _| {
+                if let ComposerEvent::Schedule { send_at, .. } = event {
+                    events.borrow_mut().push(*send_at);
+                }
+            })
+        });
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation(chat, window, cx);
+                composer.set_text("Hi", window, cx);
+                assert_eq!(composer.suggested_send_time(cx), None);
+                composer.set_text("Can you look at the plan?", window, cx);
+                let at = composer.suggested_send_time(cx).expect("a time");
+                assert_eq!(at.with_timezone(&chrono::Utc).date_naive(), tomorrow);
+                composer.schedule_at(at, window, cx);
+                composer.fail_schedule(cx);
+                assert_eq!(composer.suggested_send_time(cx), Some(at));
+                composer.submit_current(window, cx);
+                composer.set_text("And the other one too?", window, cx);
+                assert_eq!(composer.suggested_send_time(cx), None);
+            });
+        })
+        .unwrap();
+        assert_eq!(sent.borrow().len(), 1);
+    }
+
+    #[gpui_kit::test]
     fn an_edit_takes_its_own_attachments_and_gives_those_of_the_draft_back(
         cx: &mut TestAppContext,
     ) {

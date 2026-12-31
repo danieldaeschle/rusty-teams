@@ -93,6 +93,7 @@ pub mod scheduled;
 pub mod scheduled_rows;
 pub mod search_page;
 pub mod section_actions;
+pub mod send_suggestion;
 pub mod sensitivity_labels;
 pub mod settings_section;
 pub mod share_outlook;

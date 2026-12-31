@@ -237,7 +237,12 @@ impl Composer {
         }
     }
 
-    fn schedule_at(&mut self, at: DateTime<Local>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn schedule_at(
+        &mut self,
+        at: DateTime<Local>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.scheduling.is_some() || self.schedule_blocker(cx).is_some() {
             return;
         }
@@ -245,6 +250,8 @@ impl Composer {
             cx.notify();
             return;
         }
+        let suggested = self.suggested_send_time(cx).filter(|time| *time != at);
+        self.put_suggestion_away(suggested, cx);
         self.importance = store::MessageImportance::Normal;
         // As in Teams, a time takes back "thread and channel".
         self.share_in_main = false;
