@@ -1117,6 +1117,10 @@ impl AppState {
                 self.tell_together_scene(news, cx);
                 return;
             }
+            CallUpdate::TogetherSeats(seats) => {
+                self.seat_together(seats, cx);
+                return;
+            }
             CallUpdate::InviteFailed(mris)
                 if mris
                     .iter()
@@ -4350,6 +4354,20 @@ mod tests {
         choose(cx, CallLayout::Together);
         assert_eq!(after(cx, 30), CallLayout::Together);
         assert_eq!(after(cx, 20), CallLayout::Gallery);
+
+        // This bot has no wide picture, so the content makes room for the scene.
+        choose(cx, CallLayout::Together);
+        app.update(cx, |state, cx| {
+            let bot = calling::RosterEntry {
+                mri: calling::together::TOGETHER_BOT_MRI.into(),
+                ..Default::default()
+            };
+            state.apply_call_update(7, CallUpdate::Roster(vec![bot]), cx);
+            let sharer = Some("8:orgid:a".to_owned());
+            state.apply_call_update(7, CallUpdate::ScreenShare(sharer), cx);
+        });
+        assert_eq!(after(cx, 1), CallLayout::Gallery);
+        assert_eq!(after(cx, 50), CallLayout::Together);
     }
 
     fn guest(mri: &str, name: &str, in_lobby: bool, spotlit: bool) -> calling::RosterEntry {

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use calling::CameraDevice;
 use calling::call::VideoReport;
 use calling::timeline::TimelineEntry;
-use calling::together::{TOGETHER_BOT_MRI, TogetherNews};
+use calling::together::{Seat, Seats, TOGETHER_BOT_MRI, TOGETHER_PANORAMA, TogetherNews};
 use calling::video_frame::surface_from_i420;
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
@@ -418,6 +418,7 @@ fn roster_of(people: &[Person], cameras: usize) -> Vec<RosterEntry> {
             limits: demo_limits(index),
             organizer: false,
             together_for_all: None,
+            has_panorama: false,
         })
         .collect()
 }
@@ -539,6 +540,43 @@ fn publish_together_picture(control: &CallControl, tick: u32) {
     if let Some(surface) = surface_from_i420(frame, key.max_width(), false) {
         control.video.publish_surface(key, surface);
     }
+    let (width, height) = (1280u32, 192u32);
+    let bgra = (0..height)
+        .flat_map(|y| (0..width).map(move |x| [90 + (x / 16) as u8, 70 + (y / 4) as u8, 60, 255]))
+        .flatten()
+        .collect();
+    let wide = VideoPicture {
+        width,
+        height,
+        bgra,
+    };
+    (control.video).publish(VideoKey::Person(TOGETHER_PANORAMA.to_owned()), wide);
+}
+
+/// The people in two rows, the later ones in front.
+fn demo_seats(people: &[Person]) -> Seats {
+    let row = |left: f32, top: f32, width: f32, height: f32, step: f32| {
+        move |(index, mri): (usize, String)| Seat {
+            mri,
+            left: left + step * index as f32,
+            top,
+            width,
+            height,
+        }
+    };
+    let everyone = std::iter::once(DEMO_OWN_MRI.to_owned())
+        .chain(people.iter().map(|(mri, _)| mri.clone()))
+        .take(8)
+        .collect::<Vec<_>>();
+    let (back, front) = everyone.split_at(everyone.len() / 2);
+    let scene = (back.iter().cloned().enumerate())
+        .map(row(0.1, 0.1, 0.24, 0.42, 0.2))
+        .chain((front.iter().cloned().enumerate()).map(row(0.02, 0.5, 0.26, 0.46, 0.23)))
+        .collect();
+    let panorama = (everyone.iter().cloned().enumerate())
+        .map(row(0.01, 0.1, 0.12, 0.88, 0.123))
+        .collect();
+    Seats { scene, panorama }
 }
 
 fn publish_demo_video(
@@ -909,7 +947,15 @@ async fn speak_until_hangup(
                     for callee in callees {
                         roster.push(RosterEntry { mri: callee.mri, display_name: callee.display_name, role: Some(MeetingRole::Attendee), ..RosterEntry::default() });
                     }
+                    let bot = roster.iter_mut().find(|entry| entry.mri == TOGETHER_BOT_MRI);
+                    let seats = bot.map(|bot| {
+                        bot.has_panorama = true;
+                        demo_seats(&people)
+                    });
                     control.send(CallUpdate::Roster(roster.clone()));
+                    if let Some(seats) = seats {
+                        control.send(CallUpdate::TogetherSeats(seats));
+                    }
                 }
                 Some(CallCommand::Merge { callee, .. }) => {
                     roster.push(RosterEntry { mri: callee.mri, display_name: callee.display_name, ..RosterEntry::default() });

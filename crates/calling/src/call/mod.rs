@@ -153,7 +153,8 @@ use crate::software_audio::{SoftwareAudio, SoftwareAudioPlan};
 use crate::state::{CallSignal, CallState};
 use crate::timeline::{Timeline, TimelineEntry};
 use crate::together::{
-    TOGETHER_BOT_MRI, TOGETHER_DATA_ID, TogetherNews, parse_together_message, select_scene_message,
+    SeatChange, SeatPlan, TOGETHER_BOT_MRI, TOGETHER_DATA_ID, TOGETHER_PANORAMA, TogetherNews,
+    parse_together_message, seat_mapping_message, select_scene_message,
 };
 use crate::transfer::{Replacement, TransferEvent, TransferTarget};
 use crate::trouter_events::{

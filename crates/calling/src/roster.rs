@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use crate::together::{TOGETHER_BOT_MRI, TOGETHER_STATE};
+use crate::together::{
+    Compositions, PANORAMA_LABEL, TOGETHER_BOT_MRI, TOGETHER_PANORAMA, TOGETHER_STATE,
+};
 use serde_json::{Value, json};
 
 use crate::recording::CONSENT_STATE;
@@ -224,6 +226,9 @@ pub struct Member {
     pub(crate) confirmed_at: u64,
     pub audio_sources: Vec<u32>,
     pub video_source: Option<u32>,
+    /// The wide picture of the together mode bot.
+    pub panorama_source: Option<u32>,
+    pub compositions: Compositions,
     pub screen_source: Option<u32>,
     pub screen_streams: Vec<ScreenStream>,
     pub(crate) content_shares: Vec<AnnouncedShare>,
@@ -268,6 +273,8 @@ pub struct RosterEntry {
     pub limits: AttendeeLimits,
     /// On the together mode bot: who applied together mode for everyone.
     pub together_for_all: Option<String>,
+    /// The together mode bot also sends the wide picture.
+    pub has_panorama: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -326,6 +333,7 @@ impl Roster {
                 role: member.role,
                 limits: member.limits.clone(),
                 together_for_all: member.together_for_all.clone(),
+                has_panorama: member.panorama_source.is_some(),
             })
             .collect()
     }
@@ -877,7 +885,14 @@ impl Roster {
         self.members
             .iter()
             .filter(|member| member.mri != own_mri && !member.in_lobby)
-            .filter_map(|member| Some((member.mri.clone(), member.video_source?)))
+            .flat_map(|member| {
+                let panorama = member.panorama_source;
+                (member
+                    .video_source
+                    .map(|source| (member.mri.clone(), source)))
+                .into_iter()
+                .chain(panorama.map(|source| (TOGETHER_PANORAMA.to_owned(), source)))
+            })
             .collect()
     }
 
@@ -1259,6 +1274,20 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
                 .then(|| sending_source(&in_call, VIDEO))
                 .flatten()
         },
+        panorama_source: if has_endpoints {
+            (mri == TOGETHER_BOT_MRI)
+                .then(|| sending_source(&in_call, PANORAMA_LABEL))
+                .flatten()
+        } else {
+            previous.and_then(|member| member.panorama_source)
+        },
+        compositions: if has_endpoints {
+            Compositions::parse(&endpoints)
+        } else {
+            previous
+                .map(|member| member.compositions)
+                .unwrap_or_default()
+        },
         screen_source: if !has_endpoints {
             (!on_hold)
                 .then(|| previous.and_then(|member| member.screen_source))
@@ -1544,6 +1573,7 @@ fn sending_source(in_call: &[&&Value], stream_type: &str) -> Option<u32> {
         })
         .filter(|stream| {
             let kind = match stream["type"].as_str() {
+                _ if stream["label"] == PANORAMA_LABEL => Some(PANORAMA_LABEL),
                 Some(VIDEO) if stream["label"].as_str().is_some_and(is_screen_type) => Some(SCREEN),
                 Some(kind) if is_screen_type(kind) => Some(SCREEN),
                 kind => kind,
@@ -2489,21 +2519,46 @@ mod tests {
             .values_mut()
             .next()
             .unwrap();
-        (endpoint["call"]["mediaStreams"].as_array_mut().unwrap())
-            .push(json!({"type": "data", "label": "data", "sourceId": 427}));
+        let streams = endpoint["call"]["mediaStreams"].as_array_mut().unwrap();
+        streams[1]["direction"] = json!("sendonly");
+        streams.push(json!({"type": "data", "label": "data", "sourceId": 429}));
+        bot["endpoints"]["wide"] = json!({
+            "call": {"mediaStreams": [{
+                "type": "xvideo", "label": "panoramic-video", "sourceId": 428, "direction": "sendonly",
+            }]},
+            "endpointMetadata": {"mediaCompositionBot": {"compositions": [
+                {"compositionType": "Audience", "label": "main-video", "id": 7},
+                {"compositionType": "Audience", "label": "panoramic-video", "id": 8},
+            ]}},
+        });
         bot["publishedStates"] = json!([{
             "stateType": "togetherMode", "stateId": "t-1", "typeRank": 1,
             "content": {"pinningUserMri": "8:orgid:ana"},
         }]);
         roster.apply(&delta(json!({TOGETHER_BOT_MRI: bot})));
         let bot = roster.together_bot().unwrap();
-        assert_eq!(bot.data_source, Some(427));
+        assert_eq!(bot.data_source, Some(429));
         assert_eq!(bot.together_for_all.as_deref(), Some("8:orgid:ana"));
+        assert_eq!(
+            (bot.video_source, bot.panorama_source),
+            (Some(427), Some(428))
+        );
+        assert_eq!(
+            (bot.compositions.scene, bot.compositions.panorama),
+            (Some(7), Some(8))
+        );
+        assert_eq!(
+            roster.video_candidates("8:orgid:me"),
+            [
+                (TOGETHER_BOT_MRI.to_owned(), 427),
+                (TOGETHER_PANORAMA.to_owned(), 428)
+            ]
+        );
 
         let reduced = json!({"version": 2, "state": "active", "details": {"displayName": ""}});
         roster.apply(&delta(json!({TOGETHER_BOT_MRI: reduced})));
         let bot = roster.together_bot().unwrap();
-        assert_eq!(bot.data_source, Some(427));
+        assert_eq!(bot.data_source, Some(429));
         assert!(bot.together_for_all.is_some());
 
         let without = participant("", 3, "active", false, 426);

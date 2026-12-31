@@ -7,11 +7,14 @@ use app_call::views::rename_self::EDITED_MARK;
 use app_call_model::caption_style::{CaptionHeight, CaptionSize};
 use app_call_model::demo::{demo_options, demo_rooms};
 use calling::captions::{CaptionEntry, CaptionIdSource, CaptionState};
+use calling::together::{Seat, Seats, TOGETHER_BOT_MRI, TOGETHER_PANORAMA};
 use calling::{
     CallCommand, CallUpdate, MeetingCapability, MeetingRole, RaisedHand, Replacement, RosterEntry,
+    VideoKey, VideoPicture,
 };
 use gpui_kit::{
-    AccessibleAction, AppContext as _, Entity, TestAppContext, VisualTestContext, px, size,
+    AccessibleAction, AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point,
+    px, size,
 };
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -339,6 +342,104 @@ fn two_spotlighted_people_are_read_with_their_badges(cx: &mut TestAppContext) {
         }
     });
     assert_eq!(nodes(&mut window.visual, "Image", "Spotlight").len(), 2);
+}
+
+/// A meeting in Together mode: Jonas with a camera on the left, Mara without one on the right.
+fn together_meeting() -> ActiveCall {
+    let mut call = organized_meeting();
+    call.people_open = false;
+    call.model.together.shown = true;
+    let mut roster: Vec<RosterEntry> = (call.model.tiles.iter())
+        .map(|tile| RosterEntry {
+            has_video: tile.has_video,
+            muted: tile.muted,
+            ..person(&tile.mri, &tile.name)
+        })
+        .collect();
+    roster.push(RosterEntry {
+        has_panorama: true,
+        ..person(TOGETHER_BOT_MRI, "")
+    });
+    call.model.apply(CallUpdate::Roster(roster));
+    let seat = |mri: &str, left| Seat {
+        mri: mri.into(),
+        left,
+        top: 0.2,
+        width: 0.4,
+        height: 0.6,
+    };
+    let seats = vec![seat("8:orgid:jonas", 0.), seat("8:orgid:mara", 0.6)];
+    call.model.together.seats = Seats {
+        scene: seats.clone(),
+        panorama: seats,
+    };
+    call
+}
+
+fn show_scene(window: &mut CallWindow) {
+    change(&mut window.visual, &window.app, |state, cx| {
+        let call = state.call.as_mut().unwrap();
+        for (sender, height) in [(TOGETHER_BOT_MRI, 360), (TOGETHER_PANORAMA, 96)] {
+            let picture = VideoPicture::solid(640, height, 17, 31, 53);
+            (call.video).publish(VideoKey::Person(sender.into()), picture);
+        }
+        call.pictures.apply(&call.video, cx);
+        cx.notify();
+    });
+    collect(&mut window.visual, None);
+}
+
+const JONAS_LABEL: &str = "seat-label-8:orgid:jonas";
+const MARA_LABEL: &str = "seat-label-8:orgid:mara";
+
+#[gpui_kit::test]
+fn the_scene_names_who_speaks_and_who_is_under_the_pointer(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, together_meeting(), 1700.);
+    show_scene(&mut window);
+    assert_eq!(nodes(&mut window.visual, "Group", "Jonas Ortega").len(), 1);
+    assert!(nodes(&mut window.visual, "Group", "Mara Lindqvist, Muted").is_empty());
+    assert!(window.visual.debug_bounds(JONAS_LABEL).is_none());
+
+    let scene = window.visual.debug_bounds("call-together").unwrap();
+    let on_jonas = scene.origin + point(scene.size.width * 0.2, scene.size.height * 0.6);
+    window
+        .visual
+        .simulate_mouse_move(on_jonas, None, Modifiers::default());
+    collect(&mut window.visual, None);
+    let label = window.visual.debug_bounds(JONAS_LABEL).unwrap();
+    assert!(scene.contains(&label.origin) && scene.contains(&label.bottom_right()));
+    assert!((label.center().x - on_jonas.x).abs() < px(2.));
+
+    let outside = scene.origin + point(scene.size.width * 0.5, scene.size.height * 0.6);
+    window
+        .visual
+        .simulate_mouse_move(outside, None, Modifiers::default());
+    collect(&mut window.visual, None);
+    assert!(window.visual.debug_bounds(JONAS_LABEL).is_none());
+    window.apply(CallUpdate::Speakers(vec!["8:orgid:jonas".into()]));
+    collect(&mut window.visual, None);
+    assert!(window.visual.debug_bounds(JONAS_LABEL).is_some());
+}
+
+#[gpui_kit::test]
+fn the_wide_picture_lies_above_the_shared_content(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut call = together_meeting();
+    let sharer = "8:orgid:jonas".to_owned();
+    call.model.apply(CallUpdate::ScreenShare(Some(sharer)));
+    call.model.toggle_pin("8:orgid:mara");
+    let mut window = CallWindow::open(cx, call, 1700.);
+    show_scene(&mut window);
+    let wide = window.visual.debug_bounds("call-together").unwrap();
+    assert!(wide.size.width > wide.size.height * 6.);
+    let content = "shell/islands/main/call-stage/share-content";
+    let content = window.visual.debug_bounds(content).unwrap();
+    assert!(content.top() >= wide.bottom(), "{content:?} {wide:?}");
+    assert!(content.size.height > wide.size.height);
+    let mara = "Mara Lindqvist, Muted, Pinned";
+    assert_eq!(nodes(&mut window.visual, "Group", mara).len(), 1);
+    assert!(window.visual.debug_bounds(MARA_LABEL).is_some());
 }
 
 #[gpui_kit::test]

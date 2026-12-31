@@ -827,6 +827,7 @@ impl CallModel {
             | CallUpdate::MeetingOptionsSaved(_)
             | CallUpdate::WhiteboardUrl(_)
             | CallUpdate::TogetherScene(_)
+            | CallUpdate::TogetherSeats(_)
             | CallUpdate::BreakoutMove(_)
             | CallUpdate::ReplacementLink(_)
             | CallUpdate::TransferResult { .. }
@@ -1362,7 +1363,7 @@ impl CallModel {
     }
 
     pub fn effective_layout(&self) -> CallLayout {
-        if self.shows_together() {
+        if self.shows_together() || self.shows_panorama() {
             return CallLayout::Together;
         }
         let people = match self.view.layout {
@@ -1950,6 +1951,7 @@ mod tests {
             role: None,
             limits: AttendeeLimits::default(),
             together_for_all: None,
+            has_panorama: false,
         }
     }
 

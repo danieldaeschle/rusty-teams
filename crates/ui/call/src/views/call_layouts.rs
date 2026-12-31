@@ -3,7 +3,7 @@ use std::time::Instant;
 use app_ui_kit::render::elements::emoji_text;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_text};
 use calling::VideoKey;
-use calling::together::TOGETHER_BOT_MRI;
+use calling::together::{TOGETHER_BOT_MRI, TOGETHER_PANORAMA};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -20,12 +20,14 @@ use super::avatar::person_avatar;
 use super::call_organizer::render_focus_stage;
 use super::call_view::{own_tile, person_tile, picture_filling};
 use super::rename_self::{edited_mark, spoken_name};
+use super::together_seats::seat_layer;
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{
     ActiveCall, CallLayout, CallModel, GRID_PADDING, PAGER_HEIGHT, STRIP_GAP, SpeakerSplit,
     StripSplit, TILE_GAP, Tile, TileSize, beside_content, gallery_page, gallery_page_grid,
-    measured_stage, own_on_top_width, shown_bubbles, speaker_split, strip_split,
+    measured_stage, own_on_top_width, panorama_size, scene_size, shown_bubbles, speaker_split,
+    strip_split,
 };
 use crate::i18n::{tr, tr_with};
 use crate::theme;
@@ -711,25 +713,83 @@ fn content_aside_body(
         .into_any_element()
 }
 
-fn together_body(call: &ActiveCall, now: Instant) -> AnyElement {
-    let key = VideoKey::Person(TOGETHER_BOT_MRI.to_owned());
-    let title = tr("calls.together.title");
+fn together_picture(
+    state: &AppState,
+    call: &ActiveCall,
+    now: Instant,
+    size: (f32, f32),
+    wide: bool,
+) -> AnyElement {
+    let sender = if wide {
+        TOGETHER_PANORAMA
+    } else {
+        TOGETHER_BOT_MRI
+    };
+    let key = VideoKey::Person(sender.to_owned());
+    let seats = &call.model.together.seats;
+    let seats = if wide { &seats.panorama } else { &seats.scene };
     let picture = match call.pictures.live(&key, now) {
         Some(image) => picture_filling(image)
             .object_fit(ObjectFit::Contain)
             .into_any_element(),
         None => Spinner::new().into_any_element(),
     };
+    let seated = call.pictures.live(&key, now).is_some();
     h_flex()
         .id("call-together")
         .debug_selector(|| "call-together".into())
-        .group_named(title)
-        .absolute()
-        .inset_0()
-        .p(px(GRID_PADDING))
+        .group_named(tr("calls.together.title"))
+        .relative()
+        .flex_none()
+        .w(px(size.0))
+        .h(px(size.1))
         .items_center()
         .justify_center()
         .child(picture)
+        .when(seated, |scene| {
+            scene.child(seat_layer(state, &call.model, seats, size, wide, now))
+        })
+        .into_any_element()
+}
+
+fn together_body(
+    state: &AppState,
+    call: &ActiveCall,
+    now: Instant,
+    place: (f32, f32),
+) -> AnyElement {
+    h_flex()
+        .absolute()
+        .inset_0()
+        .items_center()
+        .justify_center()
+        .child(together_picture(state, call, now, scene_size(place), false))
+        .into_any_element()
+}
+
+/// The shared content below the wide picture of the scene.
+fn share_with_panorama(
+    state: &AppState,
+    call: &ActiveCall,
+    now: Instant,
+    share: AnyElement,
+    stage: (f32, f32),
+) -> AnyElement {
+    v_flex()
+        .id("call-share-body")
+        .absolute()
+        .inset_0()
+        .p(px(GRID_PADDING))
+        .gap(px(STRIP_GAP))
+        .items_center()
+        .child(together_picture(
+            state,
+            call,
+            now,
+            panorama_size(stage),
+            true,
+        ))
+        .child(h_flex().flex_1().min_h_0().w_full().child(share))
         .into_any_element()
 }
 
@@ -768,11 +828,14 @@ pub(super) fn stage_region(
         && !(share_stage.is_some() && layout == CallLayout::Content);
     let body = match (hold, share_stage) {
         (Some(hold), _) => v_flex().absolute().inset_0().child(hold).into_any_element(),
+        (None, Some(share)) if !aside && layout == CallLayout::Together => {
+            share_with_panorama(state, call, now, share, stage)
+        }
         (None, Some(share)) if !aside => share_body(app, state, model, now, share, layout, stage),
         (None, share) => {
             let people = match layout {
                 CallLayout::Speaker => speaker_body(app, state, model, now, people_stage),
-                CallLayout::Together => together_body(call, now),
+                CallLayout::Together => together_body(state, call, now, people_stage),
                 _ => gallery_body(app, state, model, now, people_stage),
             };
             match share {
