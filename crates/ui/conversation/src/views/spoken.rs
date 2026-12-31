@@ -101,6 +101,21 @@ fn content(row: &MessageRow, cards: Vec<String>, directory: &Directory) -> Strin
     ])
 }
 
+/// What the message itself says, without the message it answers.
+pub(super) fn own_words(row: &MessageRow) -> String {
+    let own = row.blocks.iter();
+    let own: Vec<Block> = own
+        .filter(|block| !matches!(block, Block::Reply { .. }))
+        .cloned()
+        .collect();
+    let words = blocks_words(&own);
+    if !words.is_empty() {
+        return words;
+    }
+    let names = row.files.iter().map(|file| file.name.clone());
+    joined(names.chain(row.images.iter().map(image_label)))
+}
+
 pub(super) fn replied_label(replied: &RepliedIn) -> String {
     let intro = tr("state.replies.replied_in_thread");
     format!("{intro} {}", replied.preview)
@@ -266,6 +281,19 @@ mod tests {
             cards.map(Option::unwrap_or_default).collect(),
             &Directory::default(),
         )
+    }
+
+    #[test]
+    fn a_reply_is_named_by_its_own_words() {
+        let _english = locale_test_lock();
+        let quoted = "<blockquote itemtype=\"http://schema.skype.com/Reply\" itemid=\"1\">\
+                      <strong>Ann</strong><p>Lunch?</p></blockquote>";
+        let mut row = row_of(&format!("{quoted}<p>Sure</p>"));
+        assert!(matches!(row.blocks[0], Block::Reply { .. }));
+        assert_eq!(own_words(&row), "Sure");
+        row.blocks.truncate(1);
+        row.images = vec![picture("image")];
+        assert_eq!(own_words(&row), "Image");
     }
 
     fn row_of(html: &str) -> MessageRow {

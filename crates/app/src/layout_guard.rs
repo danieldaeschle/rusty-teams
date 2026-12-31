@@ -822,7 +822,7 @@ pub(crate) mod frames {
         mount_with(cx, false)
     }
 
-    fn mount_with(
+    pub(crate) fn mount_with(
         cx: &mut TestAppContext,
         agent_api: bool,
     ) -> (gpui_kit::AnyWindowHandle, Entity<AppState>) {

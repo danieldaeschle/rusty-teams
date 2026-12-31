@@ -128,6 +128,7 @@ impl ConversationView {
         self.opened_offline = state.engine.is_none() && !state.mode.demo;
         self.refresh_agent_runs(cx);
         self.refresh_reaction_pills(cx);
+        self.say_what_agents_ask_after_opening(cx);
         self.sync_generation += 1;
         self.reset_channel_tabs(cx);
         self.reset_recap(cx);

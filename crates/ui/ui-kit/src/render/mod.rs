@@ -29,4 +29,4 @@ pub use elements::{
 pub use selectable::paint_inline_image;
 pub(crate) use selectable::{paint_inline_frames, round_length};
 pub use spoken_blocks::blocks_words;
-pub use spoken_links::has_links;
+pub use spoken_links::{has_links, hidden_addresses};

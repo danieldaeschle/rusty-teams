@@ -3,6 +3,7 @@ use std::rc::Rc;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
+use crate::spoken::{SpokenControl as _, joined, read_text};
 use crate::theme;
 use app_base::ui_locale::tr;
 
@@ -24,33 +25,51 @@ pub struct ReactionPill {
     pub label: String,
     /// The proposed text of an edit, shown in full under the label.
     pub new_text: Option<String>,
+    /// How the message starts, which tells the buttons of several messages apart.
+    pub message: String,
     pub accept: PillAction,
     pub discard: PillAction,
 }
 
-fn pill_link(id: String, label: String, color: Hsla, action: PillAction) -> Stateful<Div> {
+impl ReactionPill {
+    fn words(&self) -> String {
+        format!("{}: {}", self.agent, self.label)
+    }
+}
+
+fn pill_link(
+    id: String,
+    label: String,
+    asked: String,
+    color: Hsla,
+    action: PillAction,
+) -> Stateful<Div> {
     div()
         .id(ElementId::Name(id.into()))
+        .button_named(joined([label.clone(), asked]))
         .flex_none()
         .cursor_pointer()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color)
         .hover(|link| link.underline())
         .child(label)
-        .on_click(move |_, window, cx| action(window, cx))
+        .on_press(move |_, window, cx| action(window, cx))
 }
 
 fn pill_links(pill: &ReactionPill, key: &str) -> [Stateful<Div>; 2] {
+    let asked = joined([pill.words(), pill.message.clone()]);
     [
         pill_link(
             format!("reaction-accept-{key}"),
             tr("notify.accept"),
+            asked.clone(),
             theme::accent_text(),
             pill.accept.clone(),
         ),
         pill_link(
             format!("reaction-discard-{key}"),
             tr("proposal.discard"),
+            asked,
             theme::text_muted(),
             pill.discard.clone(),
         ),
@@ -72,10 +91,9 @@ pub fn reaction_pill(pill: ReactionPill, key: &str) -> Div {
         .text_size(px(PILL_TEXT_SIZE))
         .debug_selector(|| REACTION_PILL.into())
         .child(
-            div()
+            read_text(format!("reaction-asked-{key}"), pill.words())
                 .flex_none()
-                .text_color(theme::text_muted())
-                .child(format!("{}: {}", pill.agent, pill.label)),
+                .text_color(theme::text_muted()),
         )
         .children(pill_links(&pill, key))
 }
@@ -89,16 +107,14 @@ fn edit_note(pill: ReactionPill, text: String, key: &str) -> Div {
         .bg(theme::row_hover())
         .debug_selector(|| REACTION_PILL.into())
         .child(
-            div()
+            read_text(format!("reaction-asked-{key}"), pill.words())
                 .text_size(px(PILL_TEXT_SIZE))
-                .text_color(theme::text_muted())
-                .child(format!("{}: {}", pill.agent, pill.label)),
+                .text_color(theme::text_muted()),
         )
         .child(
-            div()
+            read_text(format!("reaction-new-text-{key}"), text)
                 .text_size(px(EDIT_TEXT_SIZE))
-                .text_color(theme::text())
-                .child(text),
+                .text_color(theme::text()),
         )
         .child(
             h_flex()

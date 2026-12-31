@@ -21,6 +21,35 @@ pub fn has_links(blocks: &[Block]) -> bool {
     inlines.any(|inline| !spoken_links(inline).is_empty())
 }
 
+/// The addresses that the words of a text don't give away. A mouse finds them in the tooltip.
+pub fn hidden_addresses(blocks: &[Block]) -> Vec<String> {
+    let links = inlines(blocks).into_iter().flat_map(spoken_links);
+    links
+        .filter(|link| !opens_a_card(&link.url) && !shows_address(link))
+        .map(|link| format!("{}: {}", link.words, link.url))
+        .collect()
+}
+
+/// Words often leave out how an address starts.
+fn shows_address(link: &SpokenLink) -> bool {
+    let words = without_root_slash(&link.words);
+    let url = without_root_slash(&link.url);
+    let usual_start = match words.contains('@') {
+        true => "mailto:",
+        false => "https://",
+    };
+    words == url || url.strip_prefix(usual_start) == Some(words)
+}
+
+/// Only a whole site has the same address with and without its last slash.
+fn without_root_slash(address: &str) -> &str {
+    let site = address.split_once("://").map_or(address, |(_, site)| site);
+    match site.strip_suffix('/') {
+        Some(host) if !host.contains(['/', '?', '#']) => &address[..address.len() - 1],
+        _ => address,
+    }
+}
+
 /// The links that open something. One with a bold word or code in it comes in several segments.
 pub(super) fn spoken_links(inline: &Inline) -> Vec<SpokenLink> {
     let mut links: Vec<SpokenLink> = Vec::new();
@@ -144,7 +173,7 @@ mod tests {
     };
     use teams_core::{PROFILE_LINK_PREFIX, Span};
 
-    use super::{has_links, inlines, spoken_links};
+    use super::{has_links, hidden_addresses, inlines, spoken_links};
     use crate::render::hooks::RenderHooks;
     use crate::render::{Block, layout_blocks, render_blocks};
 
@@ -219,6 +248,40 @@ mod tests {
         assert!(!has("file:///etc/passwd"));
         assert!(has_links(&layout_blocks(&[mention("Ann")])));
         assert!(!has_links(&layout_blocks(&[text("plain")])));
+    }
+
+    #[test]
+    fn a_link_with_other_words_gives_its_address_away() {
+        let hidden = |words: &str, url: &str| {
+            hidden_addresses(&layout_blocks(&[link(url, vec![text(words)])]))
+        };
+        let disguised = hidden("https://bank.test", "https://evil.test");
+        assert_eq!(disguised, ["https://bank.test: https://evil.test"]);
+        let longer = hidden("https://bank.test", "https://bank.test.evil.test");
+        assert_eq!(longer.len(), 1);
+        assert_eq!(hidden("https://bank.test", "http://bank.test").len(), 1);
+        assert_eq!(hidden("ann@bank.test", "https://ann@bank.test").len(), 1);
+        for end in ["/?id=1", "/a", "/#top"] {
+            let (words, url) = (
+                format!("bank.test{end}"),
+                format!("https://bank.test{end}/"),
+            );
+            assert_eq!(hidden(&words, &url).len(), 1, "{words}");
+        }
+        for shown in ["https://bank.test", "bank.test/", "https://bank.test/"] {
+            assert_eq!(hidden(shown, "https://bank.test/"), [""; 0], "{shown}");
+        }
+        assert_eq!(hidden("ann@bank.test", "mailto:ann@bank.test"), [""; 0]);
+        assert_eq!(hidden_addresses(&layout_blocks(&[mention("Ann")])), [""; 0]);
+    }
+
+    #[test]
+    fn addresses_come_in_the_order_of_the_text() {
+        let html = "<p><a href=\"https://a.test\">here</a></p><ul><li><a href=\"https://b.test\">\
+                    here</a></li><li><a href=\"https://c.test\">here</a></li></ul>";
+        let addresses = hidden_addresses(&layout_blocks(&teams_core::html_to_spans(html)));
+        let expected = ["a", "b", "c"].map(|site| format!("here: https://{site}.test"));
+        assert_eq!(addresses, expected);
     }
 
     thread_local! {

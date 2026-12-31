@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use chrono::Utc;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -28,6 +29,7 @@ pub fn change_cards(
                 .mx(px(margin_x))
                 .mb(px(margin_bottom))
                 .id(SharedString::from(proposal.id.clone()))
+                .group_named(changes::header(proposal))
                 .into_any_element()
         })
         .collect()
@@ -37,6 +39,8 @@ fn card(proposal: &ChangeProposal) -> Div {
     let (accept_id, discard_id) = (proposal.id.clone(), proposal.id.clone());
     let accept: CardAction = Rc::new(move |_, cx| changes::accept(&accept_id, cx));
     let discard: CardAction = Rc::new(move |_, cx| changes::discard(&discard_id, cx));
+    let title = changes::header(proposal);
+    let age = format!(" - {}", age_label(proposal.created_at, Utc::now()));
     v_flex()
         .flex_none()
         .p(px(CARD_PADDING))
@@ -46,6 +50,8 @@ fn card(proposal: &ChangeProposal) -> Div {
         .debug_selector(|| CHANGE_CARD.into())
         .child(
             h_flex()
+                .id("change-title")
+                .heading_reading(format!("{title}{age}"))
                 .w_full()
                 .items_baseline()
                 .text_size(theme::text_small())
@@ -54,27 +60,20 @@ fn card(proposal: &ChangeProposal) -> Div {
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::accent_text())
-                        .child(changes::header(proposal)),
+                        .child(title),
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(theme::text_faint())
-                        .child(format!(" - {}", age_label(proposal.created_at, Utc::now()))),
-                ),
+                .child(div().flex_none().text_color(theme::text_faint()).child(age)),
         )
         .children(changes::detail(&proposal.change).map(|detail| {
-            div()
+            read_text("change-detail", detail)
                 .w_full()
                 .whitespace_normal()
                 .text_size(theme::text_body())
-                .child(detail)
         }))
         .children(changes::note(&proposal.change).map(|note| {
-            div()
+            read_text("change-note", note)
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .child(note)
         }))
         .child(
             h_flex()

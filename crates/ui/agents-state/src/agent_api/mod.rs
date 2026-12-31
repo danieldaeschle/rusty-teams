@@ -446,6 +446,12 @@ fn session_ready(app: &Entity<AppState>, cx: &mut App) {
     }
 }
 
+/// Lets a test propose as an agent does.
+#[cfg(any(test, feature = "test-support"))]
+pub fn hub(cx: &App) -> Option<Arc<AgentHub>> {
+    Some(handle(cx)?.read(cx).hub.clone())
+}
+
 pub fn handle(cx: &App) -> Option<Entity<AgentApi>> {
     cx.try_global::<AgentApiHandle>()
         .map(|handle| handle.0.clone())
