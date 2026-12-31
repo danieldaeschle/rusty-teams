@@ -2713,12 +2713,12 @@ fn cancel_replacement(pending: NextPeer, negotiator: &mut MediaNegotiator, timel
 
 #[cfg(test)]
 mod share_sync_tests {
+    use super::super::peer_sdp::re_offer_tests::REMOTE_SHARE;
     use super::*;
     use libwebrtc::audio_source::native::NativeAudioSource;
     use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 
     const OFFER: &str = include_str!("../../tests/fixtures/teams_p2p_offer.sdp");
-    const REMOTE_SHARE: &str = "m=video 1234 RTP/SAVP 107 99\r\nc=IN IP4 192.0.2.1\r\na=mid:video_2\r\na=sendonly\r\na=label:applicationsharing-video\r\na=rtpmap:107 H264/90000\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=107\r\na=ssrc:99001 cname:remote-share\r\n";
 
     async fn answered_direct_share_session() -> (PeerSession, String, OfferPlan) {
         let factory = devices::shared_factory();

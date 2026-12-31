@@ -1687,7 +1687,7 @@ pub(super) fn mask_address(token: &str) -> String {
 }
 
 #[cfg(test)]
-mod re_offer_tests {
+pub(super) mod re_offer_tests {
     use super::*;
     use libwebrtc::audio_source::native::NativeAudioSource;
     use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
@@ -2123,8 +2123,9 @@ mod re_offer_tests {
         );
     }
 
-    /// The caller's sharing line, on and then off (synthetic values).
-    const REMOTE_SHARE: &str = "m=video 1234 RTP/SAVP 107 99\r\nc=IN IP4 192.0.2.1\r\na=mid:video_2\r\na=sendonly\r\na=label:applicationsharing-video\r\na=rtpmap:107 H264/90000\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=107\r\na=ssrc:99001 cname:remote-share\r\n";
+    /// The caller's sharing line (synthetic values). WebRTC on macOS rejects H264 without the
+    /// `packetization-mode=1` Teams sends.
+    pub(in crate::call) const REMOTE_SHARE: &str = "m=video 1234 RTP/SAVP 107 99\r\nc=IN IP4 192.0.2.1\r\na=mid:video_2\r\na=sendonly\r\na=label:applicationsharing-video\r\na=rtpmap:107 H264/90000\r\na=fmtp:107 profile-level-id=42C02A;packetization-mode=1\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=107\r\na=ssrc:99001 cname:remote-share\r\n";
 
     #[tokio::test]
     async fn a_ranged_screen_reoffer_keeps_the_negotiated_carrier_and_data_line() {

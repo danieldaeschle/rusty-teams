@@ -36,7 +36,15 @@ mod macos {
             Ok(step) => run(step.to_owned()),
             Err(_) => {
                 let page = serve();
-                for step in ["first start", "restart", "sign out", "after the sign-out"] {
+                // A run that was stopped leaves its store behind, and its cookie fails the first start.
+                let steps = [
+                    "sign out",
+                    "first start",
+                    "restart",
+                    "sign out",
+                    "after the sign-out",
+                ];
+                for step in steps {
                     println!("webkit: {step}");
                     let status = Command::new(std::env::current_exe().unwrap())
                         .env(STEP, step)
