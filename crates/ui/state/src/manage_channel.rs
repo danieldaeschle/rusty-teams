@@ -75,7 +75,7 @@ impl AppState {
         self.close_pages();
 
         let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
-        let is_general = channel_name.eq_ignore_ascii_case("General");
+        let save_pending = self.manage_channel_saving.contains(channel_id);
 
         if self.mode.demo {
             let demo_settings = ChannelModerationSettings {
@@ -94,6 +94,22 @@ impl AppState {
                 can_moderate,
                 load: ChannelSettingsLoad::Ready(demo_settings),
                 saving: false,
+                error: None,
+            });
+            cx.notify();
+            return;
+        }
+
+        if save_pending {
+            self.manage_channel = Some(ManageChannel {
+                generation,
+                channel_id: channel_id.to_owned(),
+                channel_name,
+                team_name,
+                is_general,
+                can_moderate,
+                load: ChannelSettingsLoad::Loading,
+                saving: true,
                 error: None,
             });
             cx.notify();
@@ -156,7 +172,12 @@ impl AppState {
                 };
                 match result {
                     Ok(Ok(snapshot)) => {
-                        open.is_general = snapshot.is_general;
+                        if snapshot.is_general {
+                            state.manage_channel = None;
+                            state.manage_channel_in_browser(&owned_id, cx);
+                            return;
+                        }
+                        open.is_general = false;
                         open.can_moderate = open.can_moderate && snapshot.can_manage;
                         open.load = ChannelSettingsLoad::Ready(snapshot.settings);
                     }
@@ -188,7 +209,8 @@ impl AppState {
         let Some(open) = self.manage_channel.as_mut() else {
             return;
         };
-        if !open.can_moderate || open.saving {
+        if !open.can_moderate || open.saving || self.manage_channel_saving.contains(&open.channel_id)
+        {
             return;
         }
         let ChannelSettingsLoad::Ready(previous) = open.load.clone() else {
@@ -215,6 +237,7 @@ impl AppState {
         };
 
         open.saving = true;
+        self.manage_channel_saving.insert(channel_id.clone());
         cx.notify();
 
         let epoch = self.org_visibility_epoch();
@@ -224,6 +247,7 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
             this.update(cx, |state, cx| {
+                state.manage_channel_saving.remove(&channel_id);
                 if state.org_visibility_epoch() != epoch {
                     if state
                         .manage_channel
@@ -233,6 +257,14 @@ impl AppState {
                         state.manage_channel = None;
                         cx.notify();
                     }
+                    return;
+                }
+                let reopened_same_channel = state
+                    .manage_channel
+                    .as_ref()
+                    .is_some_and(|open| open.channel_id == channel_id && open.generation != generation);
+                if reopened_same_channel {
+                    state.open_manage_channel(&channel_id, cx);
                     return;
                 }
                 let Some(open) = state
@@ -261,5 +293,71 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::AppContext as _;
+    use store::{ChannelRecord, SidebarTeam, Store, TeamRecord};
+
+    use super::{AppState, ChannelSettingsLoad};
+    use crate::app_state::Mode;
+
+    #[gpui_kit::test]
+    fn localized_general_channel_routes_to_browser_and_pending_save_blocks_reopen_edits(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| {
+            let mut state = AppState::new(store, Mode::default());
+            state.sidebar.teams.push(SidebarTeam {
+                team: TeamRecord {
+                    id: "19:general@thread.tacv2".to_owned(),
+                    name: "Design".to_owned(),
+                },
+                channels: vec![
+                    ChannelRecord {
+                        id: "19:general@thread.tacv2".to_owned(),
+                        team_id: "19:general@thread.tacv2".to_owned(),
+                        name: "Général".to_owned(),
+                        membership_type: None,
+                        last_message_at: None,
+                        unread: false,
+                    },
+                    ChannelRecord {
+                        id: "19:other@thread.tacv2".to_owned(),
+                        team_id: "19:general@thread.tacv2".to_owned(),
+                        name: "Releases".to_owned(),
+                        membership_type: None,
+                        last_message_at: None,
+                        unread: false,
+                    },
+                ],
+                hidden: false,
+                rights: Default::default(),
+                hidden_channel_ids: Vec::new(),
+                threaded_channel_ids: Vec::new(),
+                notifications: Default::default(),
+                mentions: Default::default(),
+                access: Default::default(),
+            });
+            state
+        });
+
+        app.update(cx, |state, cx| {
+            state.open_manage_channel("19:general@thread.tacv2", cx);
+            assert!(state.manage_channel.is_none());
+
+            state
+                .manage_channel_saving
+                .insert("19:other@thread.tacv2".to_owned());
+            state.open_manage_channel("19:other@thread.tacv2", cx);
+            let open = state.manage_channel.as_ref().unwrap();
+            assert!(open.saving);
+            assert_eq!(open.load, ChannelSettingsLoad::Loading);
+        });
     }
 }
