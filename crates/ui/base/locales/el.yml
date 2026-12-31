@@ -4351,3 +4351,8 @@ all_teams:
   guest: "Επισκέπτης"
   archived_team: "Αρχειοθετημένες"
   all_channels_hidden: "Όλα τα κανάλια είναι κρυφά"
+email_post:
+  to: "Προς: %{names}"
+  to_one_more: "Προς: %{names} και 1 ακόμη"
+  to_more: "Προς: %{names} και %{count} άλλους"
+  view_original: "Προβολή αρχικού μηνύματος email"

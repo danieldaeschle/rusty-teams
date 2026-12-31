@@ -4351,3 +4351,8 @@ all_teams:
   guest: "Khách"
   archived_team: "Đã lưu trữ"
   all_channels_hidden: "Đã ẩn tất cả các kênh"
+email_post:
+  to: "Đến: %{names}"
+  to_one_more: "Đến: %{names} và 1 Người khác"
+  to_more: "Đến: %{names} và %{count} Người khác"
+  view_original: "Xem email gốc"

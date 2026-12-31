@@ -11,6 +11,7 @@ pub mod chat_pop_out;
 pub mod chat_tab_dialog;
 pub mod conversation;
 pub mod customize_reactions;
+pub mod email_post;
 pub mod find_panel;
 pub mod forward_dialog;
 pub mod group_name;

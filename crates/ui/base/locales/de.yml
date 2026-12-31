@@ -4352,3 +4352,8 @@ all_teams:
   guest: "Gast"
   archived_team: "Archiviert"
   all_channels_hidden: "Alle Kanäle sind ausgeblendet"
+email_post:
+  to: "An: %{names}"
+  to_one_more: "An: %{names}, und 1 anderer"
+  to_more: "An: %{names} und %{count} andere"
+  view_original: "Ursprüngliche E-Mail anzeigen"

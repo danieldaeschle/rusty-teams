@@ -4351,3 +4351,8 @@ all_teams:
   guest: "Гость"
   archived_team: "Архивные"
   all_channels_hidden: "Все каналы скрыты"
+email_post:
+  to: "Кому: %{names}"
+  to_one_more: "Кому: %{names} и еще 1 участнику"
+  to_more: "Кому: %{names} и еще %{count} участникам"
+  view_original: "Показать исходное письмо"

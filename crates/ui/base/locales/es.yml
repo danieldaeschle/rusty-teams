@@ -1499,3 +1499,8 @@ all_teams:
   guest: "Invitado"
   archived_team: "Archivados"
   all_channels_hidden: "Todos los canales están ocultos"
+email_post:
+  to: "Para: %{names}"
+  to_one_more: "Para: %{names} y 1 más"
+  to_more: "Para: %{names} y %{count} personas más"
+  view_original: "Ver el correo electrónico original"

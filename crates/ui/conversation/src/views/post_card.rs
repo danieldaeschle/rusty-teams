@@ -10,6 +10,7 @@ use super::attachments::{attachments_view, message_body};
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, post_call_card};
 use super::call_notice::notice_line;
+use super::email_post::{email_avatar, original_button, recipients_line};
 use super::jump_highlight::{jump_news, jump_tint};
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{add_reaction_pill, message_toolbar};
@@ -274,7 +275,8 @@ fn message_block(
             theme::row_hover(),
         )
         .into_any_element(),
-        _ => person_avatar(directory, row.avatar_id().as_deref(), &author, size),
+        _ => email_avatar(row, size)
+            .unwrap_or_else(|| person_avatar(directory, row.avatar_id().as_deref(), &author, size)),
     };
     if let (Role::Reply, Some(call)) = (role, &row.call) {
         let recap = std::mem::replace(&mut actions.call, CallActions::none()).recap;
@@ -321,6 +323,7 @@ fn message_block(
         let cards = cards_text(&row.adaptive_cards, &row.conversation_id, &row.key, cx);
         message_label(row, &author, row.time.clone(), marks, cards, directory)
     });
+    let original = original_button(row, actions.email.as_ref());
     let RowActions {
         delivery,
         reply,
@@ -356,6 +359,7 @@ fn message_block(
         .children(banner)
         .children(subject)
         .child(content)
+        .children(original)
         .children(translation)
         .children(note)
         .children(agent_run.map(|run| run_chip(&run, theme::surface_raised())))
@@ -379,14 +383,20 @@ fn message_block(
                     .items_center()
                     .gap(px(AVATAR_GAP))
                     .child(avatar.debug_selector(|| POST_AVATAR_TAG.into()))
-                    .child(message_header(
-                        row,
-                        author,
-                        profile_user,
-                        saved,
-                        reminder.clone(),
-                        pinned,
-                    )),
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(message_header(
+                                row,
+                                author,
+                                profile_user,
+                                saved,
+                                reminder.clone(),
+                                pinned,
+                            ))
+                            .children(recipients_line(row)),
+                    ),
             )
             .children(policy)
             .children(notes)

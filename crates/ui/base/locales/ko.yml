@@ -4351,3 +4351,8 @@ all_teams:
   guest: "게스트"
   archived_team: "보관됨"
   all_channels_hidden: "모든 채널이 숨겨짐"
+email_post:
+  to: "받는 사람: %{names}"
+  to_one_more: "받는 사람: %{names} 외 1명"
+  to_more: "받는 사람: %{names} 외 %{count}명"
+  view_original: "원래 전자 메일 보기"

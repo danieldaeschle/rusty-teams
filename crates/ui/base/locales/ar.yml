@@ -4351,3 +4351,8 @@ all_teams:
   guest: "الضيف"
   archived_team: "مؤرشَف"
   all_channels_hidden: "جميع القنوات مخفية"
+email_post:
+  to: "إلى: %{names}"
+  to_one_more: "إلى: %{names}، ومستخدم واحد آخر"
+  to_more: "إلى: %{names}، و%{count} من المستخدمين الآخرين"
+  view_original: "عرض رسالة البريد الإلكتروني الأصلية"

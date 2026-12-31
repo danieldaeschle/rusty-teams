@@ -1484,3 +1484,8 @@ all_teams:
   guest: "Gast"
   archived_team: "Gearchiveerd"
   all_channels_hidden: "Alle kanalen zijn verborgen"
+email_post:
+  to: "Aan: %{names}"
+  to_one_more: "Aan: %{names} en 1 ander"
+  to_more: "Aan: %{names} en %{count} anderen"
+  view_original: "Oorspronkelijke e-mail bekijken"

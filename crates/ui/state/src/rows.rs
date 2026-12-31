@@ -9,13 +9,13 @@ use gpui_kit::Image;
 use store::{MessageImportance, MessageRecord};
 use teams_core::roster_event::{RosterEvent, roster_event};
 use teams_core::{
-    AdaptiveCard, AnnouncementBanner, BotNotes, CallEvent, CallPhase, Draft, FileCard,
-    ForwardHeader, ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, PolicyMark,
-    ReactionInfo, Span, VoiceNote, adaptive_cards_from_attachments, attachments, call_event,
-    card_texts, files, files_from_attachments, forwarded_texts, forwards, images, is_forwarded,
-    jumbo_emoji, link_preview_with_attachments, linked_message_spans_with, meeting_link_in_html,
-    message_spans, quotes, reactions, readable_text, rename_quoted_senders, translated_spans,
-    voice_notes,
+    AdaptiveCard, AnnouncementBanner, BotNotes, CallEvent, CallPhase, Draft, EmailDetails,
+    FileCard, ForwardHeader, ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput,
+    PolicyMark, ReactionInfo, Span, VoiceNote, adaptive_cards_from_attachments, attachments,
+    call_event, card_texts, files, files_from_attachments, forwarded_texts, forwards, images,
+    is_forwarded, jumbo_emoji, link_preview_with_attachments, linked_message_spans_with,
+    meeting_link_in_html, message_spans, quotes, reactions, readable_text, rename_quoted_senders,
+    translated_spans, voice_notes,
 };
 
 pub use crate::call_rows::{
@@ -256,6 +256,8 @@ pub struct MessageRow {
     /// What Teams shows beside the message of a bot.
     pub bot_notes: Option<BotNotes>,
     pub policy_mark: Option<PolicyMark>,
+    /// Only for a post that came by email.
+    pub email: Option<EmailDetails>,
     pub translation: Option<TranslationLine>,
     pub call: Option<CallCard>,
 }
@@ -1100,6 +1102,7 @@ fn event_row(
         forwarded: false,
         bot_notes: None,
         policy_mark: None,
+        email: None,
         translation: None,
         call: Some(card),
         time,
@@ -1293,6 +1296,7 @@ fn message_row_with(
         bot_notes: BotNotes::from_attachments(&parsed_attachments).filter(|_| !record.deleted),
         policy_mark: PolicyMark::from_attachments(&parsed_attachments)
             .filter(|mark| !record.deleted && mark.is_shown(own)),
+        email: EmailDetails::from_attachments(&parsed_attachments).filter(|_| !record.deleted),
         translation: translation.line,
         call: None,
     }

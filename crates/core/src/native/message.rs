@@ -10,6 +10,7 @@ use regex::{Captures, Regex};
 
 use super::markup::{QuotedMessage, graph_body};
 use crate::bot_notes::BotNotes;
+use crate::email_details::EmailDetails;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
 use crate::policy_mark::PolicyMark;
 use crate::teams_quote::SHARED_CONTACT;
@@ -137,6 +138,7 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
     if nothing_left {
         message["isDeleted"] = json!(true);
     }
+    attachments.extend(EmailDetails::of_native(native).map(|email| email.attachment()));
     message["body"] = json!({
         "contentType": if message_type == "Text" { "text" } else { "html" },
         "content": html,
@@ -641,6 +643,8 @@ mod tests {
         assert!(deleted("", json!({"files": "[]", "subject": ""})));
         assert!(!deleted("<p>hi</p>", json!({})));
         assert!(!deleted("", json!({"subject": "Release"})));
+        let email = r#"{"to": [{"name": "Incidents"}]}"#;
+        assert!(deleted("", json!({"emaildetails": email})));
         let files =
             r#"[{"itemid": "f1", "fileName": "a.txt", "objectUrl": "https://example.com/a.txt"}]"#;
         assert!(!deleted("", json!({"files": files})));

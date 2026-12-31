@@ -15,6 +15,7 @@ use super::attachments::{
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::bot_feedback::{feedback_buttons, feedback_form};
 use super::call_card::{CallActions, call_card_row};
+use super::email_post::{email_avatar, original_button, recipients_line};
 use super::jumbo_emoji::jumbo_row;
 use super::jump_highlight::{JumpHighlight, jump_news, jump_tint};
 use super::link_preview::{link_preview_card, meeting_join_chip};
@@ -154,6 +155,8 @@ pub struct RowActions {
     pub reaction_controls: Option<ReactionControls>,
     pub add_reaction: Option<ReactionAdder>,
     pub files: Option<FileActions>,
+    /// The original of a post that came by email.
+    pub email: Option<FileActions>,
     pub open_image: Option<ImageActions>,
     pub voice: Vec<AnyElement>,
     pub highlight: Option<JumpHighlight>,
@@ -535,6 +538,7 @@ fn bubble(
             .as_ref()
             .and_then(|notes| bot_notes_line(&row.key, notes)),
     );
+    content = content.children(recipients_line(row));
     content = content.children(importance_header(row.importance, extras.compact));
     content = content.children(
         row.banner
@@ -572,7 +576,9 @@ fn bubble(
             .and_then(|actions| actions.share.clone()),
         cx,
     );
+    let original = original_button(row, extras.email.as_ref());
     let trailing_content = attachments.is_some()
+        || original.is_some()
         || !extras.voice.is_empty()
         || row.meeting_link.is_some()
         || row.link_preview.is_some()
@@ -621,6 +627,7 @@ fn bubble(
         )
     }));
     content = content.children(cards);
+    content = content.children(original);
     let feedback = feedback_buttons(row, cx);
     if has_reactions {
         content = content.children(feedback);
@@ -728,6 +735,7 @@ struct BubbleExtras {
     react: Option<PickHandler>,
     controls: Option<ReactionControls>,
     files: Option<FileActions>,
+    email: Option<FileActions>,
     open_image: Option<ImageActions>,
     voice: Vec<AnyElement>,
     saved: bool,
@@ -1357,6 +1365,8 @@ fn left_row(
     }
     let lead = if let Some(bot) = bot.filter(|bot| first && bot.icon_url.is_some()) {
         bot_avatar(directory, row.avatar_id().as_deref(), bot, AVATAR_SIZE)
+    } else if let Some(avatar) = email_avatar(row, AVATAR_SIZE).filter(|_| first) {
+        avatar
     } else if first {
         let avatar = person_avatar(directory, row.avatar_id().as_deref(), &author, AVATAR_SIZE);
         match row.sender_id.as_deref() {
@@ -1460,6 +1470,7 @@ pub fn render_message_row(
         reaction_controls,
         add_reaction: _,
         files,
+        email,
         open_image,
         voice,
         highlight,
@@ -1488,6 +1499,7 @@ pub fn render_message_row(
         react,
         controls: reaction_controls,
         files,
+        email,
         open_image,
         voice,
         saved,
@@ -1657,6 +1669,7 @@ pub(super) fn empty_row() -> MessageRow {
         forwarded: false,
         bot_notes: None,
         policy_mark: None,
+        email: None,
         translation: None,
         call: None,
     }

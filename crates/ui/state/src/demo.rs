@@ -17,10 +17,10 @@ use teams_core::substrate_search::{
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
     BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, CallEvent, CallPhase, CallType,
-    CardActionOutcome, ChatApp, Citation, FeedbackForm, FolderSort, Gif, Language,
-    LanguageSettings, LinkPreview, MentionCandidate, NOTES_CHAT_ID, POLICY_MARK_TYPE,
-    PersonCandidate, PersonSource, PinnedMessage, PolicyMark, PolicyRule, SavedMessage,
-    SuggestedReply, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
+    CardActionOutcome, ChatApp, Citation, EMAIL_DETAILS_TYPE, EmailDetails, FeedbackForm,
+    FolderSort, Gif, Language, LanguageSettings, LinkPreview, MentionCandidate, NOTES_CHAT_ID,
+    POLICY_MARK_TYPE, PersonCandidate, PersonSource, PinnedMessage, PolicyMark, PolicyRule,
+    SavedMessage, SuggestedReply, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
     TranslationStatus,
 };
 
@@ -3433,6 +3433,7 @@ fn channel_messages() -> Vec<MessageRecord> {
         false,
     ));
     records.extend(code_post(channel, tobias));
+    records.push(email_post(channel));
     records.extend(shared_channel_messages(channel, mara, tobias));
     records.push(with_subject(
         message(
@@ -3589,6 +3590,44 @@ fn threads_channel_messages() -> Vec<MessageRecord> {
         }),
         post("i5", me, at(0, 11, 45), "I will bring the timeline."),
     ]
+}
+
+/// A mail to the address of the channel.
+fn email_post(channel: &str) -> MessageRecord {
+    let email = EmailDetails {
+        recipients: vec![
+            "Incidents".into(),
+            "Mara Lindqvist".into(),
+            "Jonas Ortega".into(),
+        ],
+        others: 2,
+        original_url: Some(
+            "https://demo.sharepoint.example/sites/demo/Disk-almost-full.eml".into(),
+        ),
+    };
+    let details = serde_json::json!([{
+        "content_type": EMAIL_DETAILS_TYPE,
+        "name": null,
+        "url": null,
+        "text": null,
+        "content": serde_json::to_string(&email).unwrap(),
+    }]);
+    let sender = ("", "monitoring@contoso.example");
+    let mail = message(
+        channel,
+        "mail1",
+        None,
+        sender,
+        at(0, 8, 45),
+        "<p>The disk of build-07 is 92 % full. Please free some space before tonight.</p>",
+        "[]",
+        false,
+    );
+    let mail = MessageRecord {
+        sender_id: None,
+        ..mail
+    };
+    with_attachments(with_subject(mail, "Disk almost full"), &details.to_string())
 }
 
 fn code_post(channel: &str, tobias: (&str, &str)) -> Vec<MessageRecord> {

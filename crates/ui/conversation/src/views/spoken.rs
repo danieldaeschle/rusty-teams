@@ -95,6 +95,9 @@ fn content(row: &MessageRow, cards: Vec<String>, directory: &Directory) -> Strin
         when(row.forwarded, "message_row.forwarded"),
         replied.unwrap_or_default(),
         (row.banner.as_ref()).map_or_else(String::new, |banner| banner.title.clone()),
+        (row.email.as_ref())
+            .and_then(super::email_post::recipients_words)
+            .unwrap_or_default(),
         row.subject.clone().unwrap_or_default(),
         blocks_words(&row.blocks),
         attachments(row, cards, directory),

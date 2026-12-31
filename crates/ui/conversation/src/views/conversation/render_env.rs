@@ -25,6 +25,7 @@ use crate::views::attachments::{FileActions, ImageActions};
 use crate::views::call_card::CallActions;
 use crate::views::call_notice::{RecapActions, RecapShare};
 use crate::views::composer::Composer;
+use crate::views::email_post::offers_original;
 use crate::views::jump_highlight::JumpHighlight;
 use crate::views::message_appear::Appear;
 use crate::views::message_context_menu::message_context_menu;
@@ -448,6 +449,20 @@ impl RenderEnv {
                     )
                 }
             });
+        let original = (message.email.as_ref())
+            .filter(|_| is_real && offers_original(message))
+            .and_then(|email| email.original(message.subject.as_deref()));
+        let email = original.zip(view.upgrade()).map(|(original, entity)| {
+            let state = self.app.read(cx);
+            entity.read(cx).file_actions(
+                &state.downloads,
+                &message.key,
+                &[original],
+                view.clone(),
+                None,
+                cx,
+            )
+        });
         let open_image = (is_real
             && !message.deleted
             && (!message.images.is_empty() || !message.adaptive_cards.is_empty()))
@@ -531,6 +546,7 @@ impl RenderEnv {
             reaction_controls,
             add_reaction: add_reaction.filter(|_| !selecting),
             files: files.filter(|_| !selecting),
+            email: email.filter(|_| !selecting),
             open_image: open_image.filter(|_| !selecting),
             voice,
             highlight: self

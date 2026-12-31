@@ -38,6 +38,7 @@ mod default_reactions;
 mod download;
 mod draft;
 mod edited_media;
+mod email_details;
 mod emoticon_tags;
 mod emotion_sync;
 mod engine;
@@ -231,6 +232,7 @@ pub use draft::{
     PastedHtml, RULE_MARK, SizeStep, TypingStyle, changed_span, has_markdown, link_url, map_offset,
     reverse_edits,
 };
+pub use email_details::{EMAIL_DETAILS_TYPE, EmailDetails};
 pub use emoticon_tags::{EmoticonTag, emoticon_tags};
 pub use engine::{Delta, Me, SidebarSummary, SyncConfig, SyncEngine, cached_user_id};
 pub use error::{Error, Result};

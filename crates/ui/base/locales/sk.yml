@@ -4351,3 +4351,8 @@ all_teams:
   guest: "Hosť"
   archived_team: "Archivované"
   all_channels_hidden: "Všetky kanály sú skryté."
+email_post:
+  to: "Komu: %{names}"
+  to_one_more: "Komu: %{names} a 1 ďalší"
+  to_more: "Komu: %{names} a %{count} ďalší"
+  view_original: "Zobraziť pôvodný e-mail"

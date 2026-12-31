@@ -4351,3 +4351,8 @@ all_teams:
   guest: "Guest"
   archived_team: "Archiviati"
   all_channels_hidden: "Tutti i canali sono nascosti"
+email_post:
+  to: "A: %{names}"
+  to_one_more: "A: %{names} e 1 altro utente"
+  to_more: "A: %{names} e altri %{count} utenti"
+  view_original: "Visualizza e-mail originale"

@@ -4351,3 +4351,8 @@ all_teams:
   guest: "Konuk"
   archived_team: "Arşivlenmiş"
   all_channels_hidden: "Tüm kanallar gizli"
+email_post:
+  to: "Kime: %{names}"
+  to_one_more: "Kime: %{names} ve 1 kişi daha"
+  to_more: "Kime: %{names} ve %{count} kişi daha"
+  view_original: "Orijinal e-postayı görüntüle"

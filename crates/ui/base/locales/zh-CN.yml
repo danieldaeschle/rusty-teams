@@ -4351,3 +4351,8 @@ all_teams:
   guest: "来宾"
   archived_team: "已存档"
   all_channels_hidden: "所有频道均已隐藏"
+email_post:
+  to: "收件人: %{names}"
+  to_one_more: "收件人: %{names} 和其他 1 位用户"
+  to_more: "收件人: %{names} 和其余 %{count} 位用户"
+  view_original: "查看原始电子邮件"
