@@ -168,11 +168,26 @@ fn first_of_each(
     found
 }
 
+#[cfg(target_os = "linux")]
+fn linux_label(program: &str) -> Option<&'static str> {
+    let listed = LINUX_BROWSERS.iter().find(|(name, _)| *name == program);
+    listed.map(|(_, label)| *label)
+}
+
+/// The name people know a browser program by: "Firefox" for `firefox`.
+pub fn program_label(program: &str) -> String {
+    #[cfg(target_os = "linux")]
+    if let Some(label) = linux_label(program) {
+        return label.to_owned();
+    }
+    program.to_owned()
+}
+
 /// The listed name of a browser that was chosen under another one of its names.
 fn listed_name(program: &str) -> String {
     #[cfg(target_os = "linux")]
-    if let Some((_, label)) = LINUX_BROWSERS.iter().find(|(name, _)| *name == program)
-        && let Some(choice) = (available_choices().iter()).find(|choice| choice.label == *label)
+    if let Some(label) = linux_label(program)
+        && let Some(choice) = (available_choices().iter()).find(|choice| choice.label == label)
     {
         return choice.id.clone();
     }

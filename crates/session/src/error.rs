@@ -8,6 +8,9 @@ pub(crate) const NATIVE_TIMEOUT_PREFIX: &str = "request timed out: ";
 pub enum Error {
     #[error("no browser on {endpoint}: {reason}")]
     NoBrowser { endpoint: String, reason: String },
+    /// The managed browser runs but refuses the app: only its restart helps.
+    #[error("the connection to the session browser failed")]
+    BrowserStuck,
     #[error("no open Teams or Outlook tab in the browser")]
     NoAppTab,
     #[error("Microsoft 365 login required: {0}")]

@@ -1926,6 +1926,10 @@ auth:
     back_to_org: "Voltar para %{name}"
     personal_account_unsupported: "Você entrou com uma conta pessoal da Microsoft. O app está procurando a sessão do Teams Free dessa conta. Você também pode entrar com uma conta corporativa ou de estudante."
     live_unavailable: Atualizações em tempo real indisponíveis
+    browser_lost: "Falha na conexão com %{name}"
+    next_try_seconds: "Nova tentativa em %{count} s"
+    next_try_minutes: "Nova tentativa em %{count} min"
+    trying_again: "Tentando novamente"
     last_synced: "Última sincronização %{time}"
     sign_in_page: "Página de login: %{host}"
   email_prompt:
@@ -4209,6 +4213,7 @@ errors:
     download: "falha ao baixar: %{error}"
   session:
     no_browser: "nenhum navegador em %{endpoint}: %{reason}"
+    browser_stuck: "falha na conexão com o navegador da sessão"
     no_app_tab: "nenhuma guia do Teams ou do Outlook aberta no navegador"
     login_required: "login do Microsoft 365 necessário: %{error}"
     no_fresh_token: "nenhum token atualizado para %{scope}%{detail}"

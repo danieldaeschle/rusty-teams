@@ -1926,6 +1926,10 @@ auth:
     back_to_org: "Powrót do budynku %{name}"
     personal_account_unsupported: "Zalogowano się osobistym kontem Microsoft. Aplikacja szuka jego sesji Teams Free. Możesz też zalogować się kontem służbowym lub szkolnym."
     live_unavailable: Aktualizacje na żywo są niedostępne
+    browser_lost: "Nie udało się połączyć z %{name}"
+    next_try_seconds: "Następna próba za %{count} s"
+    next_try_minutes: "Następna próba za %{count} min"
+    trying_again: "Ponawianie próby"
     last_synced: "Ostatnia synchronizacja: %{time}"
     sign_in_page: "Strona logowania: %{host}"
   email_prompt:
@@ -4209,6 +4213,7 @@ errors:
     download: "pobieranie nie powiodło się: %{error}"
   session:
     no_browser: "brak przeglądarki pod %{endpoint}: %{reason}"
+    browser_stuck: "nie udało się połączyć z przeglądarką sesji"
     no_app_tab: "brak otwartej karty Teams lub Outlook w przeglądarce"
     login_required: "wymagane logowanie do Microsoft 365: %{error}"
     no_fresh_token: "brak świeżego tokenu dla %{scope}%{detail}"

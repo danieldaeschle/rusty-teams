@@ -1926,6 +1926,10 @@ auth:
     back_to_org: "Повернутися до будівлі \"%{name}\""
     personal_account_unsupported: "Ви ввійшли з особистим обліковим записом Microsoft. Застосунок шукає його сеанс Teams Free. Ви також можете ввійти з робочим або навчальним обліковим записом."
     live_unavailable: Оновлення наживо недоступні
+    browser_lost: "Не вдалося підключитися до %{name}"
+    next_try_seconds: "Повторна спроба через %{count} с"
+    next_try_minutes: "Повторна спроба через %{count} хв"
+    trying_again: "Повторна спроба"
     last_synced: "Остання синхронізація %{time}"
     sign_in_page: "Сторінка входу: %{host}"
   email_prompt:
@@ -4209,6 +4213,7 @@ errors:
     download: "не вдалося завантажити: %{error}"
   session:
     no_browser: "немає браузера на %{endpoint}: %{reason}"
+    browser_stuck: "не вдалося підключитися до браузера сеансу"
     no_app_tab: "у браузері немає відкритої вкладки Teams чи Outlook"
     login_required: "потрібен вхід у Microsoft 365: %{error}"
     no_fresh_token: "немає свіжого токена для %{scope}%{detail}"

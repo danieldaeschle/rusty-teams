@@ -1004,7 +1004,9 @@ fn offline_roster(error: &Error) -> bool {
     matches!(
         error,
         Error::Graph(graph::Error::Session(
-            session::Error::NoBrowser { .. } | session::Error::Api { status: 0, .. }
+            session::Error::NoBrowser { .. }
+                | session::Error::BrowserStuck
+                | session::Error::Api { status: 0, .. }
         ))
     )
 }

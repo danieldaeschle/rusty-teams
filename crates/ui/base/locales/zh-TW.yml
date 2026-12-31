@@ -1926,6 +1926,10 @@ auth:
     back_to_org: "返回「%{name}」"
     personal_account_unsupported: "您使用的是個人 Microsoft 帳戶。應用程式正在尋找其 Teams Free 工作階段。您也可以使用工作或學校帳戶登入。"
     live_unavailable: 無法使用即時更新
+    browser_lost: "與 %{name} 的連線失敗"
+    next_try_seconds: "%{count} 秒後重試"
+    next_try_minutes: "%{count} 分鐘後重試"
+    trying_again: "正在重試"
     last_synced: "上次同步於 %{time}"
     sign_in_page: "登入頁面：%{host}"
   email_prompt:
@@ -4209,6 +4213,7 @@ errors:
     download: "下載失敗：%{error}"
   session:
     no_browser: "%{endpoint} 上找不到瀏覽器：%{reason}"
+    browser_stuck: "與工作階段瀏覽器的連線失敗"
     no_app_tab: "瀏覽器中沒有開啟的 Teams 或 Outlook 分頁"
     login_required: "需要登入 Microsoft 365：%{error}"
     no_fresh_token: "找不到 %{scope} 的最新權杖%{detail}"

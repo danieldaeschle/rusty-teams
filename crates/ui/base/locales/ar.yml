@@ -1926,6 +1926,10 @@ auth:
     back_to_org: "العودة إلى %{name}"
     personal_account_unsupported: "لقد سجّلت الدخول بحساب Microsoft شخصي. يبحث التطبيق عن جلسة Teams Free الخاصة به. يمكنك أيضًا تسجيل الدخول بحساب عمل أو مدرسة."
     live_unavailable: التحديثات الحية غير متاحة
+    browser_lost: "فشل الاتصال بـ %{name}"
+    next_try_seconds: "إعادة المحاولة خلال %{count} ثانية"
+    next_try_minutes: "إعادة المحاولة خلال %{count} دقيقة"
+    trying_again: "جارٍ المحاولة مرة أخرى"
     last_synced: "آخر مزامنة %{time}"
     sign_in_page: "صفحة تسجيل الدخول: %{host}"
   email_prompt:
@@ -4209,6 +4213,7 @@ errors:
     download: "فشل التنزيل: %{error}"
   session:
     no_browser: "لا يوجد متصفح على %{endpoint}: %{reason}"
+    browser_stuck: "فشل الاتصال بمتصفح الجلسة"
     no_app_tab: "لا يوجد تبويب Teams أو Outlook مفتوح في المتصفح"
     login_required: "مطلوب تسجيل الدخول إلى Microsoft 365: %{error}"
     no_fresh_token: "لا يوجد رمز جديد لـ %{scope}%{detail}"

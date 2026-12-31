@@ -1926,6 +1926,10 @@ auth:
     back_to_org: "%{name} konumuna dön"
     personal_account_unsupported: "Kişisel bir Microsoft hesabıyla oturum açtınız. Uygulama bu hesabın Teams Free oturumunu arıyor. İş veya okul hesabıyla da oturum açabilirsiniz."
     live_unavailable: Canlı güncellemeler kullanılamıyor
+    browser_lost: "%{name} bağlantısı kurulamadı"
+    next_try_seconds: "%{count} sn sonra yeniden denenecek"
+    next_try_minutes: "%{count} dk sonra yeniden denenecek"
+    trying_again: "Yeniden deneniyor"
     last_synced: Son eşitleme %{time}
     sign_in_page: "Oturum açma sayfası: %{host}"
   email_prompt:
@@ -4209,6 +4213,7 @@ errors:
     download: "indirme başarısız oldu: %{error}"
   session:
     no_browser: "%{endpoint} üzerinde tarayıcı yok: %{reason}"
+    browser_stuck: "oturum tarayıcısına bağlanılamadı"
     no_app_tab: tarayıcıda açık Teams veya Outlook sekmesi yok
     login_required: "Microsoft 365 oturumu açmanız gerekiyor: %{error}"
     no_fresh_token: "%{scope} için yeni belirteç yok%{detail}"

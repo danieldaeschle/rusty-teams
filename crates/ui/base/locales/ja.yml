@@ -1688,6 +1688,10 @@ auth:
     back_to_org: "\"%{name}\" に戻る"
     personal_account_unsupported: "個人用 Microsoft アカウントでサインインしました。アプリは Teams Free のセッションを探しています。職場または学校のアカウントでサインインすることもできます。"
     live_unavailable: ライブ更新は利用できません
+    browser_lost: "%{name} への接続に失敗しました"
+    next_try_seconds: "%{count} 秒後に再試行します"
+    next_try_minutes: "%{count} 分後に再試行します"
+    trying_again: "再試行しています"
     last_synced: "最終同期: %{time}"
     sign_in_page: "サインイン ページ: %{host}"
   email_prompt:
@@ -3718,6 +3722,7 @@ errors:
     download: "ダウンロードに失敗しました: %{error}"
   session:
     no_browser: "%{endpoint} にブラウザーがありません: %{reason}"
+    browser_stuck: "セッションのブラウザーに接続できませんでした"
     no_app_tab: "ブラウザーに Teams または Outlook のタブが開いていません"
     login_required: "Microsoft 365 へのログインが必要です: %{error}"
     no_fresh_token: "%{scope} の新しいトークンがありません%{detail}"

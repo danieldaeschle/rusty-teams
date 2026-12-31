@@ -1926,6 +1926,10 @@ auth:
     back_to_org: "Back to %{name}"
     personal_account_unsupported: "You signed in with a personal Microsoft account. The app is looking for its Teams Free session. You can also sign in with a work or school account."
     live_unavailable: Live updates unavailable
+    browser_lost: "The connection to %{name} failed"
+    next_try_seconds: "Next try in %{count} s"
+    next_try_minutes: "Next try in %{count} min"
+    trying_again: "Trying again"
     last_synced: "Last synced %{time}"
     sign_in_page: "Sign-in page: %{host}"
   email_prompt:
@@ -4209,6 +4213,7 @@ errors:
     download: "download failed: %{error}"
   session:
     no_browser: "no browser on %{endpoint}: %{reason}"
+    browser_stuck: "the connection to the session browser failed"
     no_app_tab: "no open Teams or Outlook tab in the browser"
     login_required: "Microsoft 365 login required: %{error}"
     no_fresh_token: "no fresh token for %{scope}%{detail}"

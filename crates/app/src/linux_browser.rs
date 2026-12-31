@@ -13,6 +13,7 @@ use tokio::sync::{Notify, mpsc, watch};
 
 use crate::backend::BackendEvent;
 use crate::browser_sign_in::BrowserSignInState;
+use crate::connection_banner::BrowserRestart;
 use crate::linux_park;
 
 const STARTUP_WAIT: Duration = Duration::from_secs(20);
@@ -201,6 +202,23 @@ impl BrowserHost {
         }
         shown.clone_from(&host);
         let _ = self.0.ui_events.send(BackendEvent::SignInHost(host));
+    }
+
+    /// Tells the banner when a browser that does not answer is restarted.
+    async fn publish_browser_restarts(self, browser: browser::Browser) {
+        let name = browser.config().executable().map_or_else(
+            |_| crate::i18n::tr("settings.general.sign_in_browser"),
+            |path| crate::external_browser::program_label(&browser::browser_display_name(&path)),
+        );
+        let mut due = browser.restart_due();
+        drop(browser);
+        while due.changed().await.is_ok() {
+            let restart = due.borrow_and_update().map(|at| BrowserRestart {
+                browser: name.clone(),
+                at: at.into_std(),
+            });
+            let _ = self.0.ui_events.send(BackendEvent::BrowserRestart(restart));
+        }
     }
 
     fn set_login_launch(&self, launch: LoginLaunch) {
@@ -624,6 +642,10 @@ impl BrowserHost {
         let headless_notify = Arc::new(Notify::new());
         let park = session::ParkClock::new();
         let hide_park = park.clone();
+        browser.set_page_held({
+            let park = park.clone();
+            move || park.held()
+        });
         let supervisor_browser = browser.clone();
         let supervisor_notify = headless_notify.clone();
         let supervisor_expected_account = expected_personal_account.clone();
@@ -672,6 +694,10 @@ impl BrowserHost {
                         supervisor_expected_account,
                         hide_park.clone(),
                     ),
+            );
+            app_base::runtime::handle().spawn(
+                host.clone()
+                    .publish_browser_restarts(supervisor_browser.clone()),
             );
             let mut watchdog = browser::Watchdog::spawn(
                 supervisor_browser.clone(),
@@ -784,6 +810,12 @@ impl BrowserHost {
 impl crate::browser_control::BrowserControl for BrowserHost {
     fn stop(&self) {
         BrowserHost::stop(self);
+    }
+
+    fn restart_unresponsive(&self) {
+        if let Some(browser) = self.browser() {
+            browser.ask_restart();
+        }
     }
 
     fn open_login_window(&self, force: bool) {
