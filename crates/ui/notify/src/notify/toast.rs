@@ -386,21 +386,58 @@ impl ToastView {
         }
     }
 
-    fn reaction_control(&self, model: &ToastModel, cx: &mut Context<Self>) -> Option<Div> {
+    fn reactions_to_offer(
+        &self,
+        model: &ToastModel,
+        cx: &App,
+    ) -> Option<(Entity<AppState>, Vec<String>)> {
         let source = self.center.read(cx).reaction_source(model, cx)?;
         let mut glyphs = source.read(cx).quick_reactions();
         glyphs.truncate(teams_core::DEFAULT_REACTION_SLOTS);
-        if glyphs.is_empty() {
-            return None;
-        }
-        let sent = model.sent_reactions.count;
-        let open = self.reaction_button_hovered
+        (!glyphs.is_empty()).then_some((source, glyphs))
+    }
+
+    fn pressed_reactions_open(&self, model: &ToastModel) -> bool {
+        self.reaction_bar_pressed == Some(model.sent_reactions.count)
+    }
+
+    fn shows_reactions(&self, model: &ToastModel) -> bool {
+        self.reaction_button_hovered
             || self.reaction_bar_hovered
-            || self.reaction_bar_pressed == Some(sent);
+            || self.pressed_reactions_open(model)
+    }
+
+    /// The button that is drawn needs the mouse over the card.
+    fn spoken_reaction_button(
+        &self,
+        model: &ToastModel,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        self.reactions_to_offer(model, cx)?;
+        let open = self.shows_reactions(model);
+        let sent = model.sent_reactions.count;
         let view = cx.entity();
         let button = div()
-            .id(REACTION_BUTTON_TAG)
+            .id("toast-spoken-reactions")
+            .absolute()
+            .size(px(1.))
             .button_named(tr("reactions.choose_emoji"))
+            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.reaction_button_hovered = false;
+                    this.reaction_bar_pressed = (!open).then_some(sent);
+                    this.request_reaction_pictures(cx);
+                    cx.notify();
+                });
+            });
+        Some(button)
+    }
+
+    fn reaction_control(&self, model: &ToastModel, cx: &mut Context<Self>) -> Option<Div> {
+        let (source, glyphs) = self.reactions_to_offer(model, cx)?;
+        let open = self.shows_reactions(model);
+        let button = div()
+            .id(REACTION_BUTTON_TAG)
             .debug_selector(|| REACTION_BUTTON_TAG.into())
             .size(px(CLOSE_SIZE))
             .flex()
@@ -417,15 +454,7 @@ impl ToastView {
                 }
                 cx.notify();
             }))
-            .on_click(|_, _, cx| cx.stop_propagation())
-            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
-                view.update(cx, |this, cx| {
-                    this.reaction_button_hovered = false;
-                    this.reaction_bar_pressed = (!open).then_some(sent);
-                    this.request_reaction_pictures(cx);
-                    cx.notify();
-                });
-            });
+            .on_click(|_, _, cx| cx.stop_propagation());
         let bar = open.then(|| self.reaction_bar(model, glyphs, &source, cx));
         Some(div().relative().flex_none().child(button).children(bar))
     }
@@ -522,7 +551,7 @@ impl ToastView {
 
     fn side_slot(&self, model: &ToastModel, hovered: bool, cx: &mut Context<Self>) -> AnyElement {
         let id = self.id;
-        if hovered {
+        if hovered || self.pressed_reactions_open(model) {
             let center = self.center.clone();
             let close = div()
                 .id(TOAST_CLOSE_TAG)
@@ -950,6 +979,11 @@ impl Render for ToastView {
                     content.child(self.action_row(mention, cx))
                 }),
         };
+        let is_message =
+            sent_reaction.is_none() && matches!(model.reply, ReplyState::Open | ReplyState::Closed);
+        let spoken_reaction_button = is_message
+            .then(|| self.spoken_reaction_button(&model, cx))
+            .flatten();
         let center = self.center.clone();
         let hover_center = self.center.clone();
         div()
@@ -986,6 +1020,7 @@ impl Render for ToastView {
             })
             .children(reaction_news(&model))
             .child(div().size_full().p(px(TOAST_PADDING)).child(content))
+            .children(spoken_reaction_button)
             .child(spoken_close_button(id, self.center.clone()))
             .into_any_element()
     }

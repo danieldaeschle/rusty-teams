@@ -157,6 +157,20 @@ fn a_reply_that_fails_again_says_so_again(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_reaction_needs_no_mouse_and_no_reply(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, center) = cards(cx);
+    message_arrives(&mut visual, &center);
+    click(&mut visual, "Choose an emoji");
+    node(&mut visual, "Button", "👍");
+    click(&mut visual, "Choose an emoji");
+    assert!(nodes(&mut visual, "Button", "👍").is_empty());
+    click(&mut visual, "Choose an emoji");
+    click(&mut visual, "👍");
+    node_that_says(&mut visual, "👍, Mara Lindqvist");
+}
+
+#[gpui_kit::test]
 fn a_message_gets_a_reaction_from_its_card(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let (mut visual, center) = cards(cx);
