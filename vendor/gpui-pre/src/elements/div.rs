@@ -2473,8 +2473,16 @@ impl Interactivity {
                             let scroll_offset =
                                 self.clamp_scroll_position(bounds, &style, window, cx);
                             let scrolls = style.overflow.y == Overflow::Scroll;
-                            let result = window.with_scroll_viewport(scrolls, |window| {
-                                f(&style, scroll_offset, hitbox, window, cx)
+                            let position = || {
+                                Some(crate::window::A11yScrollPosition::Offset {
+                                    offset: self.scroll_offset.clone()?,
+                                    overflow: style.overflow,
+                                })
+                            };
+                            let result = window.with_a11y_scroll_area(bounds, position, |window| {
+                                window.with_scroll_viewport(scrolls, |window| {
+                                    f(&style, scroll_offset, hitbox, window, cx)
+                                })
                             });
                             (result, element_state)
                         },

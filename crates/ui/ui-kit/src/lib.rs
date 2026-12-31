@@ -36,6 +36,8 @@ mod bottom_list;
 #[cfg(test)]
 mod mirror_tests;
 #[cfg(test)]
+mod press_out_of_view;
+#[cfg(test)]
 mod scrollable_layout;
 #[cfg(test)]
 mod touch_scroll;

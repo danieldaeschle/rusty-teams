@@ -12,8 +12,8 @@ use gpui_kit::*;
 const EXPANDED_IS_REPORTED: bool = cfg!(target_os = "windows");
 
 pub trait SpokenControl: StatefulInteractiveElement + Sized {
-    /// `act` runs for a click and for a screen reader's press. By default a press clicks the middle
-    /// of the element, which hits something else when the element is scrolled out of view.
+    /// `act` runs for a click and for a screen reader's press, wherever the element is. By default a
+    /// press scrolls the element into view and clicks it there, with what else a click does.
     fn on_press(self, act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         let act = Rc::new(act);
         let pressed = act.clone();
