@@ -337,9 +337,12 @@ impl AppState {
         audio: DeviceLists,
         cameras: Vec<CameraDevice>,
     ) -> Vec<DeviceSummary> {
+        let input = calling::devices::in_use(&audio.inputs, &self.call_input);
+        let output = calling::devices::in_use(&audio.outputs, &self.call_output);
+        let camera_in_use = calling::camera::camera_present_or_default(&cameras, &self.call_camera);
         let mut items = Vec::new();
         for entry in audio.input_entries() {
-            let selected = entry.choice == self.call_input;
+            let selected = entry.choice == input;
             let (id, default) = match entry.choice {
                 DeviceChoice::SystemDefault => ("default".to_owned(), true),
                 DeviceChoice::Device(key) => (key, false),
@@ -353,7 +356,7 @@ impl AppState {
             });
         }
         for entry in audio.output_entries() {
-            let selected = entry.choice == self.call_output;
+            let selected = entry.choice == output;
             let (id, default) = match entry.choice {
                 DeviceChoice::SystemDefault => ("default".to_owned(), true),
                 DeviceChoice::Device(key) => (key, false),
@@ -371,10 +374,10 @@ impl AppState {
             kind: "camera",
             name: calling::devices::DEFAULT_DEVICE_LABEL.to_owned(),
             default: true,
-            selected: self.call_camera == DeviceChoice::SystemDefault,
+            selected: camera_in_use == DeviceChoice::SystemDefault,
         });
         for camera in cameras {
-            let selected = self.call_camera == DeviceChoice::Device(camera.key.clone());
+            let selected = camera_in_use == DeviceChoice::Device(camera.key.clone());
             items.push(DeviceSummary {
                 id: camera.key,
                 kind: "camera",
@@ -573,6 +576,38 @@ mod tests {
             let connected = CallUpdate::State(CallState::Connected { since });
             assert!(may_react(state, connected));
             assert!(!may_react(state, CallUpdate::Lobby(true)));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_unplugged_device_leaves_the_default_selected(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, _| {
+            let gone = DeviceChoice::Device("gone".to_owned());
+            state.call_input = gone.clone();
+            state.call_output = gone.clone();
+            state.call_camera = gone;
+            let camera = CameraDevice {
+                key: "cam".to_owned(),
+                name: "Desk camera".to_owned(),
+                dshow_alias: None,
+            };
+            let desk = calling::AudioDevice {
+                index: 0,
+                guid: "desk".to_owned(),
+                name: "Desk".to_owned(),
+            };
+            let audio = DeviceLists {
+                inputs: vec![desk.clone()],
+                outputs: vec![desk],
+            };
+            let devices = state.devices_snapshot(audio, vec![camera]);
+            let selected: Vec<_> = (devices.iter().filter(|device| device.selected))
+                .map(|device| (device.kind, device.id.as_str()))
+                .collect();
+            let kinds = ["microphone", "speaker", "camera"];
+            assert_eq!(selected, kinds.map(|kind| (kind, "default")));
         });
     }
 }
