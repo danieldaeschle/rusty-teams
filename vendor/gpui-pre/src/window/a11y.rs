@@ -112,7 +112,7 @@ use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
 use accesskit::{Action, NodeId, TreeUpdate};
 use collections::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::hash::{Hash, Hasher};
 use std::mem;
 use std::ops::Range;
@@ -162,9 +162,9 @@ impl NodePlace {
 /// An area that scrolls, while the elements in it are prepainted.
 pub(crate) struct A11yScrollArea {
     pub(crate) bounds: Bounds<Pixels>,
+    /// The part of `bounds` that nothing around it cuts off, or all of it when nothing shows.
+    pub(crate) shown: Bounds<Pixels>,
     pub(crate) position: A11yScrollPosition,
-    /// The last hitbox up to the end of the area. Later ones lie over it.
-    pub(crate) last_hitbox: Cell<Option<HitboxId>>,
     pub(crate) around: Option<Rc<A11yScrollArea>>,
 }
 
@@ -183,7 +183,7 @@ impl A11yScrollArea {
     /// Scrolls until `target` is in the middle, away from what lies over the edges, such as a
     /// fixed header. The next frame shows it and keeps the content inside its limits.
     pub(crate) fn center(&self, target: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let area = &self.bounds;
+        let area = &self.shown;
         let distance = point(
             distance_to_middle(target.left()..target.right(), area.left()..area.right()),
             distance_to_middle(target.top()..target.bottom(), area.top()..area.bottom()),
@@ -192,8 +192,9 @@ impl A11yScrollArea {
             A11yScrollPosition::List { state, view } => {
                 // The heights further up are not known yet, and would count as nothing.
                 let up = -distance.y;
-                let delta = point(px(0.), up.min(state.measured_above(area.size.height)));
-                state.glide_by(delta, area.size.height, *view, window, cx);
+                let height = self.bounds.size.height;
+                let delta = point(px(0.), up.min(state.measured_above(height)));
+                state.glide_by(delta, height, *view, window, cx);
             }
             A11yScrollPosition::Offset { offset, overflow } => {
                 let mut offset = offset.borrow_mut();

@@ -7045,14 +7045,10 @@ impl Window {
     }
 
     pub(crate) fn a11y_node_done(&mut self, node_id: accesskit::NodeId) {
-        let last_hitbox = self.last_drawn_hitbox();
+        let last_hitbox = self.next_frame.hitboxes.last().map(|hitbox| hitbox.id);
         if let Some(place) = self.a11y.node_places.get_mut(&node_id) {
             place.last_hitbox = last_hitbox;
         }
-    }
-
-    fn last_drawn_hitbox(&self) -> Option<HitboxId> {
-        self.next_frame.hitboxes.last().map(|hitbox| hitbox.id)
     }
 
     /// Prepaints elements inside an area that scrolls, so a request can bring them into view.
@@ -7066,16 +7062,15 @@ impl Window {
             return f(self);
         };
         let around = self.a11y.scroll_area.take();
-        let area = Rc::new(A11yScrollArea {
+        let clipped = bounds.intersect(&self.content_mask().bounds);
+        self.a11y.scroll_area = Some(Rc::new(A11yScrollArea {
             bounds,
+            shown: if clipped.is_empty() { bounds } else { clipped },
             position,
-            last_hitbox: Cell::new(None),
             around: around.clone(),
-        });
-        self.a11y.scroll_area = Some(area.clone());
+        }));
         let result = f(self);
         self.a11y.scroll_area = around;
-        area.last_hitbox.set(self.last_drawn_hitbox());
         result
     }
 
@@ -7113,14 +7108,14 @@ impl Window {
     /// Whether the node's middle is outside the area, or under something that takes the mouse.
     fn hides_middle(&self, area: &A11yScrollArea, place: &NodePlace) -> bool {
         let middle = place.bounds.center();
-        !area.bounds.contains(&middle) || self.is_covered(place.last_hitbox, middle)
+        !area.shown.contains(&middle) || self.is_covered(place.last_hitbox, middle)
     }
 
     /// Whether something lies over all that scrolls, such as a dialog. No scrolling helps then.
     fn is_behind_something(&self, place: &NodePlace) -> bool {
         place.scroll_areas().last().is_some_and(|area| {
-            self.mouse_blockers_after(area.last_hitbox.get())
-                .any(|blocked| blocked.intersect(&area.bounds) == area.bounds)
+            self.mouse_blockers_after(place.last_hitbox)
+                .any(|blocked| blocked.intersect(&area.shown) == area.shown)
         })
     }
 

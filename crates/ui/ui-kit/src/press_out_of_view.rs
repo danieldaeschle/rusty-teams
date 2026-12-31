@@ -216,6 +216,21 @@ fn an_area_that_shows_the_control_does_not_scroll(cx: &mut TestAppContext) {
     assert!(outer.offset().y < px(0.));
 }
 
+/// The area is higher than what shows of it, and the control is in its part below that.
+#[gpui_kit::test]
+fn a_control_in_the_cut_off_part_of_an_area_is_pressed(cx: &mut TestAppContext) {
+    let arrange = |clicks: Clicks| {
+        let rows = div().id("rows").w_full().h(px(2. * AREA)).flex_none();
+        let rows = rows
+            .overflow_y_scroll()
+            .child(space(AREA + 100.))
+            .child(target(clicks))
+            .child(space(500.));
+        area().overflow_hidden().child(rows).into_any_element()
+    };
+    assert_eq!(press(cx, arrange), (1, 0));
+}
+
 /// A press in the chat while a dialog is open.
 #[gpui_kit::test]
 fn nothing_scrolls_behind_a_dialog(cx: &mut TestAppContext) {

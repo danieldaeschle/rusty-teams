@@ -7,8 +7,8 @@ use std::rc::Rc;
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::{
     AccessibleAction, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, TestAppContext,
-    VisualTestContext, Window, WindowOptions, div, px, size,
+    Modifiers, ParentElement as _, ScrollDelta, ScrollWheelEvent, StatefulInteractiveElement as _,
+    Styled as _, TestAppContext, VisualTestContext, Window, WindowOptions, div, point, px, size,
 };
 
 struct Host {
@@ -112,12 +112,12 @@ impl gpui_kit::Render for JumpHost {
 }
 
 #[gpui_kit::test]
-fn a_click_on_the_jump_button_does_not_reach_the_row_under_it(cx: &mut TestAppContext) {
+fn the_jump_button_takes_the_clicks_and_not_the_wheel(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let state = cx.new(|cx| MessageScrollerState::new(40, cx));
     let (jumps, row_clicks) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
     let host = JumpHost {
-        state,
+        state: state.clone(),
         jumps: jumps.clone(),
         row_clicks: row_clicks.clone(),
     };
@@ -130,4 +130,17 @@ fn a_click_on_the_jump_button_does_not_reach_the_row_under_it(cx: &mut TestAppCo
         window.request_a11y_action_for_test("Jump", AccessibleAction::Click, cx);
     });
     assert_eq!((jumps.get(), row_clicks.get()), (1, 0));
+
+    let size = visual.update(|window, _| window.viewport_size());
+    let on_button = point(size.width / 2., size.height - px(24.));
+    visual.simulate_click(on_button, Modifiers::default());
+    assert_eq!((jumps.get(), row_clicks.get()), (2, 0));
+    assert!(!state.read_with(visual, |state, _| state.is_scrolled_up()));
+    visual.simulate_event(ScrollWheelEvent {
+        position: on_button,
+        delta: ScrollDelta::Pixels(point(px(0.), px(200.))),
+        ..Default::default()
+    });
+    settle(visual);
+    assert!(state.read_with(visual, |state, _| state.is_scrolled_up()));
 }
