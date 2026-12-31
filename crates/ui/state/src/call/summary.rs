@@ -309,7 +309,7 @@ impl AppState {
         Some(CallReactSnapshot {
             call_id: call.id,
             title: call.model.title.clone(),
-            can_react: call.model.is_active() && call.model.has_reaction_controls(),
+            can_react: call.model.can_react() && call.model.has_reaction_controls(),
         })
     }
 
@@ -322,7 +322,7 @@ impl AppState {
         let Some(call) = self.call.as_ref() else {
             return false;
         };
-        if call.id != call_id || !call.model.is_active() || !call.model.has_reaction_controls() {
+        if call.id != call_id || !call.model.can_react() || !call.model.has_reaction_controls() {
             return false;
         }
         let Some(reaction) = Reaction::from_name(reaction) else {
@@ -546,6 +546,33 @@ mod tests {
                 state.share_target("window", ""),
                 Some(ShareTarget::Portal(ShareKind::Window))
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_reaction_needs_a_call_that_is_past_the_lobby(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, _control) = call_channel();
+        app.update(cx, |state, cx| {
+            state.call = Some(ActiveCall::new(
+                10,
+                CallModel::meeting("Standup", true),
+                handle.commands,
+                None,
+                handle.video,
+            ));
+            let mut may_react = |state: &mut AppState, update| {
+                state.call.as_mut().unwrap().model.apply(update);
+                let may = state.call_react_snapshot().unwrap().can_react;
+                assert_eq!(state.send_call_reaction_for_call(10, "like", cx), may);
+                may
+            };
+            assert!(!may_react(state, CallUpdate::State(CallState::Connecting)));
+            let since = std::time::Instant::now();
+            let connected = CallUpdate::State(CallState::Connected { since });
+            assert!(may_react(state, connected));
+            assert!(!may_react(state, CallUpdate::Lobby(true)));
         });
     }
 }
