@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use gpui_kit::{App, Keystroke};
 use store::Store;
 
-use super::shortcuts::{SHORTCUTS, Scope, Shortcut, bind_again};
+use super::shortcuts::{SHORTCUTS, Scope, Shortcut, bind_again, may_share_keys};
 
 const SETTING: &str = "shortcuts";
 
@@ -117,9 +117,32 @@ pub fn is_custom(label: &str) -> bool {
     CUSTOM.with_borrow(|custom| custom.contains_key(label))
 }
 
-/// Whether the user gave `keys` to a shortcut.
-pub(super) fn taken(keys: &str) -> bool {
-    CUSTOM.with_borrow(|custom| custom.values().any(|taken| taken == keys))
+/// Whether the user gave `keys` to another shortcut that works where `shortcut` does.
+pub(super) fn taken(shortcut: &Shortcut, keys: &str) -> bool {
+    CUSTOM.with_borrow(|custom| {
+        SHORTCUTS
+            .iter()
+            .filter(|other| {
+                let own = custom.get(other.label);
+                own.is_some_and(|own| same_keys(own, keys))
+            })
+            .any(|other| in_the_way(shortcut, other))
+    })
+}
+
+/// The order of the modifiers does not count: what the user presses is saved as "alt-cmd-s", and
+/// the list of shortcuts has "cmd-alt-s".
+fn same_keys(first: &str, second: &str) -> bool {
+    match (Keystroke::parse(first), Keystroke::parse(second)) {
+        (Ok(first), Ok(second)) => first.modifiers == second.modifiers && first.key == second.key,
+        _ => false,
+    }
+}
+
+fn in_the_way(shortcut: &Shortcut, other: &Shortcut) -> bool {
+    other.label != shortcut.label
+        && !may_share_keys(shortcut, other)
+        && share_a_place(shortcut.scope, other.scope)
 }
 
 pub fn any_custom() -> bool {
@@ -150,8 +173,7 @@ pub fn conflicts(shortcut: &Shortcut, keys: &str) -> Vec<&'static Shortcut> {
     };
     SHORTCUTS
         .iter()
-        .filter(|other| other.label != shortcut.label)
-        .filter(|other| share_a_place(shortcut.scope, other.scope))
+        .filter(|other| in_the_way(shortcut, other))
         .filter(|other| {
             other
                 .bound_keys()

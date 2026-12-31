@@ -409,6 +409,10 @@ pub struct AppState {
     pub call_elsewhere: bool,
     /// The call window comes to the front at its next check, also when it is open already.
     pub raise_call_window: bool,
+    /// A ringing call was accepted and is not there yet.
+    pub answering: bool,
+    /// When a call last stopped ringing or was answered.
+    pub ring_ended: Option<std::time::Instant>,
     pub pending_jump: Option<MessageJump>,
     /// A message link waiting until a sync brings its conversation into the sidebar.
     pub pending_link: Option<crate::call::remote_command::PendingLink>,
@@ -1002,6 +1006,8 @@ impl AppState {
             org_opener: None,
             call_elsewhere: false,
             raise_call_window: false,
+            answering: false,
+            ring_ended: None,
             pending_jump: None,
             pending_link: None,
             cards: CardState::default(),

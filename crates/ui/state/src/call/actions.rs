@@ -2648,7 +2648,17 @@ impl AppState {
         }
     }
 
+    /// Whether a call rings, is being answered, or did so a moment ago.
+    pub fn call_coming(&self) -> bool {
+        /// For a key pressed twice, or just when the caller gives up.
+        const AFTERWARDS: std::time::Duration = std::time::Duration::from_secs(3);
+        self.rings.is_ringing()
+            || self.answering
+            || self.ring_ended.is_some_and(|at| at.elapsed() < AFTERWARDS)
+    }
+
     fn finish_ring(&mut self, ring_id: u64, outcome: RingOutcome, cx: &mut Context<Self>) {
+        self.ring_ended = Some(Instant::now());
         if let RingOutcome::Missed(missed) = outcome {
             if let Some(launcher) = &self.call_launcher {
                 launcher.drop_ring(ring_id);
@@ -2782,6 +2792,7 @@ impl AppState {
         hold_is_ours: bool,
         cx: &mut Context<Self>,
     ) {
+        self.answering = true;
         let previous_call_id = self.call.as_ref().map(|call| call.id);
         let calls_before = self.call_count;
         let expected_launcher = self.call_launcher.clone();
@@ -2792,6 +2803,8 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let handle = answered.await;
             this.update(cx, |state, cx| {
+                state.answering = false;
+                state.ring_ended = Some(Instant::now());
                 let guard_matches = !park_previous
                     || (state.call.is_none() && state.meeting_switch.is_none())
                     || matches!(
