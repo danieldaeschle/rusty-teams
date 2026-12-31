@@ -444,6 +444,9 @@ impl SidebarView {
         let Row::Quick(view) = &cursor.row else {
             return Some((header, SECTION_HEIGHT));
         };
+        if (self.state.read(cx).collapsed).contains(QUICK_VIEWS_SECTION_ID) {
+            return None;
+        }
         let views = self.shown_quick_views(cx);
         let at = views.iter().position(|(shown, _)| shown == view)?;
         let row = header + SECTION_HEIGHT + at as f32 * QUICK_ROW_HEIGHT;

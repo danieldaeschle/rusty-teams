@@ -14,6 +14,7 @@ use crate::data::PENDING_FOLDER_PREFIX;
 use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::{collect, mount};
 
+const QUICK_VIEWS: &str = "quick-views";
 const CUSTOMERS: &str = "demo-folder-customers";
 const PLATFORM_CHANNEL: &str = "demo-channel-1-1";
 const HIDDEN_TEAMS: &str = "Hidden teams";
@@ -428,6 +429,21 @@ fn a_screen_reader_stays_near_a_team_that_is_collapsed_with_all_others(cx: &mut 
         header.1.starts_with("Teams and channels"),
         "{channel:?} {header:?}"
     );
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_goes_to_the_header_when_the_quick_views_are_collapsed(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+    visual.simulate_keystrokes("ctrl-2 ctrl-l");
+    let header = (rows_until_the_end(&mut visual, "up").pop()).expect("the first row");
+    visual.simulate_keystrokes("down");
+    let view = row_with_the_keyboard(&mut visual);
+    assert_eq!(view.1, "Mentions");
+    change(&mut visual, &app, |state, cx| {
+        state.toggle_collapsed(QUICK_VIEWS, cx)
+    });
+    assert_eq!(row_with_the_keyboard(&mut visual).0, header.0);
 }
 
 #[gpui_kit::test]
