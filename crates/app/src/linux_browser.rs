@@ -624,6 +624,10 @@ impl BrowserHost {
         let headless_notify = Arc::new(Notify::new());
         let park = session::ParkClock::new();
         let hide_park = park.clone();
+        browser.set_page_held({
+            let park = park.clone();
+            move || park.held()
+        });
         let supervisor_browser = browser.clone();
         let supervisor_notify = headless_notify.clone();
         let supervisor_expected_account = expected_personal_account.clone();

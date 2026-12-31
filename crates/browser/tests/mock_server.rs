@@ -3,14 +3,19 @@
 
 mod common;
 
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use browser::{
-    App, BrowserError, BrowserEvent, LoginState, Mode, RendererState, Watchdog, WatchdogConfig,
+    App, Browser, BrowserError, BrowserEvent, Engine, LoginState, Mode, RendererState, Timeouts,
+    Watchdog, WatchdogConfig,
 };
 use common::{harness, harness_with_profile_release};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
 use tokio::sync::mpsc::Receiver;
+use tokio_tungstenite::tungstenite::Message;
 
 const TEAMS: &str = "https://teams.cloud.microsoft/";
 const FOREIGN: &str = "https://example.com/";
@@ -665,6 +670,49 @@ async fn probe_reports_ok_hung_and_no_tab() {
     assert_eq!(harness.browser.probe_renderer().await, RendererState::Ok);
 }
 
+/// What the probe says about a Firefox that answers `session.new` with `error`.
+async fn probe_of_a_firefox_refusing_with(error: &'static str) -> RendererState {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                // The check that something listens connects without a handshake.
+                let Ok(mut stream) = tokio_tungstenite::accept_async(socket).await else {
+                    return;
+                };
+                while let Some(Ok(Message::Text(text))) = stream.next().await {
+                    let call: Value = serde_json::from_str(&text).unwrap();
+                    let answer =
+                        json!({"id": call["id"], "type": "error", "error": error, "message": ""});
+                    stream
+                        .send(Message::text(answer.to_string()))
+                        .await
+                        .unwrap();
+                }
+            });
+        }
+    });
+    let harness = harness().await;
+    let mut config = harness.browser.config().clone().with_debug_port(port);
+    config.engine = Engine::Firefox;
+    Browser::with_launcher(config, harness.launcher.clone(), Timeouts::default())
+        .probe_renderer()
+        .await
+}
+
+#[tokio::test]
+async fn a_firefox_whose_session_is_taken_counts_as_hung() {
+    assert_eq!(
+        probe_of_a_firefox_refusing_with("session not created").await,
+        RendererState::Hung
+    );
+    assert_eq!(
+        probe_of_a_firefox_refusing_with("unknown error").await,
+        RendererState::NoTab
+    );
+}
+
 #[tokio::test]
 async fn watchdog_leaves_a_responsive_renderer_alone() {
     let harness = harness().await;
@@ -779,6 +827,54 @@ async fn watchdog_backs_off_repeated_hung_restarts() {
     );
     assert_eq!(harness.launcher.requests.lock().unwrap().len(), 3);
     assert_eq!(harness.browser.probe_renderer().await, RendererState::Ok);
+}
+
+#[tokio::test]
+async fn watchdog_restarts_a_hung_browser_only_after_the_call_on_its_page() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    let in_call = Arc::new(AtomicBool::new(true));
+    harness.browser.set_page_held({
+        let in_call = in_call.clone();
+        move || in_call.load(Ordering::SeqCst)
+    });
+    let mut watchdog = Watchdog::spawn(harness.browser.clone(), fast_watchdog());
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Started
+    );
+    harness.mock.stop_answering(false);
+    let hung = tokio::time::timeout(Duration::from_secs(3), watchdog.events.recv());
+    assert!(hung.await.is_err());
+
+    in_call.store(false, Ordering::SeqCst);
+    assert_eq!(next_event(&mut watchdog.events).await, BrowserEvent::Hung);
+}
+
+#[tokio::test]
+async fn watchdog_pauses_after_a_restart_that_did_not_come_up() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    let config = WatchdogConfig {
+        probe_interval: Duration::from_millis(500),
+        ..fast_watchdog()
+    };
+    let mut watchdog = Watchdog::spawn(harness.browser.clone(), config);
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Started
+    );
+    *harness.launcher.fail.lock().unwrap() = true;
+    harness.mock.stop_answering(false);
+    assert_eq!(next_event(&mut watchdog.events).await, BrowserEvent::Hung);
+    assert_eq!(next_event(&mut watchdog.events).await, BrowserEvent::Died);
+    let died = tokio::time::Instant::now();
+    *harness.launcher.fail.lock().unwrap() = false;
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Restarted
+    );
+    assert!(died.elapsed() > Duration::from_secs(1));
 }
 
 #[tokio::test]
