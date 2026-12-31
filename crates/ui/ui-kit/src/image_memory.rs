@@ -10,6 +10,8 @@ use gpui_kit::{
 use image::imageops::FilterType;
 use image::{Frame, ImageFormat, ImageReader};
 
+use crate::emoticons::Strip;
+
 const BUDGET_BYTES: u64 = 48 * MEGABYTE;
 const KEEP_RECENT: Duration = Duration::from_secs(10);
 const REPORT_EVERY: Duration = Duration::from_secs(60);
@@ -68,10 +70,16 @@ pub fn preview_path(
     load(Request::Preview(&path.into()), window, cx)
 }
 
+/// The frames of a big emoji, or `None` while they are decoded. Ask only while it plays, so that they can go afterwards.
+pub fn strip(strip: &Arc<Strip>, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+    load(Request::Strip(strip), window, cx)?.ok()
+}
+
 #[derive(Clone, Copy)]
 enum Request<'a> {
     Full(&'a Resource),
     Preview(&'a Arc<Path>),
+    Strip(&'a Arc<Strip>),
 }
 
 struct SharedImages(Entity<BoundedImages>);
@@ -182,6 +190,7 @@ impl BoundedImages {
         let key = match request {
             Request::Full(resource) => hash(resource),
             Request::Preview(path) => hash(&(path, PREVIEW_EDGE)),
+            Request::Strip(strip) => hash(&strip.source),
         };
         self.restore(key, now, handle, cx);
         let new = !self.entries.contains_key(&key);
@@ -190,6 +199,12 @@ impl BoundedImages {
                 Request::Full(resource) => Pixels::Item(ImageCacheItem::new(resource, cx)),
                 Request::Preview(path) => {
                     start_preview(handle, key, path.clone(), cx);
+                    Pixels::Decoding {
+                        waiting: Vec::new(),
+                    }
+                }
+                Request::Strip(strip) => {
+                    start_strip(handle, key, strip.clone(), cx);
                     Pixels::Decoding {
                         waiting: Vec::new(),
                     }
@@ -256,12 +271,16 @@ impl BoundedImages {
         decoded: Option<RenderImage>,
         cx: &mut App,
     ) {
-        let Some(entry) = self.entries.get_mut(&key) else {
-            return;
-        };
         let pixels = match decoded {
             Some(image) => Pixels::Decoded(Arc::new(image)),
             None => Pixels::Item(ImageCacheItem::new(&Resource::Path(path), cx)),
+        };
+        self.finish_decode(key, pixels, cx);
+    }
+
+    fn finish_decode(&mut self, key: u64, pixels: Pixels, cx: &mut App) {
+        let Some(entry) = self.entries.get_mut(&key) else {
+            return;
         };
         if let Pixels::Decoding { waiting } = std::mem::replace(&mut entry.pixels, pixels) {
             for view in waiting {
@@ -469,6 +488,25 @@ fn start_preview(handle: &Entity<BoundedImages>, key: u64, path: Arc<Path>, cx: 
         images
             .update(cx, |images, cx| {
                 images.finish_preview(key, path, decoded, cx)
+            })
+            .ok();
+    })
+    .detach();
+}
+
+fn start_strip(handle: &Entity<BoundedImages>, key: u64, strip: Arc<Strip>, cx: &mut App) {
+    let images = handle.downgrade();
+    cx.spawn(async move |cx| {
+        let source = strip.clone();
+        let decoded = cx
+            .background_executor()
+            .spawn(async move { source.decode() })
+            .await;
+        // The loader decoded the same bytes for the still, so this does not fail.
+        let image = decoded.map_or_else(|| strip.still.clone(), Arc::new);
+        images
+            .update(cx, |images, cx| {
+                images.finish_decode(key, Pixels::Decoded(image), cx)
             })
             .ok();
     })
@@ -779,6 +817,85 @@ mod tests {
             if load(Request::Preview(&self.path), window, cx).is_none() {
                 self.without_pixels += 1;
             }
+            gpui_kit::div()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn big_emoji_that_played_go_and_can_play_again(cx: &mut TestAppContext) {
+        // 73 frames of 100 pixels, as the heart has.
+        const FRAMES: u32 = 73;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(100, 100 * FRAMES)
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        let png = png.into_inner();
+        let strips: Vec<Arc<Strip>> = (0..30)
+            .map(|index| {
+                let source = crate::emoticons::StripSource {
+                    url: format!("https://example.test/{index}.png").into(),
+                    frame_duration: Duration::from_millis(41),
+                };
+                Arc::new(Strip::new(source, png.clone()).unwrap())
+            })
+            .collect();
+        let (view, cx) = cx.add_window_view(|_, _| BigEmoji {
+            playing: strips.clone(),
+            decoded: 0,
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, _| {
+            assert_eq!(view.decoded, strips.len(), "drawn again once decoded");
+            view.playing.clear();
+        });
+        let images = cx.update(|_, cx| cx.global::<SharedImages>().0.clone());
+        let kept = |images: &BoundedImages| images.bytes_used_since(None);
+        images.update(cx, |images, _| {
+            assert_eq!(kept(images), 30 * u64::from(FRAMES) * 40_000);
+            for entry in images.entries.values_mut() {
+                entry.last_use -= KEEP_RECENT * 2;
+            }
+        });
+
+        for _ in 0..3 {
+            cx.executor().advance_clock(KEEP_RECENT);
+            cx.run_until_parked();
+        }
+        let gone = images.read_with(cx, |images, _| {
+            assert!(kept(images) <= BUDGET_BYTES);
+            assert!(images.released_textures > 0);
+            strips
+                .iter()
+                .find(|each| !images.entries.contains_key(&hash(&each.source)))
+                .cloned()
+                .expect("one was freed")
+        });
+
+        view.update(cx, |view, cx| {
+            view.playing = vec![gone];
+            view.decoded = 0;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert_eq!(view.decoded, 1, "it plays again"));
+    }
+
+    struct BigEmoji {
+        playing: Vec<Arc<Strip>>,
+        decoded: usize,
+    }
+
+    impl gpui_kit::Render for BigEmoji {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            self.decoded = self
+                .playing
+                .iter()
+                .filter(|each| strip(each, window, cx).is_some())
+                .count();
             gpui_kit::div()
         }
     }
