@@ -405,7 +405,7 @@ settings:
     size_compact: "Gọn"
     test: "Thông báo thử"
     test_detail: "Hiển thị một thông báo với các cài đặt ở trên"
-    system_notifications: "Dùng thông báo hệ thống cho tin nhắn"
+    system_notifications: Dùng thông báo hệ thống
     system_notifications_detail: "Hãy cho phép thông báo trong cài đặt hệ thống, sau đó gửi thử bên dưới."
     unread_badge: "Hiện số tin chưa đọc trên biểu tượng ứng dụng"
     send_test: "Gửi thông báo thử"
@@ -716,7 +716,7 @@ tray:
   notifications: "Thông báo"
   mute_sound: "Tắt âm thanh"
 notify:
-  delivery_app: "Tin nhắn hiện dưới dạng biểu ngữ trong ứng dụng."
+  delivery_app: "Biểu ngữ trong ứng dụng."
   delivery_system: "Đã chọn thông báo hệ thống. Gửi thử để kiểm tra."
   delivery_off: "Thông báo đang tắt. Thông báo thử bỏ qua quy tắc tin nhắn."
   delivery_bundle: "Mở Rusty Teams.app đã cài đặt để dùng thông báo hệ thống."

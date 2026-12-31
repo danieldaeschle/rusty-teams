@@ -5,14 +5,20 @@ use gpui_kit::Entity;
 
 use super::calendar_alerts::EventTarget;
 use crate::app_state::AppState;
+use crate::notify::stack::ToastModel;
 
 const CAPACITY: usize = 200;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct DesktopTarget {
     pub pending: Option<Box<super::rules::Incoming>>,
     /// The message, for the card that keeps a reply which could not be sent.
     pub message: Option<Box<super::rules::Incoming>>,
+    /// The card of an alert that is no new message, until the system took it.
+    pub card: Option<Box<ToastModel>>,
+    /// A reminder, a calendar change or a status: it stays when messages of its chat come or are
+    /// read.
+    pub stands_alone: bool,
     pub conversation_id: String,
     pub message_id: String,
     pub org: Option<Org>,
@@ -47,6 +53,7 @@ impl DesktopTargets {
     pub fn has_plain_message(&self, conversation_id: &str, source: &Entity<AppState>) -> bool {
         self.entries.iter().any(|(_, target)| {
             !target.mention
+                && !target.stands_alone
                 && target.conversation_id == conversation_id
                 && target.source.as_ref() == Some(source)
         })
@@ -61,24 +68,48 @@ impl DesktopTargets {
             .take()
     }
 
+    pub fn take_card(&mut self, id: u64) -> Option<Box<ToastModel>> {
+        self.entries
+            .iter_mut()
+            .find(|(key, _)| *key == id)?
+            .1
+            .card
+            .take()
+    }
+
+    pub fn remove(&mut self, id: u64) {
+        self.entries.retain(|(known, _)| *known != id);
+    }
+
+    /// The alerts of the messages of a chat, not its reminders.
+    pub fn withdraw_messages(
+        &mut self,
+        conversation_id: &str,
+        source: &Entity<AppState>,
+    ) -> Vec<u64> {
+        self.take_ids(|target| {
+            !target.stands_alone
+                && target.conversation_id == conversation_id
+                && target.source.as_ref() == Some(source)
+        })
+    }
+
     pub fn forget(&mut self, source: &Entity<AppState>) -> Vec<u64> {
-        let mut ids = Vec::new();
-        self.entries.retain(|(id, target)| {
-            let remove = target.source.as_ref() == Some(source);
-            if remove {
-                ids.push(*id);
-            }
-            !remove
-        });
-        ids
+        self.take_ids(|target| target.source.as_ref() == Some(source))
     }
 
     pub fn withdraw(&mut self, conversation: Option<(&str, &Entity<AppState>)>) -> Vec<u64> {
+        self.take_ids(|target| {
+            conversation.is_none_or(|(chat, source)| {
+                chat == target.conversation_id && target.source.as_ref() == Some(source)
+            })
+        })
+    }
+
+    fn take_ids(&mut self, take: impl Fn(&DesktopTarget) -> bool) -> Vec<u64> {
         let mut ids = Vec::new();
         self.entries.retain(|(id, target)| {
-            let remove = conversation.is_none_or(|(chat, source)| {
-                chat == target.conversation_id && target.source.as_ref() == Some(source)
-            });
+            let remove = take(target);
             if remove {
                 ids.push(*id);
             }
@@ -95,6 +126,9 @@ impl DesktopTargets {
     ) -> Vec<u64> {
         let mut ids = Vec::new();
         self.entries.retain_mut(|(id, target)| {
+            if target.stands_alone {
+                return true;
+            }
             match unread(target) {
                 Some(true) => target.seen_unread = true,
                 Some(false) if target.seen_unread => {
@@ -124,6 +158,8 @@ mod tests {
         DesktopTarget {
             pending: None,
             message: None,
+            card: None,
+            stands_alone: false,
             mention: false,
             conversation_id: conversation_id.to_owned(),
             message_id: "m".to_owned(),
@@ -192,8 +228,8 @@ mod tests {
         let mut targets = DesktopTargets::default();
         targets.remember(1, target("a"));
         targets.remember(2, target("b"));
-        assert_eq!(targets.get(1), Some(&target("a")));
-        assert_eq!(targets.get(3), None);
+        assert_eq!(targets.get(1).unwrap().conversation_id, "a");
+        assert!(targets.get(3).is_none());
     }
 
     #[test]
@@ -201,7 +237,7 @@ mod tests {
         let mut targets = DesktopTargets::default();
         targets.remember(1, target("a"));
         targets.remember(1, target("b"));
-        assert_eq!(targets.get(1), Some(&target("b")));
+        assert_eq!(targets.get(1).unwrap().conversation_id, "b");
         assert_eq!(targets.entries.len(), 1);
     }
 
@@ -212,7 +248,7 @@ mod tests {
             let evicted = targets.remember(id, target("a"));
             assert_eq!(evicted, (id == CAPACITY as u64).then_some(0));
         }
-        assert_eq!(targets.get(0), None);
+        assert!(targets.get(0).is_none());
         assert!(targets.get(1).is_some());
         assert!(targets.get(CAPACITY as u64).is_some());
     }

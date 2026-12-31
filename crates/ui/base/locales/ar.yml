@@ -403,7 +403,7 @@ settings:
     size_compact: "مصغرة"
     test: إشعار اختبار
     test_detail: يعرض رسالة منبثقة بالإعدادات أعلاه
-    system_notifications: استخدام إشعارات النظام للرسائل
+    system_notifications: استخدام إشعارات النظام
     system_notifications_detail: اسمح بالإشعارات في إعدادات النظام ثم أرسل اختبارًا أدناه.
     unread_badge: إظهار عدد الرسائل غير المقروءة على أيقونة التطبيق
     send_test: إرسال إشعار اختبار
@@ -716,7 +716,7 @@ tray:
   notifications: الإشعارات
   mute_sound: كتم الصوت
 notify:
-  delivery_app: "تظهر الرسائل في لافتات داخل التطبيق."
+  delivery_app: "لافتات داخل التطبيق."
   delivery_system: "تم اختيار إشعارات النظام. أرسل اختبارًا للتحقق."
   delivery_off: "الإشعارات متوقفة. يتجاوز الاختبار قواعد الرسائل."
   delivery_bundle: "افتح تطبيق Rusty Teams.app المثبت لاستخدام إشعارات النظام."

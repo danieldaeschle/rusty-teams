@@ -403,7 +403,7 @@ settings:
     size_compact: "Kompakt"
     test: Test bildirimi
     test_detail: Yukarıdaki ayarlarla bir bildirim gösterir
-    system_notifications: Mesajlar için sistem bildirimlerini kullan
+    system_notifications: Sistem bildirimlerini kullan
     system_notifications_detail: Sistem ayarlarında bildirimlere izin verin ve aşağıdan bir test gönderin.
     unread_badge: Uygulama simgesinde okunmamış mesaj sayısını göster
     send_test: Test bildirimi gönder

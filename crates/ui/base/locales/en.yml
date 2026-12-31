@@ -405,7 +405,7 @@ settings:
     size_compact: "Compact"
     test: Test notification
     test_detail: Shows a toast with the settings above
-    system_notifications: Use system notifications for messages
+    system_notifications: Use system notifications
     system_notifications_detail: Allow notifications in your system settings, then send a test below.
     unread_badge: Show the unread count on the app icon
     send_test: Send test notification
@@ -716,7 +716,7 @@ tray:
   notifications: Notifications
   mute_sound: Mute sound
 notify:
-  delivery_app: "Messages use in-app banners."
+  delivery_app: "Notifications use in-app banners."
   delivery_system: "System notifications selected. Send a test to check delivery."
   delivery_off: "Notifications are off. A test bypasses message rules."
   delivery_bundle: "Open the installed Rusty Teams.app to use system notifications."

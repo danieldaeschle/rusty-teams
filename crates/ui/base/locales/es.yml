@@ -263,7 +263,7 @@ settings:
     position_detail: Esquina de la pantalla principal
     test: Notificación de prueba
     test_detail: Muestra un aviso con los ajustes de arriba
-    system_notifications: Usar notificaciones del sistema para los mensajes
+    system_notifications: Usar notificaciones del sistema
     system_notifications_detail: Permite las notificaciones en los ajustes del sistema y envía una prueba abajo.
     unread_badge: Mostrar el número de mensajes sin leer en el icono
     send_test: Enviar notificación de prueba

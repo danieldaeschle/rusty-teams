@@ -435,6 +435,17 @@ impl ToastStack {
         }
     }
 
+    /// Shows a card that was handed to the system, which did not take it.
+    pub fn put_back(&mut self, card: ToastModel, now: Instant) {
+        let queued = self.toasts.len() >= MAX_VISIBLE;
+        self.add(ToastModel {
+            timer: ToastTimer::new(now, card.timer.mention),
+            queued,
+            fade: Fade::new(0., 1., now, FADE_IN, Curve::Linear),
+            ..card
+        });
+    }
+
     /// A message whose reply could not be sent, with the text ready to send again. It has a card
     /// of its own: a retry answers this message, whatever else came.
     pub fn push_unsent_reply(&mut self, incoming: &Incoming, text: String, now: Instant) -> u64 {

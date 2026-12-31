@@ -341,7 +341,7 @@ settings:
     size_compact: "コンパクト"
     test: テスト通知
     test_detail: 上の設定でトーストを表示します
-    system_notifications: メッセージにシステム通知を使用する
+    system_notifications: システム通知を使用する
     system_notifications_detail: システム設定で通知を許可し、下でテスト通知を送信してください。
     unread_badge: アプリのアイコンに未読数を表示する
     send_test: テスト通知を送信
