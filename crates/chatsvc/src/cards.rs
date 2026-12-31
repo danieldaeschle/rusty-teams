@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 use session::{ApiResponse, Method, Request, SPACES, Scope, Session};
 
 use crate::error::{Error, Result};
+use crate::members::remove_picture_request;
 use crate::messages::{encode, messages_scope};
 use crate::pins::DEFAULT_REGION;
 
@@ -175,6 +176,7 @@ pub struct CardActions<T: CardTransport = SessionCardTransport> {
     chatsvc_base: String,
     fallback_chatsvc_base: String,
     mt_base: String,
+    mt_region: String,
 }
 
 impl CardActions<SessionCardTransport> {
@@ -194,6 +196,7 @@ impl<T: CardTransport> CardActions<T> {
             chatsvc_base: chatsvc_base(region),
             fallback_chatsvc_base: chatsvc_base(FALLBACK_INVOKE_REGION),
             mt_base: format!("https://teams.cloud.microsoft/api/mt/{mt_region}/beta"),
+            mt_region: mt_region.to_owned(),
         }
     }
 
@@ -267,6 +270,26 @@ impl<T: CardTransport> CardActions<T> {
             return Err(Error::Session(session::Error::api(
                 answer.status,
                 "entitlements",
+                answer.body,
+            )));
+        }
+        Ok(())
+    }
+
+    /// Removes a group chat's picture, the way Teams web does with "Restore default avatar":
+    /// a capture shows `DELETE .../beta/threads/{id}/properties/picture` with no body.
+    pub async fn remove_chat_picture(&self, chat_id: &str) -> Result<()> {
+        let answer = self
+            .transport
+            .send(
+                remove_picture_request(&self.mt_region, chat_id),
+                spaces_scope(),
+            )
+            .await?;
+        if !answer.is_success() {
+            return Err(Error::Session(session::Error::api(
+                answer.status,
+                "picture",
                 answer.body,
             )));
         }

@@ -2316,6 +2316,7 @@ video_viewer:
   failed: "Impossibile riprodurre il video: %{detail}"
 group_picture:
   change_picture: Cambia immagine
+  remove_picture: "Rimuovi immagine"
   wrong_type: "Scegli un'immagine PNG o JPEG."
   too_large: "Scegli un'immagine più piccola di 4 MB."
   unreadable: "Non è possibile usare questa immagine. Scegline un'altra."

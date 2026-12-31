@@ -2316,6 +2316,7 @@ video_viewer:
   failed: "تعذّر تشغيل الفيديو: %{detail}"
 group_picture:
   change_picture: تغيير الصورة
+  remove_picture: "إزالة الصورة"
   wrong_type: اختر صورة بصيغة PNG أو JPEG.
   too_large: اختر صورة أصغر من 4 ميغابايت.
   unreadable: "لا يمكن استخدام هذه الصورة. اختر صورة أخرى."

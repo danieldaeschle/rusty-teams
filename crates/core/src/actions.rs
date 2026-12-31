@@ -1155,6 +1155,27 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
+    /// Teams' "Remove picture" for a group chat: the picture is deleted and the chat shows
+    /// the default avatar again.
+    pub async fn remove_chat_picture(&self, chat_id: &str) -> Result<()> {
+        self.remote.remove_chat_picture(chat_id).await?;
+        if let Ok(mut set) = self.set_pictures.lock() {
+            // An empty url marks a removal, so a listing from before it cannot bring the
+            // picture back within the grace period.
+            set.insert(
+                chat_id.to_owned(),
+                (String::new(), std::time::Instant::now()),
+            );
+        }
+        if let Some(mut chat) = self.store.chat(chat_id)? {
+            chat.picture_url = None;
+            chat.picture_known = true;
+            self.store.upsert_chats(std::slice::from_ref(&chat))?;
+        }
+        let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
     /// Accepts a chat request. `person_id` is the other person of a 1:1 chat, `None` in a group.
     pub async fn accept_chat(&self, chat_id: &str, person_id: Option<&str>) -> Result<()> {
         match person_id {

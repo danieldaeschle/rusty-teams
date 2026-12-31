@@ -2316,6 +2316,7 @@ video_viewer:
   failed: "Could not play the video: %{detail}"
 group_picture:
   change_picture: Change picture
+  remove_picture: "Remove picture"
   wrong_type: Choose a PNG or JPEG picture.
   too_large: Choose a picture smaller than 4 MB.
   unreadable: "This picture can't be used. Choose another one."

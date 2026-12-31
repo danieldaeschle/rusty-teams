@@ -360,7 +360,8 @@ impl<R: Remote> SyncEngine<R> {
             if let Some((url, _)) = set.get(&record.id)
                 && record.picture_known
             {
-                record.picture_url = Some(url.clone());
+                // An empty url is a removal this app just made.
+                record.picture_url = (!url.is_empty()).then(|| url.clone());
             }
         }
     }

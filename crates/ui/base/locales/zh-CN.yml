@@ -2316,6 +2316,7 @@ video_viewer:
   failed: "无法播放视频：%{detail}"
 group_picture:
   change_picture: 更改图片
+  remove_picture: "删除图片"
   wrong_type: 请选择 PNG 或 JPEG 图片。
   too_large: 请选择小于 4 MB 的图片。
   unreadable: "无法使用此图片。请另选一张。"

@@ -553,6 +553,53 @@ async fn a_listing_from_before_the_change_keeps_the_picture_just_set() {
     );
 }
 #[tokio::test]
+async fn removing_the_group_picture_shows_the_default_avatar_and_a_stale_listing_keeps_it_gone() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let old = "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-old/views/avatar_fullsize";
+    for chat in fake.chats.lock().unwrap().iter_mut() {
+        chat.picture_url = Some(old.to_owned());
+        chat.picture_known = true;
+    }
+    engine.refresh_sidebar().await.unwrap();
+    let chats = engine.sidebar().unwrap().chats;
+    assert_eq!(
+        chats
+            .iter()
+            .find(|chat| chat.id == CHAT)
+            .unwrap()
+            .picture_url
+            .as_deref(),
+        Some(old)
+    );
+
+    engine.remove_chat_picture(CHAT).await.unwrap();
+    assert_eq!(
+        fake.calls().last().unwrap(),
+        &format!("remove chat picture {CHAT}")
+    );
+    let chats = engine.sidebar().unwrap().chats;
+    assert_eq!(
+        chats
+            .iter()
+            .find(|chat| chat.id == CHAT)
+            .unwrap()
+            .picture_url,
+        None
+    );
+    // The fake listing still carries the old picture, as one from before the removal would.
+    engine.refresh_sidebar().await.unwrap();
+    let chats = engine.sidebar().unwrap().chats;
+    assert_eq!(
+        chats
+            .iter()
+            .find(|chat| chat.id == CHAT)
+            .unwrap()
+            .picture_url,
+        None
+    );
+}
+#[tokio::test]
 async fn removing_a_member_drops_them_from_the_cached_chat() {
     let fake = Arc::new(Fake::default());
     let engine = chat_engine(&fake, small_pages()).await;

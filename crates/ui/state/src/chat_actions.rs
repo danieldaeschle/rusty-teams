@@ -612,6 +612,53 @@ impl AppState {
         );
     }
 
+    /// Teams' "Remove picture" on a group chat: back to the default avatar.
+    pub fn remove_chat_picture(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        let Some(mut chat) = self.chat_record(chat_id) else {
+            return;
+        };
+        if chat.kind != GROUP_CHAT_KIND || chat.picture_url.is_none() {
+            return;
+        }
+        if self.pictures_in_flight.contains(chat_id) {
+            self.raise_notice(app_base::ui_locale::tr(PICTURE_IN_FLIGHT), None, cx);
+            return;
+        }
+        let Some(engine_or_demo) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let Some(engine) = engine_or_demo else {
+            chat.picture_url = None;
+            chat.picture_known = true;
+            let _ = self.store.upsert_chats(std::slice::from_ref(&chat));
+            self.reload_sidebar(cx);
+            cx.emit(crate::app_state::AppEvent::Directory);
+            cx.notify();
+            return;
+        };
+        self.pictures_in_flight.insert(chat_id.to_owned());
+        let owned_id = chat_id.to_owned();
+        let (failed_id, done_id) = (owned_id.clone(), owned_id.clone());
+        let log = self.diagnostics.clone();
+        self.run_chat_action(
+            app_base::ui_locale::tr("group_picture.remove_picture"),
+            async move {
+                let outcome = engine.remove_chat_picture(&owned_id).await;
+                if let Err(error) = &outcome {
+                    log.record(format!("group picture: not removed: {error}"));
+                }
+                outcome
+            },
+            move |state, _| {
+                state.pictures_in_flight.remove(&failed_id);
+            },
+            move |state, _| {
+                state.pictures_in_flight.remove(&done_id);
+            },
+            cx,
+        );
+    }
+
     /// Teams turns adding people to a 1:1 into a new group chat draft with everyone.
     pub fn start_group_chat_with(&mut self, people: Vec<MemberRecord>, cx: &mut Context<Self>) {
         let start = NewChatStart {
@@ -1241,6 +1288,11 @@ mod tests {
                 Some(AvatarState::Ready(_))
             ));
             assert_eq!(state.chat_record("direct").unwrap().picture_url, None);
+        });
+        cx.update(|cx| app.update(cx, |state, cx| state.remove_chat_picture("group", cx)));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(app.read(cx).chat_record("group").unwrap().picture_url, None);
         });
     }
 }

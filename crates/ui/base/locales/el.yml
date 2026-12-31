@@ -2316,6 +2316,7 @@ video_viewer:
   failed: "Δεν ήταν δυνατή η αναπαραγωγή του βίντεο: %{detail}"
 group_picture:
   change_picture: Αλλαγή εικόνας
+  remove_picture: "Κατάργηση εικόνας"
   wrong_type: Επιλέξτε εικόνα PNG ή JPEG.
   too_large: Επιλέξτε εικόνα μικρότερη από 4 MB.
   unreadable: "Δεν μπορεί να χρησιμοποιηθεί αυτή η εικόνα. Επιλέξτε άλλη."

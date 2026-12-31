@@ -2316,6 +2316,7 @@ video_viewer:
   failed: "Không phát được video: %{detail}"
 group_picture:
   change_picture: "Đổi ảnh"
+  remove_picture: "Xóa ảnh"
   wrong_type: "Chọn ảnh PNG hoặc JPEG."
   too_large: "Chọn ảnh nhỏ hơn 4 MB."
   unreadable: "Không dùng được ảnh này. Hãy chọn ảnh khác."
