@@ -240,7 +240,7 @@ fn compact_focus_chip(
         .into_any_element()
 }
 
-fn reaction_chip(reaction: Reaction, serial: u64) -> AnyElement {
+pub(super) fn reaction_chip(reaction: Reaction, serial: u64) -> AnyElement {
     let glyph = reaction_glyph(&reaction);
     let emoji = is_emoji_glyph(&glyph);
     div()

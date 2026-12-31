@@ -673,6 +673,15 @@ pub(super) async fn promote_escalation(
     Ok(DriveStep::Stay)
 }
 
+/// The ids of the pictures come with the roster, the seats over the data channel, in any order.
+fn send_seats(s: &DriveState, control: &CallControl) {
+    if let Some(bot) = s.roster.together_bot() {
+        control.send(CallUpdate::TogetherSeats(
+            s.seat_plan.seats(bot.compositions),
+        ));
+    }
+}
+
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn on_callback(
     s: &mut DriveState,
@@ -1698,6 +1707,11 @@ pub(super) async fn on_callback(
                     timeline.record("roster", line);
                 }
                 control.send(CallUpdate::Roster(entries));
+                match s.roster.together_bot() {
+                    Some(_) if !s.seat_plan.is_empty() => send_seats(s, control),
+                    Some(_) => commands::ask_for_seats(s),
+                    None => s.seat_plan = SeatPlan::default(),
+                }
                 follow_roster_consent(s, live, control, timeline);
                 let own_server_muted = s
                     .roster
@@ -2443,9 +2457,18 @@ pub(super) async fn on_peer_event(
             let message = s.depacketizer.push(&frame);
             if let Some(message) = &message
                 && message.data_id == TOGETHER_DATA_ID
-                && let Some(news) = parse_together_message(&message.payload)
             {
-                control.send(CallUpdate::TogetherScene(news));
+                if let Some(news) = parse_together_message(&message.payload) {
+                    control.send(CallUpdate::TogetherScene(news));
+                }
+                match s.seat_plan.read(&message.payload) {
+                    SeatChange::Changed => send_seats(s, control),
+                    SeatChange::Missed => {
+                        send_seats(s, control);
+                        commands::ask_for_seats(s);
+                    }
+                    SeatChange::None => {}
+                }
             }
             if let Some(message) = message
                 && message.data_id == CAPTIONS_DATA_ID

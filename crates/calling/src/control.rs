@@ -26,7 +26,7 @@ use crate::roster::{MeetingRole, RosterEntry};
 use crate::screen::{ShareKind, SharePicker, ShareSource};
 use crate::signaling::{Callee, MeetingTarget};
 use crate::state::CallState;
-use crate::together::TogetherNews;
+use crate::together::{Seats, TogetherNews};
 use crate::transfer::Replacement;
 use crate::urgent::{Hold, Queued, Urgent};
 use crate::video_frame::{VideoHub, VideoKey, VideoPicture};
@@ -227,6 +227,7 @@ pub enum CallUpdate {
         reaction: Reaction,
     },
     TogetherScene(TogetherNews),
+    TogetherSeats(Seats),
     Captions(CaptionState),
     Caption(CaptionEntry),
     BlurTiming(f32),
