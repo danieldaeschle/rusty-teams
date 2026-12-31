@@ -1961,6 +1961,7 @@ status:
   duration_never: 永不
   duration_4_hours: 4 小時
   placeholder: "您目前的狀態訊息是什麼？"
+  mention_hint: "輸入 @ 即可在狀態中提及某人"
   clear_after: "清除之後的狀態訊息:"
   show_when_messaged: 當有人傳送訊息給我時顯示
   clear_message: 清除訊息

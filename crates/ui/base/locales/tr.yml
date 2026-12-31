@@ -1961,6 +1961,7 @@ status:
   duration_never: Hiçbir zaman
   duration_4_hours: 4 saat
   placeholder: Durum iletiniz nedir?
+  mention_hint: "Durumunuzda birisinden bahsetmek için @ yazın"
   clear_after: "Şu sürenin sonunda durum mesajını temizle:"
   show_when_messaged: "Kişiler bana mesaj gönderdiğinde göster"
   clear_message: İletiyi temizle

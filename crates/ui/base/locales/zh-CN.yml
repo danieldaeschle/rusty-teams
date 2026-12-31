@@ -1961,6 +1961,7 @@ status:
   duration_never: 从不
   duration_4_hours: 4 小时
   placeholder: "想设置什么状态消息？"
+  mention_hint: "键入 @ 以在状态中提及某人"
   clear_after: "清除以下时间后的状态消息"
   show_when_messaged: "在用户向我发送消息时显示"
   clear_message: 清除消息

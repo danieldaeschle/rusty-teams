@@ -1961,6 +1961,7 @@ status:
   duration_never: Mai
   duration_4_hours: 4 ore
   placeholder: "Qual è il tuo messaggio di stato?"
+  mention_hint: "Digita @ per menzionare un utente nel tuo stato"
   clear_after: "Cancella messaggio di stato tra"
   show_when_messaged: "Mostra quando qualcuno mi invia un messaggio"
   clear_message: Cancella messaggio

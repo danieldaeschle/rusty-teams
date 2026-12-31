@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, joined};
 use chrono::Local;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -171,7 +172,11 @@ impl StatusMessageDialog {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(FIELD_MIN_ROWS, FIELD_MAX_ROWS)
-                .placeholder(tr("status.placeholder"))
+                .placeholder(format!(
+                    "{} {}",
+                    tr("status.placeholder"),
+                    tr("status.mention_hint")
+                ))
                 .default_value(text.clone())
         });
         let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
@@ -308,6 +313,9 @@ impl StatusMessageDialog {
         let Some((user_id, name, _)) = open.people.get(index).cloned() else {
             return;
         };
+        // A name deleted from the text must not claim the new one if both are the same.
+        let written = self.input.read(cx).value().to_string();
+        self.mentions = note_text(&written, &self.mentions).1;
         self.mentions.push(StatusMention {
             user_id,
             name: name.clone(),
@@ -472,7 +480,8 @@ impl StatusMessageDialog {
                                 .child(subtitle.clone()),
                         )
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| this.pick(index, window, cx))),
+                    .button_named(joined([name.clone(), subtitle.clone()]))
+                    .on_press(cx.listener(move |this, _, window, cx| this.pick(index, window, cx))),
             );
         }
         Some(list)

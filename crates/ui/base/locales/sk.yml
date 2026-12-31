@@ -1961,6 +1961,7 @@ status:
   duration_never: Nikdy
   duration_4_hours: 4 hodiny
   placeholder: "Aká je vaša stavová správa?"
+  mention_hint: "Ak sa chcete vo svojom stave o niekom zmieniť, zadajte znak @"
   clear_after: "Vymazať správu o stave po:"
   show_when_messaged: "Zobraziť, keď mi ľudia odošlú správu"
   clear_message: Vymazať správu

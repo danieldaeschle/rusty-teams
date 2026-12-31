@@ -1961,6 +1961,7 @@ status:
   duration_never: "Nunca"
   duration_4_hours: "4 horas"
   placeholder: "Qual é a sua mensagem de status?"
+  mention_hint: "Digite @ para mencionar alguém no seu status"
   clear_after: "Limpar mensagem de status após"
   show_when_messaged: "Mostrar quando as pessoas me enviarem uma mensagem"
   clear_message: "Limpar mensagem"
