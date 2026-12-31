@@ -3199,6 +3199,14 @@ fn demo_access(channel: &ChannelRecord) -> store::ChannelAccess {
     }
 }
 
+pub fn channel_email() -> teams_core::ChannelEmail {
+    teams_core::ChannelEmail {
+        address: "0a1b2c3d.contoso.com@emea.teams.ms".to_owned(),
+        senders: teams_core::ChannelEmailSenders::Domains,
+        domains: vec!["contoso.com".to_owned(), "fabrikam.com".to_owned()],
+    }
+}
+
 fn demo_teams_about() -> teams_core::TeamsAbout {
     use teams_core::TeamRole::{Guest, Member, Owner};
     [
@@ -3221,6 +3229,8 @@ fn demo_teams_about() -> teams_core::TeamsAbout {
             people,
             role,
             archived: false,
+            mailbox: true,
+            change_email: role == Owner,
         };
         (id.to_owned(), about)
     })

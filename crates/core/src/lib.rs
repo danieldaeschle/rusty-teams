@@ -190,6 +190,7 @@ pub use chatsvc::{
     StatusNote, WindowDirection, WorkLocation, WorkLocationKind, WorkLocationSource, note_parts,
 };
 pub use chatsvc::{
+    ChannelArchiving, ChannelEmail, ChannelEmailAnswer, ChannelEmailProblem, ChannelEmailSenders,
     ChannelPrivacy, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinRefusal, JoinableTeam,
     JoinedByCode, LeaveTeamOutcome, MessagingPolicy, RecordingPolicy, SafeLinksPolicy,
     StorylinePolicy, TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy,

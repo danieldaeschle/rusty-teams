@@ -10,7 +10,8 @@ use chatsvc::settings::{
     parse_chat_sections, parse_default_reactions, parse_skin_tone, parse_teams_order,
 };
 use chatsvc::{
-    ChannelEdit, ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelTarget,
+    ChannelArchiving, ChannelEdit, ChannelEmailAnswer, ChannelEmailSenders,
+    ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelTarget,
     ChannelVisibility, ChatListing, ChatSection, ChatSectionSettings, CreateTeamOutcome,
     DeletedChannel, ExistingChannel, JoinCodeRequest, JoinRefusal, JoinRequest, JoinableTeam,
     JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, Pins, TeamAdmin,
@@ -325,6 +326,32 @@ pub trait FolderSource: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(Error::Unsupported("deleted channels without chatsvc")) })
     }
+    fn archive_channel<'a>(
+        &'a self,
+        _group_id: &'a str,
+        _channel_id: &'a str,
+        _change: ChannelArchiving,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("channel archiving without chatsvc")) })
+    }
+    fn channel_email<'a>(
+        &'a self,
+        _channel_id: &'a str,
+        _may_create: bool,
+    ) -> BoxFuture<'a, Result<ChannelEmailAnswer>> {
+        Box::pin(async { Err(Error::Unsupported("channel email without chatsvc")) })
+    }
+    fn set_channel_email_senders<'a>(
+        &'a self,
+        _channel_id: &'a str,
+        _senders: ChannelEmailSenders,
+        _domains: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("channel email without chatsvc")) })
+    }
+    fn remove_channel_email<'a>(&'a self, _channel_id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("channel email without chatsvc")) })
+    }
     fn team_settings<'a>(
         &'a self,
         _team_thread_id: &'a str,
@@ -630,6 +657,39 @@ impl FolderSource for ChatsvcFolderSource {
         mailbox: Mailbox<'a>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { Ok(self.team_admin.restore_channel(channel, mailbox).await?) })
+    }
+
+    fn archive_channel<'a>(
+        &'a self,
+        group_id: &'a str,
+        channel_id: &'a str,
+        change: ChannelArchiving,
+    ) -> BoxFuture<'a, Result<()>> {
+        let write = (self.team_admin).archive_channel(group_id, channel_id, change);
+        Box::pin(async move { Ok(write.await?) })
+    }
+
+    fn channel_email<'a>(
+        &'a self,
+        channel_id: &'a str,
+        may_create: bool,
+    ) -> BoxFuture<'a, Result<ChannelEmailAnswer>> {
+        let read = self.team_admin.channel_email(channel_id, may_create);
+        Box::pin(async move { Ok(read.await?) })
+    }
+
+    fn set_channel_email_senders<'a>(
+        &'a self,
+        channel_id: &'a str,
+        senders: ChannelEmailSenders,
+        domains: &'a [String],
+    ) -> BoxFuture<'a, Result<()>> {
+        let write = (self.team_admin).set_channel_email_senders(channel_id, senders, domains);
+        Box::pin(async move { Ok(write.await?) })
+    }
+
+    fn remove_channel_email<'a>(&'a self, channel_id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { Ok(self.team_admin.remove_channel_email(channel_id).await?) })
     }
 
     fn team_settings<'a>(&'a self, team_thread_id: &'a str) -> BoxFuture<'a, Result<TeamSettings>> {

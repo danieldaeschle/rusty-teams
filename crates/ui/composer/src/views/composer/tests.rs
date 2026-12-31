@@ -6248,6 +6248,10 @@ two https://c.d"
                 composer.set_conversation(chat, window, cx);
                 composer.set_text("Hi", window, cx);
                 assert_eq!(composer.suggested_send_time(cx), None);
+                let short = "Is it done?";
+                composer.set_text(short, window, cx);
+                assert!(short.len() < 17, "the HTML around it counts too");
+                assert!(composer.suggested_send_time(cx).is_some());
                 composer.set_text("Can you look at the plan?", window, cx);
                 let at = composer.suggested_send_time(cx).expect("a time");
                 assert_eq!(at.with_timezone(&chrono::Utc).date_naive(), tomorrow);

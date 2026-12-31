@@ -11,6 +11,7 @@ use crate::i18n::tr_with;
 use crate::theme;
 
 /// Teams web: `suggestedScheduleMessageDeliveryConfigs.minMessageDraftCharCount`.
+/// Teams web counts the HTML of the draft (`content`, chunks 228884 and 408799), not its text.
 const MIN_MESSAGE_CHARS: usize = 17;
 const BUTTON_HEIGHT: f32 = 28.;
 pub const SEND_SUGGESTION_TAG: &str = "composer/send-suggestion";

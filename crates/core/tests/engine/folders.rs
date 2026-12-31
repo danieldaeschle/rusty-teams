@@ -462,6 +462,19 @@ impl FolderSource for FakeFolders {
         })
     }
 
+    fn archive_channel<'a>(
+        &'a self,
+        group_id: &'a str,
+        channel_id: &'a str,
+        change: chatsvc::ChannelArchiving,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let call = format!("{group_id} {channel_id} {change:?}");
+            self.calls.lock().unwrap().push(call);
+            Ok(())
+        })
+    }
+
     fn change_team<'a>(
         &'a self,
         team_thread_id: &'a str,
@@ -1482,4 +1495,33 @@ async fn a_new_tab_of_a_channel_is_there_at_once() {
     let calls = fake.calls();
     assert!(calls.contains(&format!("add tab alpha {SECRET} Plan")));
     assert!(calls.contains(&format!("rename tab alpha {SECRET} tab-new Roadmap")));
+}
+
+#[tokio::test]
+async fn an_archived_channel_leaves_the_list_until_it_is_restored() {
+    use chatsvc::ChannelArchiving;
+
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    Arc::get_mut(&mut source).unwrap().layout = alpha_layout(false);
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    store_alpha_team(&engine);
+    engine.refresh_folders().await.unwrap();
+    let team = || engine.store().sidebar().unwrap().teams.remove(0);
+
+    let archive = ChannelArchiving::Archive {
+        read_only_site: true,
+    };
+    engine.archive_channel(SECRET, archive).await.unwrap();
+    let locked = Some(store::ChannelLock::ChannelArchived);
+    assert_eq!(team().channel_access(SECRET).post_lock, locked);
+    assert_eq!(team().hidden_channel_ids, ids(&[SECRET]));
+
+    let restore = ChannelArchiving::Restore;
+    engine.archive_channel(SECRET, restore).await.unwrap();
+    assert_eq!(team().channel_access(SECRET).post_lock, None);
+    assert!(team().hidden_channel_ids.is_empty());
+    let calls = source.calls.lock().unwrap().clone();
+    let expected = [archive, restore].map(|change| format!("alpha {SECRET} {change:?}"));
+    assert!(calls.ends_with(&expected), "{calls:?}");
 }

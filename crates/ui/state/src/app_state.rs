@@ -593,6 +593,8 @@ pub struct AppState {
     pub workplace: crate::workplace_link::Workplace,
     pub allow_priority_messages: bool,
     pub allow_video_messages: bool,
+    pub(crate) allow_channel_email: bool,
+    pub(crate) student: bool,
     pub(crate) safe_links: crate::safe_links::SafeLinks,
     /// The user ids of the people who come through "Do not disturb".
     pub priority_contacts: std::collections::HashSet<String>,
@@ -1177,6 +1179,8 @@ impl AppState {
             workplace: Default::default(),
             allow_priority_messages: true,
             allow_video_messages: false,
+            allow_channel_email: false,
+            student: false,
             safe_links: Default::default(),
             priority_contacts: Default::default(),
             priority_contacts_task: None,
