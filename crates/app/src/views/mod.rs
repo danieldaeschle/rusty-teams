@@ -21,6 +21,8 @@ pub mod connection_banner;
 mod create_channel_dialog_tests;
 #[cfg(test)]
 mod dialog_speech_tests;
+#[cfg(test)]
+mod find_speech_tests;
 pub mod join_team_page;
 mod manage_team_channels;
 pub mod manage_team_page;
