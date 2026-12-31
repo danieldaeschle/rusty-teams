@@ -58,14 +58,16 @@ fn open_form(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let problem: Entity<Option<String>> = cx.new(|_| None);
+    // The number of tries: the same problem is said again after each.
+    let problem: Entity<(usize, Option<String>)> = cx.new(|_| (0, None));
     let first = form.fields[0].2.clone();
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let (submit, problem_slot) = (submit.clone(), problem.clone());
         let run = move |window: &mut Window, cx: &mut App| match submit(cx) {
             Ok(()) => window.close_dialog(cx),
             Err(text) => {
-                problem_slot.update(cx, |slot, cx| {
+                problem_slot.update(cx, |(tries, slot), cx| {
+                    *tries += 1;
                     *slot = Some(text);
                     cx.notify();
                 });
@@ -82,6 +84,7 @@ fn open_form(
             .primary()
             .on_click(move |_, window, cx| run(window, cx));
         let fields = form.fields.iter();
+        let (tries, problem) = problem.read(cx).clone();
         dialog
             .title(form.title.clone())
             .child(
@@ -95,8 +98,8 @@ fn open_form(
                             .text_size(theme::text_small())
                             .text_color(theme::text_muted())
                     }))
-                    .children(problem.read(cx).clone().map(|text| {
-                        read_news("chat-tab-problem", text)
+                    .children(problem.map(|text| {
+                        read_news(("chat-tab-problem", tries), text)
                             .text_size(theme::text_small())
                             .text_color(theme::red_soft())
                     })),
