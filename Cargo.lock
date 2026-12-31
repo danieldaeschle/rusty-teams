@@ -1578,6 +1578,7 @@ dependencies = [
  "directories",
  "futures-util",
  "libc",
+ "libproc",
  "log",
  "plist",
  "rusqlite",
