@@ -1966,6 +1966,7 @@ status:
   duration_never: "Không bao giờ"
   duration_4_hours: "4 giờ"
   placeholder: "Thông báo trạng thái của bạn là gì?"
+  mention_hint: "Nhập @ để đề cập đến người khác trong trạng thái của bạn"
   clear_after: "Xóa thông báo trạng thái sau"
   show_when_messaged: "Hiển thị khi có người nhắn tin cho tôi"
   clear_message: "Xóa thông báo"

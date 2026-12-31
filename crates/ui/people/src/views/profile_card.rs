@@ -13,7 +13,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{OrgPerson, PROFILE_LINK_PREFIX, PersonProfile, WorkLocationKind};
+use teams_core::{OrgPerson, PROFILE_LINK_PREFIX, PersonProfile, WorkLocationKind, note_parts};
 
 use super::avatar::{person_avatar, with_presence};
 use super::contact_dialog::open_contact_form;
@@ -417,14 +417,62 @@ impl ProfileCard {
             .text_color(foreground)
             .text_size(theme::text_small())
             .line_height(relative(1.4))
-            .child(
-                div()
-                    .line_clamp(STATUS_LINES)
-                    .text_ellipsis()
-                    .child(self.text("note", 6, status.text.clone())),
-            )
+            .child(self.status_text(status))
             .tooltip(move |window, cx| Tooltip::new(full_text.clone()).build(window, cx))
             .into_any_element()
+    }
+
+    /// The note text with mentioned names as links to their profile, as in Teams.
+    fn status_text(&self, status: &StatusBox) -> Div {
+        if status.mentions.is_empty() {
+            return div()
+                .line_clamp(STATUS_LINES)
+                .text_ellipsis()
+                .child(self.text("note", 6, status.text.clone()));
+        }
+        // line_clamp does not apply across the wrapped segments, so cap the
+        // height at the same STATUS_LINES of small text instead.
+        let mut row = h_flex()
+            .flex_wrap()
+            .items_center()
+            .max_h(px(STATUS_LINES as f32 * theme::TEXT_SMALL * 1.4))
+            .overflow_hidden();
+        let (parts, rest) = note_parts(&status.text, &status.mentions);
+        for (index, (before, mention)) in parts.into_iter().enumerate() {
+            row = Self::status_words(row, before);
+            row = row.child(opens_profile(
+                div()
+                    .id(ElementId::Name(
+                        format!("profile-status-mention-{index}").into(),
+                    ))
+                    .debug_selector(move || format!("profile-status-mention-{index}"))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::accent_text())
+                    .child(mention.name.clone()),
+                Some(&mention.user_id),
+            ));
+        }
+        Self::status_words(row, rest)
+    }
+
+    /// Plain note text as wrapped segments; whitespace runs become
+    /// non-breaking spaces so the spaces around a mention survive.
+    fn status_words(mut row: Div, text: &str) -> Div {
+        let mut word = String::new();
+        for character in text.chars() {
+            if character.is_whitespace() {
+                if !word.is_empty() {
+                    row = row.child(div().child(std::mem::take(&mut word)));
+                }
+                row = row.child(div().child("\u{a0}".to_owned()));
+            } else {
+                word.push(character);
+            }
+        }
+        if !word.is_empty() {
+            row = row.child(div().child(word));
+        }
+        row
     }
 
     fn actions(&self, email: Option<String>, cx: &mut Context<Self>) -> Div {

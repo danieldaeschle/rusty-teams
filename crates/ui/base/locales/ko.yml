@@ -1966,6 +1966,7 @@ status:
   duration_never: "사용 안 함"
   duration_4_hours: "4시간"
   placeholder: "여기에 상태 메시지 입력"
+  mention_hint: "상태에서 다른 사람을 멘션하려면 @ 기호를 입력하세요"
   clear_after: "다음 시간이 지나면 상태 메시지 지우기"
   show_when_messaged: "사람들이 나에게 메시지를 보낼 때 표시"
   clear_message: "메시지 지우기"

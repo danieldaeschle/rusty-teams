@@ -1966,6 +1966,7 @@ status:
   duration_never: أبدًا
   duration_4_hours: 4 ساعات
   placeholder: "ما هي رسالة حالتك؟"
+  mention_hint: "اكتب @ لذكر شخص ما في حالتك"
   clear_after: مسح رسالة الحالة بعد
   show_when_messaged: "إظهار عندما يرسل الأشخاص رسائل لي"
   clear_message: مسح الرسالة

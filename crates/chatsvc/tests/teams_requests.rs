@@ -13,7 +13,7 @@ use chatsvc::messages::{ConversationRef, EditChanges, MessageTransport, Messages
 use chatsvc::pins::{CsaTransport, NewTab, Pins, TabTarget};
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::presence::{
-    ActivityReporting, ForcedAvailability, ForcedKind, PresenceService, StatusNote,
+    ActivityReporting, ForcedAvailability, ForcedKind, PresenceService, StatusMention, StatusNote,
     WorkLocationKind,
 };
 use chatsvc::recap::RecordingFile;
@@ -464,6 +464,18 @@ async fn the_status_is_set_as_teams_does() {
         text: "In a workshop".into(),
         show_when_messaged: true,
         expires_at: Some(until),
+        mentions: Vec::new(),
+    };
+    presence.set_note(Some(&note)).await.unwrap();
+    check("set the status message", &recorder.only());
+    let note = StatusNote {
+        text: "Ask Mara Example".into(),
+        mentions: vec![StatusMention {
+            user_id: "mara".into(),
+            name: "Mara Example".into(),
+            at: 4,
+        }],
+        ..note
     };
     presence.set_note(Some(&note)).await.unwrap();
     check("set the status message", &recorder.only());

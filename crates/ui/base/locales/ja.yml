@@ -1728,6 +1728,7 @@ status:
   duration_never: なし
   duration_4_hours: 4 時間
   placeholder: "ステータス メッセージを入力"
+  mention_hint: "ステータス メッセージ内で他のユーザーにメンションする場合は @ を入力します"
   clear_after: "ステータス メッセージの有効期間"
   show_when_messaged: "他のユーザーが自分にメッセージを送るときに表示する"
   clear_message: メッセージを消去

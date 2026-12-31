@@ -1966,6 +1966,7 @@ status:
   duration_never: Jamais
   duration_4_hours: 4 heures
   placeholder: "Quel est votre message d'état ?"
+  mention_hint: "Tapez @ pour mentionner une personne dans votre statut"
   clear_after: "Effacer le message de statut après"
   show_when_messaged: "Afficher lorsque des personnes m'envoient un message"
   clear_message: Effacer le message

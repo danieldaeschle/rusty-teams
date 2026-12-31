@@ -773,7 +773,7 @@
       "body": null
     },
     "set the status message": {
-      "source": "presence-service `j`; it passes the body through, the field names are the ones the script reads from `statusNote`",
+      "source": "presence-service `j`; it passes the body through, the field names are the ones the script reads from `statusNote`. A mentioned name is a span in the message, captured from Teams web with a work account 2026-12-31: <span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"0\" data-itemprops=\"{&quot;mri&quot;:&quot;8:orgid:{guid}&quot;,&quot;mentionType&quot;:&quot;person&quot;}\">Name</span>",
       "service": "presence",
       "method": "PUT",
       "path": "v1/me/publishnote",
