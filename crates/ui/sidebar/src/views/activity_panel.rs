@@ -120,6 +120,9 @@ impl ActivityPanel {
                     AppEvent::Status => !this.waiting_images.is_empty(),
                     _ => false,
                 };
+                if matches!(event, AppEvent::Sidebar | AppEvent::Directory) {
+                    this.look_up_missing_names_again();
+                }
                 if activity_event(event) || retry {
                     cx.notify();
                 }
@@ -148,6 +151,12 @@ impl ActivityPanel {
             say_empty: false,
             _observations: observations,
         }
+    }
+
+    fn look_up_missing_names_again(&mut self) {
+        let resolved = &self.resolved_names;
+        self.looked_up
+            .retain(|user_id| resolved.contains_key(user_id));
     }
 
     fn open(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1863,6 +1872,28 @@ mod tests {
         cx.update(|_, cx| panel.update(cx, |panel, cx| panel.mark_read(last, cx)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.update(|_, cx| panel.read(cx).say_empty));
+    }
+
+    #[gpui_kit::test]
+    fn a_missing_name_is_looked_up_again_when_people_change(cx: &mut TestAppContext) {
+        let app = demo_app(cx);
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let mut panel = ActivityPanel::new(app.clone(), activity, cx);
+            panel.looked_up = ["ada", "bob"].map(str::to_owned).into();
+            panel.resolved_names = [("ada".to_owned(), "Ada".to_owned())].into();
+            panel
+        });
+        for (event, asks_again) in [
+            (AppEvent::Activity, false),
+            (AppEvent::Selection, false),
+            (AppEvent::Sidebar, true),
+        ] {
+            app.update(cx, |_, cx| cx.emit(event));
+            let looked_up = cx.update(|_, cx| panel.read(cx).looked_up.clone());
+            assert!(looked_up.contains("ada"));
+            assert_eq!(!looked_up.contains("bob"), asks_again);
+        }
     }
 
     #[test]

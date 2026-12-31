@@ -238,9 +238,8 @@ impl<T: MessageTransport> ActivityFeed<T> {
                 .and_then(|link| backward_page_url(&self.conversation_url, link))
                 .filter(|next| *next != url);
         }
+        keep_newest_versions(&mut items);
         items.sort_by_key(|item| std::cmp::Reverse(item.timestamp_ms));
-        let mut listed = HashSet::new();
-        items.retain(|item: &ActivityItem| listed.insert(item.message_id.clone()));
         Ok(ActivitySnapshot { items, horizons })
     }
 
@@ -313,6 +312,13 @@ fn horizon_parts(text: Option<&str>) -> Option<(i64, i64)> {
     let arrival = parts.next()?.trim().parse().ok()?;
     let timestamp = parts.next()?.trim().parse().ok()?;
     Some((arrival, timestamp))
+}
+
+/// Two pages can repeat an entry that changed in between.
+fn keep_newest_versions(items: &mut Vec<ActivityItem>) {
+    items.sort_by_key(|item| std::cmp::Reverse(item.version_ms));
+    let mut listed = HashSet::new();
+    items.retain(|item| listed.insert(item.message_id.clone()));
 }
 
 pub fn parse_page(body: &Value) -> Result<Vec<ActivityItem>> {
@@ -703,6 +709,18 @@ mod tests {
         );
         assert_eq!(requests[2].url, "https://teams.cloud.microsoft/next?page=2");
         assert_eq!(requests.len(), 3);
+    }
+
+    #[test]
+    fn an_entry_on_two_pages_keeps_its_newest_version() {
+        let (read, unread) = (listed("a", 10, true), listed("a", 11, false));
+        for mut pages in [
+            vec![read.clone(), listed("b", 5, true), unread.clone()],
+            vec![unread.clone(), listed("b", 5, true), read],
+        ] {
+            keep_newest_versions(&mut pages);
+            assert_eq!(pages, [unread.clone(), listed("b", 5, true)]);
+        }
     }
 
     #[tokio::test]
