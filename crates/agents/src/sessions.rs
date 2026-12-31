@@ -88,17 +88,23 @@ pub fn live_session_names(sessions_dir: &Path) -> HashMap<String, Option<String>
 }
 
 /// The process ids of this machine, for macOS, which has no `/proc`.
+#[cfg(target_os = "macos")]
 fn listed_processes() -> Option<HashSet<String>> {
-    let output = std::process::Command::new("/bin/ps")
-        .args(["-axo", "pid="])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())?;
-    let ids: HashSet<String> = String::from_utf8_lossy(&output.stdout)
-        .split_whitespace()
-        .map(str::to_owned)
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+
+    let mut system = System::new();
+    system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
+    let ids: HashSet<String> = system
+        .processes()
+        .keys()
+        .map(|pid| pid.as_u32().to_string())
         .collect();
     (!ids.is_empty()).then_some(ids)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn listed_processes() -> Option<HashSet<String>> {
+    None
 }
 
 fn running_sessions_in(sessions_dir: &Path, proc_root: Option<&Path>) -> Vec<RunningSession> {
