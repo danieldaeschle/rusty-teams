@@ -166,7 +166,7 @@ pub use pins::{
 pub use post_follow::PostFollowState;
 pub use presence::{
     ActivityReporting, EndpointPresence, ForcedAvailability, ForcedKind, PresenceLookup,
-    PresenceService, PresenceStatus, StatusNote, UserPresence, WorkLocation, WorkLocationKind,
+    PresenceService, PresenceStatus, StatusMention, StatusNote, UserPresence, WorkLocation, WorkLocationKind,
     WorkLocationSource, error_status, is_endpoint_missing,
 };
 pub use priority_contacts::list_priority_contacts;

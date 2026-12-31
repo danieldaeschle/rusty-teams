@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use teams_core::{PersonProfile, PresenceStatus, WorkLocation, local_time};
+use teams_core::{PersonProfile, PresenceStatus, StatusMention, WorkLocation, local_time};
 
 pub const PROFILE_MAX_AGE: Duration = Duration::from_secs(10 * 60);
 
@@ -24,6 +24,7 @@ pub struct ContactRow {
 pub struct StatusBox {
     pub text: String,
     pub out_of_office: bool,
+    pub mentions: Vec<StatusMention>,
 }
 
 pub fn status_line(availability: &str, local_time: Option<&str>) -> String {
@@ -58,11 +59,13 @@ pub fn status_box(profile: &PersonProfile) -> Option<StatusBox> {
         return Some(StatusBox {
             text,
             out_of_office: true,
+            mentions: Vec::new(),
         });
     }
     profile.status_message.clone().map(|text| StatusBox {
         text,
         out_of_office: false,
+        mentions: profile.status_mentions.clone(),
     })
 }
 
@@ -80,10 +83,10 @@ pub fn overlay_own_status_at(
     let note = status
         .note
         .as_ref()
-        .filter(|note| note.expires_at.is_none_or(|expires| expires > now))
-        .map(|note| note.text.clone());
+        .filter(|note| note.expires_at.is_none_or(|expires| expires > now));
     PersonProfile {
-        status_message: note,
+        status_message: note.map(|note| note.text.clone()),
+        status_mentions: note.map(|note| note.mentions.clone()).unwrap_or_default(),
         out_of_office: status
             .out_of_office
             .then(|| status.out_of_office_note.clone().unwrap_or_default()),
@@ -149,6 +152,7 @@ mod tests {
             time_zone: None,
             availability: None,
             status_message: None,
+            status_mentions: Vec::new(),
             out_of_office: None,
             work_location: None,
         }
@@ -209,7 +213,8 @@ mod tests {
             status_box(&person),
             Some(StatusBox {
                 text: "Focus".into(),
-                out_of_office: false
+                out_of_office: false,
+                mentions: Vec::new(),
             })
         );
         person.out_of_office = Some("Back Monday".into());
@@ -217,7 +222,8 @@ mod tests {
             status_box(&person),
             Some(StatusBox {
                 text: "Back Monday".into(),
-                out_of_office: true
+                out_of_office: true,
+                mentions: Vec::new(),
             })
         );
         person.out_of_office = Some(" ".into());
@@ -236,6 +242,7 @@ mod tests {
                 text: "Focusing".into(),
                 expires_at: None,
                 show_when_messaged: false,
+                mentions: Vec::new(),
             }),
             out_of_office: true,
             out_of_office_note: Some("Back Monday".into()),
@@ -267,6 +274,7 @@ mod tests {
                 text: "Old note".into(),
                 expires_at: Some(now - chrono::Duration::seconds(1)),
                 show_when_messaged: false,
+                mentions: Vec::new(),
             }),
             ..cleared
         };

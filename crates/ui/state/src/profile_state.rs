@@ -117,6 +117,7 @@ impl AppState {
                 time_zone: None,
                 availability: None,
                 status_message: None,
+                status_mentions: Vec::new(),
                 out_of_office: None,
                 work_location: None,
             }));
@@ -166,6 +167,7 @@ impl AppState {
                                         time_zone: None,
                                         availability: None,
                                         status_message: None,
+                                        status_mentions: Vec::new(),
                                         out_of_office: None,
                                         work_location: None,
                                     }

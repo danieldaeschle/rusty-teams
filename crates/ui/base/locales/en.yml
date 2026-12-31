@@ -1960,7 +1960,7 @@ status:
   work_location_failed: "Work location couldn't be set. Try again."
   duration_never: Never
   duration_4_hours: 4 hours
-  placeholder: "What's your status message?"
+  placeholder: "What's your status message? Type @ to mention someone"
   clear_after: Clear status message after
   show_when_messaged: Show when people message me
   clear_message: Clear message

@@ -52,6 +52,7 @@ fn base(id: &str, name: &str, title: &str, department: &str) -> PersonProfile {
         time_zone: Some("W. Europe Standard Time".to_owned()),
         availability: Some(Availability::Available),
         status_message: None,
+        status_mentions: Vec::new(),
         out_of_office: None,
         work_location: None,
     }
@@ -102,7 +103,11 @@ pub fn profile(user_id: &str) -> Option<PersonProfile> {
                 person_in(SOFIA_ID, "Sofia Marin", "QA Engineer", "Engineering"),
             ],
             availability: Some(Availability::DoNotDisturb),
-            status_message: Some("In the planning meeting, back at 3".to_owned()),
+            status_message: Some("In the planning meeting, ask Jonas Ortega".to_owned()),
+            status_mentions: vec![teams_core::StatusMention {
+                user_id: JONAS_ID.to_owned(),
+                name: "Jonas Ortega".to_owned(),
+            }],
             time_zone: Some("Pacific Standard Time".to_owned()),
             ..base(PRIYA_ID, "Priya Nair", "Engineering Manager", "Engineering")
         },

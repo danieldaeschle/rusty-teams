@@ -10,7 +10,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::StatusNote;
+use std::ops::Range;
+
+use teams_core::{MentionCandidate, StatusMention, StatusNote};
 
 use super::widgets::symbol;
 use crate::app_state::AppState;
@@ -36,9 +38,19 @@ pub enum StatusMessageDialogEvent {
     Close,
 }
 
+struct Suggestions {
+    range: Range<usize>,
+    query: String,
+    people: Vec<(String, String, String)>,
+    highlighted: usize,
+}
+
 pub struct StatusMessageDialog {
     app: Entity<AppState>,
     input: Entity<TextareaState>,
+    mentions: Vec<StatusMention>,
+    suggestions: Option<Suggestions>,
+    lookup: Option<Task<()>>,
     schedule_focus: FocusHandle,
     show_when_messaged: bool,
     expiry: NoteDuration,
@@ -53,12 +65,108 @@ pub fn can_finish(length: usize) -> bool {
     length > 0
 }
 
+/// The `@query` being typed at the cursor, if any.
+fn active_query(text: &str, cursor: usize) -> Option<(Range<usize>, String)> {
+    if cursor > text.len() || !text.is_char_boundary(cursor) {
+        return None;
+    }
+    let before = &text[..cursor];
+    let at = before.rfind('@')?;
+    if before[..at]
+        .chars()
+        .next_back()
+        .is_some_and(|previous| !previous.is_whitespace())
+    {
+        return None;
+    }
+    let query = &before[at + 1..];
+    let rejected = query.contains('\n')
+        || query.starts_with(char::is_whitespace)
+        || query.chars().count() > 40;
+    (!rejected).then(|| (at..cursor, query.to_owned()))
+}
+
+/// Mentions paired with their place in `text`, in text order. Mentions may
+/// be picked out of text order, so pair before walking the text once;
+/// `marked` names carry their `@` in the editor.
+fn placed_mentions<'a>(
+    text: &str,
+    mentions: &'a [StatusMention],
+    marked: bool,
+) -> Vec<(usize, &'a StatusMention)> {
+    let mut placed = Vec::new();
+    let mut claimed: Vec<Range<usize>> = Vec::new();
+    for mention in mentions {
+        let needle = if marked {
+            format!("@{}", mention.name)
+        } else {
+            mention.name.clone()
+        };
+        let mut from = 0;
+        while let Some(offset) = text[from..].find(&needle) {
+            let at = from + offset;
+            let range = at..at + needle.len();
+            if claimed
+                .iter()
+                .all(|taken| range.end <= taken.start || taken.end <= range.start)
+            {
+                claimed.push(range);
+                placed.push((at, mention));
+                break;
+            }
+            from = at + needle.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    placed.sort_by_key(|(at, _)| *at);
+    placed
+}
+
+/// The note as the editor shows it: mentioned names carry their `@`.
+fn editor_text(text: &str, mentions: &[StatusMention]) -> String {
+    let mut edited = String::new();
+    let mut rest = text;
+    let mut consumed = 0;
+    for (at, mention) in placed_mentions(text, mentions, false) {
+        let at = at - consumed;
+        edited.push_str(&rest[..at]);
+        edited.push('@');
+        edited.push_str(&mention.name);
+        consumed += at + mention.name.len();
+        rest = &rest[at + mention.name.len()..];
+    }
+    edited.push_str(rest);
+    edited
+}
+
+/// The note as it is saved: the `@` goes, mentions whose `@name` was edited
+/// away drop out, and the kept mentions are in text order.
+fn note_text(edited: &str, mentions: &[StatusMention]) -> (String, Vec<StatusMention>) {
+    let mut text = String::new();
+    let mut kept = Vec::new();
+    let mut rest = edited;
+    let mut consumed = 0;
+    for (at, mention) in placed_mentions(edited, mentions, true) {
+        let at = at - consumed;
+        text.push_str(&rest[..at]);
+        text.push_str(&mention.name);
+        kept.push(mention.clone());
+        consumed += at + mention.name.len() + 1;
+        rest = &rest[at + mention.name.len() + 1..];
+    }
+    text.push_str(rest);
+    (text, kept)
+}
+
 impl StatusMessageDialog {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let note = app.read(cx).own_status.note.clone();
+        let mentions = note
+            .as_ref()
+            .map(|note| note.mentions.clone())
+            .unwrap_or_default();
         let text = note
             .as_ref()
-            .map(|note| note.text.clone())
+            .map(|note| editor_text(&note.text, &note.mentions))
             .unwrap_or_default();
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -71,6 +179,9 @@ impl StatusMessageDialog {
         StatusMessageDialog {
             app,
             input,
+            mentions,
+            suggestions: None,
+            lookup: None,
             schedule_focus: cx.focus_handle().tab_stop(true),
             show_when_messaged: note.as_ref().is_some_and(|note| note.show_when_messaged),
             expiry: NoteDuration::DEFAULT,
@@ -96,16 +207,127 @@ impl StatusMessageDialog {
             input.update(cx, |input, cx| input.set_value(clamped.clone(), window, cx));
         }
         self.length = clamped.trim().chars().count();
+        self.update_suggestions(cx);
+        cx.notify();
+    }
+
+    /// Teams suggests people after `@` in the status note.
+    fn update_suggestions(&mut self, cx: &mut Context<Self>) {
+        let (value, cursor) = {
+            let input = self.input.read(cx);
+            (input.value().to_string(), input.cursor())
+        };
+        let Some((range, query)) = active_query(&value, cursor) else {
+            self.suggestions = None;
+            self.lookup = None;
+            return;
+        };
+        if self
+            .suggestions
+            .as_ref()
+            .is_some_and(|open| open.range == range && open.query == query)
+        {
+            return;
+        }
+        let people = self
+            .suggestions
+            .take()
+            .map(|open| open.people)
+            .unwrap_or_default();
+        self.suggestions = Some(Suggestions {
+            range,
+            query: query.clone(),
+            people,
+            highlighted: 0,
+        });
+        let (demo, engine) = {
+            let state = self.app.read(cx);
+            (state.mode.demo, state.engine.clone())
+        };
+        if demo {
+            let people = crate::demo::mention_candidates("", &query, None)
+                .into_iter()
+                .filter_map(|candidate| match candidate {
+                    MentionCandidate::Person(person) => Some((
+                        person.user_id,
+                        person.display_name,
+                        person.mail.unwrap_or_default(),
+                    )),
+                    _ => None,
+                })
+                .take(6)
+                .collect();
+            self.apply_suggestions(&query, people, cx);
+            return;
+        }
+        let Some(engine) = engine else {
+            return;
+        };
+        self.lookup = Some(cx.spawn(async move |this, cx| {
+            let search = query.clone();
+            let found = crate::runtime::spawn(async move {
+                engine.search_people(&search).await.unwrap_or_default()
+            })
+            .await;
+            let Ok(users) = found else {
+                return;
+            };
+            let people = users
+                .into_iter()
+                .filter_map(|user| {
+                    Some((
+                        user.id,
+                        user.display_name?,
+                        user.mail.or(user.user_principal_name).unwrap_or_default(),
+                    ))
+                })
+                .take(6)
+                .collect();
+            this.update(cx, |this, cx| this.apply_suggestions(&query, people, cx))
+                .ok();
+        }));
+    }
+
+    fn apply_suggestions(
+        &mut self,
+        query: &str,
+        people: Vec<(String, String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(open) = self.suggestions.as_mut().filter(|open| open.query == query) {
+            open.people = people;
+            open.highlighted = 0;
+            cx.notify();
+        }
+    }
+
+    fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.suggestions.take() else {
+            return;
+        };
+        let Some((user_id, name, _)) = open.people.get(index).cloned() else {
+            return;
+        };
+        self.mentions.push(StatusMention {
+            user_id,
+            name: name.clone(),
+        });
+        self.input.update(cx, |input, cx| {
+            input.apply_edits(&[(open.range, format!("@{name} "))], window, cx);
+            input.focus(window, cx);
+        });
         cx.notify();
     }
 
     fn finish(&mut self, cx: &mut Context<Self>) {
-        let text = clamp_note(self.input.read(cx).value().trim());
+        let edited = clamp_note(self.input.read(cx).value().trim());
+        let (text, mentions) = note_text(&edited, &self.mentions);
         if !can_finish(text.chars().count()) {
             return;
         }
         let note = StatusNote {
             text,
+            mentions,
             show_when_messaged: self.show_when_messaged,
             expires_at: self.expiry.expires_at(Local::now()),
         };
@@ -120,7 +342,40 @@ impl StatusMessageDialog {
         cx.emit(StatusMessageDialogEvent::Close);
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key.as_str() == "escape" && self.suggestions.is_some() {
+            self.suggestions = None;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if let Some(open) = self
+            .suggestions
+            .as_mut()
+            .filter(|open| !open.people.is_empty())
+        {
+            match event.keystroke.key.as_str() {
+                "down" => {
+                    open.highlighted = (open.highlighted + 1).min(open.people.len() - 1);
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                "up" => {
+                    open.highlighted = open.highlighted.saturating_sub(1);
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                "enter" | "tab" => {
+                    let index = open.highlighted;
+                    self.pick(index, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
         match event.keystroke.key.as_str() {
             "escape" => cx.emit(StatusMessageDialogEvent::Close),
             "enter" if event.keystroke.modifiers.control => self.finish(cx),
@@ -179,6 +434,48 @@ impl StatusMessageDialog {
                     .text_color(theme::text_muted())
                     .child(format!("{}/{NOTE_LIMIT}", self.length)),
             )
+    }
+
+    fn suggestion_list(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let open = self
+            .suggestions
+            .as_ref()
+            .filter(|open| !open.people.is_empty())?;
+        let mut list = v_flex()
+            .w_full()
+            .rounded(px(6.))
+            .bg(theme::popup_hover())
+            .p(px(4.))
+            .gap(px(2.));
+        for (index, (_, name, subtitle)) in open.people.iter().enumerate() {
+            let highlighted = index == open.highlighted;
+            list = list.child(
+                h_flex()
+                    .id(ElementId::Name(format!("status-mention-{index}").into()))
+                    .debug_selector(move || format!("status-mention-{index}"))
+                    .w_full()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .gap(px(8.))
+                    .items_center()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .when(highlighted, |row| row.bg(theme::surface()))
+                    .hover(|row| row.bg(theme::surface()))
+                    .child(div().flex_1().truncate().child(name.clone()))
+                    .when(!subtitle.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .text_size(theme::text_caption())
+                                .text_color(theme::text_muted())
+                                .truncate()
+                                .child(subtitle.clone()),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| this.pick(index, window, cx))),
+            );
+        }
+        Some(list)
     }
 
     fn expiry_row(&self, cx: &mut Context<Self>) -> Div {
@@ -252,6 +549,7 @@ impl Render for StatusMessageDialog {
             .gap(px(SECTION_GAP))
             .child(self.header(cx))
             .child(self.field())
+            .children(self.suggestion_list(cx))
             .child(
                 Checkbox::new("status-message-pinned")
                     .label(tr("status.show_when_messaged"))
@@ -382,11 +680,53 @@ impl Render for StatusMessageDialog {
 
 #[cfg(test)]
 mod tests {
-    use super::can_finish;
+    use super::{active_query, can_finish, editor_text, note_text};
+    use teams_core::StatusMention;
+
+    fn mara() -> StatusMention {
+        StatusMention {
+            user_id: "mara".into(),
+            name: "Mara Example".into(),
+        }
+    }
 
     #[test]
     fn done_needs_at_least_one_character() {
         assert!(!can_finish(0));
         assert!(can_finish(1));
+    }
+
+    #[test]
+    fn a_mention_round_trips_through_the_editor() {
+        let edited = editor_text("Ask Mara Example please", &[mara()]);
+        assert_eq!(edited, "Ask @Mara Example please");
+        let (text, kept) = note_text(&edited, &[mara()]);
+        assert_eq!(text, "Ask Mara Example please");
+        assert_eq!(kept, vec![mara()]);
+        // Editing the name away drops the mention.
+        let (text, kept) = note_text("Ask Mara please", &[mara()]);
+        assert_eq!(text, "Ask Mara please");
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn mentions_picked_out_of_order_keep_their_own_names() {
+        let bo = StatusMention {
+            user_id: "bo".into(),
+            name: "Bo Sample".into(),
+        };
+        // Picked Bo first, Mara second; the text names Mara first.
+        let edited = "Ask @Mara Example or @Bo Sample";
+        let (text, kept) = note_text(edited, &[bo.clone(), mara()]);
+        assert_eq!(text, "Ask Mara Example or Bo Sample");
+        assert_eq!(kept, vec![mara(), bo.clone()]);
+        assert_eq!(editor_text(&text, &[bo, mara()]), edited);
+    }
+
+    #[test]
+    fn the_at_query_needs_a_word_boundary() {
+        assert_eq!(active_query("Ask @Mar", 8), Some((4..8, "Mar".into())));
+        assert_eq!(active_query("mail@example", 12), None);
+        assert_eq!(active_query("Ask @", 5), Some((4..5, String::new())));
     }
 }

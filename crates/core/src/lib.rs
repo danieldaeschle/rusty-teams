@@ -176,7 +176,7 @@ pub use chatsvc::{ActivityHorizons, ActivityItem, ActivitySnapshot};
 pub use chatsvc::{
     AppTab, CallDirection, CallLogEntry, CallOutcome, ChatApp, ComposeDraft, DraftList,
     ForcedAvailability, ForcedKind, ForwardResult, Gif, MessageReminder, PinnedMessage,
-    PostFollowState, PresenceStatus, ReminderChange, SavedMessage, ScheduledDraft, StatusNote,
+    PostFollowState, PresenceStatus, ReminderChange, SavedMessage, ScheduledDraft, StatusMention, StatusNote,
     WindowDirection, WorkLocation, WorkLocationKind, WorkLocationSource,
 };
 pub use chatsvc::{
