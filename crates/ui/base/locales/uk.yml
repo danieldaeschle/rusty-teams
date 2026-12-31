@@ -2201,7 +2201,7 @@ shortcuts:
     insert_link: "Вставити посилання"
     italic: "Курсив"
     join_the_meeting_from_its_reminder: "Приєднатися до наради з нагадування"
-    open_the_meeting_chat_from_its_reminder: "Відкрити чат наради з нагадування"
+    open_the_chat_from_a_notification: "Відкрити чат зповіщення"
     jump_to_last_read_or_newest_message: "Перейти до останнього прочитаного або найновішого повідомлення"
     keyboard_shortcuts: "Комбінації клавіш"
     mute_or_unmute: "Вимкнути або увімкнути мікрофон"

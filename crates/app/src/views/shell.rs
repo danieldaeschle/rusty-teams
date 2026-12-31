@@ -2732,6 +2732,16 @@ impl Render for AppShell {
                     .update(cx, |state, cx| state.join_latest_meeting_toast(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenChatFromReminder, window, cx| {
+                // Ctrl+Shift+R opens the chat a notification points to first.
+                // Without a pending message notification it falls back to the
+                // chat of the latest meeting reminder, as it did before.
+                let opened = this
+                    .notifications
+                    .update(cx, |center, cx| center.open_latest_notification(cx));
+                if opened {
+                    this.close_lightbox(window, cx);
+                    return;
+                }
                 if this.state.read(cx).meeting_toasts.is_empty() {
                     return;
                 }

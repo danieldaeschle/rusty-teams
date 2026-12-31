@@ -2201,7 +2201,7 @@ shortcuts:
     insert_link: "Vložiť prepojenie"
     italic: "Kurzíva"
     join_the_meeting_from_its_reminder: "Pripojiť sa k schôdzi z pripomienky"
-    open_the_meeting_chat_from_its_reminder: "Otvoriť chat schôdzky z pripomienky"
+    open_the_chat_from_a_notification: "Otvoriť chat z oznámenia"
     jump_to_last_read_or_newest_message: "Prejsť na poslednú prečítanú alebo najnovšiu správu"
     keyboard_shortcuts: "Klávesové skratky"
     mute_or_unmute: "Stlmiť alebo zapnúť zvuk"

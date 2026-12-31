@@ -2201,7 +2201,7 @@ shortcuts:
     insert_link: "Wstaw link"
     italic: "Kursywa"
     join_the_meeting_from_its_reminder: "Dołącz do spotkania z przypomnienia"
-    open_the_meeting_chat_from_its_reminder: "Otwórz czat spotkania z przypomnienia"
+    open_the_chat_from_a_notification: "Otwórz czat z powiadomienia"
     jump_to_last_read_or_newest_message: "Przejdź do ostatnio przeczytanej lub najnowszej wiadomości"
     keyboard_shortcuts: "Skróty klawiaturowe"
     mute_or_unmute: "Wycisz lub wyłącz wyciszenie"

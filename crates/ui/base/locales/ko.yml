@@ -2201,7 +2201,7 @@ shortcuts:
     insert_link: "링크 삽입"
     italic: "기울임꼴"
     join_the_meeting_from_its_reminder: "모임 시작 알림에서 참여"
-    open_the_meeting_chat_from_its_reminder: "모임 시작 알림에서 모임 채팅 열기"
+    open_the_chat_from_a_notification: "알림에서 채팅 열기"
     jump_to_last_read_or_newest_message: "마지막 읽은 메시지 또는 최신 메시지로 이동"
     keyboard_shortcuts: "바로 가기 키"
     mute_or_unmute: "음소거 설정/해제"

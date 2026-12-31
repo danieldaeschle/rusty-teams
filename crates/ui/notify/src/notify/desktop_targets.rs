@@ -148,6 +148,24 @@ impl DesktopTargets {
             .find(|(known, _)| *known == id)
             .map(|(_, target)| target)
     }
+
+    /// The most recent target of a message notification, to open its chat.
+    ///
+    /// Reminders, calendar invitations, status changes and the demo notification
+    /// stand alone, carry an event or are not a chat, so they do not count. The
+    /// entries are kept newest last, so the search runs from the back.
+    pub fn latest_message_target(&self) -> Option<&DesktopTarget> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|(_, target)| {
+                !target.stands_alone
+                    && target.event.is_none()
+                    && !target.conversation_id.is_empty()
+                    && target.conversation_id != "test-notification"
+            })
+            .map(|(_, target)| target)
+    }
 }
 
 #[cfg(test)]
@@ -251,5 +269,63 @@ mod tests {
         assert!(targets.get(0).is_none());
         assert!(targets.get(1).is_some());
         assert!(targets.get(CAPACITY as u64).is_some());
+    }
+
+    #[test]
+    fn latest_message_target_skips_standalone_events_and_the_demo() {
+        let event = || {
+            super::calendar_alerts::EventTarget {
+                start: chrono::Utc::now(),
+                subjects: Vec::new(),
+                entry_id: None,
+            }
+        };
+        let mut targets = DesktopTargets::default();
+        // A standalone reminder, a calendar invitation and the demo notification
+        // are not a chat.
+        targets.remember(
+            1,
+            DesktopTarget {
+                stands_alone: true,
+                ..target("reminder")
+            },
+        );
+        targets.remember(
+            2,
+            DesktopTarget {
+                event: Some(event()),
+                ..target("invitation")
+            },
+        );
+        targets.remember(2, target("test-notification"));
+        assert!(targets.latest_message_target().is_none());
+
+        // The first real message notification is the latest one.
+        targets.remember(3, target("chat-a"));
+        assert_eq!(
+            targets.latest_message_target().unwrap().conversation_id,
+            "chat-a"
+        );
+
+        // A newer notification wins, even if it is not the newest entry.
+        targets.remember(
+            4,
+            DesktopTarget {
+                stands_alone: true,
+                ..target("another-reminder")
+            },
+        );
+        targets.remember(
+            5,
+            DesktopTarget {
+                event: Some(event()),
+                ..target("another-invitation")
+            },
+        );
+        targets.remember(6, target("chat-b"));
+        assert_eq!(
+            targets.latest_message_target().unwrap().conversation_id,
+            "chat-b"
+        );
     }
 }

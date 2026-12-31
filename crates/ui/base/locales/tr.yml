@@ -2201,7 +2201,7 @@ shortcuts:
     insert_link: Bağlantı ekle
     italic: İtalik
     join_the_meeting_from_its_reminder: Toplantıya anımsatıcısından katıl
-    open_the_meeting_chat_from_its_reminder: "Toplantı sohbetini anımsatıcısından aç"
+    open_the_chat_from_a_notification: "Bildirimden sohbeti aç"
     jump_to_last_read_or_newest_message: "Son okunan veya en yeni iletiye atla"
     keyboard_shortcuts: Klavye kısayolları
     mute_or_unmute: Sesi kapat veya aç

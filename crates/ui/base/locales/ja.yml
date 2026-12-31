@@ -1912,7 +1912,7 @@ shortcuts:
     insert_link: "リンクを挿入"
     italic: "斜体"
     join_the_meeting_from_its_reminder: "リマインダーから会議に参加"
-    open_the_meeting_chat_from_its_reminder: "リマインダーから会議チャットを開く"
+    open_the_chat_from_a_notification: "通知からチャットを開く"
     jump_to_last_read_or_newest_message: "最後に読んだか最新のメッセージにジャンプします"
     keyboard_shortcuts: "キーボード ショートカット"
     mute_or_unmute: "ミュートまたはミュート解除"

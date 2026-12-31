@@ -1029,6 +1029,8 @@ shortcuts:
     navigation: Navigatie
     composer: Berichten en opstelvak
     calls: Gesprekken
+  label:
+    open_the_chat_from_a_notification: "Chat openen vanuit een melding"
 regional:
   today: Vandaag
   yesterday: Gisteren

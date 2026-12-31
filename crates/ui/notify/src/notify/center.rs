@@ -4076,6 +4076,19 @@ impl NotificationCenter {
         self.open_conversation(&target.conversation_id, target.message_id, cx);
     }
 
+    /// Opens the chat of the most recent message notification.
+    ///
+    /// The Ctrl+Shift+R shortcut of the meeting reminder falls back to this:
+    /// the owner of the shortcuts issue asked for that key to open the chat
+    /// a notification points to. Returns whether a notification was opened.
+    pub fn open_latest_notification(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(target) = self.desktop_targets.latest_message_target().cloned() else {
+            return false;
+        };
+        self.open_target(target, cx);
+        true
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn target_state(&self, target: &super::desktop_targets::DesktopTarget) -> Entity<AppState> {
         if target.from_agent {

@@ -2201,7 +2201,7 @@ shortcuts:
     insert_link: "إدراج رابط"
     italic: "مائل"
     join_the_meeting_from_its_reminder: "الانضمام إلى الاجتماع من تذكيره"
-    open_the_meeting_chat_from_its_reminder: "فتح دردشة الاجتماع من تذكيره"
+    open_the_chat_from_a_notification: "فتح الدردشة من إشعار"
     jump_to_last_read_or_newest_message: "الانتقال السريع إلى آخر قراءة أو أحدث رسالة"
     keyboard_shortcuts: "اختصارات لوحة المفاتيح"
     mute_or_unmute: "كتم أو إلغاء الكتم"

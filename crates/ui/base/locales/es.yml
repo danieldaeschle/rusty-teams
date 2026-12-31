@@ -1040,6 +1040,8 @@ shortcuts:
     navigation: Navegación
     composer: Mensajes y cuadro de redacción
     calls: Llamadas
+  label:
+    open_the_chat_from_a_notification: "Abrir el chat desde una notificación"
 regional:
   today: Hoy
   yesterday: Ayer
