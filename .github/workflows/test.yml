@@ -246,4 +246,4 @@ jobs:
         run: cargo test -p app-base peer_user
 
       - name: Browser listener test
-        run: cargo test -p browser process::
+        run: cargo test -p browser process
