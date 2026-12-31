@@ -404,7 +404,7 @@ settings:
     size_compact: "紧凑"
     test: 测试通知
     test_detail: 按上述设置显示一条弹出通知
-    system_notifications: 使用系统通知接收消息提醒
+    system_notifications: 使用系统通知
     system_notifications_detail: 请在系统设置中允许通知，然后在下方发送测试通知。
     unread_badge: 在应用图标上显示未读数
     send_test: 发送测试通知

@@ -347,6 +347,16 @@ impl NotificationCenter {
                     Some("rusty:accepted") => Some("notify.delivery_accepted"),
                     _ => None,
                 } {
+                    if let Some(card) = center.desktop_targets.take_card(id) {
+                        center.native_status = Some(status);
+                        if status != "notify.delivery_accepted" {
+                            center.desktop_targets.remove(id);
+                            center.stack.put_back(*card, Instant::now());
+                            center.sync_windows(cx);
+                        }
+                        cx.notify();
+                        return;
+                    }
                     let Some(incoming) = center.desktop_targets.take_pending(id) else {
                         return;
                     };
@@ -359,7 +369,7 @@ impl NotificationCenter {
                         else {
                             return;
                         };
-                        center.withdraw_native(Some((&incoming.conversation_id, &source)), cx);
+                        center.withdraw_native_messages(&incoming.conversation_id, &source, cx);
                         // Preserve the message without playing its sound twice.
                         let outcome = center.stack.push(&incoming, Instant::now());
                         if let Some(model) = center.stack.get_mut(outcome.id) {
@@ -381,7 +391,7 @@ impl NotificationCenter {
                     if let Some(text) = typed_reply(response.action_id.as_deref()) {
                         let source = center.target_state(&target);
                         center.reply_to_target(id, text, cx);
-                        center.withdraw_native(Some((&target.conversation_id, &source)), cx);
+                        center.withdraw_native_messages(&target.conversation_id, &source, cx);
                         return;
                     }
                     if response.action_id.as_deref() == Some("mark-read") {
@@ -393,7 +403,7 @@ impl NotificationCenter {
                         } else {
                             center.mark_conversation_read(&target.conversation_id, &source, cx);
                         }
-                        center.withdraw_native(Some((&target.conversation_id, &source)), cx);
+                        center.withdraw_native_messages(&target.conversation_id, &source, cx);
                     } else {
                         center.open_target(target, cx);
                     }
@@ -1086,6 +1096,87 @@ impl NotificationCenter {
         }
     }
 
+    /// The messages of the chat are read or replaced. Its reminders stay.
+    fn withdraw_native_messages(
+        &mut self,
+        conversation_id: &str,
+        source: &Entity<AppState>,
+        cx: &App,
+    ) {
+        for id in self
+            .desktop_targets
+            .withdraw_messages(conversation_id, source)
+        {
+            cx.dismiss_system_notification(&format!("{}{id}", native_prefix()));
+        }
+    }
+
+    /// Whether alerts go to Notification Center or Windows. Linux has its own D-Bus backend with
+    /// inline replies. Demo messages stay local except when the user explicitly sends a test.
+    fn alerts_in_system(&self, test: bool) -> bool {
+        let native = if self.demo_mode {
+            test
+        } else {
+            cfg!(any(windows, target_os = "macos"))
+        };
+        #[cfg(target_os = "macos")]
+        let native = native && platform::is_bundled();
+        native && self.settings.use_system_notifications()
+    }
+
+    /// Shows an alert `present` does not handle: in the system when that is chosen, else as a card.
+    fn show_alert(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.alerts_in_system(false) {
+            self.hand_to_system(id, cx);
+        }
+        self.sync_windows(cx);
+    }
+
+    fn hand_to_system(&mut self, id: u64, cx: &App) {
+        let Some(card) = self.stack.remove(id) else {
+            return;
+        };
+        let text = describe(&card, shows_preview(&self.settings));
+        let title = if card.reminder {
+            format!("{} - {}", text.title, tr("state.reminder.toast_subtitle"))
+        } else {
+            text.title
+        };
+        // The window can show another org by the time the alert is clicked.
+        let source = card
+            .source
+            .clone()
+            .or_else(|| (!card.conversation_id.is_empty()).then(|| self.app.clone()));
+        let evicted = self.desktop_targets.remember(
+            id,
+            super::desktop_targets::DesktopTarget {
+                pending: None,
+                message: None,
+                stands_alone: true,
+                mention: false,
+                seen_unread: false,
+                conversation_id: card.conversation_id.clone(),
+                message_id: card.message_id.clone(),
+                org: card.org.clone(),
+                source,
+                is_channel: matches!(card.kind, ChatKind::Channel { .. }),
+                proposal_id: None,
+                from_agent: false,
+                event: card.event.clone(),
+                card: Some(Box::new(card)),
+            },
+        );
+        if let Some(evicted) = evicted {
+            cx.dismiss_system_notification(&format!("{}{evicted}", native_prefix()));
+        }
+        cx.show_system_notification(SystemNotification {
+            tag: format!("{}{id}", native_prefix()).into(),
+            title: title.into(),
+            body: text.preview.into(),
+            actions: Vec::new(),
+        });
+    }
+
     fn on_selection(&mut self, cx: &mut Context<Self>) {
         let selected = self
             .app
@@ -1411,21 +1502,11 @@ impl NotificationCenter {
         if decision.sound && audible && !self.app.read(cx).mode.demo {
             self.trigger_toast_sound(outcome.id, decision.urgent_sound, cx);
         }
-        // Linux has its own D-Bus backend with inline replies. Demo messages
-        // stay local except when the user explicitly sends a test.
         let test = incoming.conversation_id == "test-notification";
-        let native = if self.demo_mode {
-            test
-        } else {
-            cfg!(any(windows, target_os = "macos"))
-        };
-        #[cfg(target_os = "macos")]
-        let native = native && platform::is_bundled();
-        if self.settings.use_system_notifications()
-            && native
+        if self.alerts_in_system(test)
             && let Some(model) = self.stack.remove(outcome.id)
         {
-            self.withdraw_native(Some((&model.conversation_id, &source)), cx);
+            self.withdraw_native_messages(&model.conversation_id, &source, cx);
             let text = describe(&model, shows_preview(&self.settings));
             let model_kind = model.kind.clone();
             // The message the alert shows and answers, which a late older one does not replace.
@@ -1445,6 +1526,8 @@ impl NotificationCenter {
                     pending: cfg!(any(target_os = "macos", windows))
                         .then(|| Box::new(incoming.clone())),
                     message: shown,
+                    card: None,
+                    stands_alone: false,
                     mention: model.mentions_me,
                     seen_unread: sidebar_unread(&source.read(cx).sidebar, &model.conversation_id)
                         == Some(true),
@@ -1519,6 +1602,7 @@ impl NotificationCenter {
         if decision.sound && self.throttle.allow(&message.conversation_id, now) {
             self.trigger_toast_sound(id, false, cx);
         }
+        // An alert would outlive the account in the window, which the click depends on.
         self.sync_windows(cx);
     }
 
@@ -1562,7 +1646,7 @@ impl NotificationCenter {
         if decision.sound && self.throttle.allow("calendar", now) {
             self.trigger_toast_sound(id, false, cx);
         }
-        self.sync_windows(cx);
+        self.show_alert(id, cx);
     }
 
     fn open_event(&mut self, home: &Entity<AppState>, target: EventTarget, cx: &mut Context<Self>) {
@@ -1607,7 +1691,7 @@ impl NotificationCenter {
         let user_id = user_id.to_owned();
         self.app
             .update(cx, |state, cx| state.request_avatars(vec![user_id], cx));
-        self.sync_windows(cx);
+        self.show_alert(id, cx);
     }
 
     /// A message reminder came due: a toast like the message's own, with Teams' sound
@@ -1644,7 +1728,7 @@ impl NotificationCenter {
         if decision.sound {
             self.trigger_toast_sound(id, false, cx);
         }
-        self.sync_windows(cx);
+        self.show_alert(id, cx);
     }
 
     pub fn present_agent_run(&mut self, run: &AgentRun, cx: &mut Context<Self>) {
@@ -2886,6 +2970,8 @@ impl NotificationCenter {
                     super::desktop_targets::DesktopTarget {
                         pending: None,
                         message: None,
+                        card: None,
+                        stands_alone: false,
                         mention: false,
                         seen_unread: false,
                         conversation_id: toast.conversation_id.clone(),
@@ -3485,6 +3571,8 @@ impl NotificationCenter {
                     let target = super::desktop_targets::DesktopTarget {
                         pending: None,
                         message: None,
+                        card: None,
+                        stands_alone: false,
                         conversation_id: submitted.conversation_id,
                         message_id: submitted.message_id,
                         org: submitted.org,
@@ -5162,6 +5250,8 @@ mod tests {
                     crate::notify::desktop_targets::DesktopTarget {
                         pending: None,
                         message: Some(Box::new(message)),
+                        card: None,
+                        stands_alone: false,
                         conversation_id: card.conversation_id,
                         message_id: card.message_id,
                         org: None,
@@ -5180,6 +5270,148 @@ mod tests {
                 assert_eq!(kept.reply, ReplyState::Failed);
                 assert_eq!(kept.reply_text, "On my way");
             });
+        });
+    }
+
+    /// What the platform reports about an alert, or a click on it.
+    fn respond(cx: &mut gpui_kit::VisualTestContext, tag: &str, action_id: Option<&'static str>) {
+        cx.simulate_system_notification_response(gpui_kit::SystemNotificationResponse {
+            tag: tag.to_owned().into(),
+            action_id: action_id.map(Into::into),
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn a_reminder_in_the_system_stays_until_its_chat_is_opened(cx: &mut TestAppContext) {
+        let _locale = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_app_identity("test.teams", "Teams"));
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        let id = window.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                let post = demo_incoming().remove(0);
+                let id = center.stack.push_reminder(&post, Instant::now());
+                center.hand_to_system(id, cx);
+                assert!(center.stack.is_empty());
+                assert!(
+                    !center
+                        .desktop_targets
+                        .has_plain_message(&post.conversation_id, &app)
+                );
+                // A new message and reading the chat elsewhere are about its messages.
+                center.withdraw_native_messages(&post.conversation_id, &app, cx);
+                assert!(center.desktop_targets.read_since(|_| Some(true)).is_empty());
+                assert!(
+                    center
+                        .desktop_targets
+                        .read_since(|_| Some(false))
+                        .is_empty()
+                );
+                id
+            })
+        });
+        let shown = window.shown_system_notifications();
+        assert_eq!(shown.len(), 1);
+        assert!(
+            shown[0].title.ends_with(" - Reminder"),
+            "{}",
+            shown[0].title
+        );
+        assert!(shown[0].actions.is_empty());
+        assert!(window.dismissed_system_notifications().is_empty());
+        window.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                let chat = center
+                    .desktop_targets
+                    .get(id)
+                    .unwrap()
+                    .conversation_id
+                    .clone();
+                center.withdraw_native(Some((&chat, &app)), cx);
+                assert!(center.desktop_targets.get(id).is_none());
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_alert_the_system_refuses_comes_back_as_a_card(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_app_identity("test.teams", "Teams"));
+        let window = cx.add_empty_window();
+        let (_app, center) = window.update(read_only_center);
+        let hand = |window: &mut gpui_kit::VisualTestContext| {
+            window.update(|_, cx| {
+                center.update(cx, |center, cx| {
+                    let alert = super::CalendarAlert::demo(chrono::Utc::now());
+                    let id = center.stack.push_calendar_alert(&alert, Instant::now());
+                    center.hand_to_system(id, cx);
+                    id
+                })
+            })
+        };
+        let taken = hand(window);
+        let tag = |id: u64| format!("{}{id}", super::native_prefix());
+        respond(window, &tag(taken), Some("rusty:accepted"));
+        window.update(|_, cx| {
+            let center = center.read(cx);
+            assert!(center.stack.is_empty());
+            let target = center.desktop_targets.get(taken).unwrap();
+            assert!(target.card.is_none() && target.event.is_some());
+        });
+        let refused = hand(window);
+        respond(window, &tag(refused), Some("rusty:denied"));
+        window.update(|_, cx| {
+            let center = center.read(cx);
+            assert!(center.stack.get(refused).unwrap().event.is_some());
+            assert!(center.desktop_targets.get(refused).is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_message_leaves_the_reminder_of_its_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_app_identity("test.teams", "Teams"));
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        let post = demo_incoming().remove(0);
+        let reminder = window.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                let reminder = center.stack.push_reminder(&post, Instant::now());
+                center.hand_to_system(reminder, cx);
+                center.desktop_targets.remember(
+                    900,
+                    DesktopTarget {
+                        pending: Some(Box::new(post.clone())),
+                        message: None,
+                        card: None,
+                        stands_alone: false,
+                        conversation_id: post.conversation_id.clone(),
+                        message_id: post.message_id.clone(),
+                        org: None,
+                        source: Some(app.clone()),
+                        is_channel: false,
+                        mention: false,
+                        seen_unread: false,
+                        proposal_id: None,
+                        from_agent: false,
+                        event: None,
+                    },
+                );
+                reminder
+            })
+        });
+        respond(
+            window,
+            &format!("{}900", super::native_prefix()),
+            Some("rusty:denied"),
+        );
+        window.update(|_, cx| {
+            let center = center.read(cx);
+            assert!(center.desktop_targets.get(900).is_none());
+            assert!(center.desktop_targets.get(reminder).is_some());
+            assert_eq!(center.stack.ids().len(), 1);
         });
     }
 
@@ -5511,6 +5743,8 @@ mod tests {
                     crate::notify::desktop_targets::DesktopTarget {
                         pending: None,
                         message: None,
+                        card: None,
+                        stands_alone: false,
                         conversation_id: "chat-1".into(),
                         message_id: "m1".into(),
                         org: None,
@@ -5791,6 +6025,8 @@ mod tests {
                 let target = DesktopTarget {
                     pending: None,
                     message: None,
+                    card: None,
+                    stands_alone: false,
                     conversation_id: "48:notes".into(),
                     message_id: "asked".into(),
                     org: None,

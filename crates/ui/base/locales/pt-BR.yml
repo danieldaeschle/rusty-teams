@@ -404,7 +404,7 @@ settings:
     size_compact: "Compacto"
     test: Notificação de teste
     test_detail: Mostra um aviso com as configurações acima
-    system_notifications: Usar notificações do sistema para mensagens
+    system_notifications: Usar notificações do sistema
     system_notifications_detail: Permita notificações nas configurações do sistema e envie um teste abaixo.
     unread_badge: Mostrar a contagem de mensagens não lidas no ícone
     send_test: Enviar notificação de teste

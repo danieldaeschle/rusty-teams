@@ -253,7 +253,7 @@ settings:
     position_detail: Hoek van het hoofdscherm
     test: Testmelding
     test_detail: Toont een melding met de instellingen hierboven
-    system_notifications: Systeemmeldingen gebruiken voor berichten
+    system_notifications: Systeemmeldingen gebruiken
     system_notifications_detail: Sta meldingen toe in de systeeminstellingen en stuur hieronder een test.
     unread_badge: Aantal ongelezen berichten op het pictogram tonen
     send_test: Testmelding verzenden

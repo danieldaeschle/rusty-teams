@@ -404,7 +404,7 @@ settings:
     size_compact: "Kompaktowa"
     test: Powiadomienie testowe
     test_detail: Pokazuje powiadomienie z powyższymi ustawieniami
-    system_notifications: Używaj powiadomień systemowych o wiadomościach
+    system_notifications: Używaj powiadomień systemowych
     system_notifications_detail: Zezwól na powiadomienia w ustawieniach systemu i wyślij test poniżej.
     unread_badge: Pokaż liczbę nieprzeczytanych wiadomości na ikonie
     send_test: Wyślij powiadomienie testowe

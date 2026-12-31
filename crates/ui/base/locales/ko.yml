@@ -404,7 +404,7 @@ settings:
     size_compact: "좁게"
     test: "테스트 알림"
     test_detail: "위 설정으로 팝업 알림을 표시합니다"
-    system_notifications: 메시지에 시스템 알림 사용
+    system_notifications: 시스템 알림 사용
     system_notifications_detail: 시스템 설정에서 알림을 허용한 후 아래에서 테스트하세요.
     unread_badge: 앱 아이콘에 읽지 않은 메시지 수 표시
     send_test: "테스트 알림 보내기"

@@ -404,7 +404,7 @@ settings:
     size_compact: "Kompaktné"
     test: Testovacie upozornenie
     test_detail: Zobrazí vyskakovacie upozornenie s vyššie uvedenými nastaveniami
-    system_notifications: Používať systémové upozornenia na správy
+    system_notifications: Používať systémové upozornenia
     system_notifications_detail: Povoľte upozornenia v nastaveniach systému a odošlite test nižšie.
     unread_badge: Zobraziť počet neprečítaných správ na ikone
     send_test: Odoslať testovacie upozornenie
