@@ -1,6 +1,6 @@
 use store::SidebarTeam;
 
-use crate::sidebar_model::channel_shows_unread;
+use crate::sidebar_model::{channel_listed, channel_shows_unread};
 
 pub fn channel_filter_placeholder() -> String {
     app_base::ui_locale::tr("sidebar.filter.channel_placeholder")
@@ -32,7 +32,11 @@ impl ChannelFilter {
                     .channels
                     .iter()
                     .filter(|channel| team_matches || channel.name.to_lowercase().contains(&needle))
-                    .filter(|channel| !self.unread_only || channel_shows_unread(entry, channel))
+                    .filter(|channel| {
+                        !self.unread_only
+                            || (channel_shows_unread(entry, channel)
+                                && channel_listed(entry, &channel.id))
+                    })
                     .cloned()
                     .collect();
                 (!channels.is_empty()).then(|| SidebarTeam {
@@ -73,9 +77,9 @@ mod tests {
                 name: name.to_owned(),
             },
             channels,
-            hidden: true,
+            hidden: false,
             rights: TeamRights::default(),
-            hidden_channel_ids: vec!["c2".to_owned()],
+            hidden_channel_ids: Vec::new(),
             threaded_channel_ids: Vec::new(),
             notifications: HashMap::new(),
             mentions: HashMap::new(),
@@ -160,6 +164,60 @@ mod tests {
             [("Platform".to_owned(), vec!["Releases".to_owned()])]
         );
         assert!(!ChannelFilter::default().is_active());
+    }
+
+    #[test]
+    fn unread_leaves_out_what_is_hidden_unless_personally_mentioned() {
+        let unread = ChannelFilter {
+            text: String::new(),
+            unread_only: true,
+        };
+        let channels = || {
+            vec![
+                channel("c1", "General", true),
+                channel("c2", "Releases", true),
+            ]
+        };
+        let mut some_hidden = team("Platform", channels());
+        some_hidden.hidden_channel_ids = vec!["c2".to_owned()];
+        let mut all_hidden = team("Archive", channels());
+        all_hidden.hidden = true;
+        all_hidden.hidden_channel_ids = vec!["c2".to_owned()];
+        let mut teams = [some_hidden, all_hidden];
+        assert_eq!(
+            names(&unread.apply(&teams)),
+            [("Platform".to_owned(), vec!["General".to_owned()])]
+        );
+        for team in &mut teams {
+            team.mentions.insert(
+                "c2".to_owned(),
+                store::ChannelMentions {
+                    personal: 1,
+                    ..Default::default()
+                },
+            );
+        }
+        assert_eq!(
+            names(&unread.apply(&teams)),
+            [
+                (
+                    "Platform".to_owned(),
+                    vec!["General".to_owned(), "Releases".to_owned()]
+                ),
+                ("Archive".to_owned(), vec!["Releases".to_owned()]),
+            ]
+        );
+        let found = ChannelFilter {
+            text: "releases".to_owned(),
+            unread_only: false,
+        }
+        .apply(&teams);
+        assert_eq!(found.len(), 2);
+        assert!(
+            found
+                .iter()
+                .all(|entry| !entry.hidden && entry.hidden_channel_ids.is_empty())
+        );
     }
 
     #[test]

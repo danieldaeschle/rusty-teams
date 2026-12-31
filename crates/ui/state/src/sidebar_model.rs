@@ -451,6 +451,11 @@ pub fn channel_shown(team: &SidebarTeam, channel_id: &str) -> bool {
         || team.channel_mentions(channel_id).personal > 0
 }
 
+/// Whether the channel has a row outside "Hidden teams" and the hidden channels of its team.
+pub fn channel_listed(team: &SidebarTeam, channel_id: &str) -> bool {
+    channel_hoisted(team, channel_id) || (!team.hidden && channel_shown(team, channel_id))
+}
+
 pub fn channel_hoisted(team: &SidebarTeam, channel_id: &str) -> bool {
     team.hidden_channel_ids.iter().any(|id| id == channel_id)
         && team.channel_mentions(channel_id).personal > 0
