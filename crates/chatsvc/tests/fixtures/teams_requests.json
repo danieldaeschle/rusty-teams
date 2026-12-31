@@ -713,6 +713,14 @@
         "historyHiddenTime": "<string>"
       }
     },
+    "no suggested send time for a while": {
+      "source": "web worker inner~2 `tl` (chatScheduleSuggestionSuppress), `setConversationProperty` with the suggested time as ISO text (static trace)",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=chatScheduleSuggestionSuppressUntil",
+      "body": {
+        "chatScheduleSuggestionSuppressUntil": "<string>"
+      }
+    },
     "mute a chat": {
       "source": "chunk 129368 `z`, property names in async-entry `Alerts`",
       "method": "PUT",

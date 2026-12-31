@@ -2766,6 +2766,7 @@ composer:
     blocked_new_chat: "Jeszcze niedostępne w nowym czacie"
     blocked_notes: "Niedostępne w Twoich notatkach"
     blocked_read_only: "Tryb tylko do odczytu"
+    suggestion: "Wysłać wiadomość, gdy ich godziny pracy rozpoczną się w dniu %{day} o %{time}?"
     confirm: "Zaplanuj"
     custom: "Niestandardowa..."
     send: "Zaplanuj wysłanie"

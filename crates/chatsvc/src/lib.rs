@@ -121,7 +121,7 @@ pub use chat_settings::{
     MissedActivityEmails, NotificationAccountSettings, NotificationPreset, SignLanguageSettings,
     UpArrowBehavior,
 };
-pub use conversations::{ConversationState, Conversations};
+pub use conversations::{ConversationState, Conversations, send_suggestion_quiet_until};
 pub use copy_restriction::copy_blocked;
 pub use deleted_channels::DeletedChannel;
 pub use drafts::{ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts};

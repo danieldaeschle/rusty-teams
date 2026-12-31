@@ -2404,6 +2404,7 @@ composer:
     blocked_notes: "メモでは利用できません"
     blocked_chat_thread: "チャットのスレッドではまだ利用できません"
     blocked_read_only: "読み取り専用モード"
+    suggestion: "%{day} の %{time} に勤務時間が始まるときにメッセージを送信しますか?"
     confirm: "スケジュール"
     custom: "カスタム..."
     send: "送信のスケジュール設定"

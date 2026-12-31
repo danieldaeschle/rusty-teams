@@ -41,6 +41,7 @@ use crate::error::{Error, Result};
 use crate::library::FolderDownloadApiError;
 use crate::native::{NativeCache, NativeChats};
 use crate::profile::PersonProfile;
+use crate::send_suggestion::SendSuggestionAnswer;
 
 pub const CHATSVC_CHAT_WRITES: bool = true;
 const URGENT_ACK_EMOTION: &str = "acks";
@@ -649,6 +650,18 @@ pub trait Remote {
 
     async fn person_profile(&self, _user_id: &str) -> Result<PersonProfile> {
         Err(Error::Unsupported("profile cards"))
+    }
+
+    async fn send_suggestion(
+        &self,
+        _chat_id: &str,
+        _user_id: &str,
+    ) -> Result<SendSuggestionAnswer> {
+        Err(Error::Unsupported("suggested send times"))
+    }
+
+    async fn quiet_send_suggestion(&self, _chat_id: &str, _until: DateTime<Utc>) -> Result<()> {
+        Err(Error::Unsupported("suggested send times"))
     }
 
     async fn bot_profiles(&self, _bot_ids: &[String]) -> Result<Vec<BotProfile>> {
@@ -2175,6 +2188,16 @@ impl Remote for Graph {
 
     async fn person_profile(&self, user_id: &str) -> Result<PersonProfile> {
         crate::profile::load_profile(self, user_id).await
+    }
+
+    async fn send_suggestion(&self, chat_id: &str, user_id: &str) -> Result<SendSuggestionAnswer> {
+        crate::send_suggestion::load(self, chat_id, user_id).await
+    }
+
+    async fn quiet_send_suggestion(&self, chat_id: &str, until: DateTime<Utc>) -> Result<()> {
+        Ok(Conversations::new(self.session())
+            .quiet_send_suggestion(chat_id, until)
+            .await?)
     }
 
     async fn bot_profiles(&self, bot_ids: &[String]) -> Result<Vec<BotProfile>> {

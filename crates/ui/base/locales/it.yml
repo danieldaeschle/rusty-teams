@@ -2766,6 +2766,7 @@ composer:
     blocked_new_chat: Non ancora disponibile in una nuova chat
     blocked_notes: Non disponibile nelle tue note
     blocked_read_only: Modalità di sola lettura
+    suggestion: "Inviare un messaggio quando l'orario di lavoro inizia il %{day} alle %{time}?"
     confirm: Pianifica
     custom: Personalizzato...
     send: Pianifica invio

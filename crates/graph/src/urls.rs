@@ -79,6 +79,10 @@ pub fn master_categories() -> String {
     format!("{GRAPH}/v1.0/me/outlook/masterCategories")
 }
 
+pub fn own_licences() -> String {
+    format!("{GRAPH}/v1.0/me/licenseDetails?$select=servicePlans")
+}
+
 pub fn get_schedule() -> String {
     format!("{GRAPH}/v1.0/me/calendar/getSchedule")
 }

@@ -85,6 +85,7 @@ mod remote;
 pub mod roster_event;
 mod scheduled;
 mod search;
+mod send_suggestion;
 mod server_search;
 mod shared_sync;
 mod sidebar_sync;
@@ -290,6 +291,7 @@ pub use profile::{OrgPerson, PersonProfile};
 pub use receipts::{ReceiptReader, ReceiptState};
 pub use remote::{ChatsPage, DeltaPage, Remote, RemotePage};
 pub use scheduled::{NOTES_CHAT_ID, ScheduledExtras, scheduled_pictures};
+pub use send_suggestion::{SendSuggestion, SendSuggestionAnswer};
 pub use server_search::needs_email_lookup;
 pub use session::{
     AccessLink, AccessLinkScope, AccessLinkType, AccessOrigin, AccessOverviewError,

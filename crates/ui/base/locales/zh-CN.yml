@@ -2766,6 +2766,7 @@ composer:
     blocked_new_chat: "新聊天中暂不支持定时发送"
     blocked_notes: "个人笔记中无法定时发送"
     blocked_read_only: "只读模式"
+    suggestion: "他们的工作时间开始于 %{day} %{time}，是否要在此时发送消息?"
     confirm: "定时发送"
     custom: "自定义…"
     send: "定时发送"

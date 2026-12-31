@@ -16,6 +16,8 @@ const SIGN_INTERPRETERS_FIELD: &str = "selectedDHHInterpreters";
 const PROFANITY_FILTER_FIELD: &str = "profanityFilterEnabled";
 const MESSAGE_DENSITY_KEY: &str = "messageDensity";
 const COMPOSE_SETTINGS_KEY: &str = "composeUserSettings";
+const SEND_SUGGESTIONS_KEY: &str = "suggestedScheduleMessageDeliverySettings";
+const SUGGESTIONS_FIELD: &str = "suggestionsEnabled";
 const PERSONAL_SETTINGS_KEY: &str = "userPersonalSettings";
 const ENTER_KEY_FIELD: &str = "enterKeyBehavior";
 const MESSAGING_SETTINGS: &str = "messagingSettings";
@@ -65,7 +67,8 @@ const EVENT_FORWARD_FIELDS: [&str; 4] = [
     "privateMeetingForwardedNotificationWithTwoAttendee",
     "privateMeetingForwardedNotificationWithAttendeeAndTotal",
 ];
-const ACCOUNT_KEYS: [&str; 8] = [
+const ACCOUNT_KEYS: [&str; 9] = [
+    SEND_SUGGESTIONS_KEY,
     PLACES_KEY,
     CALL_ACCESSIBILITY_KEY,
     READ_RECEIPTS_KEY,
@@ -342,6 +345,8 @@ pub struct ChatAccountSettings {
     pub enter_key: EnterKeyBehavior,
     pub up_arrow: UpArrowBehavior,
     pub calls_with_video: bool,
+    /// Offers to send a message when the working hours of the other person start.
+    pub send_suggestions: bool,
     pub notifications: NotificationAccountSettings,
 }
 
@@ -355,6 +360,7 @@ impl Default for ChatAccountSettings {
             enter_key: EnterKeyBehavior::default(),
             up_arrow: UpArrowBehavior::default(),
             calls_with_video: false,
+            send_suggestions: true,
             notifications: NotificationAccountSettings::default(),
         }
     }
@@ -485,6 +491,11 @@ impl ChatSettingsDocument {
                 .unwrap_or(defaults.up_arrow),
             calls_with_video: text_at(&personal, &[CHAT_SETTINGS, HEADER_CALL_FIELD])
                 == Some(VIDEO_CALL),
+            send_suggestions: self
+                .json_property(SEND_SUGGESTIONS_KEY)
+                .get(SUGGESTIONS_FIELD)
+                .and_then(flag)
+                .unwrap_or(defaults.send_suggestions),
             notifications: NotificationAccountSettings {
                 event_invites: self
                     .event_alert(EVENT_INVITE_FIELDS[0], defaults.notifications.event_invites),
@@ -1022,6 +1033,14 @@ mod tests {
         assert!(filters("{}"));
         assert!(filters("{\"profanityFilterEnabled\":true}"));
         assert!(!filters("{\"profanityFilterEnabled\":false}"));
+    }
+
+    #[test]
+    fn send_suggestions_are_on_until_switched_off() {
+        let settings = |properties: Value| ChatSettingsDocument::from_properties(&properties);
+        assert!(settings(json!({})).settings().send_suggestions);
+        let off = json!({ SEND_SUGGESTIONS_KEY: "{\"suggestionsEnabled\":false}" });
+        assert!(!settings(off).settings().send_suggestions);
     }
 
     #[test]
