@@ -188,12 +188,18 @@ fn share_a_place(first: Scope, second: Scope) -> bool {
 pub fn assign(shortcut: &Shortcut, keys: Option<&str>, store: Option<&Store>, cx: &mut App) {
     CUSTOM.with_borrow_mut(|custom| custom.remove(shortcut.label));
     let default = shortcut.keys_for_platform();
-    let taken_from = conflicts(shortcut, keys.unwrap_or(default));
+    let keys = keys.filter(|keys| *keys != default);
+    // The default ones can be several: on a Mac, Ctrl+Shift+O works besides Cmd+Shift+O.
+    let wanted = keys.map_or_else(|| shortcut.bound_keys(), |keys| vec![keys.into()]);
+    let taken_from: Vec<_> = wanted
+        .iter()
+        .flat_map(|keys| conflicts(shortcut, keys))
+        .collect();
     CUSTOM.with_borrow_mut(|custom| {
         for other in taken_from {
             custom.insert(other.label.to_owned(), String::new());
         }
-        if let Some(keys) = keys.filter(|keys| *keys != default) {
+        if let Some(keys) = keys {
             custom.insert(shortcut.label.to_owned(), keys.to_owned());
         }
     });
@@ -307,6 +313,12 @@ mod tests {
             // The camera takes its default keys back.
             assign(shortcut("Turn camera on or off"), None, Some(&store), cx);
             assert_eq!(mute.current_keys(), None);
+
+            // Also the ones that work besides those in the list.
+            let search = shortcut("Go to search");
+            assign(search, Some("ctrl-tab"), Some(&store), cx);
+            assign(shortcut("Next chat or channel"), None, Some(&store), cx);
+            assert_eq!(search.current_keys(), None);
 
             reset_all(Some(&store), cx);
             assert!(!any_custom());
