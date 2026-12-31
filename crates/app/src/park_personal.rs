@@ -1,4 +1,4 @@
-//! The light page of a personal account (Teams Free): like `linux_park`, the hidden tab moves to
+//! The light page of a personal account (Teams Free): like a parked work tab, the hidden one moves to
 //! a static page of its own origin, but here every request runs in that page, so it is in use all
 //! the time. What differs from a work account:
 //!
@@ -19,9 +19,9 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use session::{App, TabControl};
+use session::{App, BoxFuture, OpenedTab, ParkClock, TabControl};
 
-use crate::linux_park::{Attempt, PARK_WAIT, ParkClock, landed_on};
+use crate::park_landing::{Attempt, PARK_WAIT, landed};
 
 const POLL: Duration = Duration::from_secs(15);
 /// The web app renews a token in the last five minutes before it ends.
@@ -306,19 +306,54 @@ impl Unreadable {
     }
 }
 
+/// The page of a personal account, wherever it is loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonalPage {
+    /// Another one after a restart of the browser.
+    pub id: String,
+    pub parked: bool,
+}
+
+pub trait PageHost: Send + Sync {
+    /// A sign-in window is open, or the browser starts or stops.
+    fn in_use(&self) -> bool;
+
+    /// `None` when it cannot be told, `Some(None)` without a page, e.g. while the browser
+    /// restarts or signs in.
+    fn page(&self) -> BoxFuture<'_, Option<Option<PersonalPage>>>;
+
+    /// Unlike `Transport::open` this is no use of the page that keeps it loaded.
+    fn open(&self) -> BoxFuture<'_, session::Result<Option<OpenedTab>>>;
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+impl PageHost for webview::WebViewTransport {
+    fn in_use(&self) -> bool {
+        self.login_visible()
+    }
+
+    fn page(&self) -> BoxFuture<'_, Option<Option<PersonalPage>>> {
+        Box::pin(async move {
+            let page = self.loaded_page(App::Personal);
+            Some(page.map(|(load, url)| PersonalPage {
+                id: load.to_string(),
+                parked: App::Personal.is_park_url(&url),
+            }))
+        })
+    }
+
+    fn open(&self) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
+        Box::pin(self.open_unnoticed(App::Personal, false))
+    }
+}
+
 pub fn spawn(
     clock: Arc<ParkClock>,
-    browser: browser::Browser,
-    endpoint: &str,
+    host: Arc<dyn PageHost>,
     log: app_base::diagnostics::SessionDiagnostics,
 ) {
     let keep_full = std::env::var_os(FULL_PAGE_VARIABLE).is_some_and(|value| value == "1");
-    let page = Page {
-        transport: browser::session_transport(&browser, endpoint),
-        browser,
-        clock,
-        log,
-    };
+    let page = Page { host, clock, log };
     app_base::runtime::handle().spawn(async move {
         let mut watch = Watch::default();
         loop {
@@ -333,8 +368,7 @@ pub fn spawn(
 }
 
 struct Page {
-    transport: Arc<dyn session::Transport>,
-    browser: browser::Browser,
+    host: Arc<dyn PageHost>,
     clock: Arc<ParkClock>,
     log: app_base::diagnostics::SessionDiagnostics,
 }
@@ -344,14 +378,9 @@ impl Page {
         self.log.record(format!("personal page: {line}"));
     }
 
-    /// A sign-in window is open, or the browser starts or stops.
-    fn browser_in_use(&self) -> bool {
-        self.browser.is_busy() || self.browser.is_visible_managed()
-    }
-
     /// For a tab that an earlier run of the app left light. True once the full page can be read.
     async fn leave_light(&self, watch: &mut Watch) -> bool {
-        if self.browser_in_use() {
+        if self.host.in_use() {
             return false;
         }
         let Some(tab) = self.tab().await else {
@@ -377,7 +406,7 @@ impl Page {
     }
 
     async fn poll(&self, watch: &mut Watch) {
-        if self.browser_in_use() {
+        if self.host.in_use() {
             return;
         }
         let Some(tab) = self.tab().await else {
@@ -440,22 +469,20 @@ impl Page {
         }
     }
 
-    /// `None` without a personal tab, e.g. while the browser restarts or signs in.
-    async fn tab(&self) -> Option<browser::Tab> {
-        let tabs = self.browser.tabs().await.ok()?;
-        tabs.into_iter()
-            .find(|tab| tab.app == Some(browser::App::Personal))
+    async fn tab(&self) -> Option<PersonalPage> {
+        self.host.page().await?
     }
 
     /// Whether `tab` is still the one in use. A browser that restarted meanwhile has a new tab,
-    /// which starts up by itself. `Browser::tabs` also refuses a port that another browser took.
-    async fn still_has(&self, tab: &browser::Tab) -> bool {
+    /// which starts up by itself.
+    async fn still_has(&self, tab: &PersonalPage) -> bool {
         self.tab().await.is_some_and(|now| now.id == tab.id)
     }
 
     async fn control(&self) -> Option<TabControl> {
-        let opening = self.transport.open(App::Personal, false);
-        let opened = tokio::time::timeout(CONTROL_WAIT, opening).await.ok()?;
+        let opened = tokio::time::timeout(CONTROL_WAIT, self.host.open())
+            .await
+            .ok()?;
         Some(opened.ok()??.0)
     }
 
@@ -475,7 +502,7 @@ impl Page {
         loop {
             if let Some(claim) = self.clock.try_claim_page() {
                 // A call or a sign-in window that came in meanwhile keeps its page.
-                let free = !self.clock.held() && !self.browser_in_use();
+                let free = !self.clock.held() && !self.host.in_use();
                 return free.then_some(claim);
             }
             if self.clock.held() || Instant::now() >= deadline {
@@ -492,7 +519,7 @@ impl Page {
         navigate_unless_held(&self.clock, answer, stop).await
     }
 
-    async fn lighten(&self, tab: &browser::Tab) -> Attempt {
+    async fn lighten(&self, tab: &PersonalPage) -> Attempt {
         let attempt = self.clock.mark_use();
         let Some(_page) = self.claim().await else {
             return Attempt::Inconclusive;
@@ -508,19 +535,21 @@ impl Page {
             Navigation::Failed => return Attempt::Failed,
             Navigation::Held => return Attempt::Inconclusive,
         }
-        let read_tabs = || async { self.browser.tabs().await.ok() };
-        let app = browser::App::Personal;
-        landed_on(app, read_tabs, &self.clock, attempt, PARK_WAIT).await
+        let read_page = || async {
+            let page = self.host.page().await?;
+            Some(page.map(|page| page.parked))
+        };
+        landed(read_page, &self.clock, attempt, PARK_WAIT).await
     }
 
     /// Whether the light page was found working. One that does not work gives way to the full
     /// page; a call or a missing network says nothing, and the next poll checks again.
-    async fn check(&self, tab: &browser::Tab, with_calls: bool) -> bool {
+    async fn check(&self, tab: &PersonalPage, with_calls: bool) -> bool {
         let deadline = Instant::now() + CONNECT_WAIT;
         let mut sockets = Sockets::default();
         while Instant::now() < deadline {
             tokio::time::sleep(CHECK_STEP).await;
-            if self.clock.held() || self.browser_in_use() {
+            if self.clock.held() || self.host.in_use() {
                 return false;
             }
             // An answer after the deadline does not count.
@@ -558,7 +587,7 @@ impl Page {
         }
     }
 
-    async fn failed(&self, tab: &browser::Tab, reason: &str) {
+    async fn failed(&self, tab: &PersonalPage, reason: &str) {
         match self.full_page(tab, reason).await {
             Return::NotTried => {}
             // Counts as well. The next polls try the full page again.
@@ -577,7 +606,7 @@ impl Page {
 
     /// Loads the web app again, unless a call or a running script needs the page; the next poll
     /// tries again then. The quiet period starts over.
-    async fn full_page(&self, tab: &browser::Tab, reason: &str) -> Return {
+    async fn full_page(&self, tab: &PersonalPage, reason: &str) -> Return {
         let Some(_page) = self.claim().await else {
             return Return::NotTried;
         };

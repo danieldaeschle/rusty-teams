@@ -20,14 +20,16 @@ mod layout_guard;
 mod linux_browser;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod linux_park_personal;
 mod loaded_accounts;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_open_browser;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod park_landing;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod park_personal;
 mod quit;
 mod sign_out;
 mod views;

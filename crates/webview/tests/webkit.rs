@@ -62,7 +62,11 @@ mod macos {
                     let mut lines = BufReader::new(stream.try_clone().unwrap())
                         .lines()
                         .map_while(Result::ok);
+                    let slow = lines.next().is_some_and(|line| line.contains("/slow"));
                     let _ = lines.find(|line| line.is_empty());
+                    if slow {
+                        std::thread::sleep(Duration::from_secs(60));
+                    }
                     let html = "<!doctype html><title>Test page</title>";
                     let _ = write!(
                         stream,
@@ -86,6 +90,7 @@ mod macos {
             window_title: "WebKit test".to_owned(),
             log: Arc::new(|line| println!("{line}")),
             apps: &App::ALL,
+            park_clock: None,
             runtime: runtime.handle().clone(),
         });
         let checks = runtime.spawn(async move {
@@ -113,6 +118,7 @@ mod macos {
         match step {
             "first start" => {
                 scripts_answer(&tab).await;
+                a_navigation_can_be_stopped(&tab, &page).await;
                 the_page_calls_the_app(&tab, &mut events, &page).await;
                 cookies_are_written_and_read(&tab, &page).await;
                 a_hidden_page_goes_on(&tab, transport).await;
@@ -177,6 +183,24 @@ mod macos {
         assert!(error.contains("missing"), "{error}");
         let browser = tab.evaluate("navigator.userAgent").await.unwrap();
         assert!(browser.as_str().unwrap().contains("Safari/"), "{browser}");
+    }
+
+    /// A call that rings while the page changes keeps the page it has.
+    async fn a_navigation_can_be_stopped(tab: &TabControl, page: &str) {
+        tab.evaluate("(window.here = 1)").await.unwrap();
+        let target = json!({"url": format!("{page}slow")});
+        let navigation = tab.call("Page.navigate", target);
+        let stop = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            tab.call("Page.stopLoading", json!({})).await
+        };
+        let (answer, stopped) = tokio::join!(navigation, stop);
+        stopped.unwrap();
+        assert!(answer.unwrap()["errorText"].is_string());
+        assert_eq!(tab.evaluate("window.here").await.unwrap(), 1);
+        navigate(tab, page).await;
+        let new_page = tab.evaluate("window.here ?? 'new page'").await.unwrap();
+        assert_eq!(new_page, "new page", "it answers once the page is there");
     }
 
     async fn the_page_calls_the_app(tab: &TabControl, events: &mut TabEvents, page: &str) {

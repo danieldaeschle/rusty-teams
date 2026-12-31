@@ -322,6 +322,7 @@ impl AccountSession {
                 user_data_folder: user_data_folder.clone(),
                 os_sso: self.os_sso,
             });
+            let park_clock = self.park_clock();
             let transport = webview::start(webview::HostConfig {
                 user_data_folder,
                 os_sso: self.os_sso,
@@ -336,8 +337,12 @@ impl AccountSession {
                     TeamsContext::Work => &session::App::ALL,
                     TeamsContext::Personal => &session::App::PERSONAL,
                 },
+                park_clock: park_clock.clone(),
                 runtime: app_base::runtime::handle(),
             });
+            if let Some(clock) = park_clock {
+                crate::park_personal::spawn(clock, transport.clone(), self.diagnostics.clone());
+            }
             self.webview = Some(transport.clone());
             return transport;
         };
@@ -355,13 +360,23 @@ impl AccountSession {
         }
         #[cfg(target_os = "macos")]
         if !arguments.external_browser() {
-            let transport = webview::start(self.webview_config(arguments));
+            let config = self.webview_config(arguments);
+            let park_clock = config.park_clock.clone();
+            let transport = webview::start(config);
+            if let Some(clock) = park_clock {
+                crate::park_personal::spawn(clock, transport.clone(), self.diagnostics.clone());
+            }
             self.webview = Some(transport.clone());
             return transport;
         }
         let endpoint = arguments.endpoint.as_deref();
         let transport = session::CdpTransport::new(endpoint.unwrap_or(session::DEFAULT_ENDPOINT));
         Arc::new(transport.for_user(self.cached_user()))
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    fn park_clock(&self) -> Option<Arc<session::ParkClock>> {
+        (self.context == TeamsContext::Personal).then(session::ParkClock::new)
     }
 
     #[cfg(target_os = "macos")]
@@ -388,6 +403,7 @@ impl AccountSession {
                 TeamsContext::Work => &session::App::ALL,
                 TeamsContext::Personal => &session::App::PERSONAL,
             },
+            park_clock: self.park_clock(),
             runtime: app_base::runtime::handle(),
         }
     }
