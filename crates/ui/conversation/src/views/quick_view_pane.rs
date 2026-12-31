@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use app_base::format::Zone;
 use app_ui_kit::render::elements::emoji_text;
+use app_ui_kit::spoken::SpokenControl as _;
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -543,7 +544,7 @@ impl QuickViewPane {
                     filter.label(),
                     active,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     if active {
                         this.reminder_filters.retain(|chosen| *chosen != filter);
                     } else {
@@ -568,7 +569,7 @@ impl QuickViewPane {
                     filter.label(),
                     active,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     this.saved_filter = (!active).then_some(filter);
                     cx.notify();
                 }))
