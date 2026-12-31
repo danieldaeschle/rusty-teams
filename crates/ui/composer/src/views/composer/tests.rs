@@ -173,6 +173,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
         }],
         importance: Default::default(),
         share_in_main: false,
+        limit_replies: false,
         cards: Vec::new(),
     };
     let extras = outgoing.extras();
@@ -221,6 +222,7 @@ fn outgoing_with(
         files: Vec::new(),
         importance: Default::default(),
         share_in_main: false,
+        limit_replies: false,
         cards: Vec::new(),
     }
 }
@@ -6310,6 +6312,7 @@ two https://c.d"
                     files: Vec::new(),
                     importance: Default::default(),
                     share_in_main: false,
+                    limit_replies: false,
                     cards: Vec::new(),
                 };
                 composer.set_text("half reply", window, cx);
@@ -6483,6 +6486,7 @@ two https://c.d"
                     files: Vec::new(),
                     importance: Default::default(),
                     share_in_main: false,
+                    limit_replies: false,
                     cards: Vec::new(),
                 };
                 composer.begin_edit(draft, window, cx);
@@ -6537,6 +6541,7 @@ two https://c.d"
                     files: Vec::new(),
                     importance: Default::default(),
                     share_in_main: false,
+                    limit_replies: false,
                     cards: Vec::new(),
                 };
                 composer.begin_edit(draft, window, cx);
@@ -7018,6 +7023,54 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn only_a_new_post_of_a_channel_can_limit_who_replies(cx: &mut TestAppContext) {
+        use gpui_kit::{Modifiers, VisualTestContext};
+
+        use super::super::plus_menu::PlusAction;
+        use super::super::reply_limit::REPLY_LIMIT_TAGS;
+
+        const CHANNEL: &str = "demo-channel-1-2";
+        let (handle, composer) = placed_composer(true, cx);
+        cx.update(|cx| {
+            let app = composer.read(cx).app.clone();
+            crate::demo::seed(&app.read(cx).store);
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let click = |visual: &mut VisualTestContext, tag: &'static str| {
+            visual.run_until_parked();
+            let row = visual.debug_bounds(tag)?;
+            visual.simulate_click(row.center(), Modifiers::default());
+            visual.run_until_parked();
+            Some(())
+        };
+        let mut choose = |chat: &str, visual: &mut VisualTestContext| {
+            visual.update(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.set_conversation(chat, window, cx);
+                    composer.set_text("hello", window, cx);
+                    composer.plus_menu = true;
+                    cx.notify();
+                });
+            });
+            click(visual, PlusAction::WhoCanReply.tag())?;
+            click(visual, REPLY_LIMIT_TAGS[1])
+        };
+        assert!(choose("demo-chat-mara", &mut visual).is_none());
+        assert!(choose(CHANNEL, &mut visual).is_some());
+        visual.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                assert!(composer.unsent(cx).unwrap().limit_replies);
+                composer.set_conversation("demo-chat-mara", window, cx);
+                assert!(!composer.limits_replies(cx));
+                composer.set_conversation(CHANNEL, window, cx);
+                assert!(composer.unsent(cx).unwrap().limit_replies);
+                composer.set_conversation_thread(CHANNEL, Some("root"), window, cx);
+                assert!(!composer.limits_replies(cx));
+            });
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_post_draft_keeps_subject_and_banner_across_a_channel_switch(cx: &mut TestAppContext) {
         use std::cell::RefCell;
         use std::rc::Rc;
@@ -7253,6 +7306,7 @@ two https://c.d"
                     files: Vec::new(),
                     importance: Default::default(),
                     share_in_main: false,
+                    limit_replies: false,
                     cards: Vec::new(),
                 };
                 composer.begin_edit(draft, window, cx);
@@ -7471,6 +7525,34 @@ two https://c.d"
             let closed = click_menu_button(&composer, &mut visual, tag);
             assert_eq!(closed, OpenMenus::default(), "{tag} closes");
         }
+    }
+
+    fn plus_menu_is_in_the_window(bottom: bool, cx: &mut TestAppContext) {
+        use super::super::COMPOSER_INPUT_TAG;
+        use super::super::plus_menu::{COMPOSER_PLUS_TAG, PLUS_MENU_TAG};
+
+        let (handle, composer) = placed_composer(bottom, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        composer.update(&mut visual, |composer, _| {
+            composer.conversation_id = Some("chat".to_owned())
+        });
+        assert!(click_menu_button(&composer, &mut visual, COMPOSER_PLUS_TAG).plus);
+        visual.update(|window, cx| window.render_frame(cx));
+        let menu = visual.debug_bounds(PLUS_MENU_TAG).unwrap();
+        let height = visual.update(|window, _| window.viewport_size().height);
+        assert!(menu.top() >= gpui_kit::px(0.) && menu.bottom() <= height);
+        let input = visual.debug_bounds(COMPOSER_INPUT_TAG).unwrap();
+        assert_eq!(menu.bottom() <= input.top(), bottom);
+    }
+
+    #[gpui_kit::test]
+    fn a_menu_opens_above_a_box_at_the_bottom(cx: &mut TestAppContext) {
+        plus_menu_is_in_the_window(true, cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_menu_opens_below_a_box_at_the_top(cx: &mut TestAppContext) {
+        plus_menu_is_in_the_window(false, cx);
     }
 
     #[gpui_kit::test]
@@ -8038,6 +8120,7 @@ two https://c.d"
             files: Vec::new(),
             importance: Default::default(),
             share_in_main: false,
+            limit_replies: false,
             cards: Vec::new(),
         };
         let item = gpui_kit::ClipboardItem::new_string("pasted".to_owned());

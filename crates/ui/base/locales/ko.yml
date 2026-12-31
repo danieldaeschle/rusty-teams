@@ -2719,6 +2719,9 @@ composer:
   plus:
     schedule_meeting: "모임 예약"
     schedule_message: "메시지 예약"
+    who_can_reply: "회신할 수 있는 사람"
+    everyone_replies: "모두 회신 가능"
+    moderators_reply: "회원님 및 중재자가 회신 가능"
     title: "작업 및 앱"
   post:
     announcement: "알림"

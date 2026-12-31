@@ -2719,6 +2719,9 @@ composer:
   plus:
     schedule_meeting: "安排会议"
     schedule_message: "定时发送消息"
+    who_can_reply: "谁可以回复"
+    everyone_replies: "每个人都可以回复"
+    moderators_reply: "你和审查方可以回复"
     title: "操作和应用"
   post:
     announcement: "公告"

@@ -346,10 +346,7 @@ impl Composer {
         Some(
             v_flex()
                 .id("schedule-popover")
-                .absolute()
-                .bottom(relative(1.))
-                .right_0()
-                .mb(px(6.))
+                .map(|menu| self.beside_the_box(menu))
                 .w(px(match popover.stage {
                     Stage::Menu => MENU_WIDTH,
                     Stage::Picker => PICKER_WIDTH,

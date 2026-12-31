@@ -2360,6 +2360,9 @@ composer:
   plus:
     schedule_meeting: "会議をスケジュール"
     schedule_message: "メッセージをスケジュール"
+    who_can_reply: "返信できるユーザー"
+    everyone_replies: "全員が返信できる"
+    moderators_reply: "自分とモデレーターが返信できる"
     title: "アクションとアプリ"
   post:
     announcement: "アナウンス"

@@ -20,8 +20,8 @@ use teams_core::{
     CardActionOutcome, ChatApp, Citation, EMAIL_DETAILS_TYPE, EmailDetails, FeedbackForm,
     FolderSort, Gif, Language, LanguageSettings, LinkPreview, MentionCandidate, NOTES_CHAT_ID,
     POLICY_MARK_TYPE, PersonCandidate, PersonSource, PinnedMessage, PolicyMark, PolicyRule,
-    SavedMessage, SuggestedReply, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
-    TranslationStatus,
+    REPLY_LIMIT_TYPE, SavedMessage, SuggestedReply, TaskDialog, TaskDialogKind, Translation,
+    TranslationBehavior, TranslationStatus,
 };
 
 use crate::app_state::{AppState, Selection};
@@ -230,6 +230,13 @@ const DEMO_TEAM_ORDER: [&str; 4] = ["demo-team-2", "demo-team-1", "demo-team-3",
 const DEMO_HIDDEN_TEAM: &str = "demo-team-4";
 /// A channel of Product that is shared with Platform.
 const DEMO_SHARED_CHANNEL: &str = "demo-channel-shared";
+pub const LIMITED_POST: &str = "roadmap1";
+const DEMO_OWNED_CHANNELS: [&str; 4] = [
+    "demo-channel-1-1",
+    "demo-channel-1-2",
+    "demo-channel-1-3",
+    DEMO_SHARED_CHANNEL,
+];
 const DEMO_HIDDEN_CHANNEL: &str = "demo-channel-3-3";
 const DEMO_CHANNEL_MENTIONS: [(&str, ChannelMentions); 4] = [
     ("demo-channel-1-2", mentions(2, 0, 0)),
@@ -3231,6 +3238,9 @@ fn demo_teams_about() -> teams_core::TeamsAbout {
             archived: false,
             mailbox: true,
             change_email: role == Owner,
+            moderated_channels: (role == Owner)
+                .then(|| DEMO_OWNED_CHANNELS.map(str::to_owned).to_vec())
+                .unwrap_or_default(),
             owned_shared_channels: (id == "demo-team-1")
                 .then(|| DEMO_SHARED_CHANNEL.to_owned())
                 .into_iter()
@@ -3448,6 +3458,7 @@ fn channel_messages() -> Vec<MessageRecord> {
     ));
     records.extend(code_post(channel, tobias));
     records.push(email_post(channel));
+    records.push(limited_post(mara));
     records.extend(shared_channel_messages(channel, mara, tobias));
     records.push(with_subject(
         message(
@@ -3607,6 +3618,28 @@ fn threads_channel_messages() -> Vec<MessageRecord> {
 }
 
 /// A mail to the address of the channel.
+/// Only its author and the moderators answer it, and the demo user is neither.
+fn limited_post(author: (&str, &str)) -> MessageRecord {
+    let limit = serde_json::json!([{
+        "content_type": REPLY_LIMIT_TYPE,
+        "name": null,
+        "url": null,
+        "text": null,
+        "content": null,
+    }]);
+    let post = message(
+        "demo-channel-2-1",
+        LIMITED_POST,
+        None,
+        author,
+        at(1, 9, 15),
+        "<p>The roadmap for the next quarter is final. Please send questions to me directly.</p>",
+        "[]",
+        false,
+    );
+    with_attachments(with_subject(post, "Roadmap"), &limit.to_string())
+}
+
 fn email_post(channel: &str) -> MessageRecord {
     let email = EmailDetails {
         recipients: vec![

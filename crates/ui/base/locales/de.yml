@@ -2719,6 +2719,9 @@ composer:
   plus:
     schedule_meeting: "Besprechung planen"
     schedule_message: "Nachricht planen"
+    who_can_reply: "Wer kann antworten?"
+    everyone_replies: "Jeder kann antworten"
+    moderators_reply: "Sie und Moderatoren können antworten"
     title: "Aktionen und Apps"
   post:
     announcement: "Ankündigung"

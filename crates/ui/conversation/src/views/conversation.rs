@@ -6107,6 +6107,34 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_post_with_limited_replies_offers_no_reply_unless_the_user_moderates(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::views::post_card::POST_LOCK_TAG;
+
+        const CHANNEL: &str = "demo-channel-2-1";
+        let (handle, view, _) = channel_view(cx, CHANNEL);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let app = view.read_with(&visual, |view, _| view.app.clone());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(POST_LOCK_TAG).is_some());
+        let in_thread = |visual: &mut gpui_kit::VisualTestContext| {
+            visual.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    view.open_thread(crate::demo::LIMITED_POST.into(), window, cx)
+                })
+            });
+            visual.run_until_parked();
+            view.read_with(visual, |view, cx| view.channel_lock(true, cx).is_some())
+        };
+        assert!(in_thread(&mut visual));
+        app.update(&mut visual, |state, _| {
+            state.moderated_channels.insert(CHANNEL.into());
+        });
+        assert!(!in_thread(&mut visual));
+    }
+
+    #[gpui_kit::test]
     fn a_threads_channel_has_a_chat_composer_with_no_post_card_or_announcement(
         cx: &mut TestAppContext,
     ) {

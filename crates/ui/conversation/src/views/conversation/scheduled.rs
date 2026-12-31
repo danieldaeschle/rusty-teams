@@ -259,6 +259,7 @@ impl ConversationView {
         let mentions = outgoing.mentions;
         let cards = outgoing.cards;
         let replies = outgoing.replies;
+        let limit_replies = outgoing.limit_replies;
         let files: Vec<teams_core::FileReference> = (outgoing.files.into_iter())
             .map(|file| file.reference)
             .collect();
@@ -294,6 +295,7 @@ impl ConversationView {
                         files: &files,
                         images: &images,
                         cards: &cards,
+                        limit_replies,
                     },
                     send_at,
                 )

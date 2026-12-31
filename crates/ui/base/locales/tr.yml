@@ -2719,6 +2719,9 @@ composer:
   plus:
     schedule_meeting: "Toplantı zamanla"
     schedule_message: İleti zamanla
+    who_can_reply: "Kim cevaplayabilir:"
+    everyone_replies: "Herkes yanıt verebilir"
+    moderators_reply: "Siz ve moderatörler yanıtlayabilirsiniz"
     title: Eylemler ve uygulamalar
   post:
     announcement: Duyuru

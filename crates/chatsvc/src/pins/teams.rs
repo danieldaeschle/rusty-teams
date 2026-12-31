@@ -87,6 +87,8 @@ pub struct TeamAbout {
     pub change_email: bool,
     /// The shared channels under the team that the user owns.
     pub owned_shared_channels: Vec<String>,
+    /// The channels where the user answers posts whose replies are limited.
+    pub moderated_channels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -362,19 +364,31 @@ pub fn parse_team_rights(team: &Value) -> TeamRights {
     }
 }
 
+/// Whether it is a shared channel, and whether it is a private one.
+fn has_own_members(channel: &Value) -> (bool, bool) {
+    let shared = flag(channel, "isShared") == Some(true);
+    let private = channel["channelType"].as_i64() == Some(PRIVATE_CHANNEL);
+    (shared, !shared && private)
+}
+
+fn owns(team: &Value, channel: &Value) -> bool {
+    let (shared, private) = has_own_members(channel);
+    let members = if shared || private { channel } else { team };
+    members["memberRole"].as_i64() == Some(OWNER_ROLE)
+}
+
+fn moderates(team: &Value, channel: &Value) -> bool {
+    owns(team, channel) || flag(channel, "isModerator") == Some(true)
+}
+
 /// As Teams web reads the same answer: `memberRole`, `isModerator`, `isUserMuted`, `isArchived`,
 /// `channelSettings` and, for General, `teamSettings.generalChannelPosting`.
 fn parse_access(team: &Value, channel: &Value, general: bool) -> ChannelAccess {
     let number = |value: &Value, key: &str| value.get(key).and_then(Value::as_i64);
-    let shared = flag(channel, "isShared") == Some(true);
-    let private = !shared && number(channel, "channelType") == Some(PRIVATE_CHANNEL);
+    let (shared, private) = has_own_members(channel);
     let owns_channel = number(channel, "memberRole") == Some(OWNER_ROLE);
-    let owns = if shared || private {
-        owns_channel
-    } else {
-        number(team, "memberRole") == Some(OWNER_ROLE)
-    };
-    let moderator = owns || flag(channel, "isModerator") == Some(true);
+    let owns = owns(team, channel);
+    let moderator = moderates(team, channel);
     let guest =
         number(channel, "memberRole").or_else(|| number(team, "memberRole")) == Some(GUEST_ROLE);
     let allows_tabs = if shared || private {
@@ -447,6 +461,10 @@ fn parse_about(team: &Value) -> TeamAbout {
         owned_shared_channels: (team["channels"].as_array().into_iter().flatten())
             .filter(|channel| flag(channel, "isShared") == Some(true))
             .filter(|channel| channel["memberRole"].as_i64() == Some(OWNER_ROLE))
+            .filter_map(|channel| text(channel, "id"))
+            .collect(),
+        moderated_channels: (team["channels"].as_array().into_iter().flatten())
+            .filter(|channel| moderates(team, channel))
             .filter_map(|channel| text(channel, "id"))
             .collect(),
     }
@@ -950,6 +968,7 @@ mod tests {
             mailbox: true,
             change_email: true,
             owned_shared_channels: vec!["19:mine".into()],
+            moderated_channels: vec!["19:general".into(), "19:mine".into()],
         };
         assert_eq!(about, expected);
         let private = parse_about(&json!({"accessType": 1, "memberRole": 3, "isArchived": true}));

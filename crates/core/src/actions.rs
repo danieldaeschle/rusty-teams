@@ -497,12 +497,10 @@ impl<R: Remote> SyncEngine<R> {
         let Conversation::Channel { team_id } = &conversation else {
             return Err(Error::Unsupported("posting a root message to a chat"));
         };
-        let (html, mentions) = outgoing(&conversation, html, mentions)?;
         let sent = self
-            .remote
-            .send_channel_message(team_id, channel_id, &html, subject, &mentions, extras)
+            .send_post((team_id, channel_id), html, subject, mentions, extras)
             .await?;
-        self.cache_sent(channel_id, &sent, &html, extras)
+        self.cache_sent(channel_id, &sent.message, &sent.html, extras)
     }
 
     /// Upload then share; the app uses the two steps apart so a failed share does not upload again.

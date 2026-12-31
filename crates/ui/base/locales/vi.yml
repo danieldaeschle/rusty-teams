@@ -2719,6 +2719,9 @@ composer:
   plus:
     schedule_meeting: "Lên lịch cuộc họp"
     schedule_message: "Lên lịch tin nhắn"
+    who_can_reply: "Ai có thể trả lời"
+    everyone_replies: "Mọi người có thể trả lời"
+    moderators_reply: "Bạn và người điều phối có thể trả lời"
     title: "Thao tác và ứng dụng"
   post:
     announcement: "Thông báo"

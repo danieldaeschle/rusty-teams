@@ -2719,6 +2719,9 @@ composer:
   plus:
     schedule_meeting: "排程會議"
     schedule_message: "排程訊息"
+    who_can_reply: "誰可以回覆"
+    everyone_replies: "每個人都可以回覆"
+    moderators_reply: "您和主持人可以回覆"
     title: "動作和應用程式"
   post:
     announcement: "公告"

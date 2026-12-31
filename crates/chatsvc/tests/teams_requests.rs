@@ -205,6 +205,15 @@ async fn messages_are_written_as_teams_does() {
         &properties
     ));
     check("send a message", &request);
+    let mut limited = properties.clone();
+    limited["replyPermission"] = json!("AuthorAndOwners");
+    let request = sent!(posted(), |messages| messages.post_message(
+        &chat,
+        "<p>hi</p>",
+        "Ada",
+        &limited
+    ));
+    check("send a message", &request);
     let request = sent!(posted(), |messages| messages.post_message(
         &ConversationRef::channel_reply(CHANNEL, "99"),
         "<p>hi</p>",

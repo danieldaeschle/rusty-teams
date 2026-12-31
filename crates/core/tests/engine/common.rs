@@ -220,6 +220,8 @@ pub(crate) struct Fake {
     pub(crate) link_page_calls: Mutex<Vec<String>>,
     pub(crate) link_page_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     pub(crate) emotion_page_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
+    /// The page of the chat service that starts at this message.
+    pub(crate) emotion_pages: Mutex<HashMap<String, serde_json::Value>>,
     pub(crate) links_put: Mutex<Vec<(String, String)>>,
     pub(crate) link_info_calls: Mutex<usize>,
     pub(crate) translate_calls: Mutex<Vec<String>>,
@@ -1807,9 +1809,12 @@ impl Remote for Handle {
     async fn message_emotions(
         &self,
         _conversation: &chatsvc::ConversationRef,
-        _newest_message_id: &str,
+        newest_message_id: &str,
         _page_size: usize,
     ) -> Result<Vec<chatsvc::MessageEmotions>> {
+        if let Some(page) = self.emotion_pages.lock().unwrap().get(newest_message_id) {
+            return Ok(chatsvc::parse_message_emotions(page));
+        }
         let gate = self.emotion_page_gate.lock().unwrap().clone();
         if let Some(gate) = gate {
             self.record("message_emotions".to_owned());

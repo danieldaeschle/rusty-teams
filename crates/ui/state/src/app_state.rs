@@ -359,6 +359,8 @@ pub struct AppState {
     pub(crate) work_read_marks: crate::read_receipt::WorkReadMarks,
     pub(crate) account_settings_failed: bool,
     pub sidebar: Sidebar,
+    /// Where the user is an owner or a moderator.
+    pub moderated_channels: HashSet<String>,
     pub selection: Option<Selection>,
     pub late_arrivals: LateArrivals,
     pub acked_urgent: std::collections::HashSet<String>,
@@ -928,6 +930,7 @@ impl AppState {
         let rail_order = store.meta(teams_core::META_RAIL_ORDER).ok().flatten();
         let mut sidebar = store.sidebar().unwrap_or_default();
         name_general_channels(&mut sidebar);
+        let moderated_channels = crate::sidebar_load::moderated_channels(&store);
         let speed_dial = crate::call::speed_dial::load(&store);
         let restorable_deletes = crate::restorable_deletes::RestorableDeletes::load(&store);
         let chat_list_width = crate::chat_list_width::ChatListWidth::load(&store);
@@ -998,6 +1001,7 @@ impl AppState {
             work_read_marks: Default::default(),
             account_settings_failed: false,
             sidebar,
+            moderated_channels,
             selection: None,
             late_arrivals: LateArrivals::default(),
             acked_urgent: Default::default(),
@@ -3848,6 +3852,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.sidebar = loaded.sidebar;
+        self.moderated_channels = loaded.moderated_channels;
         self.refresh_all_teams();
         name_general_channels(&mut self.sidebar);
         self.clear_badges_of_read_marks_on_their_way();
@@ -5866,6 +5871,7 @@ mod tests {
                     crate::sidebar_load::LoadedSidebar {
                         sidebar: Sidebar::default(),
                         unread: Default::default(),
+                        moderated_channels: Default::default(),
                     },
                     cx,
                 )

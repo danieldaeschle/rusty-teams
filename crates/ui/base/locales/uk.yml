@@ -2719,6 +2719,9 @@ composer:
   plus:
     schedule_meeting: "Запланувати нараду"
     schedule_message: "Запланувати повідомлення"
+    who_can_reply: "Хто може відповісти"
+    everyone_replies: "Відповідати можуть усі"
+    moderators_reply: "Відповідати можете ви та модератори"
     title: "Дії та програми"
   post:
     announcement: "Оголошення"

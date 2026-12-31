@@ -2719,6 +2719,9 @@ composer:
   plus:
     schedule_meeting: "Запланировать собрание"
     schedule_message: "Отложить сообщение"
+    who_can_reply: "Кто может ответить"
+    everyone_replies: "Все могут отвечать"
+    moderators_reply: "Вы и модераторы можете отвечать"
     title: "Действия и приложения"
   post:
     announcement: "Объявление"

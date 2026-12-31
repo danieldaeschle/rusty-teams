@@ -622,6 +622,7 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
         importance: None,
         links_json: None,
         share_in_main: false,
+        limit_replies: false,
         client_message_id: None,
     };
 

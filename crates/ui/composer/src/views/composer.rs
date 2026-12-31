@@ -56,6 +56,7 @@ mod table;
 mod history;
 mod mentions;
 mod render;
+pub mod reply_limit;
 mod spelling;
 #[cfg(test)]
 mod tests;
@@ -321,6 +322,8 @@ pub struct Composer {
     mouse_selecting: bool,
     link_editor: Option<LinkEditor>,
     composer_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The menus of the buttons open below the box.
+    menus_below: Cell<bool>,
     extra_input_width: Rc<Cell<Pixels>>,
     tray: AttachmentTray,
     uploads: HashMap<u64, UploadHandle>,
@@ -398,6 +401,9 @@ pub struct Composer {
     /// The reply in a thread goes to the chat as well. Like in Teams, for one message.
     share_in_main: bool,
     delivery_menu: bool,
+    /// The new post is for the author and the moderators to answer.
+    limit_replies: bool,
+    reply_limit_menu: bool,
     plus_menu: bool,
     app_picker: Option<app_picker::AppPicker>,
     /// What apps made for the message.
@@ -524,6 +530,7 @@ impl Composer {
             mouse_selecting: false,
             link_editor: None,
             composer_bounds: Rc::new(Cell::new(None)),
+            menus_below: Cell::new(false),
             extra_input_width: Rc::new(Cell::new(px(0.))),
             tray: AttachmentTray::default(),
             uploads: HashMap::new(),
@@ -583,7 +590,9 @@ impl Composer {
             attach_menu: attach_menu::AttachMenu::default(),
             cloud_picker: None,
             share_in_main: false,
+            limit_replies: false,
             delivery_menu: false,
+            reply_limit_menu: false,
             plus_menu: false,
             app_picker: None,
             app_cards: Vec::new(),
@@ -1594,6 +1603,7 @@ impl Composer {
         self.close_app_picker(window, cx);
         self.plus_menu = false;
         self.delivery_menu = false;
+        self.reply_limit_menu = false;
     }
 
     fn restore_draft_before_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1731,6 +1741,7 @@ impl Composer {
             importance: self.sendable_importance(cx),
             banner: self.announcement_banner(cx),
             share_in_main: self.shares_in_main(),
+            limit_replies: self.limits_replies(cx),
             cards: self.app_cards().to_vec(),
         }
     }
@@ -1995,6 +2006,7 @@ impl Composer {
         self.importance = outgoing.importance;
         if outgoing.edit.is_none() {
             self.share_in_main = outgoing.share_in_main;
+            self.limit_replies = outgoing.limit_replies;
             self.app_cards = outgoing.cards.clone();
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);
             if !self.inline && (outgoing.subject.is_some() || outgoing.banner.is_some()) {

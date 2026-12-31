@@ -2719,6 +2719,9 @@ composer:
   plus:
     schedule_meeting: "Naplánovať schôdzu"
     schedule_message: "Naplánovať správu"
+    who_can_reply: "Kto môže odpovedať"
+    everyone_replies: "Každý môže odpovedať"
+    moderators_reply: "Vy a moderátori môžete odpovedať"
     title: "Akcie a aplikácie"
   post:
     announcement: "Oznámenie"

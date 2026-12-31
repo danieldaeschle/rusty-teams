@@ -105,6 +105,7 @@ pub fn pending_row(
         forwarded: false,
         bot_notes: None,
         policy_mark: None,
+        replies_limited: false,
         email: None,
         translation: None,
         call: None,
@@ -138,6 +139,7 @@ mod tests {
             link_preview: None,
             importance: Default::default(),
             share_in_main: false,
+            limit_replies: false,
             cards: Vec::new(),
         };
         let row = pending_row(

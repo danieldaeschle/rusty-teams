@@ -63,7 +63,7 @@
       }
     },
     "send a message": {
-      "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`; `isSharedInMain` in the worker of teams.cloud.microsoft, set from `shareToL1`",
+      "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`; `isSharedInMain` in the worker of teams.cloud.microsoft, set from `shareToL1`; `replyPermission` of a post in chunks 303984 and 290453",
       "method": "POST",
       "path": "v1/users/ME/conversations/{conversation}/messages",
       "body": {
@@ -89,7 +89,8 @@
           "interopType?": "<string>",
           "skipfanouttobots?": "<string>",
           "qtdMsgs?": "<string>",
-          "isSharedInMain?": true
+          "isSharedInMain?": true,
+          "replyPermission?": "AuthorAndOwners"
         }
       }
     },
@@ -138,7 +139,8 @@
           "mentions?": "<string>",
           "files?": "<string>",
           "qtdMsgs?": "<string>",
-          "isSharedInMain?": true
+          "isSharedInMain?": true,
+          "replyPermission?": "AuthorAndOwners"
         }
       },
       "differs": {

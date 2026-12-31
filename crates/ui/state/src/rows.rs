@@ -256,6 +256,8 @@ pub struct MessageRow {
     /// What Teams shows beside the message of a bot.
     pub bot_notes: Option<BotNotes>,
     pub policy_mark: Option<PolicyMark>,
+    /// Somebody else's post that only its author and the moderators answer.
+    pub replies_limited: bool,
     /// Only for a post that came by email.
     pub email: Option<EmailDetails>,
     pub translation: Option<TranslationLine>,
@@ -1102,6 +1104,7 @@ fn event_row(
         forwarded: false,
         bot_notes: None,
         policy_mark: None,
+        replies_limited: false,
         email: None,
         translation: None,
         call: Some(card),
@@ -1296,6 +1299,7 @@ fn message_row_with(
         bot_notes: BotNotes::from_attachments(&parsed_attachments).filter(|_| !record.deleted),
         policy_mark: PolicyMark::from_attachments(&parsed_attachments)
             .filter(|mark| !record.deleted && mark.is_shown(own)),
+        replies_limited: !own && teams_core::replies_are_limited(&parsed_attachments),
         email: EmailDetails::from_attachments(&parsed_attachments).filter(|_| !record.deleted),
         translation: translation.line,
         call: None,
@@ -3223,6 +3227,7 @@ mod tests {
             link_preview: None,
             importance: Default::default(),
             share_in_main: false,
+            limit_replies: false,
             cards: Vec::new(),
         };
         let mut pending = crate::pending_rows::pending_row(

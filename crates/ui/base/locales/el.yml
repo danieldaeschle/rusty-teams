@@ -2719,6 +2719,9 @@ composer:
   plus:
     schedule_meeting: "Προγραμματισμός σύσκεψης"
     schedule_message: "Προγραμματισμός μηνύματος"
+    who_can_reply: "Ποιος μπορεί να απαντήσει"
+    everyone_replies: "Όλοι μπορούν να απαντήσουν"
+    moderators_reply: "Εσείς και οι επόπτες μπορείτε να απαντήσετε"
     title: "Ενέργειες και εφαρμογές"
   post:
     announcement: "Ανακοίνωση"

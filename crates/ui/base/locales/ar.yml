@@ -2719,6 +2719,9 @@ composer:
   plus:
     schedule_meeting: "جدولة اجتماع"
     schedule_message: "جدولة رسالة"
+    who_can_reply: "من يمكنه الرد"
+    everyone_replies: "يمكن للجميع الرد"
+    moderators_reply: "يمكنك أنت والمشرفون الرد"
     title: "الإجراءات والتطبيقات"
   post:
     announcement: "إعلان"

@@ -1186,11 +1186,7 @@ impl Render for Composer {
                     .children(self.render_toolbar(focused, cx))
                     .children(self.render_code_language_menu(cx))
                     .children(self.render_code_options_menu(cx))
-                    .children(self.render_schedule(cx))
-                    .children(self.render_delivery_menu(cx))
-                    .children(self.render_plus_menu(cx))
-                    .children(self.render_attach_menu(cx))
-                    .children(self.render_app_picker(cx))
+                    .children(self.render_menus(window, cx))
                     .children(self.cloud_picker.as_ref().map(|(picker, _)| picker.clone()))
                     .child(
                         v_flex()

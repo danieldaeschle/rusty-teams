@@ -132,6 +132,8 @@ pub struct MessageExtras {
     pub links_json: Option<String>,
     /// A reply in a thread that goes to the chat as well.
     pub share_in_main: bool,
+    /// Only the author and the moderators answer the post. Graph cannot send that.
+    pub limit_replies: bool,
     /// The chat service keeps it with the message, see `Remote::find_posted`.
     pub client_message_id: Option<String>,
 }
@@ -430,6 +432,7 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            limit_replies: false,
             client_message_id: None,
         };
         let body = message_body("<p>hi</p>", &[], &extras);
@@ -463,6 +466,7 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            limit_replies: false,
             client_message_id: None,
         };
         let html = "a <img src=\"../hostedContents/3/$value\"> <img src=\"https://giphy.com/x.gif\"> <img src=\"../hostedContents/1/$value\">";
@@ -482,6 +486,7 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            limit_replies: false,
             client_message_id: None,
         };
         let body = message_body("a <img src=\"../hostedContents/2/$value\"> b", &[], &extras);
@@ -508,6 +513,7 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            limit_replies: false,
             client_message_id: None,
         };
         let original_image = "<img src=\"https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/9/$value\">";
@@ -539,6 +545,7 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            limit_replies: false,
             client_message_id: None,
         };
         let body = message_body("<p>new</p>", &[], &extras);
@@ -566,6 +573,7 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            limit_replies: false,
             client_message_id: None,
         };
         let body = message_body("", &[], &extras);
