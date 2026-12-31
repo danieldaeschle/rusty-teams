@@ -59,7 +59,7 @@ pub struct StatusMessageDialog {
     expiry: NoteDuration,
     has_message: bool,
     length: usize,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<StatusMessageDialogEvent> for StatusMessageDialog {}
@@ -224,7 +224,10 @@ impl StatusMessageDialog {
                 ))
                 .default_value(text.clone())
         });
-        let subscription = cx.subscribe_in(&input, window, Self::on_input_event);
+        let subscriptions = [
+            cx.subscribe_in(&input, window, Self::on_input_event),
+            cx.observe(&input, |this, _, cx| this.close_left_suggestions(cx)),
+        ];
         input.update(cx, |input, cx| input.focus(window, cx));
         StatusMessageDialog {
             app,
@@ -238,7 +241,7 @@ impl StatusMessageDialog {
             length: saved_length(&text, &mentions),
             edited: text,
             mentions,
-            _subscription: subscription,
+            _subscriptions: subscriptions,
         }
     }
 
@@ -252,20 +255,35 @@ impl StatusMessageDialog {
         if !matches!(event, InputEvent::Change) {
             return;
         }
-        let (value, cursor) = {
-            let input = input.read(cx);
-            (input.value().to_string(), input.cursor())
-        };
-        let mut mentions = moved_mentions(&self.edited, &value, cursor, &self.mentions);
-        let clamped = clamp_edited(&value, &mut mentions);
-        if clamped != value {
-            input.update(cx, |input, cx| input.set_value(clamped.clone(), window, cx));
+        self.take_in_text(cx);
+        if input.read(cx).value() != self.edited.as_str() {
+            let clamped = self.edited.clone();
+            input.update(cx, |input, cx| input.set_value(clamped, window, cx));
         }
-        self.length = saved_length(&clamped, &mentions);
-        self.edited = clamped;
-        self.mentions = mentions;
         self.update_suggestions(cx);
         cx.notify();
+    }
+
+    fn take_in_text(&mut self, cx: &App) {
+        let input = self.input.read(cx);
+        let value = input.value();
+        let mut mentions = moved_mentions(&self.edited, &value, input.cursor(), &self.mentions);
+        self.edited = clamp_edited(&value, &mut mentions);
+        self.length = saved_length(&self.edited, &mentions);
+        self.mentions = mentions;
+    }
+
+    /// Moving the cursor away from the typed name is no change of the text.
+    fn close_left_suggestions(&mut self, cx: &mut Context<Self>) {
+        let input = self.input.read(cx);
+        let left = self.suggestions.as_ref().is_some_and(|open| {
+            input.cursor() != open.range.end && input.value() == self.edited.as_str()
+        });
+        if left {
+            self.suggestions = None;
+            self.lookup = None;
+            cx.notify();
+        }
     }
 
     /// Teams suggests people after `@` in the status note.
@@ -389,6 +407,8 @@ impl StatusMessageDialog {
     }
 
     fn finish(&mut self, cx: &mut Context<Self>) {
+        // Text an input method still composes has raised no change yet.
+        self.take_in_text(cx);
         let leading = self.edited.len() - self.edited.trim_start().len();
         let mut mentions = self.mentions.clone();
         for mention in &mut mentions {

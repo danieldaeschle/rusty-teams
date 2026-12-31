@@ -88,3 +88,15 @@ fn a_name_stays_with_its_place_while_the_text_changes(cx: &mut TestAppContext) {
         assert_eq!(places, [22]);
     });
 }
+
+#[gpui_kit::test]
+fn no_name_is_taken_once_the_cursor_left_it(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = typed(cx, "Ask @Jo");
+    press(&mut visual, "home");
+    assert!(visual.debug_bounds("status-mention-0").is_none());
+    press(&mut visual, "enter");
+    let (text, named) = saved(&mut visual, &app);
+    assert_eq!(text, "Ask @Jo");
+    assert!(named.is_empty());
+}
