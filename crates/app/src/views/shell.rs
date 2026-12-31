@@ -667,19 +667,28 @@ impl AppShell {
                     }
                 },
             ),
-            cx.subscribe(&quick_pane, |this, _, event: &QuickViewEvent, cx| {
-                let QuickViewEvent::Open {
-                    conversation_id,
-                    message_id,
-                } = event;
-                this.state
-                    .update(cx, |state, cx| state.close_quick_view(cx));
-                this.open_message(
-                    conversation_id,
-                    message_id.as_deref().unwrap_or_default(),
-                    cx,
-                );
-            }),
+            cx.subscribe_in(
+                &quick_pane,
+                window,
+                |this, _, event: &QuickViewEvent, window, cx| {
+                    let QuickViewEvent::Open {
+                        conversation_id,
+                        message_id,
+                    } = event;
+                    this.state
+                        .update(cx, |state, cx| state.close_quick_view(cx));
+                    let opened = this.open_message(
+                        conversation_id,
+                        message_id.as_deref().unwrap_or_default(),
+                        cx,
+                    );
+                    // The chat can be open already, below the quick view.
+                    if opened {
+                        (this.conversation)
+                            .update(cx, |conversation, cx| conversation.take_focus(window, cx));
+                    }
+                },
+            ),
         ];
         let agent_subscription = crate::agents::runs_handle(cx).map(|runs| {
             cx.subscribe_in(

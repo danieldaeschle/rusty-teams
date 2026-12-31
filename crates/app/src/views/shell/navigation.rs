@@ -221,6 +221,13 @@ impl AppShell {
             && state.search_page.is_none()
     }
 
+    /// It stays open below the other tabs, such as Activity.
+    pub(super) fn quick_view_shown(&self, cx: &App) -> bool {
+        self.state.read(cx).quick_view.is_some()
+            && self.sidebar.read(cx).tab() == SidebarTab::Chats
+            && self.conversation_shown(cx)
+    }
+
     /// Closes what is open on top of the place.
     fn close_transient(&mut self, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
