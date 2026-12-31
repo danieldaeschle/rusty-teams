@@ -199,7 +199,7 @@ impl TileExtras {
     }
 
     fn edited_mark(&self, color: Hsla) -> Option<impl IntoElement + use<>> {
-        (self.renamed).then(|| edited_mark(format!("edited-{}", self.mri), color))
+        (self.renamed).then(|| edited_mark(color))
     }
 
     fn tile_id(&self) -> SharedString {

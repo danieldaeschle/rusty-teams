@@ -6,11 +6,9 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, WindowExt as _, v_flex};
 use gpui_kit::*;
 
-use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{CallModel, is_meeting_name};
 use crate::i18n::tr;
@@ -18,7 +16,6 @@ use crate::notice::truncated;
 use crate::theme;
 
 const NAME_LIMIT: usize = 100;
-const MARK_SIZE: f32 = 11.;
 pub const EDITED_MARK: &str = "call-edited-mark";
 const LEARN_MORE: &str = "https://aka.ms/edit-participant-name-documentation";
 
@@ -31,22 +28,26 @@ pub(super) fn own_name(model: &CallModel, limit: usize) -> String {
     }
 }
 
-/// What is read for a name: Teams' "(Edited)" after one that was changed.
+/// What is read for a name, with Teams' "(Edited)" after one that was changed.
 pub(super) fn spoken_name(name: &str, renamed: bool) -> String {
     if !renamed {
         return name.to_owned();
     }
-    format!("{name} ({})", tr("calls.people.edited"))
+    format!("{name} {}", edited_words())
 }
 
-/// A small pencil after a changed name, where Teams writes "(Edited)".
-pub(super) fn edited_mark(id: impl Into<SharedString>, color: Hsla) -> impl IntoElement {
+/// Teams' "(Edited)" after a changed name. The name says it, so it is not read a second time.
+pub(super) fn edited_mark(color: Hsla) -> impl IntoElement {
     div()
-        .id(id.into())
         .flex_none()
         .debug_selector(|| EDITED_MARK.into())
-        .tooltip(|window, cx| Tooltip::new(tr("calls.people.edited")).build(window, cx))
-        .child(icon(IconName::Pencil, MARK_SIZE, color))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(color)
+        .child(edited_words())
+}
+
+fn edited_words() -> String {
+    format!("({})", tr("calls.people.edited"))
 }
 
 pub(super) fn rename_item(app: &Entity<AppState>) -> PopupMenuItem {

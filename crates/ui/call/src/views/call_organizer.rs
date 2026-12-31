@@ -1074,10 +1074,7 @@ pub fn render_focus_stage(
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name.clone())
                 .when(renamed, |plate| {
-                    plate.child(edited_mark(
-                        "call-focus-edited",
-                        theme::white().opacity(0.7),
-                    ))
+                    plate.child(edited_mark(theme::white().opacity(0.7)))
                 })
                 .when(muted, |plate| {
                     plate.child(icon(IconName::MicOff, 14., theme::red()))

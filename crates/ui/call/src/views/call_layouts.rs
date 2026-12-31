@@ -353,9 +353,7 @@ fn overflow_tile(
                             HIDDEN_AVATAR,
                         ))
                         .child(div().min_w_0().truncate().child(name.clone()))
-                        .children(tile.renamed.then(|| {
-                            edited_mark(format!("call-hidden-edited-{mri}"), theme::text_muted())
-                        }))
+                        .children(tile.renamed.then(|| edited_mark(theme::text_muted())))
                         .on_press(move |_, window, cx| {
                             app_for_click
                                 .update(cx, |state, cx| state.toggle_call_pin(&pinned_mri, cx));

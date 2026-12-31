@@ -435,10 +435,7 @@ fn person_row(
                         .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(div().min_w_0().truncate().child(name.clone()))
-                        .children(row.renamed.then(|| {
-                            let id = format!("call-people-edited-{section}-{}", row.mri);
-                            edited_mark(id, theme::text_muted())
-                        })),
+                        .children(row.renamed.then(|| edited_mark(theme::text_muted()))),
                 )
                 .children(subtitle.map(|text| {
                     div()
