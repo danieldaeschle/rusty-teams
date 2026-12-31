@@ -861,6 +861,8 @@ impl CalendarState {
                 let (mut fresh, failures, failed_google, home) = loaded;
                 let mut previous_sources = std::mem::take(&mut state.calendar_week.source_events);
                 previous_sources.append(&mut state.calendar_week.restored_events);
+                let accounts = state.calendar_accounts();
+                previous_sources.retain(|event| !is_unticked(&accounts, event));
                 retain_peek_details(&previous_sources, &mut fresh);
                 let restored =
                     failed_source_events(&previous_sources, &fresh, &failures, &failed_google);
@@ -1067,6 +1069,29 @@ fn cache_key(event: &CalendarEvent) -> String {
         event.object_id,
         event.start.timestamp()
     )
+}
+
+/// Whether the box of the account's calendar that holds the event is off now.
+fn is_unticked(accounts: &store::CalendarAccounts, event: &CalendarEvent) -> bool {
+    let (Some(account), Some(calendar)) = (&event.account_id, &event.calendar_id) else {
+        return false;
+    };
+    let ticked = match event.source {
+        CalendarSource::Google => accounts.google_account(account).and_then(|account| {
+            let mut calendars = account.calendars.iter();
+            calendars
+                .find(|it| it.id == *calendar)
+                .map(|it| it.selected)
+        }),
+        CalendarSource::CalDav => accounts.caldav_account(account).and_then(|account| {
+            let mut calendars = account.calendars.iter();
+            calendars
+                .find(|it| it.id == *calendar)
+                .map(|it| it.selected)
+        }),
+        _ => None,
+    };
+    ticked == Some(false)
 }
 
 /// A source that failed keeps its previous events on screen instead of blanking the week.
@@ -2177,6 +2202,42 @@ mod tests {
             .map(|event| event.object_id)
             .collect();
         assert_eq!(ids, ["caldav-new"]);
+    }
+
+    #[test]
+    fn only_the_meetings_of_a_calendar_that_is_off_are_dropped() {
+        let calendar = |id: &str, selected| store::CalDavCalendarInfo {
+            id: id.into(),
+            summary: id.into(),
+            selected,
+            writable: true,
+            color: None,
+        };
+        let accounts = store::CalendarAccounts {
+            caldav_accounts: vec![store::CalDavAccount {
+                id: "account".into(),
+                url: "https://example.com".into(),
+                username: "dana".into(),
+                display_name: String::new(),
+                calendars: vec![calendar("on", true), calendar("off", false)],
+                user_addresses: Vec::new(),
+                schedule_outbox: None,
+            }],
+            ..store::CalendarAccounts::default()
+        };
+        let unticked = |account: &str, calendar: &str, source| {
+            let event = CalendarEvent {
+                account_id: Some(account.into()),
+                calendar_id: Some(calendar.into()),
+                ..event("id", source, 9)
+            };
+            super::is_unticked(&accounts, &event)
+        };
+        assert!(unticked("account", "off", CalendarSource::CalDav));
+        assert!(!unticked("account", "on", CalendarSource::CalDav));
+        assert!(!unticked("account", "new", CalendarSource::CalDav));
+        assert!(!unticked("other", "off", CalendarSource::CalDav));
+        assert!(!unticked("account", "off", CalendarSource::Outlook));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use app_calendar_state::CalendarState;
 use chatsvc::CalendarEvent;
-use chrono::{Local, NaiveDate, NaiveTime, TimeDelta, TimeZone, Timelike, Weekday};
+use chrono::{Local, NaiveDate, NaiveTime, TimeDelta, TimeZone, Weekday};
 use gpui_kit::{AccessibleAction, Context, Entity, TestAppContext, VisualTestContext};
 use serde_json::Value;
 
@@ -230,24 +230,22 @@ fn the_menu_of_a_calendar_opens_without_a_mouse(cx: &mut TestAppContext) {
     assert_eq!(is_ticked(&mut visual, "Priya Nair"), "False");
 }
 
-/// Meetings that run now side by side, in columns with no room to draw Join.
+/// Meetings that run now side by side, in columns with no room to draw Join. They stay within the
+/// day, or each would have a second block.
 fn running_side_by_side(count: usize) -> Vec<CalendarEvent> {
     let now = Local::now();
-    let midnight = now.date_naive().and_time(NaiveTime::MIN);
-    let minutes = i64::from(now.hour() * 60 + now.minute());
-    let at = |minutes: i64| {
-        let time = midnight + TimeDelta::minutes(minutes.clamp(0, 24 * 60));
-        Local
-            .from_local_datetime(&time)
-            .earliest()
-            .unwrap_or(now)
-            .to_utc()
+    let midnight = |date: NaiveDate| {
+        let midnight = date.and_time(NaiveTime::MIN);
+        Local.from_local_datetime(&midnight).earliest()
     };
+    let (today, hour) = (now.date_naive(), TimeDelta::hours(1));
+    let start = midnight(today).map_or(now - hour, |day| day.max(now - hour));
+    let end = midnight(today + TimeDelta::days(1)).map_or(now + hour, |day| day.min(now + hour));
     let meeting = |number| CalendarEvent {
         object_id: format!("huddle-{number}"),
         subject: format!("Huddle {number}"),
-        start: at(minutes - 60),
-        end: at(minutes + 60),
+        start: start.to_utc(),
+        end: end.to_utc(),
         online: true,
         join_url: Some("https://example.com/huddle".into()),
         ..CalendarEvent::default()

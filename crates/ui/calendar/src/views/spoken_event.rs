@@ -57,6 +57,17 @@ pub(super) fn near_day(date: NaiveDate, today: NaiveDate) -> Option<String> {
     }
 }
 
+/// The id of an element for the meeting at `index`. A feed without ids can list one twice.
+pub(super) fn event_id(events: &[CalendarEvent], index: usize) -> String {
+    let event = &events[index];
+    let key = event_key(event);
+    let twins = events[..index]
+        .iter()
+        .filter(|other| other.start == event.start && event_key(other) == key)
+        .count();
+    format!("{key}-{twins}")
+}
+
 /// Two calendars can hold a meeting with the same id, and a feed can leave the ids out.
 pub(super) fn event_key(event: &CalendarEvent) -> String {
     let account = event.account_id.as_deref().unwrap_or_default();
@@ -79,4 +90,24 @@ fn spoken_event(event: &CalendarEvent, whose: Option<String>) -> String {
         .chain(show_as)
         .chain(series);
     joined(whose.into_iter().chain(details))
+}
+
+#[cfg(test)]
+mod tests {
+    use chatsvc::CalendarEvent;
+
+    use super::event_id;
+
+    #[test]
+    fn two_equal_meetings_of_a_feed_without_ids_have_ids_of_their_own() {
+        let meeting = |subject: &str| CalendarEvent {
+            subject: subject.into(),
+            ..CalendarEvent::default()
+        };
+        let events = ["Yoga", "Choir", "Yoga", "Yoga"].map(meeting);
+        let mut ids: Vec<String> = (0..4).map(|index| event_id(&events, index)).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 4);
+    }
 }

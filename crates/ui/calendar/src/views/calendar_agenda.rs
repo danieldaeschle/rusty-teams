@@ -19,7 +19,7 @@ use super::calendar_view::{
     event_fill, event_menu, event_title, join_time_is_now, open_meeting_on, status_bar,
 };
 use super::new_meeting_dialog::open_new_meeting;
-use super::spoken_event::{SpokenEvent, event_key, near_day, spoken_day};
+use super::spoken_event::{SpokenEvent, event_id, near_day, spoken_day};
 use crate::CalendarState;
 use crate::app_state::AppState;
 use crate::call::history::duration_label;
@@ -303,7 +303,7 @@ impl RowDraw {
                 h_flex()
                     .id(SharedString::from(format!(
                         "calendar-agenda-{day}-{}",
-                        event_key(event)
+                        event_id(&self.events, index)
                     )))
                     .debug_selector(move || subject_tag)
                     .w_full()

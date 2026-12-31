@@ -43,7 +43,7 @@ use super::shortcuts::{
     CalendarNextWeek, CalendarPreviousMonth, CalendarPreviousPeriod, CalendarPreviousWeek,
     CalendarToToday, CalendarWeekView, CalendarWorkWeekView, Scope, bind_scopes,
 };
-use super::spoken_event::{SpokenEvent, event_key, spoken_day};
+use super::spoken_event::{SpokenEvent, event_id, event_key, spoken_day};
 use crate::app_state::{AppEvent, AppState};
 use crate::call::calendar_now::{
     DEFAULT_GRID_VIEWPORT, FollowNow, MANUAL_SCROLL_EPSILON, NOW_BIAS_FRACTION, hour_height,
@@ -1600,8 +1600,8 @@ impl CalendarView {
                                     let color = *colors.get(bar.event_index)?;
                                     if own
                                         && dragging.is_some_and(|drag| {
- event_key(&drag.event) == event_key(&event)
- })
+                                            event_key(&drag.event) == event_key(&event)
+                                        })
                                     {
                                         return None;
                                     }
@@ -1619,7 +1619,7 @@ impl CalendarView {
                                     // Day-qualified id: a multi-day event has one bar per week.
                                     let id = SharedString::from(format!(
                                         "calendar-all-day-{}-{}",
-                                        event_key(&event),
+                                        event_id(events, bar.event_index),
                                         days.get(bar.first)?.date
                                     ));
                                     Some(
@@ -1756,6 +1756,7 @@ impl CalendarView {
         &self,
         block: &WeekBlock,
         event: &CalendarEvent,
+        event_id: String,
         color: Hsla,
         day: NaiveDate,
         send_response: bool,
@@ -1803,8 +1804,7 @@ impl CalendarView {
         let tooltip = self.event_drag.is_none().then(|| event_tooltip(event));
         div()
             .id(SharedString::from(format!(
-                "calendar-event-{}-{day}",
-                event_key(event)
+                "calendar-event-{event_id}-{day}"
             )))
             .debug_selector(move || subject_tag)
             // Presses on a meeting must not reach the empty-slot layer under it.
@@ -1893,8 +1893,7 @@ impl CalendarView {
                                         })
                                         .child(
                                             Button::new(SharedString::from(format!(
-                                                "calendar-join-{}-{day}",
-                                                event_key(event)
+                                                "calendar-join-{event_id}-{day}"
                                             )))
                                             .xsmall()
                                             .primary()
@@ -2115,6 +2114,10 @@ impl CalendarView {
                                                         self.event_block(
                                                             block,
                                                             &panel.events[block.event_index],
+                                                            event_id(
+                                                                &panel.events,
+                                                                block.event_index,
+                                                            ),
                                                             panel.colors[block.event_index],
                                                             day.date,
                                                             send_response,
@@ -2142,6 +2145,7 @@ impl CalendarView {
                                                     self.event_block(
                                                         &block,
                                                         &drag.event,
+                                                        event_key(&drag.event),
                                                         drag.color,
                                                         day.date,
                                                         send_response,

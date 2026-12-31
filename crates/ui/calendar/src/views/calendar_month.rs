@@ -13,7 +13,7 @@ use gpui_kit::*;
 
 use super::calendar_event_dialog::{event_tooltip, open_calendar_event};
 use super::calendar_view::event_menu;
-use super::spoken_event::{SpokenEvent, event_key, spoken_day};
+use super::spoken_event::{SpokenEvent, event_id, spoken_day};
 use crate::CalendarState;
 use crate::call::week_grid::{
     AllDayBar, WeekDay, all_day_bars, all_day_lanes, bar_start_time, is_effective_all_day,
@@ -209,8 +209,8 @@ fn day_cell(
                 .take(shown_timed)
                 .filter_map(|index| Some((*index, events.get(*index)?, *colors.get(*index)?)))
                 .map(|(index, event, color)| {
-                    let id =
-                        SharedString::from(format!("calendar-month-{date}-{}", event_key(event)));
+                    let id = event_id(events, index);
+                    let id = SharedString::from(format!("calendar-month-{date}-{id}"));
                     event_chip(state, id, event, color, send_response, None)
                 }),
         )
@@ -247,7 +247,7 @@ fn week_bar(
     let first_day = week.get(bar.first)?.date;
     let id = SharedString::from(format!(
         "calendar-month-{first_day}-bar-{}",
-        event_key(event)
+        event_id(events, bar.event_index)
     ));
     Some(
         div()
