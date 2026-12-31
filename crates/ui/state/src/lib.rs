@@ -69,6 +69,7 @@ pub mod outbox;
 pub mod outgoing;
 pub mod own_status;
 pub mod pending_rows;
+pub mod page_news;
 pub mod people;
 pub mod personal_sync;
 pub mod post_follow;

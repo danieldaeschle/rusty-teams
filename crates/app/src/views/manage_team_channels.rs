@@ -1,5 +1,6 @@
 //! The channels on the page of a team: active, shared by other teams, deleted and archived.
 
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_heading};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -31,7 +32,30 @@ fn kind_icon(kind: ChannelKind) -> AnyElement {
     }
 }
 
-fn row(id: String, kind: ChannelKind, name: &str) -> Stateful<Div> {
+/// The icon of the kind in words.
+fn kind_words(kind: ChannelKind) -> String {
+    match kind {
+        ChannelKind::Shared => tr("sidebar.shared_channel"),
+        ChannelKind::Private => tr("channel_dialog.private"),
+        ChannelKind::General | ChannelKind::Standard => String::new(),
+    }
+}
+
+fn row_words(name: &str, kind: ChannelKind) -> String {
+    joined([name.to_owned(), kind_words(kind)])
+}
+
+fn channel_name(name: &str) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_size(theme::text_body())
+        .text_color(theme::text())
+        .child(name.to_owned())
+}
+
+fn row(id: String, kind: ChannelKind, name: &str, drawn_name: impl IntoElement) -> Stateful<Div> {
     let selector = format!("manage-team/channel/{name}");
     h_flex()
         .id(SharedString::from(id))
@@ -45,26 +69,20 @@ fn row(id: String, kind: ChannelKind, name: &str) -> Stateful<Div> {
         .rounded(px(8.))
         .hover(|row| row.bg(theme::row_hover()))
         .child(kind_icon(kind))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(theme::text_body())
-                .text_color(theme::text())
-                .child(name.to_owned()),
-        )
+        .child(drawn_name)
 }
 
 fn group(title: &str, count: usize) -> Div {
     v_flex().w_full().child(
-        div()
-            .px(px(8.))
-            .pb(px(4.))
-            .text_size(theme::text_body())
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme::text())
-            .child(format!("{} ({count})", tr(title))),
+        read_heading(
+            SharedString::from(title.to_owned()),
+            format!("{} ({count})", tr(title)),
+        )
+        .px(px(8.))
+        .pb(px(4.))
+        .text_size(theme::text_body())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::text()),
     )
 }
 
@@ -119,9 +137,11 @@ pub(super) fn channels_body(
         let rows = channels.iter().map(|channel| {
             let (app, channel_id) = (app.clone(), channel.id.clone());
             let kind = state.channel_kind(&channel.id);
-            row(format!("team-channel-{}", channel.id), kind, &channel.name)
+            let id = format!("team-channel-{}", channel.id);
+            row(id, kind, &channel.name, channel_name(&channel.name))
+                .button_named(row_words(&channel.name, kind))
                 .cursor_pointer()
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     app.update(cx, |state, cx| state.open_channel_of_team(&channel_id, cx));
                 })
         });
@@ -132,7 +152,11 @@ pub(super) fn channels_body(
     let may_restore = !page.archived && team.rights.delete_channel;
     let gone = groups.deleted.iter().map(|gone| {
         let kind = ChannelKind::of(false, Some(&gone.channel_type));
-        row(format!("team-deleted-{}", gone.id), kind, &gone.name).when(may_restore, |row| {
+        let name = channel_name(&gone.name)
+            .id("name")
+            .text_reading(row_words(&gone.name, kind));
+        let row = row(format!("team-deleted-{}", gone.id), kind, &gone.name, name);
+        row.when(may_restore, |row| {
             let (app, channel) = (app.clone(), (*gone).clone());
             row.child(
                 Button::new(SharedString::from(format!("team-restore-{}", gone.id)))
@@ -141,6 +165,7 @@ pub(super) fn channels_body(
                     .small()
                     .icon(IconName::Undo2)
                     .label(tr("team_page.restore"))
+                    .accessibility_label(counted(&tr("team_page.restore"), &gone.name))
                     .disabled(page.channels.restoring.contains(&gone.id))
                     .on_click(move |_, window, cx| confirm_restore(&app, &channel, window, cx)),
             )
