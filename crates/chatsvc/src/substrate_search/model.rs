@@ -54,6 +54,8 @@ pub struct QueryResults {
     pub files: ResultPage<SearchFile>,
     pub events: ResultPage<SearchEvent>,
     pub search_terms: Vec<String>,
+    /// "Did you mean": the same search without its typing errors.
+    pub suggested_text: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

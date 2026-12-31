@@ -56,6 +56,7 @@ search_page:
   channel: "Kanal"
   clear: "Temizle"
   clear_all: "Tümünü temizle"
+  did_you_mean: "%{suggestion} sorgusunu mu göndermek istediniz?"
   file_type: "Dosya Türü"
   modified_by: "Değiştiren:"
   text_file: "Metin dosyası"

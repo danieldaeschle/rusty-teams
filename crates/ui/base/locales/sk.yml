@@ -56,6 +56,7 @@ search_page:
   channel: "Kanál"
   clear: "Vymazať"
   clear_all: "Vymazať všetko"
+  did_you_mean: "Mali ste na mysli %{suggestion}?"
   file_type: "Typ súboru"
   modified_by: "Upravené filtrom"
   text_file: "Textový súbor"

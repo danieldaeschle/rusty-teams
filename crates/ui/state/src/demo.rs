@@ -716,6 +716,11 @@ fn searchable_file(name: &str, author: &str) -> SearchFile {
     }
 }
 
+/// The right spelling of a search with a typing error.
+pub fn suggested_text(query: &str) -> Option<String> {
+    (query.to_lowercase() == "relase").then(|| "release".to_owned())
+}
+
 /// The files a search for `query` finds.
 pub fn found_files(query: &str) -> Vec<SearchFile> {
     let query = query.to_lowercase();

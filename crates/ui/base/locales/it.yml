@@ -56,6 +56,7 @@ search_page:
   channel: "Canale"
   clear: "Cancella"
   clear_all: "Cancella tutto"
+  did_you_mean: "Intendevi %{suggestion}?"
   file_type: "Tipo file"
   modified_by: "Modificato da"
   text_file: "File di testo"
