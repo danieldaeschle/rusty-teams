@@ -11,6 +11,7 @@ doctest = false
 [dependencies]
 directories.workspace = true
 futures-util.workspace = true
+plist = { version = "1.11.1", default-features = false }
 serde.workspace = true
 log = "0.4"
 rusqlite.workspace = true
