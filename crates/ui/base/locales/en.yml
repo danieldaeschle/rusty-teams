@@ -906,6 +906,7 @@ calls:
     deny_failed: Could not deny that person
     remove_participant_failed: Could not remove that person
     mute_participant_failed: Could not mute that person
+    rename_failed: "Couldn't update display name"
     muted_by_someone: "You've been muted. Someone in the meeting muted you."
     speaking_while_muted: "Your microphone is muted."
     unmute: "Unmute"
@@ -1499,6 +1500,16 @@ calls:
     remove_detail: "They leave the call and can only come back if they join again."
     remove_from_meeting: "Remove from meeting..."
     remove_title: "Remove %{name} from the meeting?"
+    rename: "Edit display name"
+    rename_invalid: "Invalid character"
+    rename_learn_more: "Learn more"
+    rename_label: "Display name"
+    rename_new: "New Name"
+    rename_note: "Your original name will still appear elsewhere, like the attendance report and places where your profile info is shown."
+    rename_allowed: "People can change their display name"
+    rename_allowed_note: "Before sharing any info, make sure to check everyone's identity."
+    renamed_someone: "Someone changed their display name"
+    renamed_someone_note: "Be sure of everyone's identity before sharing any sensitive information."
     spotlight: "Spotlight"
     spotlight_all: "Spotlight for everyone"
     stop_spotlight: "Stop spotlight"
@@ -1513,6 +1524,7 @@ calls:
     muted: "Muted"
     guest: "Guest"
     unverified: "Unverified"
+    edited: "Edited"
     admit_all: "Admit all"
     allow_attendee_camera: "Allow camera for attendees"
     allow_attendee_mic: "Allow mic for attendees"

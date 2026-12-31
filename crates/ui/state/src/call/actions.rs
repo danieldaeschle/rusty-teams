@@ -946,6 +946,7 @@ impl AppState {
             {
                 if let Some(name) = user_id(entry).and_then(|id| names.get(&id)) {
                     entry.display_name = name.clone();
+                    entry.renamed.take_if(|renamed| renamed == name);
                 }
             }
         }
@@ -2191,6 +2192,20 @@ impl AppState {
             .is_some_and(|call| call.model.can_manage())
         {
             self.send_call_command(CallCommand::MuteParticipant { mri });
+        }
+    }
+
+    /// Changes the name this meeting shows for you.
+    pub fn rename_self_in_call(&mut self, name: String, cx: &mut Context<Self>) {
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|call| call.model.can_rename_self())
+        {
+            self.send_call_command(CallCommand::RenameSelf(name));
+        } else {
+            // The organizer can turn it off while the dialog is open.
+            self.raise_notice(tr(calling::notices::RENAME_FAILED_NOTICE), None, cx);
         }
     }
 

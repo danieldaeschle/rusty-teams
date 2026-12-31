@@ -10,9 +10,10 @@ use gpui_kit::*;
 use super::call_health::dark_text;
 use super::call_organizer::pill;
 use super::call_record::open_captions_settings;
+use super::rename_self::RENAME_LEARN_MORE;
 use super::widgets::symbol;
 use crate::app_state::AppState;
-use crate::call::CallModel;
+use crate::call::{CallModel, RenameNews};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 
@@ -199,6 +200,39 @@ pub(super) fn role_banner(model: &CallModel) -> Option<AnyElement> {
     let banner = call_banner(ROLE_BANNER_TAG, theme::surface_raised(), theme::text())
         .debug_selector(|| ROLE_BANNER_TAG.into())
         .child(banner_text(tr(text)));
+    Some(banner.into_any_element())
+}
+
+pub(super) fn rename_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {
+    let (title, note) = match model.rename_alert.shown()? {
+        RenameNews::Allowed => (
+            "calls.organizer.rename_allowed",
+            "calls.organizer.rename_allowed_note",
+        ),
+        RenameNews::Used => (
+            "calls.organizer.renamed_someone",
+            "calls.organizer.renamed_someone_note",
+        ),
+    };
+    let app = app.clone();
+    let banner = call_banner("call-rename-banner", theme::amber(), dark_text())
+        .child(banner_text(format!("{} - {}", tr(title), tr(note))))
+        .child(
+            banner_buttons()
+                .child(
+                    pill(
+                        "call-rename-learn-more",
+                        tr("calls.organizer.rename_learn_more"),
+                        false,
+                    )
+                    .on_press(|_, _, cx| {
+                        app_ui_kit::render::hooks::open_link(RENAME_LEARN_MORE, cx)
+                    }),
+                )
+                .child(close_button("call-rename-close").on_press(move |_, _, cx| {
+                    app.update(cx, |state, cx| state.close_call_rename_alert(cx))
+                })),
+        );
     Some(banner.into_any_element())
 }
 

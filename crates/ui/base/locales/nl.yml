@@ -533,6 +533,7 @@ calls:
     deny_failed: Die persoon kon niet worden geweigerd
     remove_participant_failed: Die persoon kon niet worden verwijderd
     mute_participant_failed: Die persoon kon niet worden gedempt
+    rename_failed: "Kan weergavenaam niet bijwerken"
     mute_all_failed: Niet iedereen kon worden gedempt
     meeting_lock_failed: Het vergrendelen van de vergadering kon niet worden gewijzigd
     change_role_failed: Die rol kon niet worden gewijzigd

@@ -906,6 +906,7 @@ calls:
     deny_failed: Tejto osobe sa nepodarilo odmietnuť vstup
     remove_participant_failed: Túto osobu sa nepodarilo odstrániť
     mute_participant_failed: Túto osobu sa nepodarilo stíšiť
+    rename_failed: "Zobrazovaný názov sa nepodarilo aktualizovať"
     muted_by_someone: "Váš mikrofón bol stlmený. Stlmil vás niekto na schôdzi."
     speaking_while_muted: "Váš mikrofón je stlmený."
     unmute: "Zrušiť stlmenie"
@@ -1499,6 +1500,16 @@ calls:
     remove_detail: "Opustia hovor a môžu sa vrátiť iba opätovným pripojením."
     remove_from_meeting: "Odstrániť zo schôdze..."
     remove_title: "Odstrániť používateľa %{name} zo schôdze?"
+    rename: "Upraviť zobrazované meno"
+    rename_invalid: "Neplatný znak"
+    rename_learn_more: "Ďalšie informácie"
+    rename_label: "Zobrazované meno"
+    rename_new: "Nové meno"
+    rename_note: "Váš pôvodný názov sa bude naďalej zobrazovať na inom mieste, napríklad v zostave o účasti a na miestach, kde sa zobrazujú informácie o vašom profile."
+    rename_allowed: "Ľudia môžu zmeniť svoje zobrazované meno"
+    rename_allowed_note: "Pred zdieľaním akýchkoľvek informácií skontrolujte identitu všetkých používateľov."
+    renamed_someone: "Niekto si zmenil zobrazované meno"
+    renamed_someone_note: "Pred zdieľaním akýchkoľvek citlivých informácií sa uistite o identite všetkých používateľov."
     spotlight: "Zvýrazniť"
     spotlight_all: "Dať do popredia pre každého"
     stop_spotlight: "Zrušiť zvýraznenie"
@@ -1513,6 +1524,7 @@ calls:
     muted: "Stlmené"
     guest: "Hosť"
     unverified: "Neoverené"
+    edited: "Upravené"
     admit_all: "Pustiť všetkých"
     allow_attendee_camera: "Povoliť kameru pre účastníkov"
     allow_attendee_mic: "Povoliť mikrofón pre účastníkov"

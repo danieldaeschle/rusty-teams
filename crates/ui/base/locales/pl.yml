@@ -906,6 +906,7 @@ calls:
     deny_failed: Nie udało się odmówić tej osobie
     remove_participant_failed: Nie udało się usunąć tej osoby
     mute_participant_failed: Nie udało się wyciszyć tej osoby
+    rename_failed: "Nie można zaktualizować nazwy wyświetlanej"
     muted_by_someone: "Wyciszono Cię. Ktoś na spotkaniu wyciszył Twój mikrofon."
     speaking_while_muted: "Twój mikrofon jest wyciszony."
     unmute: "Wyłącz wyciszenie"
@@ -1499,6 +1500,16 @@ calls:
     remove_detail: "Ta osoba opuści połączenie i wróci tylko wtedy, gdy dołączy ponownie."
     remove_from_meeting: "Usuń ze spotkania..."
     remove_title: "Usunąć osobę %{name} ze spotkania?"
+    rename: "Edytuj nazwę wyświetlaną"
+    rename_invalid: "Nieprawidłowy znak"
+    rename_learn_more: "Dowiedz się więcej"
+    rename_label: "Nazwa wyświetlana"
+    rename_new: "Nowa nazwa"
+    rename_note: "Twoje oryginalne imię i nazwisko nadal będzie widoczne w innych miejscach, takich jak raport obecności i miejsca, w których wyświetlane są informacje o Twoim profilu."
+    rename_allowed: "Użytkownicy mogą zmienić nazwę wyświetlaną"
+    rename_allowed_note: "Przed udostępnieniem jakichkolwiek informacji sprawdź tożsamość wszystkich osób."
+    renamed_someone: "Ktoś zmienił nazwę wyświetlaną"
+    renamed_someone_note: "Upewnij się co do tożsamości każdej osoby przed udostępnieniem jakichkolwiek informacji poufnych."
     spotlight: "Wyróżnij"
     spotlight_all: "Wyróżnij dla wszystkich"
     stop_spotlight: "Zakończ wyróżnianie"
@@ -1513,6 +1524,7 @@ calls:
     muted: "Wyciszono"
     guest: "Gość"
     unverified: "Niezweryfikowane"
+    edited: "edytowane"
     admit_all: "Wpuść wszystkich"
     allow_attendee_camera: "Zezwalaj uczestnikom na używanie kamery"
     allow_attendee_mic: "Zezwalaj uczestnikom na używanie mikrofonu"

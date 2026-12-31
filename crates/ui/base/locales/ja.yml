@@ -801,6 +801,7 @@ calls:
     deny_failed: このユーザーの参加を拒否できませんでした
     remove_participant_failed: このユーザーを削除できませんでした
     mute_participant_failed: このユーザーをミュートできませんでした
+    rename_failed: "表示名を更新できませんでした"
     muted_by_someone: "ミュートされました。会議の参加者があなたをミュートしました。"
     speaking_while_muted: "マイクがミュートになっています。"
     unmute: "ミュート解除"
@@ -1304,6 +1305,16 @@ calls:
     remove_detail: "このユーザーは通話から退出し、再び参加しない限り戻れません。"
     remove_from_meeting: "会議から削除する..."
     remove_title: "%{name} を会議から削除しますか?"
+    rename: "表示名を編集"
+    rename_invalid: "無効な文字です。"
+    rename_learn_more: "詳細を表示"
+    rename_label: "表示名"
+    rename_new: "新しい名前"
+    rename_note: "元の名前は引き続き、出席レポートやプロファイル情報が表示される場所など、他の場所に表示されます。"
+    rename_allowed: "ユーザーは表示名を変更できます"
+    rename_allowed_note: "情報を共有する前に、すべてのユーザーの ID を確認してください。"
+    renamed_someone: "他のユーザーが表示名を変更しました"
+    renamed_someone_note: "機密情報を共有する前に、すべてのユーザーの ID を確認してください。"
     spotlight: "スポットライト"
     spotlight_all: "全員にスポットライトを設定"
     stop_spotlight: "スポットライトを終了"
@@ -1318,6 +1329,7 @@ calls:
     muted: "ミュート中"
     guest: "ゲスト"
     unverified: "未確認"
+    edited: "編集済み"
     admit_all: "全員の参加を許可"
     allow_attendee_camera: "出席者のカメラを許可する"
     allow_attendee_mic: "出席者のマイクを許可する"

@@ -906,6 +906,7 @@ calls:
     deny_failed: Impossible de refuser cette personne
     remove_participant_failed: Impossible de retirer cette personne
     mute_participant_failed: Impossible de couper le son de cette personne
+    rename_failed: "Nous n’avons pas pu mettre à jour le nom complet"
     muted_by_someone: "Votre micro a été désactivé. Quelqu’un dans la réunion a désactivé votre micro."
     speaking_while_muted: "Votre micro est désactivé."
     unmute: "Activer le son"
@@ -1499,6 +1500,16 @@ calls:
     remove_detail: "Cette personne quitte l'appel et ne peut revenir qu'en rejoignant à nouveau la réunion."
     remove_from_meeting: "Supprimer de la réunion..."
     remove_title: "Retirer %{name} de la réunion ?"
+    rename: "Modifier le nom d’affichage"
+    rename_invalid: "Caractère non valide"
+    rename_learn_more: "En savoir plus"
+    rename_label: "Nom d'affichage"
+    rename_new: "Nouveau nom"
+    rename_note: "Votre nom d’origine apparaîtra toujours ailleurs, comme dans le rapport de présence et les endroits où vos informations de profil sont affichées."
+    rename_allowed: "Les utilisateurs peuvent modifier leur nom d'affichage"
+    rename_allowed_note: "Avant de partager des informations, veillez à vérifier l'identité de tout le monde."
+    renamed_someone: "Quelqu'un a modifié son nom d'affichage"
+    renamed_someone_note: "Assurez-vous de l'identité de toutes les personnes avant de partager des informations sensibles."
     spotlight: "Focus"
     spotlight_all: "Mettre en évidence pour tout le monde"
     stop_spotlight: "Arrêter le focus"
@@ -1513,6 +1524,7 @@ calls:
     muted: "Micro coupé"
     guest: "Invité"
     unverified: "Non vérifié"
+    edited: "Modifié"
     admit_all: "Tout admettre"
     allow_attendee_camera: "Autoriser la caméra pour les participants"
     allow_attendee_mic: "Autoriser le micro pour les participants"

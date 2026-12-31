@@ -975,6 +975,28 @@ impl Signaling {
         .map(|response| response.status)
     }
 
+    /// Changes the name this meeting shows for you.
+    pub async fn rename_self(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        name: &str,
+        sequence_number: u64,
+        callbacks: &CallbackLinks,
+    ) -> Result<u16> {
+        let status_url = callbacks.conversation("updateParticipantPropertiesStatus");
+        let operation = uuid::Uuid::new_v4().to_string();
+        let body = organizer::rename_body(from, name, sequence_number, &status_url, &operation);
+        self.send(
+            "POST updateParticipantProperties",
+            Method::Post,
+            conversation.link("updateParticipantProperties")?,
+            Some(body),
+        )
+        .await
+        .map(|response| response.status)
+    }
+
     pub async fn mute_everyone(
         &self,
         conversation: &Conversation,

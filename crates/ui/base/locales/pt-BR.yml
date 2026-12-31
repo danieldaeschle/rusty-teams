@@ -906,6 +906,7 @@ calls:
     deny_failed: Não foi possível recusar essa pessoa
     remove_participant_failed: Não foi possível remover essa pessoa
     mute_participant_failed: Não foi possível silenciar essa pessoa
+    rename_failed: "Não foi possível atualizar o nome de exibição"
     muted_by_someone: "Seu microfone foi desativado. Alguém na reunião desativou seu microfone."
     speaking_while_muted: "O microfone está com mudo ativado."
     unmute: "Ativar microfone"
@@ -1499,6 +1500,16 @@ calls:
     remove_detail: "A pessoa sai da chamada e só pode voltar se entrar novamente."
     remove_from_meeting: "Remover da reunião..."
     remove_title: "Remover %{name} da reunião?"
+    rename: "Editar nome de exibição"
+    rename_invalid: "Caractere inválido"
+    rename_learn_more: "Saiba mais"
+    rename_label: "Nome de exibição"
+    rename_new: "Novo Nome"
+    rename_note: "Seu nome original ainda aparecerá em outros lugares, como no relatório de presença e em locais onde suas informações de perfil são exibidas."
+    rename_allowed: "As pessoas podem alterar o nome de exibição"
+    rename_allowed_note: "Antes de compartilhar qualquer informação, verifique a identidade de todos."
+    renamed_someone: "Alguém mudou o nome de exibição"
+    renamed_someone_note: "Certifique-se da identidade de todos antes de compartilhar qualquer informação sensível."
     spotlight: "Destaque"
     spotlight_all: "Destacar para todos"
     stop_spotlight: "Parar destaque"
@@ -1513,6 +1524,7 @@ calls:
     muted: "Com mudo"
     guest: "Convidado"
     unverified: "Não verificado"
+    edited: "Editado"
     admit_all: "Admitir todos"
     allow_attendee_camera: "Permitir câmera para participantes"
     allow_attendee_mic: "Permitir microfone para participantes"
