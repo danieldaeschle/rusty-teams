@@ -36,6 +36,7 @@ pub use authz::forget_skype_tokens;
 pub use join_requests::{JoinRefusal, JoinRequest};
 pub use json_id::id_text;
 pub mod channel_email;
+pub mod channel_sharing;
 pub mod deleted_channels;
 pub mod language_settings;
 pub mod links;
@@ -115,6 +116,7 @@ pub use channel_email::{
     ChannelEmail, ChannelEmailAnswer, ChannelEmailProblem, ChannelEmailSenders,
 };
 pub use channel_notifications::{ChannelNotificationLevel, ChannelNotifications, ChannelSettings};
+pub use channel_sharing::{ChannelShare, ShareProblem, ShareRefusal, SharedChannel};
 pub use channel_visibility::{ChannelKind, ChannelMembership, ChannelTarget, ChannelVisibility};
 pub use chat_listing::{ChatListing, ConversationPage, MessagePage, aggregator_chat};
 pub use chat_notifications::{ChatNotificationMode, ChatNotificationWrite, DesktopNotifications};

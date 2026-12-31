@@ -3231,6 +3231,10 @@ fn demo_teams_about() -> teams_core::TeamsAbout {
             archived: false,
             mailbox: true,
             change_email: role == Owner,
+            owned_shared_channels: (id == "demo-team-1")
+                .then(|| DEMO_SHARED_CHANNEL.to_owned())
+                .into_iter()
+                .collect(),
         };
         (id.to_owned(), about)
     })

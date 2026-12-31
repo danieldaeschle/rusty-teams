@@ -2,6 +2,7 @@ pub mod add_people_dialog;
 pub mod channel_admin_dialogs;
 pub mod channel_email_dialog;
 pub mod channel_menu;
+pub mod channel_share_dialog;
 pub mod chat_menu;
 pub mod chat_target;
 pub mod citation_card;

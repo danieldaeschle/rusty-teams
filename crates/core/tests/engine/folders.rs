@@ -462,6 +462,22 @@ impl FolderSource for FakeFolders {
         })
     }
 
+    fn share_channel<'a>(
+        &'a self,
+        channel: chatsvc::SharedChannel<'a>,
+        with: &'a chatsvc::ChannelShare,
+    ) -> BoxFuture<'a, Result<Vec<chatsvc::ShareRefusal>>> {
+        Box::pin(async move {
+            let of = (
+                channel.team_group_id,
+                channel.substrate_group_id,
+                channel.tenant_id,
+            );
+            self.calls.lock().unwrap().push(format!("{of:?} {with:?}"));
+            Ok(Vec::new())
+        })
+    }
+
     fn archive_channel<'a>(
         &'a self,
         group_id: &'a str,
@@ -1524,4 +1540,23 @@ async fn an_archived_channel_leaves_the_list_until_it_is_restored() {
     let calls = source.calls.lock().unwrap().clone();
     let expected = [archive, restore].map(|change| format!("alpha {SECRET} {change:?}"));
     assert!(calls.ends_with(&expected), "{calls:?}");
+}
+
+#[tokio::test]
+async fn only_a_shared_channel_is_shared_under_the_id_of_its_group() {
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    let mut layout = alpha_layout(false);
+    layout[0].channels[1].substrate_group_id = Some("secret-group".into());
+    Arc::get_mut(&mut source).unwrap().layout = layout;
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    store_alpha_team(&engine);
+    engine.refresh_folders().await.unwrap();
+
+    let with = chatsvc::ChannelShare::People(vec!["user-ada".into()]);
+    assert!(engine.share_channel(GENERAL, &with).await.is_err());
+    engine.share_channel(SECRET, &with).await.unwrap();
+    let calls = source.calls.lock().unwrap().clone();
+    let expected = format!("{:?} {with:?}", ("alpha", "secret-group", "tenant-1"));
+    assert_eq!(calls.last(), Some(&expected));
 }

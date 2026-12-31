@@ -10,6 +10,7 @@ use super::channel_admin_dialogs::{
     open_edit_channel_dialog,
 };
 use super::channel_email_dialog::open_channel_email;
+use super::channel_share_dialog::{SharePeople, open_share_with_own_team, open_share_with_people};
 use super::notifications_dialog::CHANNEL_LEVELS;
 use super::widgets::menu_icon;
 use super::workflows_dialog::open_workflows;
@@ -43,6 +44,10 @@ pub fn channel_menu(
             }
             MenuEntry::Item(ChannelMenuItem::CopyLinkAndEmail) => {
                 popup = copy_submenu(popup, window, cx, &state, channel_id);
+                continue;
+            }
+            MenuEntry::Item(ChannelMenuItem::ShareChannel) => {
+                popup = share_submenu(popup, window, cx, &state, channel_id);
                 continue;
             }
             MenuEntry::Item(item) => item,
@@ -98,6 +103,7 @@ pub fn channel_menu(
                         | ChannelMenuItem::CopyLinkAndEmail
                         | ChannelMenuItem::CopyLink
                         | ChannelMenuItem::EditChannel
+                        | ChannelMenuItem::ShareChannel
                         | ChannelMenuItem::Workflows
                         | ChannelMenuItem::LeaveChannel
                         | ChannelMenuItem::ArchiveChannel
@@ -134,6 +140,39 @@ fn move_to_submenu(
                     });
                 }))
             })
+        },
+    )
+}
+
+fn share_submenu(
+    popup: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    state: &Entity<AppState>,
+    channel_id: &str,
+) -> PopupMenu {
+    let (state, channel_id) = (state.clone(), channel_id.to_owned());
+    popup.submenu_with_icon(
+        Some(menu_icon(channel_menu_icon(ChannelMenuItem::ShareChannel))),
+        ChannelMenuItem::ShareChannel.label(),
+        window,
+        cx,
+        move |submenu, _, _| {
+            let with_people = |label: &str, kind| {
+                let (state, channel_id) = (state.clone(), channel_id.clone());
+                PopupMenuItem::new(tr(label)).on_click(move |_, window, cx| {
+                    open_share_with_people(&state, &channel_id, kind, window, cx);
+                })
+            };
+            let (state, channel_id) = (state.clone(), channel_id.clone());
+            submenu
+                .item(with_people("channel_share.people", SharePeople::Members))
+                .item(with_people("channel_share.team", SharePeople::TeamOwners))
+                .item(PopupMenuItem::new(tr("channel_share.own_team")).on_click(
+                    move |_, window, cx| {
+                        open_share_with_own_team(&state, &channel_id, window, cx);
+                    },
+                ))
         },
     )
 }
@@ -187,6 +226,7 @@ fn channel_menu_icon(item: ChannelMenuItem) -> IconName {
         ChannelMenuItem::EditChannel => IconName::Pencil,
         ChannelMenuItem::ManageChannel => IconName::Settings,
         ChannelMenuItem::CopyLinkAndEmail | ChannelMenuItem::CopyLink => IconName::Link,
+        ChannelMenuItem::ShareChannel => IconName::Share,
         ChannelMenuItem::Workflows => IconName::Zap,
         ChannelMenuItem::LeaveChannel => IconName::LogOut,
         ChannelMenuItem::ArchiveChannel => IconName::Archive,

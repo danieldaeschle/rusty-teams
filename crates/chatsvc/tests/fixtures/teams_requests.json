@@ -528,6 +528,27 @@
       "path": "teams/group/channels/19:channel@thread.tacv2/unarchive",
       "body": null
     },
+    "share a channel with people": {
+      "source": "web worker inner~2 `addChannelMembers`, inner~4 `teams/${group}/channels/${channel}/users?forceSync=false`, role `User` = 1",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "teams/group/channels/OID:shared@tenant/users?forceSync=false",
+      "body": {"users": [{"id": "OID:person@tenant", "role": 1}]}
+    },
+    "invite a team owner to a channel": {
+      "source": "web worker inner~4 `createShareWithTeamInvitations`, `channels/${channel}/invitations`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "channels/OID:shared@tenant/invitations",
+      "body": {"channelGroupId": "OID:shared@tenant", "userPrefixedIds": ["OID:person@tenant"]}
+    },
+    "share a channel with an own team": {
+      "source": "web worker inner~4 `linkChannelWithTeam`, `channels/${channel}/linkedTeams?forceSync=false&allowAllTeams=true`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "channels/OID:shared@tenant/linkedTeams?forceSync=false&allowAllTeams=true",
+      "body": {"teamPrefixedId": "OID:own@tenant", "teamThreadId": "19:own@thread.tacv2"}
+    },
     "restore a channel": {
       "source": "web worker inner~2 `RestoreChannelJob`, inner~4 `restoreChannel`",
       "service": "middle tier",

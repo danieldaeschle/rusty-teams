@@ -11,12 +11,12 @@ use chatsvc::settings::{
 };
 use chatsvc::{
     ChannelArchiving, ChannelEdit, ChannelEmailAnswer, ChannelEmailSenders,
-    ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelTarget,
+    ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelShare, ChannelTarget,
     ChannelVisibility, ChatListing, ChatSection, ChatSectionSettings, CreateTeamOutcome,
     DeletedChannel, ExistingChannel, JoinCodeRequest, JoinRefusal, JoinRequest, JoinableTeam,
-    JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, Pins, TeamAdmin,
-    TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamSettingChange, TeamSettings,
-    UserSettings, pins::SessionTransport,
+    JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, Pins, ShareRefusal,
+    SharedChannel, TeamAdmin, TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome,
+    TeamSettingChange, TeamSettings, UserSettings, pins::SessionTransport,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -333,6 +333,19 @@ pub trait FolderSource: Send + Sync {
         _change: ChannelArchiving,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async { Err(Error::Unsupported("channel archiving without chatsvc")) })
+    }
+    fn share_channel<'a>(
+        &'a self,
+        _channel: SharedChannel<'a>,
+        _with: &'a ChannelShare,
+    ) -> BoxFuture<'a, Result<Vec<ShareRefusal>>> {
+        Box::pin(async { Err(Error::Unsupported("channel sharing without chatsvc")) })
+    }
+    fn teams_sharing_channel<'a>(
+        &'a self,
+        _channel_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        Box::pin(async { Err(Error::Unsupported("channel sharing without chatsvc")) })
     }
     fn channel_email<'a>(
         &'a self,
@@ -667,6 +680,21 @@ impl FolderSource for ChatsvcFolderSource {
     ) -> BoxFuture<'a, Result<()>> {
         let write = (self.team_admin).archive_channel(group_id, channel_id, change);
         Box::pin(async move { Ok(write.await?) })
+    }
+
+    fn share_channel<'a>(
+        &'a self,
+        channel: SharedChannel<'a>,
+        with: &'a ChannelShare,
+    ) -> BoxFuture<'a, Result<Vec<ShareRefusal>>> {
+        Box::pin(async move { Ok(self.team_admin.share_channel(channel, with).await?) })
+    }
+
+    fn teams_sharing_channel<'a>(
+        &'a self,
+        channel_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        Box::pin(async move { Ok(self.team_admin.teams_sharing_channel(channel_id).await?) })
     }
 
     fn channel_email<'a>(

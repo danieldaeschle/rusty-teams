@@ -23,6 +23,7 @@ pub mod channel_about;
 pub mod channel_email;
 pub mod channel_files;
 pub mod channel_menu;
+pub mod channel_share;
 pub mod chat_actions;
 pub mod chat_list_width;
 pub mod chat_members;

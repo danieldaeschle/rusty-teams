@@ -23,6 +23,8 @@ pub enum ChannelMenuItem {
     /// A submenu with the link and, where the channel can have one, the email address.
     CopyLinkAndEmail,
     CopyLink,
+    /// A submenu: with people, with a team, with a team of the user.
+    ShareChannel,
     Workflows,
     LeaveChannel,
     ArchiveChannel,
@@ -72,6 +74,7 @@ impl ChannelMenuItem {
                 app_base::ui_locale::tr("channel_email.copy_link_and_email")
             }
             ChannelMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
+            ChannelMenuItem::ShareChannel => app_base::ui_locale::tr("channel_share.menu"),
             ChannelMenuItem::Workflows => app_base::ui_locale::tr("workflows_dialog.title"),
             ChannelMenuItem::LeaveChannel => app_base::ui_locale::tr("state.channel.leave"),
             ChannelMenuItem::ArchiveChannel => app_base::ui_locale::tr("channel_archive.archive"),
@@ -129,6 +132,7 @@ pub struct ChannelMenuState {
     pub admin: ChannelAdmin,
     /// Only a private or shared channel has members of its own.
     pub can_leave: bool,
+    pub can_share: bool,
     pub workflows: bool,
     pub archive: ChannelArchive,
     pub archived: bool,
@@ -166,6 +170,9 @@ pub fn channel_menu_entries(state: ChannelMenuState) -> Vec<MenuEntry<ChannelMen
         }));
     }
     entries.push(MenuEntry::Separator);
+    if state.can_share {
+        entries.push(MenuEntry::Item(ChannelMenuItem::ShareChannel));
+    }
     if state.admin.can_edit {
         entries.push(MenuEntry::Item(ChannelMenuItem::EditChannel));
     }
@@ -339,6 +346,7 @@ impl AppState {
                 .is_none_or(|team| channel_shown(team, channel_id)),
             admin: self.channel_admin(channel_id),
             can_leave: self.channel_access(channel_id).can_leave,
+            can_share: self.can_share_channel(channel_id),
             workflows: self.can_set_up_workflows(channel_id) && !archived,
             archive: self.channel_archive(channel_id),
             archived,
@@ -771,6 +779,7 @@ mod tests {
                 can_delete: true,
             },
             can_leave: true,
+            can_share: true,
             archive: ChannelArchive::Archive,
             archived: false,
         };
@@ -781,6 +790,7 @@ mod tests {
                 "Pin",
                 "Hide",
                 "-",
+                "Share channel",
                 "Edit channel",
                 "Manage channel",
                 "Copy link and email",
@@ -796,6 +806,7 @@ mod tests {
                 can_delete: true,
             },
             can_leave: false,
+            can_share: false,
             archive: ChannelArchive::Restore,
             archived: true,
             ..admin

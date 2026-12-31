@@ -85,6 +85,8 @@ pub struct TeamAbout {
     pub mailbox: bool,
     /// May say who can send email to the channels.
     pub change_email: bool,
+    /// The shared channels under the team that the user owns.
+    pub owned_shared_channels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -442,6 +444,11 @@ fn parse_about(team: &Value) -> TeamAbout {
         mailbox: text(team, "smtpAddress").is_some_and(|address| !address.is_empty()),
         change_email: team["memberRole"].as_i64() == Some(OWNER_ROLE)
             || team["teamSettings"]["updateConnectors"] == true,
+        owned_shared_channels: (team["channels"].as_array().into_iter().flatten())
+            .filter(|channel| flag(channel, "isShared") == Some(true))
+            .filter(|channel| channel["memberRole"].as_i64() == Some(OWNER_ROLE))
+            .filter_map(|channel| text(channel, "id"))
+            .collect(),
     }
 }
 
@@ -928,6 +935,11 @@ mod tests {
             "membershipSummary": {
                 "adminRoleCount": 2, "userRoleCount": 10, "guestRoleCount": 1, "botCount": 3
             },
+            "channels": [
+                {"id": "19:general", "memberRole": 2},
+                {"id": "19:theirs", "isShared": true, "memberRole": 1},
+                {"id": "19:mine", "isShared": true, "memberRole": 2},
+            ],
         }));
         let expected = TeamAbout {
             description: "Rides".into(),
@@ -937,6 +949,7 @@ mod tests {
             archived: false,
             mailbox: true,
             change_email: true,
+            owned_shared_channels: vec!["19:mine".into()],
         };
         assert_eq!(about, expected);
         let private = parse_about(&json!({"accessType": 1, "memberRole": 3, "isArchived": true}));

@@ -290,7 +290,7 @@ pub fn channel_edit_body(edit: ChannelEdit<'_>) -> Value {
     body
 }
 
-fn substrate_channel_id(substrate_group_id: &str, tenant_id: &str) -> String {
+pub(crate) fn substrate_channel_id(substrate_group_id: &str, tenant_id: &str) -> String {
     if substrate_group_id.starts_with("OID:") {
         substrate_group_id.to_owned()
     } else {

@@ -791,6 +791,39 @@ async fn a_deleted_channel_is_restored_as_teams_does() {
 }
 
 #[tokio::test]
+async fn sharing_a_channel_is_written_as_teams_does() {
+    use chatsvc::{ChannelShare, SharedChannel};
+
+    let recorder = Recorder::default();
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let channel = SharedChannel {
+        team_group_id: "group",
+        substrate_group_id: "shared",
+        tenant_id: "tenant",
+    };
+    let person = || vec!["person".to_owned()];
+    let own_team = ChannelShare::Team {
+        group_id: "own".to_owned(),
+        thread_id: "19:own@thread.tacv2".to_owned(),
+    };
+    for (fixture, with) in [
+        (
+            "share a channel with people",
+            ChannelShare::People(person()),
+        ),
+        (
+            "invite a team owner to a channel",
+            ChannelShare::TeamOwners(person()),
+        ),
+        ("share a channel with an own team", own_team),
+    ] {
+        let refused = admin.share_channel(channel, &with).await.unwrap();
+        assert!(refused.is_empty());
+        check(fixture, &recorder.only());
+    }
+}
+
+#[tokio::test]
 async fn archiving_a_channel_is_written_as_teams_does() {
     use chatsvc::ChannelArchiving;
 

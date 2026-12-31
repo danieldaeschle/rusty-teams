@@ -3,9 +3,10 @@ use std::time::Instant;
 
 use chatsvc::{
     ChannelArchiving, ChannelEdit, ChannelEmailAnswer, ChannelEmailSenders, ChannelPrivacy,
-    CreateTeamOutcome, DeletedChannel, ExistingChannel, JoinCodeRequest, JoinableTeam,
-    LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, TeamChange, TeamCreation, TeamMemberChange,
-    TeamMemberOutcome, TeamPrivacy, TeamSettingChange, TeamSettings,
+    ChannelShare, CreateTeamOutcome, DeletedChannel, ExistingChannel, JoinCodeRequest,
+    JoinableTeam, LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, ShareRefusal, SharedChannel,
+    TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy, TeamSettingChange,
+    TeamSettings,
 };
 use chrono::{Duration, Utc};
 
@@ -448,6 +449,41 @@ impl<R: Remote> SyncEngine<R> {
             .set_channel_archived(channel_id, change != ChannelArchiving::Restore)?;
         let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(())
+    }
+
+    /// Returns the people it did not work for.
+    pub async fn share_channel(
+        &self,
+        channel_id: &str,
+        with: &ChannelShare,
+    ) -> Result<Vec<ShareRefusal>> {
+        let address = self.existing_channel(channel_id)?;
+        let host = self.store.channel_host(channel_id)?;
+        let substrate_group_id = (address.substrate_group_id.as_deref())
+            .ok_or(Error::Unsupported("only a shared channel can be shared"))?;
+        let tenant_id = self.my_tenant_id().await?;
+        let channel = SharedChannel {
+            team_group_id: host.as_deref().unwrap_or(&address.group_id),
+            substrate_group_id,
+            tenant_id: &tenant_id,
+        };
+        let source = self.folder_source()?;
+        let refused = source.share_channel(channel, with).await?;
+        if matches!(with, ChannelShare::Team { .. }) {
+            self.refresh_teams(true).await;
+            if let Err(error) = self.refresh_team_layout(source, true).await {
+                self.report(format!("cannot refresh the team layout: {error}"));
+            }
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+        Ok(refused)
+    }
+
+    /// The thread ids of the teams that see the channel.
+    pub async fn teams_sharing_channel(&self, channel_id: &str) -> Result<Vec<String>> {
+        self.folder_source()?
+            .teams_sharing_channel(channel_id)
+            .await
     }
 
     pub async fn channel_email(
