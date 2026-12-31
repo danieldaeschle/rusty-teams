@@ -473,6 +473,7 @@ async fn the_status_is_set_as_teams_does() {
         mentions: vec![StatusMention {
             user_id: "mara".into(),
             name: "Mara Example".into(),
+            at: 4,
         }],
         ..note
     };

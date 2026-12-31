@@ -71,3 +71,20 @@ fn the_arrows_choose_another_person_and_escape_keeps_the_dialog(cx: &mut TestApp
     };
     assert_ne!(text, first.display_name);
 }
+
+#[gpui_kit::test]
+fn a_name_stays_with_its_place_while_the_text_changes(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = typed(cx, "Jonas Ortega: ask @Jo");
+    press(&mut visual, "enter");
+    press(&mut visual, "home");
+    visual.simulate_input("Hi, ");
+    collect(&mut visual, None);
+    press(&mut visual, "ctrl-enter");
+    app.read_with(&visual, |state, _| {
+        let note = state.own_status.note.clone().expect("a status message");
+        assert_eq!(note.text, "Hi, Jonas Ortega: ask Jonas Ortega");
+        let places: Vec<usize> = note.mentions.iter().map(|named| named.at).collect();
+        assert_eq!(places, [22]);
+    });
+}

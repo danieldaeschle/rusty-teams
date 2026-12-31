@@ -13,12 +13,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
 
-use teams_core::{MentionCandidate, StatusMention, StatusNote};
+use teams_core::{MentionCandidate, StatusMention, StatusNote, note_parts};
 
 use super::widgets::symbol;
 use crate::app_state::AppState;
 use crate::i18n::tr;
-use crate::own_status::{NOTE_DURATIONS, NOTE_LIMIT, NoteDuration, clamp_note};
+use crate::own_status::{NOTE_DURATIONS, NOTE_LIMIT, NoteDuration};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::window_corners::WindowCorners as _;
 
@@ -49,6 +49,8 @@ struct Suggestions {
 pub struct StatusMessageDialog {
     app: Entity<AppState>,
     input: Entity<TextareaState>,
+    /// The text the places of `mentions` belong to.
+    edited: String,
     mentions: Vec<StatusMention>,
     suggestions: Option<Suggestions>,
     lookup: Option<Task<()>>,
@@ -87,85 +89,116 @@ fn active_query(text: &str, cursor: usize) -> Option<(Range<usize>, String)> {
     (!rejected).then(|| (at..cursor, query.to_owned()))
 }
 
-/// Mentions paired with their place in `text`, in text order. Mentions may
-/// be picked out of text order, so pair before walking the text once;
-/// `marked` names carry their `@` in the editor.
-fn placed_mentions<'a>(
-    text: &str,
-    mentions: &'a [StatusMention],
-    marked: bool,
-) -> Vec<(usize, &'a StatusMention)> {
-    let mut placed = Vec::new();
-    let mut claimed: Vec<Range<usize>> = Vec::new();
-    for mention in mentions {
-        let needle = if marked {
-            format!("@{}", mention.name)
-        } else {
-            mention.name.clone()
-        };
-        let mut from = 0;
-        while let Some(offset) = text[from..].find(&needle) {
-            let at = from + offset;
-            let range = at..at + needle.len();
-            if claimed
-                .iter()
-                .all(|taken| range.end <= taken.start || taken.end <= range.start)
-            {
-                claimed.push(range);
-                placed.push((at, mention));
-                break;
-            }
-            from = at + needle.chars().next().map_or(1, char::len_utf8);
-        }
-    }
-    placed.sort_by_key(|(at, _)| *at);
-    placed
+fn marked(mention: &StatusMention) -> String {
+    format!("@{}", mention.name)
 }
 
-/// The note as the editor shows it: mentioned names carry their `@`.
-fn editor_text(text: &str, mentions: &[StatusMention]) -> String {
+/// The note as the editor shows it: mentioned names carry their `@`, and `at` is its place.
+fn editor_text(text: &str, mentions: &[StatusMention]) -> (String, Vec<StatusMention>) {
+    let (parts, rest) = note_parts(text, mentions);
     let mut edited = String::new();
-    let mut rest = text;
-    let mut consumed = 0;
-    for (at, mention) in placed_mentions(text, mentions, false) {
-        let at = at - consumed;
-        edited.push_str(&rest[..at]);
-        edited.push('@');
-        edited.push_str(&mention.name);
-        consumed += at + mention.name.len();
-        rest = &rest[at + mention.name.len()..];
+    let mut placed = Vec::new();
+    for (before, mention) in parts {
+        edited.push_str(before);
+        placed.push(StatusMention {
+            at: edited.len(),
+            ..mention.clone()
+        });
+        edited.push_str(&marked(mention));
     }
     edited.push_str(rest);
-    edited
+    (edited, placed)
 }
 
-/// The note as it is saved: the `@` goes, mentions whose `@name` was edited
-/// away drop out, and the kept mentions are in text order.
+/// The note as it is saved: without the `@` of the mentions.
 fn note_text(edited: &str, mentions: &[StatusMention]) -> (String, Vec<StatusMention>) {
     let mut text = String::new();
     let mut kept = Vec::new();
-    let mut rest = edited;
-    let mut consumed = 0;
-    for (at, mention) in placed_mentions(edited, mentions, true) {
-        let at = at - consumed;
-        text.push_str(&rest[..at]);
+    let mut from = 0;
+    for mention in mentions {
+        text.push_str(&edited[from..mention.at]);
+        kept.push(StatusMention {
+            at: text.len(),
+            ..mention.clone()
+        });
         text.push_str(&mention.name);
-        kept.push(mention.clone());
-        consumed += at + mention.name.len() + 1;
-        rest = &rest[at + mention.name.len() + 1..];
+        from = mention.at + marked(mention).len();
     }
-    text.push_str(rest);
+    text.push_str(&edited[from..]);
     (text, kept)
+}
+
+/// The mentions after the text changed from `old` to `new` with the cursor at the end of the
+/// change. One that was edited is a mention no more.
+fn moved_mentions(
+    old: &str,
+    new: &str,
+    cursor: usize,
+    mentions: &[StatusMention],
+) -> Vec<StatusMention> {
+    if old == new {
+        return mentions.to_vec();
+    }
+    let after = new
+        .get(cursor..)
+        .filter(|after| old.ends_with(after))
+        .map_or_else(
+            || {
+                let same = |(left, right): &(char, char)| left == right;
+                let common = old.chars().rev().zip(new.chars().rev());
+                common
+                    .take_while(same)
+                    .map(|(left, _)| left.len_utf8())
+                    .sum()
+            },
+            str::len,
+        );
+    let changed_end = old.len() - after;
+    let changed_start: usize = old[..changed_end]
+        .chars()
+        .zip(new[..new.len() - after].chars())
+        .take_while(|(left, right)| left == right)
+        .map(|(left, _)| left.len_utf8())
+        .sum();
+    mentions
+        .iter()
+        .filter_map(|mention| {
+            let at = if mention.at + marked(mention).len() <= changed_start {
+                mention.at
+            } else if mention.at >= changed_end {
+                mention.at + new.len() - old.len()
+            } else {
+                return None;
+            };
+            Some(StatusMention {
+                at,
+                ..mention.clone()
+            })
+        })
+        .collect()
+}
+
+/// Cuts the text to what Teams takes. The `@` of a mention is not saved and does not count.
+fn clamp_edited(edited: &str, mentions: &mut Vec<StatusMention>) -> String {
+    loop {
+        let limit = NOTE_LIMIT + mentions.len();
+        let clamped: String = edited.chars().take(limit).collect();
+        let before = mentions.len();
+        mentions.retain(|mention| mention.at + marked(mention).len() <= clamped.len());
+        if mentions.len() == before {
+            return clamped;
+        }
+    }
+}
+
+fn saved_length(edited: &str, mentions: &[StatusMention]) -> usize {
+    edited.trim().chars().count() - mentions.len()
 }
 
 impl StatusMessageDialog {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let note = app.read(cx).own_status.note.clone();
-        let mentions = note
-            .as_ref()
-            .map(|note| note.mentions.clone())
-            .unwrap_or_default();
-        let text = note
+        let (text, mentions) = note
             .as_ref()
             .map(|note| editor_text(&note.text, &note.mentions))
             .unwrap_or_default();
@@ -184,14 +217,15 @@ impl StatusMessageDialog {
         StatusMessageDialog {
             app,
             input,
-            mentions,
             suggestions: None,
             lookup: None,
             schedule_focus: cx.focus_handle().tab_stop(true),
             show_when_messaged: note.as_ref().is_some_and(|note| note.show_when_messaged),
             expiry: NoteDuration::DEFAULT,
             has_message: note.is_some(),
-            length: text.trim().chars().count(),
+            length: saved_length(&text, &mentions),
+            edited: text,
+            mentions,
             _subscription: subscription,
         }
     }
@@ -206,12 +240,18 @@ impl StatusMessageDialog {
         if !matches!(event, InputEvent::Change) {
             return;
         }
-        let value = input.read(cx).value().to_string();
-        let clamped = clamp_note(&value);
+        let (value, cursor) = {
+            let input = input.read(cx);
+            (input.value().to_string(), input.cursor())
+        };
+        let mut mentions = moved_mentions(&self.edited, &value, cursor, &self.mentions);
+        let clamped = clamp_edited(&value, &mut mentions);
         if clamped != value {
             input.update(cx, |input, cx| input.set_value(clamped.clone(), window, cx));
         }
-        self.length = clamped.trim().chars().count();
+        self.length = saved_length(&clamped, &mentions);
+        self.edited = clamped;
+        self.mentions = mentions;
         self.update_suggestions(cx);
         cx.notify();
     }
@@ -222,11 +262,7 @@ impl StatusMessageDialog {
             let input = self.input.read(cx);
             (input.value().to_string(), input.cursor())
         };
-        let is_picked = |start: usize| {
-            placed_mentions(&value, &self.mentions, true)
-                .iter()
-                .any(|(at, _)| *at == start)
-        };
+        let is_picked = |start: usize| self.mentions.iter().any(|mention| mention.at == start);
         let typed = active_query(&value, cursor).filter(|(range, _)| !is_picked(range.start));
         let Some((range, query)) = typed else {
             self.suggestions = None;
@@ -319,23 +355,33 @@ impl StatusMessageDialog {
         let Some((user_id, name, _)) = open.people.get(index).cloned() else {
             return;
         };
-        // A name deleted from the text must not claim the new one if both are the same.
         let written = self.input.read(cx).value().to_string();
-        self.mentions = note_text(&written, &self.mentions).1;
+        let inserted = format!("@{name} ");
+        let mut edited = written.clone();
+        edited.replace_range(open.range.clone(), &inserted);
+        let cursor = open.range.start + inserted.len();
+        self.mentions = moved_mentions(&written, &edited, cursor, &self.mentions);
         self.mentions.push(StatusMention {
             user_id,
-            name: name.clone(),
+            name,
+            at: open.range.start,
         });
+        self.mentions.sort_by_key(|mention| mention.at);
+        self.edited = edited;
         self.input.update(cx, |input, cx| {
-            input.apply_edits(&[(open.range, format!("@{name} "))], window, cx);
+            input.apply_edits(&[(open.range, inserted)], window, cx);
             input.focus(window, cx);
         });
         cx.notify();
     }
 
     fn finish(&mut self, cx: &mut Context<Self>) {
-        let edited = clamp_note(self.input.read(cx).value().trim());
-        let (text, mentions) = note_text(&edited, &self.mentions);
+        let leading = self.edited.len() - self.edited.trim_start().len();
+        let mut mentions = self.mentions.clone();
+        for mention in &mut mentions {
+            mention.at -= leading;
+        }
+        let (text, mentions) = note_text(self.edited.trim(), &mentions);
         if !can_finish(text.chars().count()) {
             return;
         }
@@ -726,15 +772,11 @@ impl Render for StatusMessageDialog {
 
 #[cfg(test)]
 mod tests {
-    use super::{active_query, can_finish, editor_text, note_text};
+    use super::{
+        NOTE_LIMIT, active_query, can_finish, clamp_edited, editor_text, moved_mentions, note_text,
+        saved_length,
+    };
     use teams_core::StatusMention;
-
-    fn mara() -> StatusMention {
-        StatusMention {
-            user_id: "mara".into(),
-            name: "Mara Example".into(),
-        }
-    }
 
     #[test]
     fn done_needs_at_least_one_character() {
@@ -742,31 +784,67 @@ mod tests {
         assert!(can_finish(1));
     }
 
-    #[test]
-    fn a_mention_round_trips_through_the_editor() {
-        let edited = editor_text("Ask Mara Example please", &[mara()]);
-        assert_eq!(edited, "Ask @Mara Example please");
-        let (text, kept) = note_text(&edited, &[mara()]);
-        assert_eq!(text, "Ask Mara Example please");
-        assert_eq!(kept, vec![mara()]);
-        // Editing the name away drops the mention.
-        let (text, kept) = note_text("Ask Mara please", &[mara()]);
-        assert_eq!(text, "Ask Mara please");
-        assert!(kept.is_empty());
+    fn person(user_id: &str, name: &str, at: usize) -> StatusMention {
+        StatusMention {
+            user_id: user_id.into(),
+            name: name.into(),
+            at,
+        }
     }
 
     #[test]
-    fn mentions_picked_out_of_order_keep_their_own_names() {
-        let bo = StatusMention {
-            user_id: "bo".into(),
-            name: "Bo Sample".into(),
-        };
-        // Picked Bo first, Mara second; the text names Mara first.
-        let edited = "Ask @Mara Example or @Bo Sample";
-        let (text, kept) = note_text(edited, &[bo.clone(), mara()]);
-        assert_eq!(text, "Ask Mara Example or Bo Sample");
-        assert_eq!(kept, vec![mara(), bo.clone()]);
-        assert_eq!(editor_text(&text, &[bo, mara()]), edited);
+    fn a_mention_round_trips_through_the_editor() {
+        for (text, at, edited) in [
+            ("Ask Mara Example please", 4, "Ask @Mara Example please"),
+            (
+                "Mara Examples: Mara Example",
+                15,
+                "Mara Examples: @Mara Example",
+            ),
+        ] {
+            let saved = vec![person("mara", "Mara Example", at)];
+            let (shown, placed) = editor_text(text, &saved);
+            assert_eq!(shown, edited);
+            assert_eq!(placed, saved, "the @ stands where the name starts");
+            assert_eq!(note_text(&shown, &placed), (text.to_owned(), saved));
+        }
+    }
+
+    #[test]
+    fn mentions_move_with_the_text_and_go_when_they_are_edited() {
+        let two = [person("a", "Sam", 4), person("b", "Sam", 13)];
+        let old = "Ask @Sam and @Sam";
+        assert_eq!(
+            moved_mentions(old, "Go, Ask @Sam and @Sam", 4, &two),
+            [person("a", "Sam", 8), person("b", "Sam", 17)]
+        );
+        assert_eq!(moved_mentions(old, "Ask @Sam and @Sam now", 21, &two), two);
+        assert_eq!(
+            moved_mentions(old, "Ask @Sm and @Sam", 6, &two),
+            [person("b", "Sam", 12)]
+        );
+        let side_by_side = [person("a", "Sam", 0), person("b", "Sam", 5)];
+        assert_eq!(
+            moved_mentions("@Sam @Sam", "@Sam", 0, &side_by_side),
+            [person("b", "Sam", 0)],
+            "the first one was deleted"
+        );
+        assert_eq!(moved_mentions(old, "", 0, &two), []);
+    }
+
+    #[test]
+    fn the_at_of_a_mention_does_not_count_against_the_limit() {
+        let text = format!("Sam {}", "é".repeat(NOTE_LIMIT - 4));
+        let (edited, mut placed) = editor_text(&text, &[person("a", "Sam", 0)]);
+        assert_eq!(clamp_edited(&edited, &mut placed), edited);
+        assert_eq!(saved_length(&edited, &placed), NOTE_LIMIT);
+        assert_eq!(note_text(&edited, &placed).0, text);
+
+        let full = format!("{}@Sam", "a".repeat(NOTE_LIMIT - 2));
+        let mut cut_off = vec![person("a", "Sam", NOTE_LIMIT - 2)];
+        let clamped = clamp_edited(&full, &mut cut_off);
+        assert_eq!(clamped.len(), NOTE_LIMIT);
+        assert!(cut_off.is_empty(), "half a name is no mention");
     }
 
     #[test]

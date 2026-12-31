@@ -123,6 +123,30 @@ pub struct StatusNote {
 pub struct StatusMention {
     pub user_id: String,
     pub name: String,
+    /// Where `name` starts in `text`, in bytes.
+    pub at: usize,
+}
+
+/// `text` cut at the mentioned names: the words before each name with its mention, then the rest.
+/// A mention whose name is not at its place is left out.
+pub fn note_parts<'a>(
+    text: &'a str,
+    mentions: &'a [StatusMention],
+) -> (Vec<(&'a str, &'a StatusMention)>, &'a str) {
+    let mut ordered: Vec<&StatusMention> = mentions.iter().collect();
+    ordered.sort_by_key(|mention| mention.at);
+    let mut parts = Vec::new();
+    let mut from = 0;
+    for mention in ordered {
+        let named = text
+            .get(mention.at..)
+            .is_some_and(|rest| rest.starts_with(&mention.name));
+        if named && mention.at >= from {
+            parts.push((&text[from..mention.at], mention));
+            from = mention.at + mention.name.len();
+        }
+    }
+    (parts, &text[from..])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -398,33 +422,10 @@ fn note_body(note: &StatusNote) -> Value {
 /// Teams web wraps a mentioned name in a mention span (captured 2026-12-31);
 /// the rest of the note stays escaped plain text.
 fn note_message(note: &StatusNote) -> String {
-    // Mentions may be picked out of text order; pair each with its place in
-    // the text first, then walk the text once.
-    let mut placed: Vec<(usize, &StatusMention)> = Vec::new();
-    let mut claimed: Vec<std::ops::Range<usize>> = Vec::new();
-    for mention in &note.mentions {
-        let mut from = 0;
-        while let Some(offset) = note.text[from..].find(&mention.name) {
-            let at = from + offset;
-            let range = at..at + mention.name.len();
-            if claimed
-                .iter()
-                .all(|taken| range.end <= taken.start || taken.end <= range.start)
-            {
-                claimed.push(range);
-                placed.push((at, mention));
-                break;
-            }
-            from = at + mention.name.chars().next().map_or(1, char::len_utf8);
-        }
-    }
-    placed.sort_by_key(|(at, _)| *at);
+    let (parts, rest) = note_parts(&note.text, &note.mentions);
     let mut message = String::new();
-    let mut rest = note.text.as_str();
-    let mut consumed = 0;
-    for (itemid, (at, mention)) in placed.into_iter().enumerate() {
-        let at = at - consumed;
-        message.push_str(&escape_text(&rest[..at]));
+    for (itemid, (before, mention)) in parts.into_iter().enumerate() {
+        message.push_str(&escape_text(before));
         message.push_str(&format!(
             "<span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"{itemid}\" \
              data-itemprops=\"{{&quot;mri&quot;:&quot;{ORGID_PREFIX}{}&quot;,&quot;mentionType&quot;:&quot;person&quot;}}\">\
@@ -432,8 +433,6 @@ fn note_message(note: &StatusNote) -> String {
             escape_text(&mention.user_id),
             escape_text(&mention.name)
         ));
-        consumed += at + mention.name.len();
-        rest = &rest[at + mention.name.len()..];
     }
     message.push_str(&escape_text(rest));
     message
@@ -443,6 +442,8 @@ fn note_message(note: &StatusNote) -> String {
 /// as the plain text shows it.
 fn parse_mentions(message: &str) -> Vec<StatusMention> {
     let mut mentions = Vec::new();
+    let text = without_tags(message);
+    let trimmed = text.len() - text.trim_start().len();
     let mut rest = message;
     while let Some(at) = rest.find("schema.skype.com/Mention") {
         rest = &rest[at..];
@@ -463,10 +464,15 @@ fn parse_mentions(message: &str) -> Vec<StatusMention> {
             rest = after_tag;
             continue;
         };
-        if let Some(name) = plain_text(name) {
+        let before = without_tags(&message[..message.len() - after_tag.len()]);
+        let raw_name = without_tags(name);
+        let name = raw_name.trim();
+        if !name.is_empty() {
+            let start = before.len() + raw_name.len() - raw_name.trim_start().len();
             mentions.push(StatusMention {
                 user_id: user_id.to_owned(),
-                name,
+                name: name.to_owned(),
+                at: start.saturating_sub(trimmed),
             });
         }
         rest = tail;
@@ -490,7 +496,7 @@ fn unescape_text(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn plain_text(message: &str) -> Option<String> {
+fn without_tags(message: &str) -> String {
     let mut text = String::with_capacity(message.len());
     let mut inside_tag = false;
     for character in message.chars() {
@@ -501,7 +507,11 @@ fn plain_text(message: &str) -> Option<String> {
             _ => {}
         }
     }
-    let text = unescape_text(&text);
+    unescape_text(&text)
+}
+
+fn plain_text(message: &str) -> Option<String> {
+    let text = without_tags(message);
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
 }
@@ -886,10 +896,12 @@ mod tests {
                 StatusMention {
                     user_id: "mara".into(),
                     name: "Mara Example".into(),
+                    at: 4,
                 },
                 StatusMention {
                     user_id: "bo".into(),
                     name: "Bo Sample".into(),
+                    at: 20,
                 },
             ],
         };
@@ -923,6 +935,7 @@ mod tests {
             vec![StatusMention {
                 user_id: "mara".into(),
                 name: "Mara Example".into(),
+                at: 4,
             }]
         );
     }
@@ -939,10 +952,12 @@ mod tests {
                 StatusMention {
                     user_id: "bo".into(),
                     name: "Bo Sample".into(),
+                    at: 20,
                 },
                 StatusMention {
                     user_id: "mara".into(),
                     name: "Mara Example".into(),
+                    at: 4,
                 },
             ],
         };
@@ -968,8 +983,37 @@ mod tests {
             vec![StatusMention {
                 user_id: "mara".into(),
                 name: "Mara Example".into(),
+                at: 11,
             }]
         );
+    }
+
+    #[tokio::test]
+    async fn the_picked_name_is_linked_not_the_same_letters_before_it() {
+        let service = service(200, Value::Null);
+        let note = StatusNote {
+            text: "Annual <review>: Ann".into(),
+            show_when_messaged: false,
+            expires_at: None,
+            mentions: vec![StatusMention {
+                user_id: "ann".into(),
+                name: "Ann".into(),
+                at: 17,
+            }],
+        };
+        service.set_note(Some(&note)).await.unwrap();
+        let (request, _) = only_request(&service);
+        let message = request.body.unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            message.starts_with("Annual &lt;review&gt;: <span "),
+            "{message}"
+        );
+        assert_eq!(parse_mentions(&message), note.mentions);
+        let padded = format!("<p>  {message}</p>");
+        assert_eq!(parse_mentions(&padded), note.mentions);
     }
 
     #[tokio::test]

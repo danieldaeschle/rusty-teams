@@ -107,6 +107,7 @@ pub fn profile(user_id: &str) -> Option<PersonProfile> {
             status_mentions: vec![teams_core::StatusMention {
                 user_id: JONAS_ID.to_owned(),
                 name: "Jonas Ortega".to_owned(),
+                at: 29,
             }],
             time_zone: Some("Pacific Standard Time".to_owned()),
             ..base(PRIYA_ID, "Priya Nair", "Engineering Manager", "Engineering")

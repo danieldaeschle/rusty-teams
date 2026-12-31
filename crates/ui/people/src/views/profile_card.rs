@@ -13,7 +13,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{OrgPerson, PROFILE_LINK_PREFIX, PersonProfile, WorkLocationKind};
+use teams_core::{OrgPerson, PROFILE_LINK_PREFIX, PersonProfile, WorkLocationKind, note_parts};
 
 use super::avatar::{person_avatar, with_presence};
 use super::contact_dialog::open_contact_form;
@@ -430,27 +430,6 @@ impl ProfileCard {
                 .text_ellipsis()
                 .child(self.text("note", 6, status.text.clone()));
         }
-        // Mentions may be stored out of text order; pair each with its place
-        // in the text before walking it once.
-        let mut placed: Vec<(usize, usize)> = Vec::new();
-        let mut claimed: Vec<std::ops::Range<usize>> = Vec::new();
-        for (index, mention) in status.mentions.iter().enumerate() {
-            let mut from = 0;
-            while let Some(offset) = status.text[from..].find(&mention.name) {
-                let at = from + offset;
-                let range = at..at + mention.name.len();
-                if claimed
-                    .iter()
-                    .all(|taken| range.end <= taken.start || taken.end <= range.start)
-                {
-                    claimed.push(range);
-                    placed.push((at, index));
-                    break;
-                }
-                from = at + mention.name.chars().next().map_or(1, char::len_utf8);
-            }
-        }
-        placed.sort_by_key(|(at, _)| *at);
         // line_clamp does not apply across the wrapped segments, so cap the
         // height at the same STATUS_LINES of small text instead.
         let mut row = h_flex()
@@ -458,12 +437,9 @@ impl ProfileCard {
             .items_center()
             .max_h(px(STATUS_LINES as f32 * theme::TEXT_SMALL * 1.4))
             .overflow_hidden();
-        let mut rest = status.text.as_str();
-        let mut consumed = 0;
-        for (at, index) in placed {
-            let mention = &status.mentions[index];
-            let at = at - consumed;
-            row = Self::status_words(row, &rest[..at]);
+        let (parts, rest) = note_parts(&status.text, &status.mentions);
+        for (index, (before, mention)) in parts.into_iter().enumerate() {
+            row = Self::status_words(row, before);
             row = row.child(opens_profile(
                 div()
                     .id(ElementId::Name(
@@ -475,8 +451,6 @@ impl ProfileCard {
                     .child(mention.name.clone()),
                 Some(&mention.user_id),
             ));
-            consumed += at + mention.name.len();
-            rest = &rest[at + mention.name.len()..];
         }
         Self::status_words(row, rest)
     }
