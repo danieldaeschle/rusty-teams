@@ -1385,7 +1385,8 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
-    /// `added`: pictures and files that join those of the message, and a new importance.
+    /// `added`: pictures and files that join those of the message, the pictures `html` places
+    /// itself, and a new importance.
     pub async fn edit_post_with(
         &self,
         conversation_id: &str,
@@ -1456,12 +1457,14 @@ impl<R: Remote> SyncEngine<R> {
             .remove(message_id)
         {
             let mut preserved = crate::stored::edit_preserved(&record);
+            preserved.remove_pictures(&added.placed_pictures);
             // A channel post with a team or tag mention is edited through Graph, which knows its
             // own links. Teams' chat service does not, so a picture read through Graph goes back
             // as the Teams image behind its link.
             let via_graph = matches!(target, MessageTarget::Channel { .. })
                 && mention_entries(&mentions).is_none();
             if !via_graph {
+                html = crate::chat_send::graph_pictures_as_ams(&html);
                 for media in &mut preserved.media {
                     media.html = crate::chat_send::graph_picture_as_ams(&media.html);
                 }

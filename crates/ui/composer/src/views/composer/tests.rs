@@ -2393,6 +2393,7 @@ mod keys {
                     excerpt: edit.text(),
                     scheduled: None,
                     post: false,
+                    kept: Default::default(),
                 });
                 composer.begin_edit(edit, window, cx);
                 composer.cancel_edit(window, cx);
@@ -2714,6 +2715,7 @@ mod keys {
                     excerpt: "edited message".into(),
                     scheduled: None,
                     post: false,
+                    kept: Default::default(),
                 });
                 composer.begin_edit(draft, window, cx);
                 composer.set_text("edited message", window, cx);
@@ -4306,6 +4308,7 @@ two https://c.d"
                     excerpt: String::new(),
                     scheduled: None,
                     post: false,
+                    kept: Default::default(),
                 })
             })
         });
@@ -5200,6 +5203,7 @@ two https://c.d"
             excerpt: edit.text(),
             scheduled: None,
             post: false,
+            kept: Default::default(),
         });
         let composer = typist.composer.clone();
         typist.act(|window, cx| {
@@ -5363,6 +5367,7 @@ two https://c.d"
                     excerpt: edit.text(),
                     scheduled: None,
                     post: false,
+                    kept: Default::default(),
                 });
                 composer.begin_edit(edit, window, cx);
             });
@@ -5910,6 +5915,7 @@ two https://c.d"
                     excerpt: String::new(),
                     scheduled: None,
                     post: false,
+                    kept: Default::default(),
                 });
                 composer.set_text("", window, cx);
                 attach(composer, "plan.pdf", cx);
@@ -5939,6 +5945,7 @@ two https://c.d"
                     excerpt: String::new(),
                     scheduled: None,
                     post: false,
+                    kept: Default::default(),
                 });
                 composer.set_text("", window, cx);
                 attach(composer, "draft.pdf", cx);
@@ -6097,6 +6104,7 @@ two https://c.d"
                     excerpt: draft.text(),
                     scheduled: None,
                     post: false,
+                    kept: Default::default(),
                 });
                 composer.begin_edit(draft, window, cx);
             });
@@ -6150,6 +6158,7 @@ two https://c.d"
                         excerpt: "old".into(),
                         scheduled: None,
                         post: false,
+                        kept: Default::default(),
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
@@ -6304,6 +6313,7 @@ two https://c.d"
                         excerpt: "old body".into(),
                         scheduled: None,
                         post: true,
+                        kept: Default::default(),
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
@@ -6356,6 +6366,7 @@ two https://c.d"
                         excerpt: "old body".into(),
                         scheduled: None,
                         post: false,
+                        kept: Default::default(),
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
@@ -6481,6 +6492,7 @@ two https://c.d"
                         excerpt: String::new(),
                         scheduled: Some(send_at),
                         post: false,
+                        kept: Default::default(),
                     });
                     composer
                         .app
@@ -7069,6 +7081,7 @@ two https://c.d"
                         excerpt: "keep this".into(),
                         scheduled: Some(chrono::Utc::now()),
                         post: false,
+                        kept: Default::default(),
                     }),
                     images: Vec::new(),
                     files: Vec::new(),
@@ -7343,6 +7356,59 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn an_edit_has_the_pictures_of_the_message_in_its_text(cx: &mut TestAppContext) {
+        let (handle, composer) = placed_composer(true, cx);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        let urls = ["https://pictures.example/a", "https://pictures.example/b"];
+        let elements = urls.map(|url| format!("<img src=\"{url}\">"));
+        let picture = |index: usize| {
+            crate::outgoing::OutgoingImage::Remote(super::super::RemoteImage {
+                kind: crate::remote_image::RemoteKind::Sent(elements[index].clone()),
+                url: urls[index].into(),
+                title: String::new(),
+                width: 0,
+                height: 0,
+            })
+        };
+        composer.update_in(&mut visual, |composer, window, cx| {
+            // A personal account can add nothing, and still keeps what is there.
+            composer.app.update(cx, |app, _| app.mode.demo = false);
+            assert!(composer.app.read(cx).engine.is_none());
+            let mut sent = composer.compose(cx);
+            sent.draft = teams_core::Draft::plain("\u{FFFC}\n\u{FFFC}");
+            sent.images = vec![picture(0), picture(1)];
+            sent.edit = Some(super::super::EditPreview {
+                message_id: "1".into(),
+                excerpt: String::new(),
+                scheduled: None,
+                post: false,
+                kept: super::super::KeptAttachments {
+                    placed: urls.map(str::to_owned).to_vec(),
+                    files: false,
+                },
+            });
+            composer.begin_edit(sent, window, cx);
+            let html = composer.outgoing(cx).expect("needs no text").html();
+            assert!(html.find(&elements[0]) < html.find(&elements[1]), "{html}");
+            let ids = composer.live_image_ids(cx);
+            composer.remove_image_token(ids[0], window, cx);
+        });
+        visual.run_until_parked();
+        composer.update_in(&mut visual, |composer, window, cx| {
+            let outgoing = composer.outgoing(cx).expect("one picture is left");
+            assert!(!outgoing.html().contains(&elements[0]));
+            assert!(outgoing.html().contains(&elements[1]));
+            assert_eq!(outgoing.extras().placed_pictures[..2], urls);
+            let ids = composer.live_image_ids(cx);
+            composer.remove_image_token(ids[0], window, cx);
+        });
+        visual.run_until_parked();
+        composer.read_with(&visual, |composer, cx| {
+            assert!(composer.outgoing(cx).is_none(), "nothing is left to save");
+        });
+    }
+
+    #[gpui_kit::test]
     fn escape_closes_the_emoji_window_and_keeps_the_edit(cx: &mut TestAppContext) {
         let (handle, composer) = placed_composer(true, cx);
         let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
@@ -7355,6 +7421,7 @@ two https://c.d"
                 excerpt: String::new(),
                 scheduled: None,
                 post: false,
+                kept: Default::default(),
             });
             composer.begin_edit(sent, window, cx);
         });
@@ -7798,6 +7865,7 @@ two https://c.d"
                 excerpt: "original message".into(),
                 scheduled: None,
                 post: false,
+                kept: Default::default(),
             }),
             images: Vec::new(),
             files: Vec::new(),

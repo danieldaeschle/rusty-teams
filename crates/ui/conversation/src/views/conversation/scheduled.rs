@@ -393,6 +393,7 @@ impl ConversationView {
             excerpt,
             scheduled: Some(draft.send_at),
             post: false,
+            kept: Default::default(),
         });
         self.show_main_composer(cx);
         self.composer

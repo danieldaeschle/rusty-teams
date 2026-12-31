@@ -23,6 +23,7 @@ use crate::inline_image::{InlineFormat, image_dimensions, sniff_inline_format};
 pub use crate::outgoing::{InlineImage, OutgoingFile, OutgoingImage};
 use crate::remote_image::{RemoteImage, image_source};
 use crate::theme;
+use crate::views::image_memory::preview as scaled_preview;
 
 pub const MAX_ATTACHMENTS: usize = 10;
 /// Teams on the web sends a GIF over 20 MiB as a file and shrinks a larger pasted picture first.
@@ -268,12 +269,19 @@ pub enum PreviewImage {
         dimensions: Option<(u32, u32)>,
     },
     Remote(RemoteImage),
+    /// A picture of the edited message, from the app's picture cache.
+    Sent {
+        path: PathBuf,
+        dimensions: Option<(u32, u32)>,
+    },
 }
 
 impl PreviewImage {
     fn dimensions(&self) -> Option<(u32, u32)> {
         match self {
-            PreviewImage::Inline { dimensions, .. } => *dimensions,
+            PreviewImage::Inline { dimensions, .. } | PreviewImage::Sent { dimensions, .. } => {
+                *dimensions
+            }
             PreviewImage::Remote(remote) => Some((remote.width, remote.height)),
         }
     }
@@ -1320,6 +1328,7 @@ pub fn inline_preview(
             let source = match preview {
                 PreviewImage::Inline { image, .. } => ImageSource::from(image),
                 PreviewImage::Remote(remote) => image_source(&remote.url),
+                PreviewImage::Sent { path, .. } => scaled_preview(path),
             };
             frame.child(
                 img(source)

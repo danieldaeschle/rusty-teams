@@ -57,6 +57,15 @@ pub struct EditPreview {
     pub scheduled: Option<DateTime<Utc>>,
     /// The edit shows the subject field of a channel post and saves its value.
     pub post: bool,
+    pub kept: KeptAttachments,
+}
+
+/// What a sent message has beside its text when it is edited.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeptAttachments {
+    /// The URLs of the pictures that went into the text. One that is gone from there is removed.
+    pub placed: Vec<String>,
+    pub files: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,9 +161,9 @@ impl Outgoing {
                 Some(OutgoingImage::Inline(inline)) => {
                     uploaded += 1;
                     let alt = inline.alt.as_deref().map(teams_core::escape_html);
-                    let alt = alt.map(|alt| format!("alt=\"{alt}\" ")).unwrap_or_default();
+                    let alt = alt.map(|alt| format!(" alt=\"{alt}\"")).unwrap_or_default();
                     html.push_str(&format!(
-                        "<img {alt}src=\"../hostedContents/{uploaded}/$value\">"
+                        "<img src=\"../hostedContents/{uploaded}/$value\"{alt}>"
                     ));
                 }
                 Some(OutgoingImage::Remote(remote)) => html.push_str(&remote.html()),
@@ -196,6 +205,16 @@ impl Outgoing {
                 .map(|file| file.reference.clone())
                 .collect(),
             new_file_count: 0,
+            placed_pictures: (self.edit.as_ref())
+                .map(|edit| {
+                    // The local copy has an added GIF before Teams does.
+                    let linked = self.images.iter().filter_map(|image| match image {
+                        OutgoingImage::Remote(remote) => Some(remote.url.clone()),
+                        OutgoingImage::Inline(_) => None,
+                    });
+                    edit.kept.placed.iter().cloned().chain(linked).collect()
+                })
+                .unwrap_or_default(),
             links_json: self.link_preview.as_ref().map(LinkPreview::links_json),
             share_in_main: self.share_in_main,
             client_message_id: None,

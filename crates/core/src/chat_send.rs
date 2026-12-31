@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use graph::{FileReference, HostedImage, MessageExtras, OutgoingMention};
 use serde_json::{Value, json};
 
+use crate::emoticon_tags::CUSTOM_ITEMTYPE;
 use crate::engine::SyncEngine;
 use crate::error::{Error, Result};
 use crate::markdown::escape_html;
@@ -158,6 +159,23 @@ pub fn with_ams_images(html: &str, uploaded: &[AmsImage]) -> String {
             Some((start, end)) => body.replace_range(start..end, &tag),
             None => body.push_str(&format!("<p>{tag}</p>")),
         }
+    }
+    body
+}
+
+/// [`graph_picture_as_ams`] for each picture inside an edited text.
+pub(crate) fn graph_pictures_as_ams(html: &str) -> String {
+    let mut parts = html.split("<img ");
+    let mut body = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (tag, after) = part.split_at(part.find('>').map_or(part.len(), |end| end + 1));
+        let tag = format!("<img {tag}");
+        if tag.contains("schema.skype.com/Emoji") || tag.contains(CUSTOM_ITEMTYPE) {
+            body.push_str(&tag);
+        } else {
+            body.push_str(&graph_picture_as_ams(&tag));
+        }
+        body.push_str(after);
     }
     body
 }
@@ -327,6 +345,14 @@ mod tests {
         assert!(graph_picture_as_ams(&alt).ends_with("alt=\"a &gt; b\"></p>"));
         let teams = "<p><img src=\"https://eu-api.asm.skype.com/v1/objects/0-a/views/imgo\"></p>";
         assert_eq!(graph_picture_as_ams(teams), teams);
+        let emoji = format!("<img itemtype=\"{CUSTOM_ITEMTYPE}\" src=\"https://e.example/x\">");
+        let text = format!("<p>above</p>{emoji}{media}<p>below</p>{media}");
+        let written = graph_pictures_as_ams(&text);
+        let picture = graph_picture_as_ams(&media);
+        assert_eq!(
+            written,
+            format!("<p>above</p>{emoji}{picture}<p>below</p>{picture}")
+        );
     }
 
     #[test]
