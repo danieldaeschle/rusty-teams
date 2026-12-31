@@ -11,6 +11,7 @@ use gpui_kit::*;
 use store::ChannelTabRecord;
 use teams_core::channel_tab_link;
 
+use crate::spoken::{SpokenControl as _, counted};
 use crate::theme;
 use crate::widgets::{icon, menu_icon};
 use app_base::ui_locale::tr;
@@ -137,6 +138,11 @@ pub fn tab_label(
     };
     h_flex()
         .id(id)
+        .aria_label(text.to_owned())
+        .map(|tab| match external {
+            true => tab.role(Role::Link),
+            false => tab.role(Role::Tab).aria_selected(active),
+        })
         .relative()
         .h_full()
         .flex_none()
@@ -152,7 +158,7 @@ pub fn tab_label(
         })
         .text_color(color)
         .hover(|tab| tab.text_color(theme::text()))
-        .on_click(move |_, window, cx| on_click(window, cx))
+        .on_press(move |_, window, cx| on_click(window, cx))
         .child(text.to_owned())
         .when(external, |tab| {
             tab.child(icon(
@@ -179,6 +185,15 @@ fn header_tab_row() -> Div {
     h_flex().h_full().gap(px(TAB_GAP)).items_center()
 }
 
+/// The tabs that always show.
+fn built_in_tab_row() -> Stateful<Div> {
+    header_tab_row()
+        .id("built-in-tabs")
+        .role(Role::TabList)
+        .relative()
+        .flex_none()
+}
+
 fn overflow_button(hidden: &[(usize, String)], actions: &TabBarActions) -> impl IntoElement {
     let entries = hidden.to_vec();
     let open = actions.open.clone();
@@ -188,6 +203,7 @@ fn overflow_button(hidden: &[(usize, String)], actions: &TabBarActions) -> impl 
         .ghost()
         .compact()
         .label(format!("+{}", hidden.len()))
+        .accessibility_label(counted(&tr("calls.organizer.more"), hidden.len()))
         .dropdown_menu(move |menu, window, cx| {
             entries.iter().fold(menu, |menu, (index, name)| {
                 let (open, index) = (open.clone(), *index);
@@ -300,9 +316,7 @@ pub fn render_tab_bar(
     );
     header_tab_row()
         .child(
-            header_tab_row()
-                .relative()
-                .flex_none()
+            built_in_tab_row()
                 .child(posts)
                 .child(shared)
                 .child(built_in_width),
@@ -376,9 +390,7 @@ pub fn render_chat_bar(
     });
     header_tab_row()
         .child(
-            header_tab_row()
-                .relative()
-                .flex_none()
+            built_in_tab_row()
                 .child(chat)
                 .child(shared)
                 .children(recap)
