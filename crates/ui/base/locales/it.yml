@@ -1505,6 +1505,10 @@ calls:
     rename_label: "Nome visualizzato"
     rename_new: "Nuovo nome"
     rename_note: "Il tuo nome originale continuerà a comparire in altre parti, come nel report presenze e nei luoghi in cui vengono visualizzate le informazioni del tuo profilo."
+    rename_allowed: "Le persone possono modificare il loro nome visualizzato"
+    rename_allowed_note: "Prima di condividere qualsiasi informazione, assicurati di verificare l'identità di tutti."
+    renamed_someone: "Qualcuno ha modificato il nome visualizzato"
+    renamed_someone_note: "Assicurati dell'identità di tutti prima di condividere informazioni sensibili."
     spotlight: Metti in evidenza
     spotlight_all: Metti in evidenza per tutti
     stop_spotlight: Interrompi messa in evidenza

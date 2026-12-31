@@ -472,3 +472,25 @@ fn the_own_name_can_be_changed_when_the_meeting_allows_it(cx: &mut TestAppContex
     node(&mut window.visual, "Group", "Annie (You) (Edited)");
     assert!(window.visual.debug_bounds(EDITED_MARK).is_some());
 }
+
+#[gpui_kit::test]
+fn a_meeting_with_changeable_names_says_so_until_it_is_closed(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut call = organized_meeting();
+    call.people_open = false;
+    let mut window = CallWindow::open(cx, call, 1700.);
+    window.apply(CallUpdate::Capability(MeetingCapability {
+        renaming: true,
+        ..Default::default()
+    }));
+    change(&mut window.visual, &window.app, |state, cx| {
+        state.check_meeting_alerts(Instant::now(), cx);
+    });
+    let text = "People can change their display name - \
+                Before sharing any info, make sure to check everyone's identity.";
+    let texts = read_texts(&mut window);
+    assert!(texts.iter().any(|read| read == text), "{texts:?}");
+    window.button("Learn more");
+    window.click("Close");
+    assert!(!read_texts(&mut window).iter().any(|read| read == text));
+}

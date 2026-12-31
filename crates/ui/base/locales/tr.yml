@@ -1505,6 +1505,10 @@ calls:
     rename_label: "Görünen ad"
     rename_new: "Yeni Ad"
     rename_note: "Özgün adınız katılım raporu ve profil bilgilerinizin gösterildiği yerler gibi başka yerlerde de görünmeye devam eder."
+    rename_allowed: "Kişiler, görünen adlarını değiştirebilir"
+    rename_allowed_note: "Herhangi bir bilgi paylaşmadan önce herkesin kimliğini kontrol edin."
+    renamed_someone: "Birisi görünen adını değiştirdi"
+    renamed_someone_note: "Hassas bilgileri paylaşmadan önce herkesin kimliğinden emin olun."
     spotlight: Öne çıkar
     spotlight_all: Herkes için öne çıkar
     stop_spotlight: Öne çıkarmayı durdur

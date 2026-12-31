@@ -17,7 +17,7 @@ use crate::theme;
 
 const NAME_LIMIT: usize = 100;
 pub const EDITED_MARK: &str = "call-edited-mark";
-const LEARN_MORE: &str = "https://aka.ms/edit-participant-name-documentation";
+pub(super) const RENAME_LEARN_MORE: &str = "https://aka.ms/edit-participant-name-documentation";
 
 /// "You", or the name you chose for this meeting.
 pub(super) fn own_name(model: &CallModel, limit: usize) -> String {
@@ -101,7 +101,7 @@ fn open_rename_dialog(app: &Entity<AppState>, window: &mut Window, cx: &mut App)
                                 .link()
                                 .label(tr("calls.organizer.rename_learn_more"))
                                 .on_click(|_, _, cx| {
-                                    app_ui_kit::render::hooks::open_link(LEARN_MORE, cx)
+                                    app_ui_kit::render::hooks::open_link(RENAME_LEARN_MORE, cx)
                                 }),
                         ),
                     )

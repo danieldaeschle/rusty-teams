@@ -412,6 +412,7 @@ impl AppState {
                 model.hand_alert.is_shown(),
                 model.spotlight_alert.shown(),
                 model.role_alert.shown(),
+                model.rename_alert.shown(),
                 model.lobby_mute.is_shown(),
             )
         };
@@ -427,6 +428,9 @@ impl AppState {
         model.spotlight_alert.step(spotlit, now);
         let role = model.own_role.filter(|_| model.is_live() && !model.lobby);
         model.role_alert.step(role, now);
+        let can_rename = model.is_live() && model.can_rename_self();
+        let renamed = model.own_renamed.is_some() || model.tiles.iter().any(|tile| tile.renamed);
+        model.rename_alert.step(can_rename, renamed, now);
         model.lobby_mute.step(now);
         if shown(model) != before {
             cx.notify();
@@ -449,6 +453,13 @@ impl AppState {
         let muted = !self.call_notifications_muted();
         if let Some(call) = self.call.as_mut() {
             call.notifications_muted = Some(muted);
+            cx.notify();
+        }
+    }
+
+    pub fn close_call_rename_alert(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.model.rename_alert.close();
             cx.notify();
         }
     }

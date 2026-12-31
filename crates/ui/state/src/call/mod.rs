@@ -48,6 +48,7 @@ pub use actions::{
     load_share_sound, load_video_quality,
 };
 pub use agenda::{AgendaRow, fetch_window, join_available, response_label};
+pub use app_call_model::meeting_alerts::RenameNews;
 pub use app_call_model::speaker_level::SpeakerLevel;
 pub use background::{
     BackgroundLibrary, BackgroundPick, default_cache_directory, demo_library, load_background,
