@@ -379,6 +379,13 @@ fn new_chat_item(state: &Entity<AppState>) -> PopupMenuItem {
         .on_click(move |_, _, cx| state.update(cx, |state, cx| state.start_new_chat(cx)))
 }
 
+pub(super) fn new_storyline_post_item(state: &Entity<AppState>) -> PopupMenuItem {
+    let state = state.clone();
+    PopupMenuItem::new(tr("sidebar.new_storyline_post"))
+        .icon(menu_icon(IconName::Pencil))
+        .on_click(move |_, _, cx| state.update(cx, |state, cx| state.open_new_storyline_post(cx)))
+}
+
 /// Teams are listed in their own tab, or below the chats in the combined view.
 fn lists_channels(tab: SidebarTab, state: &AppState) -> bool {
     match tab {
@@ -1148,8 +1155,12 @@ impl SidebarView {
             .rounded(px(8.))
             .accessibility_label(tr("sidebar.new_items"))
             .tooltip(tr("sidebar.new_items"))
-            .dropdown_menu(move |menu, _, _| {
+            .dropdown_menu(move |menu, _, cx| {
+                let show_storyline = state.read(cx).can_post_storyline();
                 menu.item(new_chat_item(&state))
+                    .when(show_storyline, |menu| {
+                        menu.item(new_storyline_post_item(&state))
+                    })
                     .item(new_section_item(&state, read_only))
             })
     }

@@ -4,7 +4,9 @@ use app_base::task_dialog::sdk::{HostContext, HostPage};
 use chatsvc::cards::task_url_allowed;
 use gpui_kit::*;
 use store::ChatRecord;
-use teams_core::{StorylinePolicy, entity_tab_link, is_notes_chat};
+use teams_core::{
+    NOTES_CHAT_ID, StorylinePolicy, entity_tab_link, entity_tab_link_with_sub_entity, is_notes_chat,
+};
 
 use crate::account_context::TeamsContext;
 use crate::app_state::{AppEvent, AppState};
@@ -28,6 +30,20 @@ pub fn is_self_chat(chat: &ChatRecord, me: Option<&Person>) -> bool {
             .members
             .iter()
             .all(|member| member.user_id.as_deref() == Some(me.user_id.as_str()))
+}
+
+pub fn can_post_storyline_policy(
+    me: Option<&Person>,
+    personal_account: bool,
+    active_guest_org: bool,
+    policy: StorylinePolicy,
+) -> bool {
+    !personal_account
+        && !active_guest_org
+        && me.is_some()
+        && policy.yammer_enabled
+        && policy.storyline_enabled
+        && policy.allow_storyline_post
 }
 
 pub fn can_show_storyline_tab(
@@ -60,9 +76,28 @@ pub fn can_show_storyline_tab(
     !directory.is_external(partner_id)
 }
 
+pub fn storyline_publisher_sub_entity_id(user_id: &str) -> String {
+    format!("type=custom,data=officeuserstorylinepublisher:{user_id}")
+}
+
 /// The tab in Teams itself, for a browser: the page of the tab works only inside Teams.
 pub fn storyline_link(chat_id: &str) -> String {
     entity_tab_link(chat_id, STORYLINE_APP_ID, STORYLINE_ENTITY_ID)
+}
+
+/// The Storyline tab deep link, optionally targeting a sub-entity.
+pub fn storyline_link_with_sub_entity(chat_id: &str, sub_entity_id: Option<&str>) -> String {
+    entity_tab_link_with_sub_entity(
+        chat_id,
+        STORYLINE_APP_ID,
+        STORYLINE_ENTITY_ID,
+        sub_entity_id,
+    )
+}
+
+/// The Storyline tab deep link targeting the publisher composer for the current user.
+pub fn storyline_compose_link(chat_id: &str, user_id: &str) -> String {
+    storyline_link_with_sub_entity(chat_id, Some(&storyline_publisher_sub_entity_id(user_id)))
 }
 
 /// The address that Teams web opens for the tab: the storyline of one person. The start page of the
@@ -93,6 +128,7 @@ pub async fn storyline_page(
     engine: Arc<Engine>,
     chat_id: &str,
     person_id: &str,
+    sub_entity_id: Option<String>,
 ) -> Option<StorylinePage> {
     let apps = match engine.user_apps().await {
         Ok(apps) => apps,
@@ -122,6 +158,7 @@ pub async fn storyline_page(
         dark: crate::theme::custom::is_dark(crate::theme::background_hex()),
         web_application_resource,
         tab: Some(STORYLINE_ENTITY_ID.to_owned()),
+        sub_entity_id,
     };
     let html = HostPage {
         task_url: &url,
@@ -134,8 +171,41 @@ pub async fn storyline_page(
 
 impl AppState {
     pub fn storyline_person(&self, chat_id: &str) -> Option<String> {
+        if is_notes_chat(chat_id) {
+            return self.directory.me.as_ref().map(|me| me.user_id.clone());
+        }
         let chat = self.sidebar.chats.iter().find(|chat| chat.id == chat_id)?;
         storyline_person(chat, self.directory.me.as_ref())
+    }
+
+    pub fn can_post_storyline(&self) -> bool {
+        can_post_storyline_policy(
+            self.directory.me.as_ref(),
+            self.mode.context == TeamsContext::Personal,
+            self.orgs.active_guest().is_some(),
+            self.storyline_policy,
+        )
+    }
+
+    pub fn open_new_storyline_post(&mut self, cx: &mut Context<Self>) {
+        if !self.can_post_storyline() {
+            return;
+        }
+        let Some(user_id) = self.directory.me.as_ref().map(|me| me.user_id.clone()) else {
+            return;
+        };
+        self.select(
+            crate::app_state::Selection::Chat(NOTES_CHAT_ID.to_owned()),
+            cx,
+        );
+        if cfg!(windows) {
+            cx.emit(AppEvent::OpenStoryline {
+                chat_id: NOTES_CHAT_ID.to_owned(),
+                sub_entity_id: Some(storyline_publisher_sub_entity_id(&user_id)),
+            });
+        } else {
+            app_base::open_link::open_url(cx, &storyline_compose_link(NOTES_CHAT_ID, &user_id));
+        }
     }
 
     pub fn can_show_storyline_tab(&self, chat_id: &str) -> bool {
@@ -412,5 +482,48 @@ mod tests {
             )
         );
         assert_eq!(page_url("../feed", "session-1"), None);
+    }
+
+    #[test]
+    fn new_storyline_post_requires_all_three_flags_and_work_account() {
+        let mine = me();
+        assert!(super::can_post_storyline_policy(
+            Some(&mine),
+            false,
+            false,
+            enabled()
+        ));
+        assert!(!super::can_post_storyline_policy(
+            None,
+            false,
+            false,
+            enabled()
+        ));
+        assert!(!super::can_post_storyline_policy(
+            Some(&mine),
+            true,
+            false,
+            enabled()
+        ));
+        assert!(!super::can_post_storyline_policy(
+            Some(&mine),
+            false,
+            true,
+            enabled()
+        ));
+        let mut no_post = enabled();
+        no_post.allow_storyline_post = false;
+        assert!(!super::can_post_storyline_policy(
+            Some(&mine),
+            false,
+            false,
+            no_post
+        ));
+        assert_eq!(
+            super::storyline_publisher_sub_entity_id("u-1"),
+            "type=custom,data=officeuserstorylinepublisher:u-1"
+        );
+        let link = super::storyline_compose_link("48:notes", "u-1");
+        assert!(link.contains("officeuserstorylinepublisher"));
     }
 }

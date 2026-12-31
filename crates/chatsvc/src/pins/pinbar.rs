@@ -216,7 +216,20 @@ pub fn change_tab_body(chat_id: &str, tab_id: &str, place: &TabPlace, operation:
 
 /// Deep link to an app's static tab inside a chat.
 pub fn entity_tab_link(chat_id: &str, app_id: &str, entity_id: &str) -> String {
-    let context = json!({"chatId": chat_id, "contextType": "chat"});
+    entity_tab_link_with_sub_entity(chat_id, app_id, entity_id, None)
+}
+
+/// Deep link to an app's static tab inside a chat, optionally targeting a sub-entity.
+pub fn entity_tab_link_with_sub_entity(
+    chat_id: &str,
+    app_id: &str,
+    entity_id: &str,
+    sub_entity_id: Option<&str>,
+) -> String {
+    let mut context = json!({"chatId": chat_id, "contextType": "chat"});
+    if let Some(sub_entity_id) = sub_entity_id {
+        context["subEntityId"] = json!(sub_entity_id);
+    }
     format!(
         "{ENTITY_LINK}/{}/{}?context={}",
         encode(app_id),
@@ -581,5 +594,18 @@ mod tests {
             pins.chat_pinbar("c").await,
             Err(Error::UnexpectedAnswer(_))
         ));
+    }
+
+    #[test]
+    fn entity_tab_link_with_sub_entity_encodes_sub_entity_in_context() {
+        let link = super::entity_tab_link_with_sub_entity(
+            "48:notes",
+            "app-1",
+            "storyline",
+            Some("type=custom,data=officeuserstorylinepublisher:u1"),
+        );
+        assert!(link.starts_with("https://teams.microsoft.com/l/entity/app-1/storyline?context="));
+        assert!(link.contains("subEntityId"));
+        assert!(link.contains("officeuserstorylinepublisher"));
     }
 }
