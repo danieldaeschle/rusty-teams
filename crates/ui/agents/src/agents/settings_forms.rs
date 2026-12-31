@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use agents::{AgentBackend, Environment, OutputFormat};
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_heading, read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::{
     ActiveTheme as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::Textarea,
+    input::{InputState, Textarea},
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
@@ -42,13 +43,16 @@ fn host_label() -> String {
     }
 }
 
+/// What is drawn around the control is read with it: its label, its hint and what is wrong.
 fn field(
     label: String,
     control: impl IntoElement,
     hint: Option<AnyElement>,
     problem: Option<String>,
-) -> Div {
+) -> Stateful<Div> {
     v_flex()
+        .id(SharedString::from(label.clone()))
+        .group_named(label.clone())
         .w_full()
         .gap(px(6.))
         .child(
@@ -61,32 +65,85 @@ fn field(
         .child(control)
         .children(hint)
         .children(problem.map(|problem| {
-            div()
+            read_news("problem", problem)
                 .text_size(theme::text_small())
                 .text_color(theme::red_soft())
-                .child(problem)
         }))
 }
 
+fn text_setting(
+    label: String,
+    state: &Entity<InputState>,
+    is_code: bool,
+    explanation: Option<String>,
+    problem: Option<String>,
+    cx: &App,
+) -> Stateful<Div> {
+    let input = text_field(&label, state, is_code, problem.is_some(), cx);
+    field(label, input, explanation.map(hint), problem)
+}
+
 fn hint(text: String) -> AnyElement {
-    div()
+    read_text("hint", text)
         .text_size(theme::text_caption())
         .text_color(theme::text_faint())
-        .child(text)
         .into_any_element()
 }
 
 fn warning(text: String) -> AnyElement {
-    div()
+    read_news("warning", text)
         .text_size(theme::text_small())
         .text_color(theme::amber())
-        .child(text)
         .into_any_element()
+}
+
+fn delete_button(id: &'static str) -> Stateful<Div> {
+    let label = tr("common.delete");
+    div()
+        .id(id)
+        .button_named(label.clone())
+        .cursor_pointer()
+        .text_size(theme::text_label())
+        .text_color(theme::red_soft())
+        .child(label)
+}
+
+/// The whole row is the switch, with its texts as name and description.
+fn switch_row(id: &'static str, title: String, detail: String, on: bool) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .role(Role::Switch)
+        .aria_label(title.clone())
+        .aria_description(detail.clone())
+        .aria_toggled(on.into())
+        .w_full()
+        .gap(px(12.))
+        .items_center()
+        .cursor_pointer()
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(theme::text_body())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_muted())
+                        .child(detail),
+                ),
+        )
+        .child(switch(on))
 }
 
 fn raised_button(id: &'static str, label: String) -> Stateful<Div> {
     h_flex()
         .id(id)
+        .button_named(label.clone())
         .h(px(32.))
         .px(px(12.))
         .items_center()
@@ -170,6 +227,7 @@ fn output_choices() -> [(String, OutputFormat); 4] {
 }
 
 fn back_row(title: String, cx: &mut Context<AgentsSettings>) -> Stateful<Div> {
+    let this = cx.entity();
     h_flex()
         .id("agents-back")
         .w_full()
@@ -181,8 +239,19 @@ fn back_row(title: String, cx: &mut Context<AgentsSettings>) -> Stateful<Div> {
         .cursor_pointer()
         .text_size(px(15.))
         .font_weight(FontWeight::BOLD)
-        .child(icon(IconName::ArrowLeft, 16., theme::text()))
-        .child(div().truncate().child(title))
+        .child(
+            div()
+                .id("agents-back-button")
+                .button_named(joined([
+                    tr("conversation.details.back"),
+                    tr("settings.nav.agents"),
+                ]))
+                .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                    this.update(cx, |this, cx| this.go_back(cx))
+                })
+                .child(icon(IconName::ArrowLeft, 16., theme::text())),
+        )
+        .child(read_heading("agents-back-title", title).truncate())
         .on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
 }
 
@@ -299,27 +368,32 @@ impl AgentsSettings {
         } else {
             current_model
         };
+        let asked = self.results_asked;
         let test_this = this.clone();
         let delete_this = this.clone();
         v_flex()
             .w_full()
             .child(back_row(profile.name.clone(), cx))
             .child(form([
-                field(
+                text_setting(
                     tr("agents.settings.name"),
-                    text_field(&form_state.name, false, false, cx),
+                    &form_state.name,
+                    false,
                     None,
                     None,
+                    cx,
                 )
                 .into_any_element(),
                 div()
                     .w_full()
                     .when(chat && shows_base, |slot| {
-                        slot.child(field(
+                        slot.child(text_setting(
                             tr("agents.settings.base_url"),
-                            text_field(&form_state.base_url, true, false, cx),
-                            Some(hint(tr("agents.settings.base_url_hint"))),
+                            &form_state.base_url,
+                            true,
+                            Some(tr("agents.settings.base_url_hint")),
                             None,
+                            cx,
                         ))
                     })
                     .into_any_element(),
@@ -337,26 +411,30 @@ impl AgentsSettings {
                 div()
                     .w_full()
                     .when(chat, |slot| {
-                        slot.child(field(
+                        slot.child(text_setting(
                             tr("agents.settings.model"),
-                            text_field(&form_state.model, true, model_problem.is_some(), cx),
-                            Some(hint(tr("agents.settings.model_hint"))),
-                            model_problem.clone(),
+                            &form_state.model,
+                            true,
+                            Some(tr("agents.settings.model_hint")),
+                            model_problem,
+                            cx,
                         ))
                     })
                     .into_any_element(),
                 div()
                     .w_full()
                     .when(chat, |slot| {
-                        slot.child(field(
+                        slot.child(text_setting(
                             tr("agents.settings.api_key"),
-                            text_field(&form_state.api_key, true, false, cx),
-                            Some(hint(if key_saved {
+                            &form_state.api_key,
+                            true,
+                            Some(if key_saved {
                                 tr("agents.settings.api_key_saved")
                             } else {
                                 tr("agents.settings.api_key_stored")
-                            })),
+                            }),
                             None,
+                            cx,
                         ))
                     })
                     .into_any_element(),
@@ -378,22 +456,26 @@ impl AgentsSettings {
                 div()
                     .w_full()
                     .when(!chat && named_distro, |slot| {
-                        slot.child(field(
+                        slot.child(text_setting(
                             tr("agents.settings.distro_name"),
-                            text_field(&form_state.distro, false, false, cx),
+                            &form_state.distro,
+                            false,
                             None,
                             None,
+                            cx,
                         ))
                     })
                     .into_any_element(),
                 div()
                     .w_full()
                     .when(!chat, |slot| {
-                        slot.child(field(
+                        slot.child(text_setting(
                             tr("agents.settings.command"),
-                            text_field(&form_state.command, true, command_problem.is_some(), cx),
-                            Some(hint(tr("agents.settings.command_hint"))),
+                            &form_state.command,
+                            true,
+                            Some(tr("agents.settings.command_hint")),
                             command_problem,
+                            cx,
                         ))
                     })
                     .into_any_element(),
@@ -418,22 +500,26 @@ impl AgentsSettings {
                 div()
                     .w_full()
                     .when(!chat, |slot| {
-                        slot.child(field(
+                        slot.child(text_setting(
                             tr("agents.settings.mcp_flag"),
-                            text_field(&form_state.mcp_flag, true, false, cx),
-                            Some(hint(tr("agents.settings.mcp_flag_hint"))),
+                            &form_state.mcp_flag,
+                            true,
+                            Some(tr("agents.settings.mcp_flag_hint")),
                             None,
+                            cx,
                         ))
                     })
                     .into_any_element(),
                 div()
                     .w_full()
                     .when(!chat, |slot| {
-                        slot.child(field(
+                        slot.child(text_setting(
                             tr("agents.run.open_session"),
-                            text_field(&form_state.open_session, true, open_problem.is_some(), cx),
-                            Some(hint(tr("agents.settings.open_session_hint"))),
+                            &form_state.open_session,
+                            true,
+                            Some(tr("agents.settings.open_session_hint")),
                             open_problem,
+                            cx,
                         ))
                     })
                     .into_any_element(),
@@ -442,31 +528,23 @@ impl AgentsSettings {
                     .gap(px(8.))
                     .items_center()
                     .child(
-                        raised_button("agent-test", tr("agents.settings.test")).on_click(
+                        raised_button("agent-test", tr("agents.settings.test")).on_press(
                             move |_, _, cx| test_this.update(cx, |this, cx| this.test_agent(cx)),
                         ),
                     )
                     .children(status.map(|(text, color)| {
-                        div()
+                        read_text(("agent-status", asked), text)
+                            .when(asked > 0, |status| status.aria_live_polite())
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
                             .text_size(theme::text_small())
                             .text_color(color)
-                            .child(text)
                     }))
                     .child(div().flex_1())
-                    .child(
-                        div()
-                            .id("agent-delete")
-                            .cursor_pointer()
-                            .text_size(theme::text_label())
-                            .text_color(theme::red_soft())
-                            .child(tr("common.delete"))
-                            .on_click(move |_, _, cx| {
-                                delete_this.update(cx, |this, cx| this.delete_agent(cx))
-                            }),
-                    )
+                    .child(delete_button("agent-delete").on_press(move |_, _, cx| {
+                        delete_this.update(cx, |this, cx| this.delete_agent(cx))
+                    }))
                     .into_any_element(),
             ]))
     }
@@ -522,6 +600,7 @@ impl AgentsSettings {
                     let this = this.clone();
                     div()
                         .id(*placeholder)
+                        .button_named(format!("{{{placeholder}}}"))
                         .px(px(6.))
                         .py(px(2.))
                         .rounded(px(6.))
@@ -532,7 +611,7 @@ impl AgentsSettings {
                         .text_size(theme::text_caption())
                         .text_color(theme::accent_text())
                         .child(format!("{{{placeholder}}}"))
-                        .on_click(move |_, window, cx| {
+                        .on_press(move |_, window, cx| {
                             this.update(cx, |this, cx| {
                                 this.insert_placeholder(placeholder, window, cx)
                             })
@@ -549,11 +628,13 @@ impl AgentsSettings {
                     .gap(px(8.))
                     .items_start()
                     .child(
-                        field(
+                        text_setting(
                             tr("agents.settings.label"),
-                            text_field(&form_state.label, false, false, cx),
+                            &form_state.label,
+                            false,
                             None,
                             None,
+                            cx,
                         )
                         .flex_1()
                         .min_w(px(0.)),
@@ -569,17 +650,20 @@ impl AgentsSettings {
                         .min_w(px(0.)),
                     )
                     .into_any_element(),
-                field(
+                text_setting(
                     tr("agents.start.working_dir"),
-                    text_field(&form_state.working_dir, true, false, cx),
-                    Some(hint(tr("agents.settings.working_dir_hint"))),
+                    &form_state.working_dir,
+                    true,
+                    Some(tr("agents.settings.working_dir_hint")),
                     None,
+                    cx,
                 )
                 .into_any_element(),
                 field(
                     tr("agents.settings.prompt"),
                     boxed(
                         Textarea::new(&form_state.prompt)
+                            .aria_label(tr("agents.settings.prompt"))
                             .appearance(false)
                             .bordered(false),
                         prompt_problem.is_some(),
@@ -589,55 +673,31 @@ impl AgentsSettings {
                     prompt_problem,
                 )
                 .into_any_element(),
-                h_flex()
-                    .id("action-ask-extra")
-                    .w_full()
-                    .gap(px(12.))
-                    .items_center()
-                    .cursor_pointer()
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(theme::text_body())
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(tr("agents.settings.ask_extra")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(theme::text_small())
-                                    .text_color(theme::text_muted())
-                                    .child(tr("agents.settings.ask_extra_detail")),
-                            ),
-                    )
-                    .child(switch(ask))
-                    .on_click(move |_, _, cx| {
-                        ask_this.update(cx, |this, cx| this.set_ask_extra(!ask, cx))
-                    })
-                    .into_any_element(),
-                field(
+                switch_row(
+                    "action-ask-extra",
+                    tr("agents.settings.ask_extra"),
+                    tr("agents.settings.ask_extra_detail"),
+                    ask,
+                )
+                .on_press(move |_, _, cx| {
+                    ask_this.update(cx, |this, cx| this.set_ask_extra(!ask, cx))
+                })
+                .into_any_element(),
+                text_setting(
                     tr("agents.settings.extra_args"),
-                    text_field(&form_state.extra_args, true, args_problem.is_some(), cx),
-                    Some(hint(tr("agents.settings.extra_args_hint"))),
+                    &form_state.extra_args,
+                    true,
+                    Some(tr("agents.settings.extra_args_hint")),
                     args_problem,
+                    cx,
                 )
                 .into_any_element(),
                 h_flex()
                     .w_full()
                     .justify_end()
-                    .child(
-                        div()
-                            .id("action-delete")
-                            .cursor_pointer()
-                            .text_size(theme::text_label())
-                            .text_color(theme::red_soft())
-                            .child(tr("common.delete"))
-                            .on_click(move |_, _, cx| {
-                                delete_this.update(cx, |this, cx| this.delete_action(cx))
-                            }),
-                    )
+                    .child(delete_button("action-delete").on_press(move |_, _, cx| {
+                        delete_this.update(cx, |this, cx| this.delete_action(cx))
+                    }))
                     .into_any_element(),
             ]))
     }
@@ -653,11 +713,13 @@ impl AgentsSettings {
             .w_full()
             .child(back_row(tr("agents.settings.session_folder"), cx))
             .child(form([
-                field(
+                text_setting(
                     tr("agents.settings.session_folder"),
-                    text_field(&form_state.path, true, false, cx),
-                    Some(hint(tr("agents.settings.session_folder_hint"))),
+                    &form_state.path,
+                    true,
+                    Some(tr("agents.settings.session_folder_hint")),
                     None,
+                    cx,
                 )
                 .into_any_element(),
                 h_flex()
@@ -682,35 +744,17 @@ impl AgentsSettings {
 }
 
 pub(super) fn resume_toggle(resume: bool, settings: Entity<AgentsSettings>) -> Stateful<Div> {
-    h_flex()
-        .id("resume-interrupted-runs")
-        .w_full()
-        .px(px(PAGE_PADDING))
-        .pt(px(16.))
-        .gap(px(12.))
-        .items_center()
-        .cursor_pointer()
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(theme::text_body())
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr("agents.settings.resume")),
-                )
-                .child(
-                    div()
-                        .text_size(theme::text_small())
-                        .text_color(theme::text_muted())
-                        .child(tr("agents.settings.resume_detail")),
-                ),
-        )
-        .child(switch(resume))
-        .on_click(move |_, _, cx| {
-            settings.update(cx, |this, cx| this.set_resume_interrupted_runs(!resume, cx))
-        })
+    switch_row(
+        "resume-interrupted-runs",
+        tr("agents.settings.resume"),
+        tr("agents.settings.resume_detail"),
+        resume,
+    )
+    .px(px(PAGE_PADDING))
+    .pt(px(16.))
+    .on_press(move |_, _, cx| {
+        settings.update(cx, |this, cx| this.set_resume_interrupted_runs(!resume, cx))
+    })
 }
 
 #[cfg(test)]

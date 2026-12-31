@@ -1,4 +1,5 @@
 use agents::{AgentAction, AgentBackend, AgentProfile, Environment, OutputFormat};
+use app_ui_kit::spoken::{SpokenControl as _, announcement, counted, joined, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -75,9 +76,11 @@ pub struct AgentsSettings {
     pub(super) folder_form: Option<FolderForm>,
     pub(super) probe: Probe,
     pub(super) models: Vec<String>,
-    models_request: u64,
+    probe_request: u64,
     pub(super) found: Vec<agents::CliHit>,
     scanned: bool,
+    /// How often the user asked for a scan or a test on this page: each result is said.
+    pub(super) results_asked: usize,
     form_subscriptions: Vec<Subscription>,
     _runs_subscription: Subscription,
 }
@@ -118,23 +121,32 @@ impl AgentsSettings {
             folder_form: None,
             probe: Probe::Idle,
             models: Vec::new(),
-            models_request: 0,
+            probe_request: 0,
             found: Vec::new(),
             scanned: false,
+            results_asked: 0,
             form_subscriptions: Vec::new(),
             _runs_subscription: subscription,
         }
     }
 
+    /// What was said already is not said again. A test that still runs says its result later.
+    pub fn forget_results(&mut self) {
+        if self.probe != Probe::Running {
+            self.results_asked = 0;
+        }
+    }
+
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
         self.page = Page::List;
+        self.results_asked = 0;
         self.agent_form = None;
         self.action_form = None;
         self.folder_form = None;
         self.form_subscriptions.clear();
         self.probe = Probe::Idle;
         self.models.clear();
-        self.models_request += 1;
+        self.probe_request += 1;
         cx.notify();
     }
 
@@ -219,6 +231,7 @@ impl AgentsSettings {
         self.form_subscriptions
             .push(cx.subscribe(input, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Blur) {
+                    this.forget_results();
                     this.commit_agent(cx);
                     this.refresh_models(cx);
                 }
@@ -343,8 +356,8 @@ impl AgentsSettings {
         if !profile.is_chat() {
             return;
         }
-        self.models_request += 1;
-        let ticket = self.models_request;
+        self.probe_request += 1;
+        let ticket = self.probe_request;
         self.probe = Probe::Running;
         cx.notify();
         let receiver = runtime::spawn(async move {
@@ -356,7 +369,7 @@ impl AgentsSettings {
                 .await
                 .unwrap_or_else(|_| Err(tr("state.cancelled")));
             this.update(cx, |this, cx| {
-                if this.models_request != ticket {
+                if this.probe_request != ticket {
                     return;
                 }
                 match result {
@@ -444,6 +457,7 @@ impl AgentsSettings {
             )
         });
         self.probe = Probe::Idle;
+        self.probe_request += 1;
     }
 
     pub(super) fn set_output(&mut self, output: OutputFormat, cx: &mut Context<Self>) {
@@ -475,6 +489,7 @@ impl AgentsSettings {
     pub(super) fn rescan(&mut self, cx: &mut Context<Self>) {
         self.found = agents::scan_clis();
         self.scanned = true;
+        self.results_asked += 1;
         cx.notify();
     }
 
@@ -589,14 +604,10 @@ impl AgentsSettings {
         self.go_back(cx);
     }
 
-    fn delete_folder(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn delete_folder(&mut self, deleted: &str, cx: &mut Context<Self>) {
         self.runs.update(cx, |runs, cx| {
             runs.update_settings(
-                |settings| {
-                    if index < settings.session_folders.len() {
-                        settings.session_folders.remove(index);
-                    }
-                },
+                |settings| settings.session_folders.retain(|folder| folder != deleted),
                 cx,
             )
         });
@@ -616,6 +627,7 @@ impl AgentsSettings {
     }
 
     pub(super) fn test_agent(&mut self, cx: &mut Context<Self>) {
+        self.results_asked += 1;
         let Some(profile) = self.current_agent(cx) else {
             return;
         };
@@ -628,6 +640,8 @@ impl AgentsSettings {
             cx.notify();
             return;
         }
+        self.probe_request += 1;
+        let ticket = self.probe_request;
         self.probe = Probe::Running;
         cx.notify();
         let invocation = agents::version_check_invocation(&profile);
@@ -636,16 +650,22 @@ impl AgentsSettings {
             let result = receiver
                 .await
                 .unwrap_or_else(|_| Err(tr("state.cancelled")));
-            this.update(cx, |this, cx| {
-                this.probe = match result {
-                    Ok(line) => Probe::Found(line),
-                    Err(error) => Probe::Missing(localize_agent_message(&error)),
-                };
-                cx.notify();
-            })
-            .ok();
+            this.update(cx, |this, cx| this.finish_test(ticket, result, cx))
+                .ok();
         })
         .detach();
+    }
+
+    /// A result that comes after the user went on to another agent is dropped.
+    fn finish_test(&mut self, ticket: u64, result: Result<String, String>, cx: &mut Context<Self>) {
+        if self.probe_request != ticket {
+            return;
+        }
+        self.probe = match result {
+            Ok(line) => Probe::Found(line),
+            Err(error) => Probe::Missing(localize_agent_message(&error)),
+        };
+        cx.notify();
     }
 
     pub(super) fn current_agent(&self, cx: &App) -> Option<AgentProfile> {
@@ -720,11 +740,17 @@ impl AgentsSettings {
         self.open_action(&id, window, cx);
     }
 
-    fn move_action(&mut self, index: usize, up: bool, cx: &mut Context<Self>) {
+    fn move_action(&mut self, moved: &str, up: bool, cx: &mut Context<Self>) {
         self.runs.update(cx, |runs, cx| {
             runs.update_settings(
                 |settings| {
-                    move_item(&mut settings.actions, index, up);
+                    let index = settings
+                        .actions
+                        .iter()
+                        .position(|action| action.id == moved);
+                    if let Some(index) = index {
+                        move_item(&mut settings.actions, index, up);
+                    }
                 },
                 cx,
             )
@@ -824,8 +850,9 @@ fn write_with_entry(
     }
 }
 
+/// A screen reader reads the texts as the name of the row, beside the buttons in it.
 fn list_row(
-    id: (&'static str, usize),
+    id: impl Into<ElementId>,
     leading: Option<AnyElement>,
     title: String,
     detail: String,
@@ -833,6 +860,11 @@ fn list_row(
 ) -> Stateful<Div> {
     h_flex()
         .id(id)
+        .group_named(joined([
+            title.clone(),
+            detail.clone(),
+            mono.clone().unwrap_or_default(),
+        ]))
         .w_full()
         .px(px(12.))
         .py(px(8.))
@@ -870,9 +902,23 @@ fn list_row(
         )
 }
 
-fn small_button(id: (&'static str, usize), name: IconName, enabled: bool) -> Stateful<Div> {
+/// Goes with the action when the order changes. A settings file edited by hand can use an id twice.
+fn action_row_id(actions: &[AgentAction], index: usize) -> ElementId {
+    let id = &actions[index].id;
+    let earlier = actions[..index].iter().filter(|action| &action.id == id);
+    (ElementId::from(("action-row", earlier.count())), id.clone()).into()
+}
+
+fn small_button(
+    id: impl Into<ElementId>,
+    label: String,
+    name: IconName,
+    enabled: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
+        .button_named(label)
+        .aria_disabled(!enabled)
         .size(px(28.))
         .flex()
         .flex_none()
@@ -950,13 +996,15 @@ impl AgentsSettings {
                 },
                 agent.is_command().then(|| agent.command.clone()),
             )
-            .on_click(move |_, window, cx| {
+            .on_press(move |_, window, cx| {
                 open.update(cx, |this, cx| this.open_agent(&id, window, cx))
             })
         });
         let action_rows = settings.actions.iter().enumerate().map(|(index, action)| {
             let (open, id) = (cx.entity(), action.id.clone());
             let (up, down) = (cx.entity(), cx.entity());
+            let (raised, lowered) = (action.id.clone(), action.id.clone());
+            let label = super::display_action_label(&action.label);
             let agent_name = settings
                 .agents
                 .iter()
@@ -964,35 +1012,40 @@ impl AgentsSettings {
                 .map(|agent| agent.name.clone())
                 .unwrap_or_else(|| tr("agents.settings.unknown_agent"));
             list_row(
-                ("action-row", index),
+                action_row_id(&settings.actions, index),
                 None,
-                super::display_action_label(&action.label),
+                label.clone(),
                 format!("{agent_name} - {}", action.working_dir),
                 None,
             )
-            .on_click(move |_, window, cx| {
+            .on_press(move |_, window, cx| {
                 open.update(cx, |this, cx| this.open_action(&id, window, cx))
             })
             .child(
                 h_flex()
                     .flex_none()
                     .child(
-                        small_button(("action-up", index), IconName::ArrowUp, index > 0).on_click(
-                            move |_, _, cx| {
-                                cx.stop_propagation();
-                                up.update(cx, |this, cx| this.move_action(index, true, cx))
-                            },
-                        ),
+                        small_button(
+                            "action-up",
+                            joined([tr("sidebar.move_up"), label.clone()]),
+                            IconName::ArrowUp,
+                            index > 0,
+                        )
+                        .on_press(move |_, _, cx| {
+                            cx.stop_propagation();
+                            up.update(cx, |this, cx| this.move_action(&raised, true, cx))
+                        }),
                     )
                     .child(
                         small_button(
-                            ("action-down", index),
+                            "action-down",
+                            joined([tr("sidebar.move_down"), label.clone()]),
                             IconName::ArrowDown,
                             index + 1 < action_count,
                         )
-                        .on_click(move |_, _, cx| {
+                        .on_press(move |_, _, cx| {
                             cx.stop_propagation();
-                            down.update(cx, |this, cx| this.move_action(index, false, cx))
+                            down.update(cx, |this, cx| this.move_action(&lowered, false, cx))
                         }),
                     ),
             )
@@ -1012,7 +1065,7 @@ impl AgentsSettings {
             .enumerate()
             .map(|(index, folder)| {
                 let (open, delete) = (cx.entity(), cx.entity());
-                let original = folder.clone();
+                let (original, deleted) = (folder.clone(), folder.clone());
                 list_row(
                     ("session-folder", index),
                     None,
@@ -1020,20 +1073,24 @@ impl AgentsSettings {
                     format!("{}/sessions", folder.trim_end_matches(['/', '\\'])),
                     None,
                 )
-                .on_click(move |_, window, cx| {
+                .on_press(move |_, window, cx| {
                     let original = Some(original.clone());
                     open.update(cx, |this, cx| this.open_folder(original, window, cx))
                 })
                 .child(
-                    small_button(("session-folder-delete", index), IconName::Trash, true).on_click(
-                        move |event, _, cx| {
-                            cx.stop_propagation();
-                            // A second click would delete the row that moved under the pointer.
-                            if event.click_count() == 1 {
-                                delete.update(cx, |this, cx| this.delete_folder(index, cx))
-                            }
-                        },
-                    ),
+                    small_button(
+                        ("session-folder-delete", index),
+                        joined([tr("common.delete"), folder.clone()]),
+                        IconName::Trash,
+                        true,
+                    )
+                    .on_press(move |event, _, cx| {
+                        cx.stop_propagation();
+                        // A second click would delete the row that moved under the pointer.
+                        if event.click_count() == 1 {
+                            delete.update(cx, |this, cx| this.delete_folder(&deleted, cx))
+                        }
+                    }),
                 )
             });
         let write_entries = write_with_entries(&settings, &this);
@@ -1051,12 +1108,21 @@ impl AgentsSettings {
             .child(
                 Button::new(("add-found", index))
                     .link()
+                    .accessibility_label(joined([tr("common.add"), hit.profile.name.clone()]))
                     .label(tr("common.add"))
                     .on_click(move |_, window, cx| {
                         let profile = profile.clone();
                         this.update(cx, |this, cx| this.add_agent(profile, window, cx))
                     }),
             )
+        });
+        let scan_result = (self.results_asked > 0).then(|| {
+            let names = joined(found.iter().map(|hit| hit.profile.name.clone()));
+            let result = match names.is_empty() {
+                true => tr("agents.settings.no_cli_found"),
+                false => counted(&tr("agents.settings.on_this_computer"), names),
+            };
+            announcement(("scan-result", self.results_asked), result)
         });
         let on_computer = tr("agents.settings.on_this_computer");
         let agents_header = tr("agents.settings.agents_header");
@@ -1073,16 +1139,16 @@ impl AgentsSettings {
                         .into_any_element(),
                 ),
             ))
+            .children(scan_result)
             .child(v_flex().w_full().px(px(8.)).children(found_rows).when(
                 found.is_empty(),
                 |rows| {
                     rows.child(
-                        div()
+                        read_text("no-cli-found", tr("agents.settings.no_cli_found"))
                             .px(px(12.))
                             .py(px(8.))
                             .text_size(theme::text_small())
-                            .text_color(theme::text_muted())
-                            .child(tr("agents.settings.no_cli_found")),
+                            .text_color(theme::text_muted()),
                     )
                 },
             ))
@@ -1105,16 +1171,20 @@ impl AgentsSettings {
             ))
             .child(
                 v_flex().w_full().px(px(8.)).children(folder_rows).child(
-                    div()
-                        .px(px(12.))
-                        .py(px(8.))
-                        .text_size(theme::text_small())
-                        .text_color(theme::text_muted())
-                        .child(tr("agents.settings.session_folders_hint")),
+                    read_text(
+                        "session-folders-hint",
+                        tr("agents.settings.session_folders_hint"),
+                    )
+                    .px(px(12.))
+                    .py(px(8.))
+                    .text_size(theme::text_small())
+                    .text_color(theme::text_muted()),
                 ),
             )
             .child(
                 v_flex()
+                    .id("write-with-field")
+                    .group_named(tr("agents.settings.write_with"))
                     .w_full()
                     .px(px(PAGE_PADDING))
                     .pt(px(16.))
@@ -1126,24 +1196,22 @@ impl AgentsSettings {
                             .child(tr("agents.settings.write_with")),
                     )
                     .child(
-                        div()
+                        read_text("rewrite-hint", tr("agents.settings.rewrite_hint"))
                             .text_size(theme::text_small())
-                            .text_color(theme::text_muted())
-                            .child(tr("agents.settings.rewrite_hint")),
+                            .text_color(theme::text_muted()),
                     )
                     .child(dropdown("write-with", write_label, write_entries)),
             )
             .child(resume_toggle(settings.resume_interrupted_runs, this))
             .child(
-                div()
+                read_text("agents-note", tr("agents.settings.note"))
                     .w_full()
                     .px(px(PAGE_PADDING))
                     .pt(px(16.))
                     .pb(px(16.))
                     .text_size(theme::text_small())
                     .line_height(relative(1.5))
-                    .text_color(theme::text_faint())
-                    .child(tr("agents.settings.note")),
+                    .text_color(theme::text_faint()),
             )
     }
 }
@@ -1161,7 +1229,46 @@ impl Render for AgentsSettings {
 
 #[cfg(test)]
 mod tests {
-    use super::{move_item, unique_id};
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+    use store::Store;
+
+    use super::{AgentsSettings, Probe, move_item, unique_id};
+    use crate::agents::AgentRuns;
+    use crate::app_state::{AppState, Mode};
+
+    fn settings_page(cx: &mut TestAppContext) -> Entity<AgentsSettings> {
+        let store = Arc::new(Store::open_in_memory().expect("in-memory store"));
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let runs = cx.new(|cx| AgentRuns::new(app, cx));
+        cx.new(|cx| AgentsSettings::new(runs, cx))
+    }
+
+    #[gpui_kit::test]
+    fn a_result_for_the_agent_before_is_dropped(cx: &mut TestAppContext) {
+        settings_page(cx).update(cx, |page, cx| {
+            let ticket = page.probe_request;
+            page.go_back(cx);
+            page.finish_test(ticket, Ok("claude 2.0".into()), cx);
+            assert!(page.probe == Probe::Idle);
+            page.finish_test(page.probe_request, Ok("codex 1.0".into()), cx);
+            assert!(page.probe == Probe::Found("codex 1.0".into()));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_test_that_runs_is_still_said(cx: &mut TestAppContext) {
+        settings_page(cx).update(cx, |page, _| {
+            page.results_asked = 1;
+            page.probe = Probe::Running;
+            page.forget_results();
+            assert_eq!(page.results_asked, 1);
+            page.probe = Probe::Found("12 models".into());
+            page.forget_results();
+            assert_eq!(page.results_asked, 0);
+        });
+    }
 
     #[test]
     fn ids_get_a_numeric_suffix_when_taken() {

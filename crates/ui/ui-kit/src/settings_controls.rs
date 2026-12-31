@@ -12,6 +12,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::spoken::read_heading;
 use crate::theme;
 
 pub const PAGE_PADDING: f32 = 20.;
@@ -60,7 +61,14 @@ pub fn hint(text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-pub fn text_field(state: &Entity<InputState>, mono: bool, invalid: bool, cx: &App) -> Div {
+/// `name` is what a screen reader calls the field.
+pub fn text_field(
+    name: &str,
+    state: &Entity<InputState>,
+    mono: bool,
+    invalid: bool,
+    cx: &App,
+) -> Div {
     div()
         .w_full()
         .h(px(FIELD_HEIGHT))
@@ -81,7 +89,12 @@ pub fn text_field(state: &Entity<InputState>, mono: bool, invalid: bool, cx: &Ap
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_size(px(MONO_SIZE))
         })
-        .child(Input::new(state).appearance(false).bordered(false))
+        .child(
+            Input::new(state)
+                .aria_label(name.to_owned())
+                .appearance(false)
+                .bordered(false),
+        )
 }
 
 pub fn boxed(content: impl IntoElement, invalid: bool, cx: &App) -> Div {
@@ -166,6 +179,6 @@ pub fn section_header(title: String, trailing: Option<AnyElement>) -> Div {
         .text_size(theme::text_caption())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text_faint())
-        .child(div().min_w_0().child(title))
+        .child(read_heading(title.clone(), title).min_w_0())
         .children(trailing.map(|trailing| div().flex_none().child(trailing)))
 }
