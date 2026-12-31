@@ -1,4 +1,4 @@
-use app_ui_kit::copied::{copied_news, copy_at_button, is_copied};
+use app_ui_kit::copied::CopyButton;
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::tooltip::Tooltip;
@@ -60,9 +60,9 @@ pub(super) fn code_block_view(
     };
     let last_number = block.start_line + lines.len().saturating_sub(1);
     let gutter_width = last_number.to_string().len() as f32 * GUTTER_DIGIT_WIDTH;
-    let code = block.code.clone();
     let copy_id = format!("{id}-copy");
-    let copy_symbol = match is_copied(&copy_id) {
+    let copy = CopyButton::new(copy_id.clone(), block.code.clone());
+    let copy_symbol = match copy.is_copied() {
         true => IconName::Check,
         false => IconName::Copy,
     };
@@ -86,10 +86,10 @@ pub(super) fn code_block_view(
                 .text_size(theme::text_caption())
                 .text_color(theme::text_muted())
                 .child(block.language.clone().unwrap_or_default())
-                .children(copied_news(&copy_id))
+                .children(copy.news())
                 .child(
                     div()
-                        .id(ElementId::Name(copy_id.clone().into()))
+                        .id(ElementId::Name(copy_id.into()))
                         .cursor_pointer()
                         .p(px(2.))
                         .rounded(px(4.))
@@ -101,7 +101,7 @@ pub(super) fn code_block_view(
                             if app_ui_kit::copy_guard::refused(cx) {
                                 return;
                             }
-                            copy_at_button(&copy_id, code.clone(), cx);
+                            copy.copy(cx);
                         })
                         .child(icon(copy_symbol, COPY_ICON_SIZE, theme::text_muted())),
                 ),

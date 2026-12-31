@@ -12,7 +12,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::copied::{copied_news, copy_at_button, copy_label};
+use crate::copied::CopyButton;
 use crate::settings_search::marked;
 use crate::spoken::SpokenControl as _;
 use crate::theme;
@@ -343,24 +343,14 @@ pub fn text_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> 
         .child(label)
 }
 
-/// Copies the text, if there is one, and says so.
-pub fn copy_button(
-    id: &'static str,
-    label: String,
-    text: impl Fn(&App) -> Option<String> + 'static,
-) -> Div {
-    div()
-        .flex_none()
-        .child(
-            text_button(id, copy_label(id, label.clone()))
-                .aria_label(label)
-                .on_press(move |_, _, cx| {
-                    if let Some(text) = text(cx) {
-                        copy_at_button(id, text, cx);
-                    }
-                }),
-        )
-        .children(copied_news(id))
+/// Copies the text and says so.
+pub fn copy_button(id: &'static str, label: String, text: String) -> Div {
+    let copy = CopyButton::new(id, text);
+    div().flex_none().children(copy.news()).child(
+        text_button(id, copy.label(label.clone()))
+            .aria_label(label)
+            .on_press(move |_, _, cx| copy.copy(cx)),
+    )
 }
 
 pub fn select_selector(id: &str) -> String {

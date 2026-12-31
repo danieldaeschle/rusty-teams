@@ -179,7 +179,7 @@ pub fn render_accounts(
     cx: &App,
 ) -> Div {
     let accounts = calendar_state.read(cx).calendar_accounts();
-    let pending = calendar_state.read(cx).google_connect_pending().is_some();
+    let pending = calendar_state.read(cx).google_connect_pending();
     let mut body = v_flex()
         .w_full()
         .child(caption(tr("settings.calendar.section_google")));
@@ -242,7 +242,7 @@ pub fn render_accounts(
 fn connect_row(
     calendar_state: &Entity<CalendarState>,
     connected: bool,
-    pending: bool,
+    pending: Option<&str>,
 ) -> Stateful<Div> {
     let calendar_state = calendar_state.clone();
     if connected {
@@ -251,9 +251,8 @@ fn connect_row(
             tr("settings.calendar.connected_detail"),
             div(),
         )
-    } else if pending {
+    } else if let Some(link) = pending {
         let reopen = calendar_state.clone();
-        let copy = calendar_state.clone();
         let cancel = calendar_state.clone();
         control_row(
             tr("settings.calendar.google_title"),
@@ -271,7 +270,7 @@ fn connect_row(
                 .child(copy_button(
                     "settings-google-copy",
                     tr("settings.calendar.copy_link"),
-                    move |cx| copy.read(cx).google_connect_pending().map(str::to_owned),
+                    link.to_owned(),
                 ))
                 .child(
                     text_button("settings-google-cancel", tr("common.cancel")).on_press(

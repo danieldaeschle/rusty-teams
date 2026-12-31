@@ -1,4 +1,4 @@
-use app_ui_kit::copied::{copied_news, copy_at_button, is_copied};
+use app_ui_kit::copied::CopyButton;
 use app_ui_kit::spoken::{
     SpokenControl as _, announcement, joined, open_words, read_heading, read_text,
 };
@@ -168,10 +168,12 @@ impl HelpView {
     }
 
     fn copy_path_button(id: &'static str, path: String) -> Div {
-        let symbol = match is_copied(id) {
+        let copy = CopyButton::new(id, path);
+        let symbol = match copy.is_copied() {
             true => IconName::Check,
             false => IconName::Copy,
         };
+        let news = copy.news();
         let button = div()
             .id(id)
             .cursor_pointer()
@@ -181,10 +183,10 @@ impl HelpView {
             .icon_button_named(tr("settings.help.copy_path_tooltip"))
             .on_press(move |_, _, cx| {
                 cx.stop_propagation();
-                copy_at_button(id, path.clone(), cx);
+                copy.copy(cx);
             })
             .child(icon(symbol, COPY_ICON_SIZE, theme::text_muted()));
-        div().flex_none().child(button).children(copied_news(id))
+        div().flex_none().child(button).children(news)
     }
 
     fn path_row(
@@ -604,7 +606,7 @@ impl HelpView {
                 copy_button(
                     "settings-help-copy",
                     tr("settings.help.copy_button"),
-                    move |_| Some(copy_summary.clone()),
+                    copy_summary,
                 ),
             ))
             .child(control_row(

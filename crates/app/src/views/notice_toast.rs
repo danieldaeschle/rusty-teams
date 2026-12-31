@@ -1,4 +1,4 @@
-use app_ui_kit::copied::{copied_news, copy_at_button, copy_label};
+use app_ui_kit::copied::CopyButton;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
@@ -61,18 +61,18 @@ impl NoticeToasts {
                     })
             });
         } else if let Some(details) = error_details(&notice.text) {
-            let copy = format!("notice-toast-copy-{}", notice.id);
+            let copy = CopyButton::new(format!("notice-toast-copy-{}", notice.id), details);
             let news = copy.clone();
             toast = toast.content(move |toast, _, _| {
-                let news = (!toast.is_closing()).then(|| copied_news(&news));
+                let news = (!toast.is_closing()).then(|| news.news());
                 div().absolute().children(news.flatten()).into_any_element()
             });
             toast = toast.action(move |_, _, _| {
-                let (copy, details) = (copy.clone(), details.clone());
+                let copy = copy.clone();
                 Button::new("notice-toast-copy")
-                    .label(copy_label(&copy, tr("common.copy")))
+                    .label(copy.label(tr("common.copy")))
                     .accessibility_label(tr("common.copy"))
-                    .on_click(move |_, _, cx| copy_at_button(&copy, details.clone(), cx))
+                    .on_click(move |_, _, cx| copy.copy(cx))
             });
         }
         let dismiss = app.clone();

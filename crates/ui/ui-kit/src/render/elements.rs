@@ -11,7 +11,7 @@ use super::hooks::quote_jump;
 use super::selectable::{Pill, SelectableRichText};
 use super::spoken_links::{has_links, spoken_links};
 use super::syntax::{self, Token};
-use crate::copied::{copied_news, copy_at_button, is_copied};
+use crate::copied::CopyButton;
 use crate::emoji::fluent;
 use crate::scroll_edge::{EdgeTags, edge_lines};
 use crate::spoken::SpokenControl as _;
@@ -668,9 +668,9 @@ fn code_meta(own: bool) -> Hsla {
 
 fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
     let muted = code_meta(own);
-    let code = code.to_owned();
     let copy_id = format!("{id}-copy");
-    let copied = is_copied(&copy_id);
+    let copy = CopyButton::new(copy_id.clone(), code.to_owned());
+    let copied = copy.is_copied();
     h_flex()
         .w_full()
         .h(px(26.))
@@ -684,10 +684,10 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
         .text_size(theme::text_caption())
         .text_color(muted)
         .child(language.to_owned())
-        .children(copied_news(&copy_id))
+        .children(copy.news())
         .child(
             h_flex()
-                .id(ElementId::Name(copy_id.clone().into()))
+                .id(ElementId::Name(copy_id.into()))
                 .size(px(20.))
                 .justify_center()
                 .items_center()
@@ -707,7 +707,7 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
                     if crate::copy_guard::refused(cx) {
                         return;
                     }
-                    copy_at_button(&copy_id, code.clone(), cx);
+                    copy.copy(cx);
                 })
                 .child(symbol(
                     if copied { "check" } else { "content_copy" },

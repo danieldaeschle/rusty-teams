@@ -1,4 +1,4 @@
-use app_ui_kit::copied::{copied_news, copy_at_button, is_copied};
+use app_ui_kit::copied::CopyButton;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_heading, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -23,9 +23,11 @@ pub fn meeting_info_panel(app: &Entity<AppState>, call: &ActiveCall) -> Option<A
         return None;
     }
     let info = &call.meeting_info;
-    let copied = is_copied(COPY_JOIN_INFO);
     let copy_text = info.copy_text();
-    let copy_button = copy_text.map(|text| {
+    let copy = copy_text.map(|text| CopyButton::new(COPY_JOIN_INFO, text));
+    let news = copy.as_ref().and_then(CopyButton::news);
+    let copy_button = copy.map(|copy| {
+        let copied = copy.is_copied();
         Button::new(COPY_JOIN_INFO)
             .primary()
             .accessibility_label(tr("calendar.view.copy_join_info"))
@@ -41,7 +43,7 @@ pub fn meeting_info_panel(app: &Entity<AppState>, call: &ActiveCall) -> Option<A
                 tr("calendar.view.copy_join_info")
             })
             .on_click(move |_, _, cx| {
-                copy_at_button(COPY_JOIN_INFO, text.clone(), cx);
+                copy.copy(cx);
             })
     });
 
@@ -88,7 +90,7 @@ pub fn meeting_info_panel(app: &Entity<AppState>, call: &ActiveCall) -> Option<A
                 ),
         )
         .children(copy_button)
-        .children(copied_news(COPY_JOIN_INFO))
+        .children(news)
         .children(meeting_id)
         .children(dial_in)
         .when(no_join_details, |column| {
@@ -163,6 +165,8 @@ fn copyable_field(
     value: String,
     clipboard_value: String,
 ) -> Stateful<Div> {
+    let copy = CopyButton::new(id, clipboard_value);
+    let news = copy.news();
     let copy_label = joined([tr("common.copy"), label.clone()]);
     h_flex()
         .id(SharedString::from(format!("{id}-row")))
@@ -199,7 +203,7 @@ fn copyable_field(
             Button::new(id)
                 .ghost()
                 .compact()
-                .icon(if is_copied(id) {
+                .icon(if copy.is_copied() {
                     IconName::Check
                 } else {
                     IconName::Copy
@@ -207,10 +211,10 @@ fn copyable_field(
                 .accessibility_label(copy_label)
                 .tooltip(tr("common.copy"))
                 .on_click(move |_, _, cx| {
-                    copy_at_button(id, clipboard_value.clone(), cx);
+                    copy.copy(cx);
                 }),
         )
-        .children(copied_news(id))
+        .children(news)
 }
 
 fn meeting_id_card(info: &MeetingInfo) -> Option<Div> {

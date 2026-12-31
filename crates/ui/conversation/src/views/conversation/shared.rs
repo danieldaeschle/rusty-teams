@@ -9,7 +9,7 @@ use std::sync::{
 use std::time::Instant;
 
 use crate::office_files::OfficeFile;
-use app_ui_kit::copied::{copied_news, copy_at_button, copy_label};
+use app_ui_kit::copied::CopyButton;
 use app_ui_kit::spoken::{read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
@@ -6054,6 +6054,8 @@ impl Render for ShareLinkDialog {
             }
             ShareStep::Created(url) => {
                 let copied = url.clone();
+                let copy = CopyButton::new(COPY_SHARE_LINK, url.clone());
+                let news = copy.news();
                 Some(
                     v_flex()
                         .gap_1()
@@ -6077,17 +6079,17 @@ impl Render for ShareLinkDialog {
                                 .child(
                                     Button::new(COPY_SHARE_LINK)
                                         .ghost()
-                                        .label(copy_label(COPY_SHARE_LINK, tr("common.copy_link")))
+                                        .label(copy.label(tr("common.copy_link")))
                                         .accessibility_label(tr("common.copy_link"))
                                         .on_click(cx.listener(move |dialog, _, window, cx| {
                                             if dialog.current(cx) && dialog.owns_dialog(window, cx)
                                                 && matches!(&dialog.step, ShareStep::Created(url) if url == &copied)
                                             {
-                                                copy_at_button(COPY_SHARE_LINK, copied.clone(), cx);
+                                                copy.copy(cx);
                                             }
                                         })),
                                 )
-                                .children(copied_news(COPY_SHARE_LINK)),
+                                .children(news),
                         )
                         .into_any_element(),
                 )

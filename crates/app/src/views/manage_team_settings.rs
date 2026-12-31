@@ -1,6 +1,6 @@
 //! What the owners of a team allow its members and guests, as the settings of a team in Teams.
 
-use app_ui_kit::copied::{copied_news, copy_at_button, copy_label};
+use app_ui_kit::copied::CopyButton;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -203,18 +203,12 @@ fn section(title: &str, about: &str) -> Div {
     v_flex().w_full().gap(px(10.)).child(head)
 }
 
-/// A new code was not copied yet.
-fn copy_code_key(code: &str) -> String {
-    format!("code-copy-{code}")
-}
-
-fn copy_code_button(code: String) -> Button {
-    let copy = copy_code_key(&code);
+fn copy_code_button(copy: CopyButton) -> Button {
     Button::new("code-copy")
         .outline()
-        .label(copy_label(&copy, tr("common.copy")))
+        .label(copy.label(tr("common.copy")))
         .accessibility_label(tr("common.copy"))
-        .on_click(move |_, _, cx| copy_at_button(&copy, code.clone(), cx))
+        .on_click(move |_, _, cx| copy.copy(cx))
 }
 
 fn join_code(app: &Entity<AppState>, team: &ManageTeam) -> Div {
@@ -238,7 +232,7 @@ fn join_code(app: &Entity<AppState>, team: &ManageTeam) -> Div {
                 action("code-new", "team_page.generate_code", JoinCodeRequest::New).outline(),
             )),
             JoinCodeLoad::Loaded(Some(code)) => {
-                let copy = copy_code_button(code.clone());
+                let copy = CopyButton::new("code-copy", code.clone());
                 part.child(
                     div()
                         .debug_selector(|| "manage-team/code".into())
@@ -249,8 +243,8 @@ fn join_code(app: &Entity<AppState>, team: &ManageTeam) -> Div {
                 )
                 .child(
                     buttons()
-                        .child(copy)
-                        .children(copied_news(&copy_code_key(code)))
+                        .children(copy.news())
+                        .child(copy_code_button(copy))
                         .child(
                             action("code-reset", "team_page.reset_code", JoinCodeRequest::New)
                                 .outline()

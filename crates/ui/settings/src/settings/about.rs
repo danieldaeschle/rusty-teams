@@ -19,8 +19,6 @@ pub fn render() -> Div {
         .child(control_row(
             tr("settings.about.build"),
             build_id.to_owned(),
-            copy_button("settings-copy-build", tr("common.copy"), move |_| {
-                Some(copied.clone())
-            }),
+            copy_button("settings-copy-build", tr("common.copy"), copied),
         ))
 }
