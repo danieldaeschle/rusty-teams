@@ -1,10 +1,12 @@
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use gpui_kit::Window;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
-use x11rb::protocol::xproto::{AtomEnum, ClipOrdering, ConnectionExt as _, PropMode};
+use x11rb::protocol::xproto::{AtomEnum, ClipOrdering, ConnectionExt as _, InputFocus, PropMode};
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -41,6 +43,78 @@ pub fn make_input_transparent(window: &Window) {
     if let Some(id) = x11_window_id(window) {
         let _ = empty_input_region(None, id);
     }
+}
+
+/// Window managers leave pop-ups alone, so one that is typed into takes the keyboard itself.
+#[derive(Default)]
+pub struct BorrowedKeyboard {
+    /// The window that had it before the first pop-up.
+    owner: Cell<Option<u32>>,
+    pop_ups: RefCell<HashSet<u32>>,
+}
+
+impl BorrowedKeyboard {
+    pub fn take(&self, pop_up: &Window) {
+        if let Some(pop_up) = x11_window_id(pop_up) {
+            let _ = self.take_for(None, pop_up);
+        }
+    }
+
+    /// Leaves the keyboard alone when the user already moved it to another window.
+    pub fn give_back(&self, pop_up: &Window) {
+        if let Some(pop_up) = x11_window_id(pop_up) {
+            let _ = self.give_back_from(None, pop_up);
+        }
+    }
+
+    fn take_for(
+        &self,
+        display: Option<&str>,
+        pop_up: u32,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.pop_ups.borrow_mut().insert(pop_up);
+        let earlier = move_keyboard(display, pop_up)?;
+        if !self.pop_ups.borrow().contains(&earlier) {
+            self.owner.set(Some(earlier));
+        }
+        Ok(())
+    }
+
+    fn give_back_from(
+        &self,
+        display: Option<&str>,
+        pop_up: u32,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let had_it = self.pop_ups.borrow().contains(&pop_up);
+        match self.owner.get().filter(|_| had_it) {
+            Some(owner) => return_keyboard(display, pop_up, owner),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Returns the window that had it.
+fn move_keyboard(display: Option<&str>, window: u32) -> Result<u32, Box<dyn std::error::Error>> {
+    let (connection, _) = RustConnection::connect(display)?;
+    let earlier = connection.get_input_focus()?.reply()?.focus;
+    connection
+        .set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME)?
+        .check()?;
+    Ok(earlier)
+}
+
+fn return_keyboard(
+    display: Option<&str>,
+    window: u32,
+    earlier: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (connection, _) = RustConnection::connect(display)?;
+    if connection.get_input_focus()?.reply()?.focus == window {
+        connection
+            .set_input_focus(InputFocus::PARENT, earlier, x11rb::CURRENT_TIME)?
+            .check()?;
+    }
+    Ok(())
 }
 
 pub fn compositor_running(display: Option<&str>) -> Result<bool, Box<dyn std::error::Error>> {
@@ -201,6 +275,59 @@ mod tests {
             .reply()
             .unwrap();
         assert!(after.rectangles.is_empty());
+    }
+
+    #[test]
+    fn a_pop_up_takes_the_keyboard_and_gives_it_back() {
+        let Some((_server, display)) = start_server() else {
+            return;
+        };
+        let (connection, screen_number) = RustConnection::connect(Some(&display)).unwrap();
+        let root = connection.setup().roots[screen_number].root;
+        let [chat, pop_up, other_pop_up, browser] = [0, 1, 1, 0].map(|override_redirect| {
+            let window = connection.generate_id().unwrap();
+            connection
+                .create_window(
+                    COPY_DEPTH_FROM_PARENT,
+                    window,
+                    root,
+                    0,
+                    0,
+                    100,
+                    100,
+                    0,
+                    WindowClass::INPUT_OUTPUT,
+                    0,
+                    &CreateWindowAux::new().override_redirect(override_redirect),
+                )
+                .unwrap();
+            connection.map_window(window).unwrap().check().unwrap();
+            window
+        });
+        let focused = || connection.get_input_focus().unwrap().reply().unwrap().focus;
+        let display = Some(display.as_str());
+        let keyboard = BorrowedKeyboard::default();
+        let take = |pop_up| keyboard.take_for(display, pop_up).unwrap();
+        let give_back = |pop_up| keyboard.give_back_from(display, pop_up).unwrap();
+
+        move_keyboard(display, chat).unwrap();
+        take(pop_up);
+        assert_eq!(focused(), pop_up);
+        take(pop_up);
+        give_back(pop_up);
+        assert_eq!(focused(), chat, "a second press does not forget the chat");
+
+        take(pop_up);
+        take(other_pop_up);
+        give_back(pop_up);
+        assert_eq!(focused(), other_pop_up, "it is still typed into");
+        give_back(other_pop_up);
+        assert_eq!(focused(), chat, "not the pop-up that closed");
+
+        take(pop_up);
+        move_keyboard(display, browser).unwrap();
+        give_back(pop_up);
+        assert_eq!(focused(), browser, "the user moved on");
     }
 
     #[test]

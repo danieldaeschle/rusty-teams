@@ -3,6 +3,9 @@ use std::time::Instant;
 
 use app_ui_kit::image_memory::bounded;
 use app_ui_kit::render::paint_inline_image;
+use app_ui_kit::spoken::{
+    SpokenControl as _, announcement, joined, read_heading, read_news, read_text,
+};
 use gpui_kit::component::{
     h_flex,
     input::{InputEvent, Textarea, TextareaState},
@@ -27,6 +30,7 @@ use crate::app_state::AppState;
 use crate::data::Directory;
 use crate::emoticons;
 use crate::i18n::{tr, tr_with};
+use crate::rows::reaction_text;
 use crate::sidebar_model::{AvatarSpec, Face};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::avatar::{spec_avatar, with_presence};
@@ -53,6 +57,8 @@ pub struct ToastView {
     embedded: bool,
     reaction_button_hovered: bool,
     reaction_bar_hovered: bool,
+    /// A press keeps the bar open until one more reaction than these is sent.
+    reaction_bar_pressed: Option<usize>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -92,6 +98,7 @@ impl ToastView {
             embedded: false,
             reaction_button_hovered: false,
             reaction_bar_hovered: false,
+            reaction_bar_pressed: None,
             _subscriptions: subscriptions,
         }
     }
@@ -111,6 +118,15 @@ impl ToastView {
         let id = self.id;
         self.center
             .update(cx, |center, cx| center.submit_reply(id, text, cx));
+        self.leave_field(window, cx);
+    }
+
+    /// The card keeps its keys, such as Escape, after its field is gone.
+    fn leave_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        self.reaction_bar_pressed = None;
+        #[cfg(target_os = "linux")]
+        self.center.read(cx).keyboard.give_back(window);
     }
 
     fn open_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -122,6 +138,10 @@ impl ToastView {
             && let Some(native) = platform::native_handle(window)
         {
             platform::set_activatable(native, true);
+        }
+        #[cfg(target_os = "linux")]
+        if !self.embedded {
+            self.center.read(cx).keyboard.take(window);
         }
         let input = self.input.clone();
         cx.defer_in(window, move |_, window, cx| {
@@ -140,7 +160,7 @@ impl ToastView {
         let id = self.id;
         self.center
             .update(cx, |center, cx| center.close_reply(id, cx));
-        window.focus(&self.focus_handle, cx);
+        self.leave_field(window, cx);
     }
 
     fn retry(&mut self, cx: &mut Context<Self>) {
@@ -172,6 +192,7 @@ fn flat_button(
     };
     h_flex()
         .id(id)
+        .button_named(label.clone())
         .h(px(ACTION_BUTTON))
         .px(px(10.))
         .gap(px(6.))
@@ -184,6 +205,61 @@ fn flat_button(
         .hover(move |button| button.bg(hover_fill))
         .child(symbol(symbol_name, 15., color))
         .child(label)
+}
+
+/// The button that is drawn needs the mouse over the card.
+fn spoken_close_button(id: u64, center: Entity<NotificationCenter>) -> Stateful<Div> {
+    div()
+        .id("toast-spoken-close")
+        .absolute()
+        .size(px(1.))
+        .button_named(tr("common.close"))
+        .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+            center.update(cx, |center, cx| center.dismiss(id, cx));
+        })
+}
+
+/// The same words from the next message are news again.
+fn toast_news(model: &ToastModel, text: &ToastText) -> impl IntoElement {
+    let words = match &model.agent {
+        Some(agent) => vec![
+            agent.title.clone(),
+            agent.header.clone(),
+            agent.body.clone(),
+        ],
+        None => vec![
+            text.title.clone(),
+            text.subtitle.clone(),
+            when_several(model),
+            when_mentioned(model),
+            text.preview.clone(),
+        ],
+    };
+    announcement(("toast-news", model.count as usize), joined(words))
+}
+
+fn reaction_news(model: &ToastModel) -> Option<impl IntoElement> {
+    let sent = &model.sent_reactions;
+    (sent.count > 0).then(|| announcement(("toast-reaction-sent", sent.count), sent.words.clone()))
+}
+
+fn when_several(model: &ToastModel) -> String {
+    match model.count {
+        0 | 1 => String::new(),
+        count => tr_with("notify.new_count", &[("count", &count.to_string())]),
+    }
+}
+
+/// The card of a message whose reply failed shows the failure and not the message, again.
+fn shows_old_message(model: &ToastModel) -> bool {
+    model.reply_origin.is_some() && model.reply != ReplyState::Closed
+}
+
+fn when_mentioned(model: &ToastModel) -> String {
+    match model.mentions_me {
+        true => tr("notify.mention"),
+        false => String::new(),
+    }
 }
 
 fn keep_clicks_in_toast(area: Stateful<Div>) -> Stateful<Div> {
@@ -253,8 +329,8 @@ fn highlighted_preview(preview: DrawnPreview, mention: bool, lines: usize) -> An
         .into_any_element()
 }
 
-fn side_chip(label: String, mention: bool) -> Div {
-    div()
+fn side_chip(label: String, mention: bool) -> Stateful<Div> {
+    read_text("toast-side-chip", label)
         .h(px(20.))
         .px(px(8.))
         .flex()
@@ -273,7 +349,6 @@ fn side_chip(label: String, mention: bool) -> Div {
         .text_size(theme::text_caption())
         .line_height(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(label)
 }
 
 impl ToastView {
@@ -311,14 +386,56 @@ impl ToastView {
         }
     }
 
-    fn reaction_control(&self, model: &ToastModel, cx: &mut Context<Self>) -> Option<Div> {
+    fn reactions_to_offer(
+        &self,
+        model: &ToastModel,
+        cx: &App,
+    ) -> Option<(Entity<AppState>, Vec<String>)> {
         let source = self.center.read(cx).reaction_source(model, cx)?;
         let mut glyphs = source.read(cx).quick_reactions();
         glyphs.truncate(teams_core::DEFAULT_REACTION_SLOTS);
-        if glyphs.is_empty() {
-            return None;
-        }
-        let open = self.reaction_button_hovered || self.reaction_bar_hovered;
+        (!glyphs.is_empty()).then_some((source, glyphs))
+    }
+
+    fn pressed_reactions_open(&self, model: &ToastModel) -> bool {
+        self.reaction_bar_pressed == Some(model.sent_reactions.count)
+    }
+
+    fn shows_reactions(&self, model: &ToastModel) -> bool {
+        self.reaction_button_hovered
+            || self.reaction_bar_hovered
+            || self.pressed_reactions_open(model)
+    }
+
+    /// The button that is drawn needs the mouse over the card.
+    fn spoken_reaction_button(
+        &self,
+        model: &ToastModel,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        self.reactions_to_offer(model, cx)?;
+        let open = self.shows_reactions(model);
+        let sent = model.sent_reactions.count;
+        let view = cx.entity();
+        let button = div()
+            .id("toast-spoken-reactions")
+            .absolute()
+            .size(px(1.))
+            .button_named(tr("reactions.choose_emoji"))
+            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.reaction_button_hovered = false;
+                    this.reaction_bar_pressed = (!open).then_some(sent);
+                    this.request_reaction_pictures(cx);
+                    cx.notify();
+                });
+            });
+        Some(button)
+    }
+
+    fn reaction_control(&self, model: &ToastModel, cx: &mut Context<Self>) -> Option<Div> {
+        let (source, glyphs) = self.reactions_to_offer(model, cx)?;
+        let open = self.shows_reactions(model);
         let button = div()
             .id(REACTION_BUTTON_TAG)
             .debug_selector(|| REACTION_BUTTON_TAG.into())
@@ -368,6 +485,7 @@ impl ToastView {
             let center = self.center.clone();
             div()
                 .id(("toast-reaction", index))
+                .button_named(reaction_text(&glyph))
                 .size(px(REACTION_SIZE))
                 .flex()
                 .items_center()
@@ -380,18 +498,17 @@ impl ToastView {
                         .hover(|button| button.bg(theme::popup_hover()))
                 })
                 .child(reaction_picture(&glyph, REACTION_EMOJI, directory))
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     cx.stop_propagation();
                     center.update(cx, |center, cx| center.react(id, glyph.clone(), cx));
                 })
         });
         let failed = (model.reaction == ToastReaction::Failed).then(|| {
-            div()
+            read_news("toast-reaction-failed", tr("calls.notice.reaction_failed"))
                 .px(px(6.))
                 .pb(px(2.))
                 .text_size(theme::text_caption())
                 .text_color(theme::red_soft())
-                .child(tr("calls.notice.reaction_failed"))
         });
         let bar = v_flex()
             .debug_selector(|| REACTION_BAR_TAG.into())
@@ -434,7 +551,7 @@ impl ToastView {
 
     fn side_slot(&self, model: &ToastModel, hovered: bool, cx: &mut Context<Self>) -> AnyElement {
         let id = self.id;
-        if hovered {
+        if hovered || self.pressed_reactions_open(model) {
             let center = self.center.clone();
             let close = div()
                 .id(TOAST_CLOSE_TAG)
@@ -463,16 +580,11 @@ impl ToastView {
             return side_chip(tr("notify.mention"), true).into_any_element();
         }
         if model.count > 1 {
-            return side_chip(
-                tr_with("notify.new_count", &[("count", &model.count.to_string())]),
-                false,
-            )
-            .into_any_element();
+            return side_chip(when_several(model), false).into_any_element();
         }
-        div()
+        read_text("toast-time", model.time.clone())
             .text_size(theme::text_small())
             .text_color(theme::text_muted())
-            .child(model.time.clone())
             .into_any_element()
     }
 
@@ -490,15 +602,14 @@ impl ToastView {
             .items_center()
             .justify_between()
             .child(
-                div()
+                read_heading("toast-title", text.title.clone())
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_size(theme::text_body())
                     .line_height(px(20.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(text.title.clone()),
+                    .text_color(theme::text()),
             )
             .child(div().flex_none().child(self.side_slot(model, hovered, cx)))
     }
@@ -509,8 +620,8 @@ impl ToastView {
         text: &ToastText,
         lines: usize,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if text.image_only {
+    ) -> Stateful<Div> {
+        let preview = if text.image_only {
             h_flex()
                 .gap(px(6.))
                 .items_center()
@@ -528,7 +639,13 @@ impl ToastView {
                 .clone()
                 .update(cx, |center, cx| center.drawn_preview(model, text, cx));
             highlighted_preview(preview, model.mentions_me, lines)
-        }
+        };
+        div()
+            .id("toast-preview")
+            .when(!text.preview.is_empty(), |drawn| {
+                drawn.text_reading(text.preview.clone())
+            })
+            .child(preview)
     }
 
     fn body(
@@ -557,7 +674,7 @@ impl ToastView {
                     .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .children(subtitle_icon.map(|name| symbol(name, 14., theme::text_muted())))
-                    .child(div().truncate().child(text.subtitle.clone())),
+                    .child(read_text("toast-subtitle", text.subtitle.clone()).truncate()),
             )
             .child(preview)
     }
@@ -594,12 +711,18 @@ impl ToastView {
     }
 
     fn reply_button(&self, mention: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let view = cx.entity();
         flat_button(REPLY_BUTTON_TAG, tr("notify.reply"), "reply", true, mention)
             .debug_selector(|| REPLY_BUTTON_TAG.into())
             .on_click(cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
                 this.open_reply(window, cx);
             }))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                // Unlike a click, a press leaves the keyboard in the window it was in.
+                window.activate_window();
+                view.update(cx, |this, cx| this.open_reply(window, cx));
+            })
     }
 
     fn action_row(&self, mention: bool, cx: &mut Context<Self>) -> Div {
@@ -618,7 +741,7 @@ impl ToastView {
                     false,
                     mention,
                 )
-                .on_click(move |_, _, cx| {
+                .on_press(move |_, _, cx| {
                     cx.stop_propagation();
                     center.update(cx, |center, cx| center.mark_read(id, cx));
                 }),
@@ -626,11 +749,18 @@ impl ToastView {
             .child(self.reply_button(mention, cx))
     }
 
-    fn reply_field(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn reply_field(
+        &self,
+        model: &ToastModel,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let name = joined([tr("notify.reply"), target_name(model)]);
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
         let empty = self.input.read(cx).value().trim().is_empty();
         let send = div()
             .id("toast-send")
+            .button_named(tr("common.send"))
             .size(px(SEND_BUTTON))
             .flex_none()
             .flex()
@@ -638,12 +768,12 @@ impl ToastView {
             .justify_center()
             .rounded(px(8.))
             .child(symbol("send", 20., theme::text()))
-            .when(empty, |button| button.opacity(0.4))
+            .when(empty, |button| button.opacity(0.4).on_press_nothing())
             .when(!empty, |button| {
                 button
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::popup_hover()))
-                    .on_click(cx.listener(|this, _, window, cx| {
+                    .on_press(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         this.submit(window, cx);
                     }))
@@ -675,10 +805,12 @@ impl ToastView {
                         theme::border_strong()
                     })
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Textarea::new(&self.input).appearance(false).bordered(false)),
+                        div().flex_1().min_w_0().child(
+                            Textarea::new(&self.input)
+                                .appearance(false)
+                                .bordered(false)
+                                .aria_label(name),
+                        ),
                     )
                     .child(send),
             )
@@ -716,26 +848,24 @@ impl ToastView {
             .items_center()
             .child(symbol(icon_name, 22., tone))
             .child(
-                div()
+                read_news(("toast-reply-state", model.reply_failures), label)
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_size(theme::text_body())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(label),
+                    .text_color(theme::text()),
             )
             .when(sent, |row| {
                 row.child(
-                    div()
+                    read_text("toast-sent-time", model.time.clone())
                         .text_size(theme::text_small())
-                        .text_color(theme::text_muted())
-                        .child(model.time.clone()),
+                        .text_color(theme::text_muted()),
                 )
             })
             .when(!sent, |row| {
                 row.child(
-                    flat_button("toast-retry", tr("common.retry"), "reply", true, false).on_click(
+                    flat_button("toast-retry", tr("common.retry"), "reply", true, false).on_press(
                         cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             this.retry(cx);
@@ -798,6 +928,8 @@ impl Render for ToastView {
             }
             self.last_title = narration;
         }
+        let agent = model.agent.as_ref();
+        let group_name = agent.map_or_else(|| text.title.clone(), |agent| agent.title.clone());
         let mention = model.mentions_me;
         let fill = if mention {
             theme::toast_mention_fill()
@@ -826,7 +958,7 @@ impl Render for ToastView {
                         .child(self.avatar(&model, fill, cx))
                         .child(self.body(&model, &text, true, cx)),
                 )
-                .child(self.reply_field(window, cx)),
+                .child(self.reply_field(&model, window, cx)),
             ReplyState::Closed if size == ToastSize::Compact => h_flex()
                 .w_full()
                 .gap(px(AVATAR_GAP))
@@ -847,10 +979,16 @@ impl Render for ToastView {
                     content.child(self.action_row(mention, cx))
                 }),
         };
+        let is_message =
+            sent_reaction.is_none() && matches!(model.reply, ReplyState::Open | ReplyState::Closed);
+        let spoken_reaction_button = is_message
+            .then(|| self.spoken_reaction_button(&model, cx))
+            .flatten();
         let center = self.center.clone();
         let hover_center = self.center.clone();
         div()
             .id(("toast", id))
+            .group_named(group_name)
             .track_focus(&self.focus_handle)
             .relative()
             .size_full()
@@ -862,7 +1000,7 @@ impl Render for ToastView {
             .on_hover(move |is_hovered, _, cx| {
                 hover_center.update(cx, |center, cx| center.set_hover(id, *is_hovered, cx));
             })
-            .on_click(move |_, _, cx| {
+            .on_press(move |_, _, cx| {
                 center.update(cx, |center, cx| center.activate(id, cx));
             })
             .capture_action(cx.listener(
@@ -877,7 +1015,13 @@ impl Render for ToastView {
                     this.center.update(cx, |center, cx| center.dismiss(id, cx));
                 }
             }))
+            .when(!shows_old_message(&model), |card| {
+                card.child(toast_news(&model, &text))
+            })
+            .children(reaction_news(&model))
             .child(div().size_full().p(px(TOAST_PADDING)).child(content))
+            .children(spoken_reaction_button)
+            .child(spoken_close_button(id, self.center.clone()))
             .into_any_element()
     }
 }
@@ -904,8 +1048,14 @@ impl Render for PillView {
             (center.queued_count(), center.stack_opacity())
         };
         let center = self.center.clone();
+        let waiting = tr_with("notify.more_waiting", &[("count", &queued.to_string())]);
+        let waiting = (queued > 0).then_some(waiting);
         h_flex()
             .id("toast-hide-all")
+            .button_named(joined([
+                tr("notify.hide_all"),
+                waiting.clone().unwrap_or_default(),
+            ]))
             .size_full()
             .gap(px(6.))
             .items_center()
@@ -919,13 +1069,8 @@ impl Render for PillView {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text_soft())
             .child(tr("notify.hide_all"))
-            .when(queued > 0, |bar| {
-                bar.child(div().text_color(theme::text_muted()).child(tr_with(
-                    "notify.more_waiting",
-                    &[("count", &queued.to_string())],
-                )))
-            })
-            .on_click(move |_, _, cx| {
+            .children(waiting.map(|waiting| div().text_color(theme::text_muted()).child(waiting)))
+            .on_press(move |_, _, cx| {
                 center.update(cx, |center, cx| center.hide_all(cx));
             })
     }

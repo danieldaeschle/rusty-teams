@@ -172,6 +172,8 @@ mod tests {
             reply: ReplyState::Closed,
             reply_text: String::new(),
             reply_attempt: 0,
+            reply_failures: 0,
+            sent_reactions: Default::default(),
             reply_origin: None,
             answering: None,
             reaction: Default::default(),

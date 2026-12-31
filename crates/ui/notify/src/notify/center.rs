@@ -68,7 +68,7 @@ use crate::org_watch::OrgMessage;
 use crate::outbox::deliver_personal;
 use crate::outgoing::Outgoing;
 use crate::own_status;
-use crate::rows::api_reaction;
+use crate::rows::{api_reaction, reaction_text};
 use crate::runtime;
 use crate::settings_section::SettingsSection;
 use crate::single_instance;
@@ -205,6 +205,9 @@ pub struct NotificationCenter {
     /// Org, conversation and message of each tag mention waiting for whether I am in the tag.
     tag_lookups: HashSet<(EntityId, String, String)>,
     windows: HashMap<u64, OpenWindow>,
+    /// A card with an open reply field has it.
+    #[cfg(target_os = "linux")]
+    pub(super) keyboard: platform::BorrowedKeyboard,
     opening: HashSet<u64>,
     call_windows: HashMap<CallToast, OpenWindow>,
     call_opening: HashSet<CallToast>,
@@ -433,6 +436,8 @@ impl NotificationCenter {
             urgent_repeats: UrgentRepeats::default(),
             tag_lookups: HashSet::new(),
             windows: HashMap::new(),
+            #[cfg(target_os = "linux")]
+            keyboard: Default::default(),
             opening: HashSet::new(),
             call_windows: HashMap::new(),
             call_opening: HashSet::new(),
@@ -2481,12 +2486,15 @@ impl NotificationCenter {
     }
 
     fn close_window(&mut self, id: u64, cx: &mut Context<Self>) {
-        let closed = self.windows.get(&id).is_some_and(|window| {
-            window
-                .handle
-                .update(cx, |_, window, _| window.remove_window())
+        let closed = self.windows.get(&id).is_some_and(|card| {
+            card.handle
+                .update(cx, |_, window, _| {
+                    #[cfg(target_os = "linux")]
+                    self.keyboard.give_back(window);
+                    window.remove_window()
+                })
                 .is_ok()
-                || !window_is_open(window.handle.window_id(), cx)
+                || !window_is_open(card.handle.window_id(), cx)
         });
         if closed {
             self.windows.remove(&id);
@@ -3511,7 +3519,12 @@ impl NotificationCenter {
 
     pub fn open_reply(&mut self, id: u64, cx: &mut Context<Self>) -> Option<String> {
         let now = Instant::now();
+        let fade_in = self.animated(FAST_FADE);
         let toast = self.stack.get_mut(id)?;
+        // A press comes without the mouse, which would have brought a fading card back.
+        if toast.is_leaving() && !toast.dismissed {
+            toast.fade_back_in(now, fade_in);
+        }
         toast.open_reply(now);
         let draft = toast.reply_text.clone();
         cx.notify();
@@ -3521,6 +3534,10 @@ impl NotificationCenter {
     pub fn close_reply(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(toast) = self.stack.get_mut(id) {
             toast.close_reply();
+            // A reaction that is still being sent keeps the card too.
+            if !toast.holds_open() && !self.hover_hold {
+                toast.timer.resume(Instant::now());
+            }
         }
         cx.notify();
     }
@@ -3706,6 +3723,8 @@ impl NotificationCenter {
         };
         let (conversation_id, message_id) =
             (toast.conversation_id.clone(), toast.message_id.clone());
+        // A newer message can take the card before the reaction is sent.
+        let target = toast.sender_name.clone();
         let state = source.read(cx);
         let store = state.store.clone();
         let (engine, session) = (state.engine.clone(), state.personal_session.clone());
@@ -3745,6 +3764,9 @@ impl NotificationCenter {
             }
             let leaves = this
                 .update(cx, |center, cx| {
+                    if sent {
+                        center.say_reaction(id, &glyph, target);
+                    }
                     center.finish_reaction(id, &message_id, glyph, sent, cx)
                 })
                 .unwrap_or(false);
@@ -3754,6 +3776,13 @@ impl NotificationCenter {
             }
         })
         .detach();
+    }
+
+    fn say_reaction(&mut self, id: u64, glyph: &str, target: String) {
+        if let Some(toast) = self.stack.get_mut(id) {
+            toast.sent_reactions.count += 1;
+            toast.sent_reactions.words = joined([reaction_text(glyph), target]);
+        }
     }
 
     /// Whether the card goes now: not with a reply being written, or when it shows a newer message.
@@ -4733,9 +4762,9 @@ mod tests {
     };
 
     use super::{
-        ActivityCenter, AppState, ChatKind, Decision, Incoming, Instant, NotificationCenter,
-        PendingProposal, ReplyState, Slot, WorkArea, demo_incoming, platform, popup_options,
-        preview_lines, unread_conversation_ids,
+        ActivityCenter, AppState, ChatKind, Decision, Duration, Incoming, Instant,
+        NotificationCenter, PendingProposal, ReplyState, SLOW_FADE, Slot, WorkArea, demo_incoming,
+        platform, popup_options, preview_lines, unread_conversation_ids,
     };
     use crate::agent_api::pending::PendingKind;
     use crate::app_state::{AppEvent, Mode, Selection};
@@ -5622,6 +5651,41 @@ mod tests {
             assert!(!center.finish_reaction(id, &message_id, "x".into(), false, cx));
             assert_eq!(center.model(id).unwrap().reaction, ToastReaction::Failed);
         });
+        // A reply closed meanwhile leaves the card there until the reaction is sent.
+        center.update(visual, |center, cx| {
+            center.stack.get_mut(id).unwrap().reaction = ToastReaction::Sending;
+            center.close_reply(id, cx);
+            let later = Instant::now() + crate::notify::stack::MAX_TOTAL;
+            assert!(!center.model(id).unwrap().timer.expired(later));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_reaction_is_said_with_the_name_of_who_gets_it(cx: &mut TestAppContext) {
+        let _english = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        app.update(window, |state, _| state.mode.demo = true);
+        for newer_post in [false, true] {
+            let id = center.update(window, |center, cx| {
+                let id = push_post_in(center, &format!("chat {newer_post}"), "first");
+                // A group has a name of its own.
+                center.stack.get_mut(id).unwrap().kind = ChatKind::Group { member_count: 3 };
+                center.react(id, "👍".into(), cx);
+                if newer_post {
+                    let toast = center.stack.get_mut(id).unwrap();
+                    toast.message_id = "second".into();
+                    toast.sender_name = "Priya Nair".into();
+                }
+                id
+            });
+            window.run_until_parked();
+            center.read_with(window, |center, _| {
+                let sent = &center.model(id).unwrap().sent_reactions;
+                assert_eq!((sent.count, sent.words.as_str()), (1, "👍, Tobias Klein"));
+            });
+        }
     }
 
     #[gpui_kit::test]
@@ -5954,6 +6018,30 @@ mod tests {
                     "only the original 'Other' and the independent 'Same' recovery cards remain"
                 );
             });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_opened_without_the_mouse_keeps_the_card_until_it_closes(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (_, center) = window.update(read_only_center);
+        center.update(window, |center, cx| {
+            let id = push_post_in(center, "a", "first");
+            let other = push_post_in(center, "b", "second");
+            for fading in [id, other] {
+                center.stack.fade_out(fading, Instant::now(), SLOW_FADE);
+            }
+            center.open_reply(id, cx);
+            assert!(center.stack.get(other).unwrap().is_leaving());
+            let card = center.stack.get(id).unwrap();
+            assert!(!card.is_leaving());
+            let long_after = Instant::now() + Duration::from_secs(60);
+            assert!(!card.timer.expired(long_after));
+
+            center.close_reply(id, cx);
+            let card = center.stack.get(id).unwrap();
+            assert!(card.timer.expired(long_after));
         });
     }
 

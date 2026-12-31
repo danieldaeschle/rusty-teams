@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,9 +14,10 @@ use crate::views::widgets::{icon, symbol};
 const BUTTON_HEIGHT: f32 = 30.;
 const CLOSE_SIZE: f32 = 28.;
 
-fn button(id: &'static str, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
+fn button(id: &'static str, label: String, primary: bool) -> Stateful<Div> {
     h_flex()
         .id(id)
+        .button_named(label.clone())
         .h(px(BUTTON_HEIGHT))
         .px(px(12.))
         .items_center()
@@ -35,7 +37,7 @@ fn button(id: &'static str, label: impl Into<SharedString>, primary: bool) -> St
                 .text_color(theme::text_soft())
                 .hover(|button| button.bg(theme::popup_hover()))
         })
-        .child(label.into())
+        .child(label)
 }
 
 pub(super) fn agent_toast_content(
@@ -74,13 +76,12 @@ pub(super) fn agent_toast_content(
                 .items_center()
                 .child(icon(IconName::Bot, 14., tint))
                 .child(
-                    div()
+                    read_text("agent-toast-header", agent.header.clone())
                         .flex_1()
                         .min_w_0()
                         .truncate()
                         .text_size(theme::text_small())
-                        .text_color(theme::text_muted())
-                        .child(agent.header.clone()),
+                        .text_color(theme::text_muted()),
                 )
                 .when(hovered, |row| {
                     row.child(
@@ -104,37 +105,35 @@ pub(super) fn agent_toast_content(
                 }),
         )
         .child(
-            div()
+            read_heading("agent-toast-title", agent.title.clone())
                 .w_full()
                 .h(px(20.))
                 .truncate()
                 .text_size(theme::text_body())
                 .line_height(px(20.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::text())
-                .child(agent.title.clone()),
+                .text_color(theme::text()),
         )
         .child(
-            div()
+            read_text("agent-toast-body", agent.body.clone())
                 .w_full()
                 .text_size(px(PREVIEW_SIZE))
                 .line_height(px(18.))
                 .text_color(theme::text_soft())
                 .line_clamp(PREVIEW_MAX_LINES)
-                .text_ellipsis()
-                .child(agent.body.clone()),
+                .text_ellipsis(),
         )
         .child(
             h_flex()
                 .gap(px(6.))
-                .child(button("agent-toast-open-chat", open_label, true).on_click(
+                .child(button("agent-toast-open-chat", open_label, true).on_press(
                     move |_, _, cx| {
                         cx.stop_propagation();
                         open_chat_center.update(cx, |center, cx| center.activate(id, cx));
                     },
                 ))
                 .children(follow_up_label.map(|label| {
-                    button("agent-toast-follow-up", label, false).on_click(move |_, _, cx| {
+                    button("agent-toast-follow-up", label, false).on_press(move |_, _, cx| {
                         cx.stop_propagation();
                         follow_up_center
                             .update(cx, |center, cx| center.agent_toast_follow_up(id, cx));

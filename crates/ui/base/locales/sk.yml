@@ -745,7 +745,7 @@ notify:
   snooze: Odložiť
   reply_placeholder: Odpovedať...
   test_message: "Toto je testovacie oznámenie."
-  mention: Zmieniť
+  mention: Zmienka
   new_count: "Nové: %{count}"
   hint_send: odoslať
   hint_new_line: nový riadok

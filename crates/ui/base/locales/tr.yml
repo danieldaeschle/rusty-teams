@@ -745,7 +745,7 @@ notify:
   snooze: Ertele
   reply_placeholder: Yanıtla ...
   test_message: "Bu bir test bildirimidir."
-  mention: Bahset
+  mention: Bahsetme
   new_count: "%{count} yeni"
   hint_send: gönder
   hint_new_line: yeni satır
