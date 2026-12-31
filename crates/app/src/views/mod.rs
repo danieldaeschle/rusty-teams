@@ -33,6 +33,8 @@ mod menu_speech_tests;
 mod message_context_menu_tests;
 #[cfg(test)]
 mod message_speech_tests;
+#[cfg(test)]
+mod notice_speech_tests;
 pub mod notice_toast;
 #[cfg(test)]
 mod notifications_dialog_tests;

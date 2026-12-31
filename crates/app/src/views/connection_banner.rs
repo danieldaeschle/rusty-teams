@@ -1,10 +1,11 @@
+use app_ui_kit::spoken::{SpokenControl as _, announcement, joined, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::widgets::icon;
-use crate::connection_banner::BannerText;
+use crate::connection_banner::{BannerText, ConnectionNews};
 use crate::theme;
 use app_ui_kit::layout::ISLAND_GAP;
 
@@ -12,9 +13,10 @@ const BANNER_HEIGHT: f32 = 32.;
 const BANNER_TEXT_SIZE: f32 = 12.;
 const BANNER_ICON_SIZE: f32 = 14.;
 
-/// `left` is the space the rail takes left of the islands, so the banner lines up with them.
+/// `news` is what a screen reader says, `left` is the space the rail takes left of the islands, so the banner lines up with them.
 pub fn render_connection_banner(
     banner: BannerText,
+    news: ConnectionNews,
     left: f32,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_leave: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -39,25 +41,32 @@ pub fn render_connection_banner(
             BANNER_ICON_SIZE,
             theme::amber(),
         ))
-        .child(div().min_w_0().truncate().child(banner.text))
-        .children(banner.detail.map(|detail| {
+        .child(
             div()
+                .id(("connection-banner-text", news.requested_tries))
+                .text_reading(news.words)
+                .aria_live_polite()
+                .child(banner.text)
+                .min_w_0()
+                .truncate(),
+        )
+        .children(banner.detail.map(|detail| {
+            read_text("connection-banner-detail", detail)
                 .flex_none()
                 .text_color(theme::text_muted())
-                .child(detail)
         }))
         .when_some(banner.leave, |row, label| {
             row.child(
                 banner_button("connection-banner-leave", label)
                     .ml_auto()
-                    .on_click(on_leave),
+                    .on_press(on_leave),
             )
         })
         .when_some(banner.action, |row, label| {
             row.child(
                 banner_button("connection-banner-action", label)
                     .when(!has_leave, |button| button.ml_auto())
-                    .on_click(on_retry),
+                    .on_press(on_retry),
             )
         })
 }
@@ -65,6 +74,7 @@ pub fn render_connection_banner(
 pub(crate) fn banner_button(id: impl Into<ElementId>, label: String) -> Stateful<Div> {
     div()
         .id(id)
+        .button_named(label.clone())
         .flex_none()
         .px(px(8.))
         .py(px(2.))
@@ -88,7 +98,14 @@ pub fn render_pending_call_banner(
     on_decline: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_accept: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let news = joined([
+        caller.clone(),
+        subtitle.to_owned(),
+        ends_current_call.clone().unwrap_or_default(),
+    ]);
     h_flex()
+        .id(("pending-call", ring_id))
+        .group_named(caller.clone())
         .debug_selector(|| "shell/pending-call-banner".into())
         .flex_none()
         .h(px(BANNER_HEIGHT))
@@ -102,35 +119,33 @@ pub fn render_pending_call_banner(
         .bg(theme::green().opacity(0.16))
         .text_size(px(BANNER_TEXT_SIZE))
         .text_color(theme::text())
+        .child(announcement("pending-call-news", news))
         .child(icon(IconName::Phone, BANNER_ICON_SIZE, theme::green()))
         .child(
-            div()
+            read_text("pending-call-caller", caller)
                 .min_w_0()
                 .truncate()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(caller),
+                .font_weight(FontWeight::SEMIBOLD),
         )
         .child(
-            div()
+            read_text("pending-call-kind", subtitle)
                 .min_w_0()
                 .truncate()
-                .text_color(theme::text_muted())
-                .child(subtitle),
+                .text_color(theme::text_muted()),
         )
         .children(ends_current_call.map(|warning| {
-            div()
+            read_text("pending-call-warning", warning)
                 .min_w_0()
                 .truncate()
                 .text_color(theme::amber())
-                .child(warning)
         }))
         .child(
             banner_button(("pending-call-decline", ring_id), decline_label)
                 .ml_auto()
-                .on_click(on_decline),
+                .on_press(on_decline),
         )
         .child(
             banner_button(("pending-call-accept", ring_id), accept_label.to_owned())
-                .on_click(on_accept),
+                .on_press(on_accept),
         )
 }

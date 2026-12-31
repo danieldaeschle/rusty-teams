@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::read_text;
 use std::{rc::Rc, sync::Arc, time::Duration};
 
 use calling::meeting::{LiveAttendance, LiveAttendee};
@@ -197,12 +198,11 @@ impl Render for MeetingBanner {
                     .child(symbol("meeting_live", 16., theme::on_accent())),
             )
             .child(
-                div()
+                read_text("live-meeting-title", title)
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .children(clock.map(|text| {
                 // Reserve the same space even if the font lacks tabular digits.

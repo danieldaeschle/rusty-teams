@@ -1,4 +1,5 @@
 use app_ui_kit::render::elements::emoji_text;
+use app_ui_kit::spoken::read_news;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
@@ -463,10 +464,9 @@ impl Render for ForwardDialog {
                     .child(self.preview())
                     .child(Input::new(&self.comment))
                     .children(self.error.clone().map(|error| {
-                        div()
+                        read_news("forward-problem", error)
                             .text_size(theme::text_small())
                             .text_color(theme::red_tint())
-                            .child(error)
                     }))
                     .child(
                         h_flex()

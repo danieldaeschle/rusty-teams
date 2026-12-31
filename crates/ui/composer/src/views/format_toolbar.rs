@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use app_ui_kit::spoken::{SpokenControl as _, joined};
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_news};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Align, Placement as Side, Positioner};
 use gpui_kit::component::input::{Input, InputState};
@@ -756,12 +756,11 @@ fn link_editor(
         .child(row);
     editor.when(refused, |editor| {
         editor.child(
-            div()
+            read_news("link-problem", tr("composer.format.link_invalid"))
                 .pt(px(4.))
                 .px(px(2.))
                 .text_size(theme::text_caption())
-                .text_color(theme::red_soft())
-                .child(tr("composer.format.link_invalid")),
+                .text_color(theme::red_soft()),
         )
     })
 }

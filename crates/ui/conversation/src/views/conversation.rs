@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -1414,6 +1415,9 @@ impl ConversationView {
         }
         self.covered = covered;
         self.new_messages.forget_all();
+        if covered {
+            self.remember_heard_texts();
+        }
         if let Some(pane) = &self.thread_pane {
             pane.view
                 .update(cx, |view, cx| view.set_covered(covered, cx));
@@ -1645,7 +1649,9 @@ impl ConversationView {
                     .as_ref()
                     .is_some_and(|current| current.selection.conversation_id() == conversation_id);
                 if is_current && !self.has_draft_pending() {
+                    let failed_before = self.failed_sends();
                     self.reload_pending(cx);
+                    self.say_failed_sends(&failed_before, cx);
                     self.rebuild_unless_opening(cx);
                 }
             }
@@ -2484,7 +2490,10 @@ impl ConversationView {
                 .items_center()
                 .text_size(theme::text_small())
                 .text_color(theme::red_soft())
-                .child(message)
+                .child(
+                    read_text("new-chat-problem", message.clone())
+                        .when(self.is_news(&message), |text| text.aria_live_polite()),
+                )
                 .child(
                     Button::new("retry-new-chat")
                         .ghost()
@@ -2519,6 +2528,9 @@ impl ConversationView {
                 .text_color(theme::amber())
                 .child(
                     div()
+                        .id("conversation-news")
+                        .text_reading(notice.clone())
+                        .when(self.is_news(notice), |text| text.aria_live_polite())
                         .flex_1()
                         .min_w_0()
                         .child(SelectableText::new("conversation-notice", notice.clone())),
@@ -2628,6 +2640,7 @@ impl Render for ConversationView {
                 .take_over_room(TYPING_ROOM - COMPOSER_TOP_GAP, Instant::now());
         }
         self.new_messages.read_aloud = window.is_a11y_active();
+        self.forget_texts_that_left();
         let rows = self.rows.clone();
         let rows_seen = self.feed_rows_seen.clone();
         let env = RenderEnv {

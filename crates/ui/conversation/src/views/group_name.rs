@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::read_news;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -123,10 +124,9 @@ impl Render for GroupNameForm {
             .child(Input::new(&self.input))
             .when_some(problem, |form, problem| {
                 form.child(
-                    div()
+                    read_news("group-name-problem", problem_text(problem))
                         .text_size(px(LABEL_SIZE))
-                        .text_color(theme::red_soft())
-                        .child(problem_text(problem)),
+                        .text_color(theme::red_soft()),
                 )
             })
             .child(

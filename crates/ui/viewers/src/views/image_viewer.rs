@@ -1,5 +1,6 @@
 use crate::i18n::{tr, tr_shortcut, tr_with};
 use crate::views::image_memory::{bounded, cached_image, preview};
+use app_ui_kit::spoken::{read_news, read_text};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -1099,7 +1100,7 @@ impl ImageViewer {
     /// Why a picture file can't be shown, with the other ways to get at it. Both close the viewer.
     fn refusal_view(reason: String, file: &OpenFile, cx: &Context<Self>) -> AnyElement {
         let (url, download) = (file.card_url.clone(), file.download.clone());
-        status_placeholder(reason)
+        status_placeholder(read_news("viewer-problem", reason))
             .child(
                 h_flex()
                     .pt(px(6.))
@@ -1258,11 +1259,11 @@ impl ImageViewer {
             .current()
             .map(|item| item.caption.clone())
             .unwrap_or_default();
-        let status = self
-            .notice
-            .clone()
-            .or_else(|| self.file_loading().then(|| tr("image_viewer.loading")))
-            .unwrap_or_else(|| counter_label(self.index, self.items.len()));
+        let status = match self.notice.clone() {
+            Some(notice) => read_news("viewer-notice", notice),
+            None if self.file_loading() => read_text("viewer-loading", tr("image_viewer.loading")),
+            None => read_text("viewer-count", counter_label(self.index, self.items.len())),
+        };
         v_flex()
             .id("viewer-footer")
             .absolute()
@@ -1283,7 +1284,7 @@ impl ImageViewer {
                     .text_center()
                     .text_size(theme::text_label())
                     .text_color(white().opacity(0.9))
-                    .child(caption),
+                    .child(read_text("viewer-caption", caption).truncate()),
             )
             .child(
                 div()
@@ -1305,7 +1306,7 @@ impl ImageViewer {
     }
 }
 
-fn status_placeholder(text: String) -> Div {
+fn status_placeholder(words: Stateful<Div>) -> Div {
     v_flex()
         .size_full()
         .gap(px(6.))
@@ -1313,15 +1314,14 @@ fn status_placeholder(text: String) -> Div {
         .justify_center()
         .child(symbol("image", 28., white().opacity(0.5)))
         .child(
-            div()
+            words
                 .text_size(theme::text_small())
-                .text_color(white().opacity(0.6))
-                .child(text),
+                .text_color(white().opacity(0.6)),
         )
 }
 
 fn loading_placeholder() -> AnyElement {
-    status_placeholder(tr("image_viewer.loading")).into_any_element()
+    status_placeholder(div().id("viewer-wait").child(tr("image_viewer.loading"))).into_any_element()
 }
 
 impl Render for ImageViewer {
@@ -1341,7 +1341,8 @@ impl Render for ImageViewer {
                 None => loading_placeholder(),
             },
             (None, None) if self.current_failed(cx) => {
-                status_placeholder(tr("image_viewer.unavailable")).into_any_element()
+                status_placeholder(read_news("viewer-problem", tr("image_viewer.unavailable")))
+                    .into_any_element()
             }
             (None, None) => loading_placeholder(),
         };

@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use app_ui_kit::spoken::{joined, read_text};
+use app_ui_kit::spoken::{joined, read_news, read_text};
 use calling::meeting_options::{LabelChoice, LabelOption};
 use calling::{CoOrganizers, MeetingOptions};
 use gpui_kit::assets::IconName;
@@ -441,7 +441,7 @@ pub fn meeting_options_body(edit_options: &EditOptions, dialog: &OptionsDialog) 
         None => body,
     };
     body.children(dialog.error.as_ref().map(|error| {
-        read_text("options-error", error.clone())
+        read_news("options-error", error.clone())
             .w_full()
             .text_size(theme::text_label())
             .text_color(theme::red())

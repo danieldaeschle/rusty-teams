@@ -946,11 +946,7 @@ impl ConversationView {
                 error,
             } => {
                 log::warn!("chat: first message not sent: {error}");
-                self.clear_pending();
-                self.app.update(cx, |state, cx| {
-                    state.reload_sidebar(cx);
-                    state.select(Selection::Chat(chat_id), cx);
-                });
+                self.show_failed_first_message(chat_id, cx);
             }
             NewChatResult::Failed {
                 created: None,
@@ -965,6 +961,17 @@ impl ConversationView {
             }
         }
     }
+
+    /// The chat exists, and shows the message that didn't go out.
+    pub(super) fn show_failed_first_message(&mut self, chat_id: String, cx: &mut Context<Self>) {
+        self.clear_pending();
+        self.app.update(cx, |state, cx| {
+            state.reload_sidebar(cx);
+            state.select(Selection::Chat(chat_id), cx);
+        });
+        self.say_after_opening(crate::i18n::tr("message_row.send_failed"), cx);
+    }
+
     pub(super) fn send_demo_new_chat(
         &mut self,
         outgoing: &Outgoing,

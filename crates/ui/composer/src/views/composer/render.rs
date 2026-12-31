@@ -1,5 +1,5 @@
 use super::*;
-use app_ui_kit::spoken::{SpokenControl as _, joined};
+use app_ui_kit::spoken::{SpokenControl as _, joined, read_news};
 
 use app_ui_kit::render::elements::emoji_text;
 use app_ui_kit::render::hooks::open_link;
@@ -672,12 +672,11 @@ impl Render for Composer {
             })
             .flatten();
         let notice = self.tray.notice().filter(|_| can_attach).map(|notice| {
-            div()
+            read_news("composer-notice", notice.to_owned())
                 .w_full()
                 .mb(px(6.))
                 .text_size(theme::text_small())
                 .text_color(theme::amber())
-                .child(notice.to_owned())
         });
         let composer_bounds = self.composer_bounds.clone();
         let bounds_composer = cx.weak_entity();

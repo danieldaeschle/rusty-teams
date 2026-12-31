@@ -1,5 +1,5 @@
 use crate::i18n::tr;
-use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_text};
+use app_ui_kit::spoken::{SpokenControl as _, announcement, joined, read_heading, read_text};
 use chrono::{Local, Offset, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -26,6 +26,8 @@ pub struct MeetingToastView {
     app: Entity<AppState>,
     toast_id: u64,
     embedded: bool,
+    /// What a screen reader said last: once for each phase, not for each minute.
+    said: Option<(ReminderPhase, String)>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -41,6 +43,7 @@ impl MeetingToastView {
             app,
             toast_id,
             embedded: false,
+            said: None,
             _subscriptions: subscriptions,
         }
     }
@@ -48,6 +51,13 @@ impl MeetingToastView {
     pub fn embedded(mut self) -> Self {
         self.embedded = true;
         self
+    }
+
+    fn news(&mut self, phase: ReminderPhase, words: String) -> String {
+        if (self.said.as_ref()).is_none_or(|(said, _)| *said != phase) {
+            self.said = Some((phase, words.clone()));
+        }
+        self.said.as_ref().map_or(words, |(_, said)| said.clone())
     }
 }
 
@@ -61,6 +71,7 @@ impl Render for MeetingToastView {
             window.set_window_title(&subject);
         }
         let subtitle = meeting_subtitle(&toast, Utc::now(), Local::now().offset().fix());
+        let news = self.news(toast.phase, joined([subject.clone(), subtitle.clone()]));
         let toast_id = self.toast_id;
         let join_center = self.center.clone();
         let snooze_app = self.app.clone();
@@ -118,6 +129,7 @@ impl Render for MeetingToastView {
             .rounded(toast_radius(window))
             .bg(theme::popup())
             .overflow_hidden()
+            .child(announcement("meeting-news", news))
             .child(
                 div().size_full().p(px(TOAST_PADDING)).child(
                     h_flex()

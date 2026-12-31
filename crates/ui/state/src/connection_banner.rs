@@ -181,6 +181,18 @@ pub struct BannerTiming {
     /// Since when the Teams tab is missing: Sign in waits for this episode alone, not for an
     /// earlier bad state or a banner already on screen.
     lost_since: Option<Instant>,
+    /// What is wrong, also while the app tries again.
+    problem: Option<BannerKind>,
+    /// Someone asked for the next try, so its result is said also when it is the same.
+    try_requested: bool,
+    requested_tries: u64,
+}
+
+/// What a screen reader says about the connection, again after each press of Retry.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ConnectionNews {
+    pub words: String,
+    pub requested_tries: u64,
 }
 
 impl BannerTiming {
@@ -205,9 +217,27 @@ impl BannerTiming {
             wanted
         };
         let recheck = self.update_kind(wanted, now);
+        self.remember_problem();
         match (recheck, lost_wait) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
+        }
+    }
+
+    /// The banner a screen reader says. A failed try shows Connecting before the problem is back.
+    fn said(&self) -> Option<BannerKind> {
+        self.problem.or(self.visible())
+    }
+
+    fn remember_problem(&mut self) {
+        match self.visible() {
+            None => (self.problem, self.try_requested) = (None, false),
+            Some(BannerKind::Connecting | BannerKind::Reconnecting) => {
+                if std::mem::take(&mut self.try_requested) {
+                    self.problem = None;
+                }
+            }
+            problem => self.problem = problem,
         }
     }
 
@@ -310,6 +340,15 @@ impl AppState {
         Some(banner)
     }
 
+    /// What a screen reader says about the banner when it changes.
+    pub fn connection_news(&self) -> ConnectionNews {
+        let kind = self.connection_banner.said();
+        ConnectionNews {
+            words: kind.map_or_else(String::new, |kind| banner_text(kind, None).text),
+            requested_tries: self.connection_banner.requested_tries,
+        }
+    }
+
     /// The banner the current state asks for. Sign in needs the managed browser (none with
     /// `--endpoint`), and its plain window signs in to the home org only, so a guest org that
     /// lost its tab keeps the offline banner and its way home.
@@ -385,6 +424,9 @@ impl AppState {
             return;
         };
         retry.notify_one();
+        self.connection_banner.try_requested = true;
+        self.connection_banner.requested_tries += 1;
+        cx.notify();
         if self.wanted_banner() == Some(BannerKind::Offline) {
             self.apply(BackendEvent::Connection(ConnectionState::Connecting), cx);
         }
@@ -491,6 +533,33 @@ mod tests {
         assert_eq!(timing.visible(), Some(BannerKind::Offline));
         assert_eq!(timing.update(None, shown_at + MIN_VISIBLE), None);
         assert_eq!(timing.visible(), None);
+    }
+
+    #[test]
+    fn a_problem_is_not_said_again_after_each_try() {
+        let mut timing = BannerTiming::default();
+        let start = Instant::now();
+        let later = start + CONNECTING_SHOW_AFTER;
+        timing.update(Some(BannerKind::Connecting), start);
+        timing.update(Some(BannerKind::Connecting), later);
+        assert_eq!(timing.said(), Some(BannerKind::Connecting));
+        for kind in [BannerKind::Offline, BannerKind::Connecting] {
+            timing.update(Some(kind), later);
+            assert_eq!(timing.visible(), Some(kind));
+            assert_eq!(timing.said(), Some(BannerKind::Offline));
+        }
+        timing.try_requested = true;
+        // The old problem can still be on screen after the press.
+        for kind in [
+            BannerKind::Offline,
+            BannerKind::Connecting,
+            BannerKind::Offline,
+        ] {
+            timing.update(Some(kind), later);
+            assert_eq!(timing.said(), Some(kind));
+        }
+        timing.update(None, later + MIN_VISIBLE);
+        assert_eq!(timing.said(), None);
     }
 
     #[test]
@@ -635,6 +704,27 @@ mod tests {
             assert_eq!(state.connection_banner.visible(), Some(BannerKind::Offline));
         });
         retry.notified().await;
+    }
+
+    /// "Reconnecting" stays the same text after a failed try.
+    #[gpui_kit::test]
+    fn retry_is_answered_also_while_the_app_reconnects(cx: &mut TestAppContext) {
+        offline_app(cx).update(cx, |state, cx| {
+            state.apply(BackendEvent::LiveRetry(Arc::default()), cx);
+            state.connection = ConnectionState::Online;
+            state.live = LiveState::Reconnecting;
+            let now = Instant::now();
+            let reconnecting = Some(BannerKind::Reconnecting);
+            state.connection_banner = BannerTiming::default();
+            state.connection_banner.update(reconnecting, now);
+            state
+                .connection_banner
+                .update(reconnecting, now + SHOW_AFTER);
+            let before = state.connection_news();
+            state.retry_live(cx);
+            assert_eq!(state.connection_news().words, before.words);
+            assert_ne!(state.connection_news(), before);
+        });
     }
 
     struct NoWindow;

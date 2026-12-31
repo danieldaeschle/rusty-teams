@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{read_news, read_text};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -1253,10 +1254,9 @@ pub(super) fn render_access_overview(
                         .child(tr("shared_tab.access_disclaimer")),
                 )
                 .children(actions.notice.map(|notice| {
-                    div()
+                    read_news("library-access-notice", notice.to_owned())
                         .text_size(theme::text_small())
                         .text_color(theme::text_muted())
-                        .child(notice.to_owned())
                 }))
                 .child(v_flex().flex_1().min_h_0().w_full().child(body)),
         )
@@ -2015,9 +2015,11 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                 .flex_col()
                 .gap(px(8.))
                 .child(
-                    div()
-                        .text_color(theme::red_soft())
-                        .child(tr_with("shared_tab.load_failed", &[("reason", &reason)])),
+                    read_news(
+                        "library-problem",
+                        tr_with("shared_tab.load_failed", &[("reason", reason)]),
+                    )
+                    .text_color(theme::red_soft()),
                 )
                 .child(
                     Button::new("library-retry")
@@ -2090,12 +2092,11 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                 .map(|input| new_folder_row(input, view.renaming)),
         )
         .children(view.status.map(|status| {
-            div()
+            read_text("library-status", status.to_owned())
                 .px(px(SIDE_PADDING))
                 .pb(px(6.))
                 .text_size(theme::text_small())
                 .text_color(theme::accent_text())
-                .child(status.to_owned())
         }))
         .child(column_header(
             files,

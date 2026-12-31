@@ -291,6 +291,22 @@ fn a_meeting_that_starts_soon_is_read_and_closed_by_a_press(cx: &mut TestAppCont
     for button in ["Snooze", "Join", "Close"] {
         assert!(offers(&node(&mut visual, "Button", button), "Click"));
     }
+    let said_after = |visual: &mut VisualTestContext, seconds| -> Vec<String> {
+        change(visual, &app, |state, cx| {
+            let events = state.calendar_events.clone();
+            let events: Vec<_> = events.iter().collect();
+            let now = now + Duration::seconds(seconds);
+            (state.meeting_toasts).update(&events, &HashSet::new(), now, true);
+            cx.notify();
+        });
+        let texts = read_texts(visual).into_iter();
+        texts.filter(|text| text.starts_with("Standup, ")).collect()
+    };
+    let soon = said_after(&mut visual, 1);
+    assert_eq!(soon.len(), 1);
+    assert_eq!(said_after(&mut visual, 59), soon);
+    let started = said_after(&mut visual, 61);
+    assert!(started[0].ends_with("started"), "{started:?}");
     click(&mut visual, "Close");
     app.read_with(&visual, |state, _| assert!(state.meeting_toasts.is_empty()));
 }

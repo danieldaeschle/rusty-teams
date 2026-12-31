@@ -1,3 +1,4 @@
+use app_ui_kit::spoken::{read_news, read_text};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -2384,7 +2385,11 @@ fn loading_line(text: String) -> Div {
         .pb(px(6.))
         .text_size(theme::text_small())
         .text_color(theme::text_muted())
-        .child(div().min_w_0().truncate().child(text))
+        .child(
+            read_text(SharedString::from(text.clone()), text)
+                .min_w_0()
+                .truncate(),
+        )
 }
 
 /// Whose entries are on their way, for one grid without the list pane: neither a title nor a
@@ -2418,7 +2423,12 @@ fn failure_notice(message: String, button: Button) -> Div {
         .bg(theme::red_tint())
         .text_size(theme::text_label())
         .text_color(theme::text())
-        .child(div().flex_1().min_w_0().truncate().child(message))
+        .child(
+            read_news(SharedString::from(message.clone()), message)
+                .flex_1()
+                .min_w_0()
+                .truncate(),
+        )
         .child(button.xsmall().outline())
 }
 
