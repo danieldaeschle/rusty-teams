@@ -208,6 +208,11 @@ impl ConversationView {
             .current
             .as_ref()
             .map(|open| selection_title(&self.app.read(cx).sidebar, &open.selection));
+        Self::title_strip(title.unwrap_or_default())
+    }
+
+    /// The title of a window without a chat header. On Linux it moves the window.
+    pub(super) fn title_strip(title: String) -> Div {
         let title = div()
             .flex()
             .items_center()
@@ -216,7 +221,7 @@ impl ConversationView {
             .text_size(px(TITLE_TEXT_SIZE))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text())
-            .child(div().truncate().child(title.unwrap_or_default()));
+            .child(div().truncate().child(title));
         let title = match cfg!(target_os = "linux") {
             true => drag_area(title),
             false => title,

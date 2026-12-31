@@ -2189,6 +2189,7 @@ shortcuts:
     open_help: "Otwórz pomoc"
     show_commands: "Pokaż polecenia"
     open_conversation_in_new_window: "Otwórz konwersację w nowym oknie"
+    start_a_chat_in_a_new_window: "Rozpocznij czat w nowym oknie"
     go_back: "Przejdź wstecz"
     go_forward: "Przejdź dalej"
     open_history_menu: "Otwórz menu historii"
@@ -3450,6 +3451,7 @@ chat_menu:
   unmute: "Wyłącz wyciszenie"
 chat_pop_out:
   close_again: "Nie wysłano jeszcze pliku, wiadomości głosowej, edycji lub odpowiedzi w tym oknie. Zamknij okno ponownie, aby odrzucić."
+  close_again_new_chat: "Wiadomość w tym oknie nie została jeszcze wysłana i może zostać utracona. Zamknij okno ponownie, aby mimo to je zamknąć."
   new_window: "Otwórz w nowym oknie"
   new_window_thread: "Otwórz konwersację w nowym oknie"
   not_sent: "Najpierw wyślij lub usuń plik, wiadomość głosową, edycję lub odpowiedź w tym oknie."

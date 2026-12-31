@@ -3,7 +3,7 @@ use super::*;
 use super::super::channel_tabs::ChannelPane;
 use super::super::jump_highlight::{JUMP_HIGHLIGHT_PERIOD, JumpHighlight};
 use super::super::new_chat::{NewChatDraft, NewChatEvent, Pick, composer_placeholder};
-use crate::app_state::{Selection, selection_title};
+use crate::app_state::{NewChatStart, Selection, selection_title};
 use crate::chat_settings_actions::shown_receipt;
 use crate::data::{existing_group, existing_one_on_one, is_one_on_one, others};
 use crate::notice::short_error;
@@ -187,7 +187,7 @@ impl ConversationView {
     /// A chat opened in a window of its own, in Saved or beside a call is read as usual, also when
     /// it was marked as unread before. The main window does this when it selects the chat.
     fn end_unread_mark(&self, cx: &mut Context<Self>) {
-        if !self.pinned || self.pinned_thread.is_some() || self.recap_only {
+        if !self.pinned || self.pinned_thread.is_some() || self.recap_only || self.draft_active {
             return;
         }
         if let Some(chat_id) = self.conversation_id() {
@@ -336,9 +336,12 @@ impl ConversationView {
             self.on_draft_changed(window, cx);
             self.rebuild(true, cx);
         }
-        let start = self
-            .app
-            .update(cx, |state, _| std::mem::take(&mut state.new_chat_start));
+        let start = if self.pinned {
+            NewChatStart::default()
+        } else {
+            self.app
+                .update(cx, |state, _| std::mem::take(&mut state.new_chat_start))
+        };
         let plain = start.people.is_empty() && start.text.is_none();
         let earlier_link_text = self.link_text.take_if(|_| !plain);
         self.drop_link_text(earlier_link_text.as_deref(), window, cx);
@@ -395,6 +398,11 @@ impl ConversationView {
     pub(super) fn leave_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_unsent_new_chat(cx);
         self.keep_started_new_chat(cx);
+        self.end_draft(window, cx);
+    }
+
+    /// Without the keep steps of `leave_draft`: they are for New chat of the main window.
+    pub(super) fn end_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.draft_active = false;
         self.draft_created = None;
         self.draft_error = None;
@@ -413,6 +421,8 @@ impl ConversationView {
             NewChatEvent::FocusComposer => self
                 .composer
                 .update(cx, |composer, cx| composer.focus(window, cx)),
+            // The window has its own way to close, and the new chat of the main one is another.
+            NewChatEvent::Close if self.pinned => {}
             NewChatEvent::Close => self.app.update(cx, |state, cx| state.close_new_chat(cx)),
         }
     }

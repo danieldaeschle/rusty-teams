@@ -66,6 +66,7 @@ impl ConversationView {
             || !self.saving_edits.is_empty()
             || !self.scheduled_in_flight.is_empty()
             || self.has_unsent_reply(cx)
+            || self.has_draft_pending()
             || composer.has_voice_clip(cx)
             || composer.has_content_without_draft(cx)
             || composer.has_uncommitted_start(cx)
@@ -281,6 +282,60 @@ mod tests {
             });
         })
         .unwrap();
+    }
+
+    /// A new chat in a window of its own, over a main window that shows `CHANNEL`.
+    fn open_new_chat_window(
+        cx: &mut TestAppContext,
+    ) -> (Entity<AppState>, AnyWindowHandle, Entity<ConversationView>) {
+        let (app, ..) = open_channel(cx);
+        let shown = app.clone();
+        let (window, view) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new_chat_window(shown, window, cx))
+                })
+            })
+            .unwrap();
+        (app, window, view)
+    }
+
+    #[gpui_kit::test]
+    fn a_first_message_that_waits_or_failed_holds_its_window(cx: &mut TestAppContext) {
+        let (_, window, view) = open_new_chat_window(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(view.save_all_typed(cx), "nothing typed");
+                view.set_composer_text("Hello", window, cx);
+                let message = view.composer.read(cx).unsent(cx).unwrap();
+                view.set_composer_text("", window, cx);
+                let key = view.next_pending_key();
+                view.push_pending(key.clone(), Utc::now(), &message, None, cx);
+                assert!(!view.save_all_typed(cx), "it is being sent");
+                view.pending[0].delivery = Delivery::Failed("no network".into());
+                assert!(!view.save_all_typed(cx), "it failed");
+                view.delete_pending(&key, cx);
+                assert!(view.save_all_typed(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn text_typed_while_the_first_message_failed_stays_in_the_window(cx: &mut TestAppContext) {
+        let (app, window, view) = open_new_chat_window(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_composer_text("typed meanwhile", window, cx);
+                view.show_failed_first_message("19:new".into(), window, cx);
+                assert_eq!(view.conversation_id().as_deref(), Some("19:new"));
+                let text = view.composer.read(cx).unsent(cx).unwrap();
+                assert_eq!(text.text(), "typed meanwhile");
+            });
+        })
+        .unwrap();
+        let selection = app.read_with(cx, |state, _| state.selection.clone());
+        assert_eq!(selection, Some(Selection::Channel(CHANNEL.into())));
     }
 
     #[gpui_kit::test]

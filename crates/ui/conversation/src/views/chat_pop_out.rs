@@ -31,6 +31,8 @@ struct ChatPopOuts {
     opening: Vec<PoppedOut>,
     /// By org and the message of the recording.
     recaps: HashMap<(EntityId, String), (AnyWindowHandle, WeakEntity<ChatPopOutView>)>,
+    /// By org, until the chat exists. One whose chat has a window already stays here.
+    new_chats: Vec<(EntityId, (AnyWindowHandle, WeakEntity<ChatPopOutView>))>,
 }
 
 impl Global for ChatPopOuts {}
@@ -121,6 +123,9 @@ fn forget(handle: AnyWindowHandle, cx: &mut App) {
         let pop_outs = cx.global_mut::<ChatPopOuts>();
         pop_outs.windows.retain(|_, (window, _)| *window != handle);
         pop_outs.recaps.retain(|_, (window, _)| *window != handle);
+        pop_outs
+            .new_chats
+            .retain(|(_, (window, _))| *window != handle);
     }
 }
 
@@ -149,8 +154,10 @@ pub fn close_windows_of(app: &Entity<AppState>, cx: &mut App) {
     let org = app.entity_id();
     let of_org = pop_outs.windows.iter().filter(|(key, _)| key.org == org);
     let recaps = pop_outs.recaps.iter().filter(|((of, _), _)| *of == org);
+    let new_chats = pop_outs.new_chats.iter().filter(|(of, _)| *of == org);
     let windows: Vec<_> = (of_org.map(|(_, window)| window.clone()))
         .chain(recaps.map(|(_, window)| window.clone()))
+        .chain(new_chats.map(|(_, window)| window.clone()))
         .collect();
     // The views read the org's state, which can be updating here.
     cx.defer(move |cx| {
@@ -176,13 +183,21 @@ pub fn active_target(app: &Entity<AppState>, cx: &mut App) -> Option<PopOutTarge
         return None;
     }
     let active = cx.active_window()?;
-    let windows = &cx.try_global::<ChatPopOuts>()?.windows;
-    windows
-        .iter()
-        .find(|(key, (window, _))| {
-            key.org == app.entity_id() && window.window_id() == active.window_id()
+    let org = app.entity_id();
+    let is_active = |window: &AnyWindowHandle| window.window_id() == active.window_id();
+    let pop_outs = cx.try_global::<ChatPopOuts>()?;
+    let of_chat = (pop_outs.windows.iter())
+        .find(|(key, (window, _))| key.org == org && is_active(window))
+        .map(|(key, _)| key.target.clone());
+    of_chat.or_else(|| {
+        let (_, (_, view)) = (pop_outs.new_chats.iter())
+            .find(|(of, (window, _))| *of == org && is_active(window))?;
+        let view = view.upgrade()?;
+        Some(PopOutTarget {
+            conversation_id: view.read(cx).conversation.read(cx).conversation_id()?,
+            thread_root: None,
         })
-        .map(|(key, _)| key.target.clone())
+    })
 }
 
 fn selection_of(app: &Entity<AppState>, conversation_id: &str, cx: &App) -> Selection {
@@ -193,7 +208,10 @@ fn selection_of(app: &Entity<AppState>, conversation_id: &str, cx: &App) -> Sele
 
 /// Chats of two orgs can look alike, so the window of a guest org names it.
 fn window_title(state: &AppState, selection: &Selection) -> String {
-    let title = selection_title(&state.sidebar, selection);
+    with_guest_org(state, selection_title(&state.sidebar, selection))
+}
+
+fn with_guest_org(state: &AppState, title: String) -> String {
     match state.orgs.active_guest() {
         Some(org) => format!("{title} | {}", org.name),
         None => title,
@@ -238,6 +256,51 @@ pub fn pop_out(app: &Entity<AppState>, target: &PopOutTarget, cx: &mut App) {
             pop_outs.windows.insert(key, (handle, view.downgrade()));
         }
     });
+}
+
+/// A new chat in a window of its own. Each call opens another one.
+pub fn pop_out_new_chat(app: &Entity<AppState>, cx: &mut App) {
+    let app = app.clone();
+    cx.defer(move |cx| {
+        let title = with_guest_org(app.read(cx), tr("sidebar.new_chat"));
+        let options = window_options(title, cx);
+        let org = app.entity_id();
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            let shown = app.clone();
+            let new_chat = cx.new(|cx| ConversationView::new_chat_window(shown, window, cx));
+            cx.new(|cx| ChatPopOutView::hosting(app, new_chat, window, cx))
+        });
+        if let Ok((handle, view)) = opened {
+            let new_chats = &mut cx.default_global::<ChatPopOuts>().new_chats;
+            new_chats.push((org, (handle, view.downgrade())));
+        }
+    });
+}
+
+/// From now on the window of a new chat is the one of `chat`, unless that has one already.
+pub(super) fn new_chat_became(
+    app: &Entity<AppState>,
+    chat: &Selection,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.set_window_title(&window_title(app.read(cx), chat));
+    let key = PoppedOut {
+        org: app.entity_id(),
+        target: PopOutTarget {
+            conversation_id: chat.conversation_id().to_owned(),
+            thread_root: None,
+        },
+    };
+    let handle = window.window_handle();
+    let pop_outs = cx.default_global::<ChatPopOuts>();
+    let place = (pop_outs.new_chats.iter()).position(|(_, (window, _))| *window == handle);
+    if let Some(place) = place
+        && !pop_outs.windows.contains_key(&key)
+    {
+        let (_, opened) = pop_outs.new_chats.remove(place);
+        pop_outs.windows.insert(key, opened);
+    }
 }
 
 /// The recap of a meeting in a window of its own, or that window to the front.

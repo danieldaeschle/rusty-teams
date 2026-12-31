@@ -45,9 +45,9 @@ use super::shortcuts::{
     FilterNonMeetingChats, FilterUnreadChats, FindInChat, GoBack, GoForward, GoToShareBar,
     HangUpCall, JoinMeetingFromToast, JumpToLastReadOrNewest, MarkAllRead, NextConversation,
     OpenActivity, OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab, OpenChatFilter,
-    OpenChatFromReminder, OpenChatsTab, OpenLobbyList, OpenSaved, OpenSettings, PopOutSelectedChat,
-    PreviousConversation, PushToTalk, Scope, ShowShortcuts, StartAudioCall, StartVideoCall,
-    ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn, ZoomOut, ZoomReset,
+    OpenChatFromReminder, OpenChatsTab, OpenLobbyList, OpenSaved, OpenSettings, PopOutNewChat,
+    PopOutSelectedChat, PreviousConversation, PushToTalk, Scope, ShowShortcuts, StartAudioCall,
+    StartVideoCall, ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn, ZoomOut, ZoomReset,
     ends_push_to_talk, push_to_talk_modifier_held,
 };
 use super::shortcuts_dialog::{ShortcutsDialog, ShortcutsDialogEvent};
@@ -2693,6 +2693,9 @@ impl Render for AppShell {
                 });
                 this.conversation
                     .update(cx, |conversation, cx| conversation.open_find(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &PopOutNewChat, _, cx| {
+                chat_pop_out::pop_out_new_chat(&this.state, cx);
             }))
             .on_action(cx.listener(|this, _: &PopOutSelectedChat, _, cx| {
                 let selected = this.state.read(cx).selection.clone();

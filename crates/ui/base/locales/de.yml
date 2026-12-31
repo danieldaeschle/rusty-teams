@@ -2189,6 +2189,7 @@ shortcuts:
     open_help: "Hilfe öffnen"
     show_commands: "Befehle anzeigen"
     open_conversation_in_new_window: "Unterhaltung in neuem Fenster öffnen"
+    start_a_chat_in_a_new_window: "Chat in einem neuen Fenster starten"
     go_back: "Zurück"
     go_forward: "Vorwärts"
     open_history_menu: "Menü «Verlauf» öffnen"
@@ -3450,6 +3451,7 @@ chat_menu:
   unmute: "Stummschaltung aufheben"
 chat_pop_out:
   close_again: "Die Datei, Sprachnachricht, Bearbeitung oder Antwort in diesem Fenster ist noch nicht gesendet. Schliessen Sie es noch einmal, um sie zu verwerfen."
+  close_again_new_chat: "Die Nachricht in diesem Fenster ist noch nicht gesendet und kann verloren gehen. Schliessen Sie es noch einmal, um es trotzdem zu schliessen."
   new_window: "In neuem Fenster öffnen"
   new_window_thread: "Unterhaltung in neuem Fenster öffnen"
   not_sent: "Senden oder entfernen Sie zuerst die Datei, Sprachnachricht, Bearbeitung oder Antwort in diesem Fenster."

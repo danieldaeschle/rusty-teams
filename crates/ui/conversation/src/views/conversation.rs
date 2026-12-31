@@ -373,6 +373,13 @@ impl CallChat {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shows {
+    Conversation,
+    Recap,
+    NewChat,
+}
+
 /// How a window of its own was asked to go.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Leaving {
@@ -1150,9 +1157,20 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> Self {
         let chat = Selection::Chat(start.chat_id.clone());
-        let mut view = Self::build_for(app, Some(chat), None, true, window, cx);
+        let mut view = Self::build_for(app, Some(chat), None, Shows::Recap, window, cx);
         view.popped_out = true;
         view.start_recap(start, cx);
+        view
+    }
+
+    /// A new chat in a window of its own, which goes on with the chat once it is sent.
+    pub(super) fn new_chat_window(
+        app: Entity<AppState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::build_for(app, None, None, Shows::NewChat, window, cx);
+        view.popped_out = true;
         view
     }
 
@@ -1163,14 +1181,14 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build_for(app, pinned, pinned_thread, false, window, cx)
+        Self::build_for(app, pinned, pinned_thread, Shows::Conversation, window, cx)
     }
 
     fn build_for(
         app: Entity<AppState>,
         pinned: Option<Selection>,
         pinned_thread: Option<String>,
-        recap_only: bool,
+        shows: Shows,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -1255,7 +1273,7 @@ impl ConversationView {
         let transcript = cx.new(|_| transcript::Transcript::new(post_message_bounds.clone()));
         let mut view = ConversationView {
             app,
-            pinned: pinned.is_some(),
+            pinned: pinned.is_some() || shows == Shows::NewChat,
             pinned_thread,
             in_pane: false,
             thread_pane: None,
@@ -1263,7 +1281,7 @@ impl ConversationView {
             thread_pane_width,
             pane_dragging: false,
             popped_out: false,
-            recap_only,
+            recap_only: shows == Shows::Recap,
             window_handle: window.window_handle(),
             scroller,
             composer,
@@ -1380,7 +1398,7 @@ impl ConversationView {
             _subscriptions: subscriptions,
         };
         // The main window comes back from the tray with the chat that was being started.
-        if pinned.is_none() && view.app.read(cx).new_chat {
+        if shows == Shows::NewChat || pinned.is_none() && view.app.read(cx).new_chat {
             view.enter_draft(window, cx);
         } else if let Some(selection) = pinned.or_else(|| view.app.read(cx).selection.clone()) {
             view.open(selection, window, cx);
@@ -1394,6 +1412,11 @@ impl ConversationView {
     pub fn drafted_people(&self, cx: &App) -> Option<Vec<String>> {
         let chips = self.draft_active.then(|| self.draft.read(cx).chips())?;
         Some(chips.iter().map(|pick| pick.name.clone()).collect())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn shown_conversation(&self) -> Option<String> {
+        self.conversation_id()
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -1525,16 +1548,8 @@ impl ConversationView {
                     return;
                 }
                 if self.draft_active {
-                    let created = self
-                        .draft_created
-                        .as_ref()
-                        .map(|(_, chat_id)| chat_id.clone());
-                    if let Some(chat_id) = created {
-                        self.composer.update(cx, |composer, cx| {
-                            if composer.has_live_content(cx) {
-                                composer.carry_images_into(chat_id);
-                            }
-                        });
+                    if let Some((_, chat_id)) = self.draft_created.clone() {
+                        self.carry_typed_into(chat_id, cx);
                     }
                     self.leave_draft(window, cx);
                 }
@@ -2963,7 +2978,11 @@ impl Render for ConversationView {
                     }))
                     .child(edge_divider(HEADER_DIVIDER))
             }
-            None => root.child(self.draft.clone()),
+            None => root
+                .when(self.popped_out && cfg!(target_os = "linux"), |root| {
+                    root.child(Self::title_strip(tr("sidebar.new_chat")))
+                })
+                .child(self.draft.clone()),
         };
         root = root.children(self.not_sent_bar(cx));
         root = root.children(self.render_notice(cx));
@@ -4145,6 +4164,36 @@ mod tests {
 
         finish(cx, Ok(Vec::new()));
         assert_eq!(notice(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn text_typed_while_a_new_chat_starts_is_saved_in_that_chat(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let (window, view) = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), mode));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new_chat_window(app, window, cx))
+            })
+            .unwrap()
+        });
+        let chat = "demo-chat-jonas";
+        assert!(store.draft(chat).unwrap().is_none());
+        window
+            .update(cx, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.set_composer_text("One more thing", window, cx);
+                    view.show_started_chat(chat.to_owned(), window, cx);
+                })
+            })
+            .unwrap();
+        let draft = store.draft(chat).unwrap().expect("a draft");
+        assert_eq!(draft.preview, "One more thing");
     }
 
     #[gpui_kit::test]

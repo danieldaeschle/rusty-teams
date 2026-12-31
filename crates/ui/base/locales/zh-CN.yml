@@ -2189,6 +2189,7 @@ shortcuts:
     open_help: "打开帮助"
     show_commands: "显示命令"
     open_conversation_in_new_window: "在新窗口中打开对话"
+    start_a_chat_in_a_new_window: "在新窗口中开始聊天"
     go_back: "返回"
     go_forward: "前进"
     open_history_menu: "打开历史记录菜单"
@@ -3450,6 +3451,7 @@ chat_menu:
   unmute: "取消静音"
 chat_pop_out:
   close_again: "此窗口中的文件、语音消息、编辑或回复尚未发送。再次关闭窗口即可放弃。"
+  close_again_new_chat: "此窗口中的消息尚未发送，可能会丢失。再次关闭窗口即可仍然关闭。"
   new_window: "在新窗口中打开"
   new_window_thread: "在新窗口中打开对话"
   not_sent: "请先发送或移除此窗口中的文件、语音消息、编辑或回复。"

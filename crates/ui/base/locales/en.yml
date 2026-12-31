@@ -2189,6 +2189,7 @@ shortcuts:
     open_help: "Open Help"
     show_commands: "Show commands"
     open_conversation_in_new_window: "Open conversation in new window"
+    start_a_chat_in_a_new_window: "Start a chat in a new window"
     go_back: "Go back"
     go_forward: "Go forward"
     open_history_menu: "Open history menu"
@@ -3450,6 +3451,7 @@ chat_menu:
   unmute: "Unmute"
 chat_pop_out:
   close_again: "The file, voice message, edit or reply in this window is not sent yet. Close the window again to discard it."
+  close_again_new_chat: "The message in this window is not sent yet and can be lost. Close the window again to close it anyway."
   new_window: "Open in new window"
   new_window_thread: "Open conversation in new window"
   not_sent: "First send or remove the file, voice message, edit or reply in this window."
