@@ -38,31 +38,14 @@ const INI_IPV4: u8 = 0x1;
 #[cfg(target_os = "macos")]
 const INI_IPV6: u8 = 0x2;
 
-/// How specifically a listening socket bound to `ip` matches `127.0.0.1`.
+/// Whether a socket bound to `ip` is the one that takes the connections to `127.0.0.1`. One bound to
+/// every address does not count: another user can hold `127.0.0.1` on the same port beside it.
 #[cfg(any(target_os = "macos", test))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LoopbackMatch {
-    Exact,
-    Wildcard,
-}
-
-/// Whether a listening socket bound to `ip` accepts connections to `127.0.0.1`.
-#[cfg(any(target_os = "macos", test))]
-fn loopback_match(ip: IpAddr) -> Option<LoopbackMatch> {
+fn is_localhost(ip: IpAddr) -> bool {
+    let localhost = std::net::Ipv4Addr::LOCALHOST;
     match ip {
-        IpAddr::V4(v4) if v4.is_loopback() => Some(LoopbackMatch::Exact),
-        IpAddr::V4(v4) if v4.is_unspecified() => Some(LoopbackMatch::Wildcard),
-        IpAddr::V6(v6) if v6.is_unspecified() => Some(LoopbackMatch::Wildcard),
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().and_then(|v4| {
-            if v4.is_loopback() {
-                Some(LoopbackMatch::Exact)
-            } else if v4.is_unspecified() {
-                Some(LoopbackMatch::Wildcard)
-            } else {
-                None
-            }
-        }),
-        _ => None,
+        IpAddr::V4(ip) => ip == localhost,
+        IpAddr::V6(ip) => ip.to_ipv4_mapped() == Some(localhost),
     }
 }
 
@@ -82,43 +65,39 @@ fn macos_listener_pid(port: u16, localhost_only: bool) -> Result<Option<u32>, Br
     let mut pids = pids_by_type(ProcFilter::ByUID { uid: user })
         .map_err(|err| BrowserError::Cdp(format!("libproc pids_by_type failed: {err}")))?;
     pids.sort_unstable();
-    let socket_match = |socket: &SocketFDInfo| -> Option<LoopbackMatch> {
+    let listens = |socket: &SocketFDInfo| -> bool {
         if !matches!(
             SocketInfoKind::from(socket.psi.soi_kind),
             SocketInfoKind::Tcp
         ) {
-            return None;
+            return false;
         }
         // SAFETY: `soi_kind` is TCP (checked above), so `soi_proto` holds a `pri_tcp`, and
         // `pidfdinfo` has fully initialized the struct.
         let tcp = unsafe { socket.psi.soi_proto.pri_tcp };
         if !matches!(TcpSIState::from(tcp.tcpsi_state), TcpSIState::Listen) {
-            return None;
+            return false;
         }
         let ini = tcp.tcpsi_ini;
         if u16::from_be(ini.insi_lport as u16) != port {
-            return None;
+            return false;
         }
         if !localhost_only {
-            return Some(LoopbackMatch::Exact);
-        }
-        // An IPv6-only `[::]` listener has only `INI_IPV6` set and does not accept `127.0.0.1`;
-        // dual-stack `[::]` sets both `INI_IPV4` and `INI_IPV6`.
-        if ini.insi_vflag & INI_IPV4 == 0 {
-            return None;
+            return true;
         }
         let ip = if ini.insi_vflag & INI_IPV6 != 0 {
             // SAFETY: `INI_IPV6` is set, so `ina_6` holds the 16-byte IPv6 address.
             IpAddr::V6(Ipv6Addr::from(unsafe { ini.insi_laddr.ina_6.s6_addr }))
-        } else {
-            // SAFETY: `INI_IPV4` is set (checked above), so `ina_46.i46a_addr4` holds the IPv4 address.
+        } else if ini.insi_vflag & INI_IPV4 != 0 {
+            // SAFETY: `INI_IPV4` is set, so `ina_46.i46a_addr4` holds the IPv4 address.
             IpAddr::V4(Ipv4Addr::from(
                 unsafe { ini.insi_laddr.ina_46.i46a_addr4.s_addr }.to_ne_bytes(),
             ))
+        } else {
+            return false;
         };
-        loopback_match(ip)
+        is_localhost(ip)
     };
-    let mut wildcard_pid = None;
     for pid in pids {
         let Ok(pid_i32) = i32::try_from(pid) else {
             continue;
@@ -136,19 +115,12 @@ fn macos_listener_pid(port: u16, localhost_only: bool) -> Result<Option<u32>, Br
             if !matches!(ProcFDType::from(fd.proc_fdtype), ProcFDType::Socket) {
                 continue;
             }
-            let Ok(socket) = pidfdinfo::<SocketFDInfo>(pid_i32, fd.proc_fd) else {
-                continue;
-            };
-            match socket_match(&socket) {
-                Some(LoopbackMatch::Exact) => return Ok(Some(pid)),
-                Some(LoopbackMatch::Wildcard) => {
-                    wildcard_pid.get_or_insert(pid);
-                }
-                None => {}
+            if pidfdinfo::<SocketFDInfo>(pid_i32, fd.proc_fd).is_ok_and(|socket| listens(&socket)) {
+                return Ok(Some(pid));
             }
         }
     }
-    Ok(wildcard_pid)
+    Ok(None)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -1043,30 +1015,14 @@ mod tests {
     }
 
     #[test]
-    fn loopback_match_distinguishes_exact_wildcard_and_other() {
+    fn a_listener_on_every_address_is_not_taken_for_the_one_on_localhost() {
         use std::net::{Ipv4Addr, Ipv6Addr};
 
-        assert_eq!(
-            loopback_match(IpAddr::V4(Ipv4Addr::LOCALHOST)),
-            Some(LoopbackMatch::Exact)
-        );
-        assert_eq!(
-            loopback_match(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
-            Some(LoopbackMatch::Wildcard)
-        );
-        assert_eq!(
-            loopback_match(IpAddr::V6(Ipv6Addr::UNSPECIFIED)),
-            Some(LoopbackMatch::Wildcard)
-        );
-        assert_eq!(
-            loopback_match(IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped())),
-            Some(LoopbackMatch::Exact)
-        );
-        assert_eq!(loopback_match(IpAddr::V6(Ipv6Addr::LOCALHOST)), None);
-        assert_eq!(
-            loopback_match(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1))),
-            None
-        );
+        assert!(is_localhost(Ipv4Addr::LOCALHOST.into()));
+        assert!(is_localhost(Ipv4Addr::LOCALHOST.to_ipv6_mapped().into()));
+        assert!(!is_localhost(Ipv4Addr::UNSPECIFIED.into()));
+        assert!(!is_localhost(Ipv6Addr::UNSPECIFIED.into()));
+        assert!(!is_localhost(Ipv6Addr::LOCALHOST.into()));
     }
 
     #[cfg(target_os = "macos")]
@@ -1081,6 +1037,14 @@ mod tests {
         assert_eq!(
             macos_listener_pid(port, false).unwrap(),
             Some(std::process::id())
+        );
+        drop(listener);
+        let everywhere = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        let port = everywhere.local_addr().unwrap().port();
+        assert_eq!(macos_listener_pid(port, true).unwrap(), None);
+        assert_eq!(
+            localhost_listener(Platform::Macos, port).unwrap(),
+            Listener::Hidden
         );
     }
 
