@@ -655,6 +655,7 @@ impl ConversationView {
         refresh_replies: bool,
         cx: &mut Context<Self>,
     ) {
+        let opened_by_user = self.opened_by_user.take().filter(|id| id == message_id);
         if self.pinned_thread.is_some() {
             self.reveal_row(message_id.to_owned(), message_id.to_owned(), cx);
             return;
@@ -697,6 +698,9 @@ impl ConversationView {
             {
                 current.pending_reply_jump = reply_id;
             }
+            if self.loading_post.is_some() {
+                self.opened_by_user = opened_by_user;
+            }
             return;
         };
         let messages_from_target = store
@@ -723,6 +727,9 @@ impl ConversationView {
             && shows(&row_key);
         if in_chat_thread {
             self.jump_into_pane(row_key, message_id.to_owned(), refresh_replies, cx);
+            if opened_by_user.is_some() {
+                self.focus_opened_thread_soon(cx);
+            }
             return;
         }
         let in_pane = self.pinned_thread.is_none()
@@ -742,6 +749,9 @@ impl ConversationView {
             self.rebuild(true, cx);
             let target_id = reply_id.unwrap_or_else(|| message_id.to_owned());
             self.jump_into_pane(row_key, target_id, refresh_replies, cx);
+            if opened_by_user.is_some() {
+                self.focus_opened_thread_soon(cx);
+            }
             return;
         }
         let Some(current) = self.current.as_mut() else {
@@ -759,6 +769,9 @@ impl ConversationView {
             self.enter_feed_mode();
             self.stop_typing(cx);
             self.enter_thread_mode(row_key.clone(), cx);
+            if opened_by_user.is_some() {
+                self.focus_opened_thread_soon(cx);
+            }
         }
         self.reload_pending(cx);
         self.rebuild(true, cx);
@@ -871,6 +884,7 @@ impl ConversationView {
                     }
                     _ => {}
                 }
+                self.opened_by_user = None;
                 if still_waiting {
                     self.back_to_threads(cx);
                 } else {

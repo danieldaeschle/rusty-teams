@@ -435,6 +435,8 @@ pub struct ConversationView {
     started_new_chat: Option<send::StartedNewChat>,
     draft_error: Option<String>,
     saved_jump: Option<(Selection, String, Option<String>)>,
+    /// The message the user opened: its thread gets the keyboard once it shows.
+    opened_by_user: Option<String>,
     rows: Rc<RefCell<Vec<Row>>>,
     current: Option<Current>,
     pending: Vec<MessageRow>,
@@ -1327,6 +1329,7 @@ impl ConversationView {
             started_new_chat: None,
             draft_error: None,
             saved_jump: None,
+            opened_by_user: None,
             rows: Rc::new(RefCell::new(Vec::new())),
             current: None,
             pending: Vec::new(),
@@ -1908,6 +1911,21 @@ impl ConversationView {
         } else {
             self.focus_composer(window, cx);
         }
+    }
+
+    /// For a message the user just opened. Its chat can be open already, with the files on screen.
+    pub fn take_focus_for_message(
+        &mut self,
+        conversation_id: &str,
+        message_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.conversation_id().as_deref() == Some(conversation_id) {
+            self.select_pane(ChannelPane::Posts, cx);
+        }
+        self.opened_by_user = Some(message_id.to_owned());
+        self.take_focus(window, cx);
     }
 
     pub fn show_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {

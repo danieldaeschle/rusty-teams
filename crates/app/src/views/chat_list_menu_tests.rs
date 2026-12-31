@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Action as _, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui_kit::{
+    Action as _, App, Entity, Modifiers, TestAppContext, VisualTestContext, Window, px, size,
+};
 use teams_core::ChatSection;
 
 use crate::app_state::{AppEvent, AppState};
@@ -40,14 +42,16 @@ fn press(visual: &mut VisualTestContext, keys: &str) {
     collect(visual, None);
 }
 
+pub(super) fn shell_view(window: &Window, cx: &App) -> Entity<AppShell> {
+    let root = window.root::<Root>().flatten().expect("a mounted window");
+    let shell = root.read(cx).view().clone().downcast::<AppShell>();
+    shell.expect("the shell is the main view")
+}
+
 /// The main window does this when the focused element goes.
 pub(super) fn focus_shell(visual: &mut VisualTestContext) {
     visual.update(|window, cx| {
-        let root = window.root::<Root>().flatten().expect("a mounted window");
-        let shell = root.read(cx).view().clone().downcast::<AppShell>();
-        shell
-            .expect("the shell is the main view")
-            .update(cx, |shell, cx| shell.restore_focus(window, cx));
+        shell_view(window, cx).update(cx, |shell, cx| shell.restore_focus(window, cx));
     });
 }
 
