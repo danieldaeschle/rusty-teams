@@ -1136,6 +1136,7 @@ calls:
     title_placeholder: Προσθήκη τίτλου
     people: Άτομα
     date: Ημερομηνία
+    time: Ώρα
     start: Έναρξη
     end: Λήξη
     details: Λεπτομέρειες

@@ -1,3 +1,4 @@
+use app_ui_kit::form_field::{labeled, labeled_group};
 use app_ui_kit::spoken::{read_news, read_text};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -10,7 +11,6 @@ use gpui_kit::*;
 use store::TeamRights;
 use teams_core::ChannelPrivacy;
 
-use super::new_meeting_dialog::labeled;
 use crate::app_state::AppState;
 use crate::i18n::{tr, tr_with};
 use crate::team_admin::{can_create_channel, channel_name_problem};
@@ -183,7 +183,7 @@ impl Render for CreateChannelForm {
                 &tr("channel_dialog.description_optional"),
                 Input::new(&self.description),
             ))
-            .child(labeled(
+            .child(labeled_group(
                 &tr("channel_dialog.choose_type"),
                 self.privacy_options(cx),
             ))

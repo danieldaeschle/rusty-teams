@@ -1136,6 +1136,7 @@ calls:
     title_placeholder: "제목 추가"
     people: "사용자"
     date: "날짜"
+    time: "시간"
     start: "시작"
     end: "종료"
     details: "세부 정보"

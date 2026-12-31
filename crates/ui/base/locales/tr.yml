@@ -1136,6 +1136,7 @@ calls:
     title_placeholder: Başlık ekleyin
     people: Kişiler
     date: Tarih
+    time: Saat
     start: Başlangıç
     end: Bitiş
     details: Ayrıntılar

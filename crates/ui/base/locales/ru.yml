@@ -1136,6 +1136,7 @@ calls:
     title_placeholder: Добавьте название
     people: Участники
     date: Дата
+    time: Время
     start: Начало
     end: Конец
     details: Сведения

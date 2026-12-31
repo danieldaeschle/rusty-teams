@@ -1136,6 +1136,7 @@ calls:
     title_placeholder: Ajouter un titre
     people: Personnes
     date: Date
+    time: Heure
     start: Début
     end: Fin
     details: Détails

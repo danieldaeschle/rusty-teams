@@ -620,6 +620,7 @@ impl StatusMessageDialog {
                 Button::new("status-message-expiry")
                     .outline()
                     .w(px(EXPIRY_WIDTH))
+                    .accessibility_label(joined([tr("status.clear_after"), current.label()]))
                     .label(current.label())
                     .icon(IconName::ChevronDown)
                     .dropdown_menu(move |menu, _, _| {

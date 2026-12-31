@@ -1136,6 +1136,7 @@ calls:
     title_placeholder: 添加标题
     people: 人员
     date: 日期
+    time: 时间
     start: 开始
     end: 结束
     details: 详细信息

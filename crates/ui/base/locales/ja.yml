@@ -996,6 +996,7 @@ calls:
     title_placeholder: "タイトルの追加"
     people: "ユーザー"
     date: 日付
+    time: 時刻
     start: 開始
     end: 終了
     details: 詳細

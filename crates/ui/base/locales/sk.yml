@@ -1136,6 +1136,7 @@ calls:
     title_placeholder: Pridať názov
     people: Ľudia
     date: Dátum
+    time: Čas
     start: Začiatok
     end: Koniec
     details: Podrobnosti

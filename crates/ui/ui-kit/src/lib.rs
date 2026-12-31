@@ -9,6 +9,7 @@ pub mod draft_style;
 pub mod emoji;
 pub mod emoticons;
 pub mod file_badge;
+pub mod form_field;
 pub mod image_memory;
 pub mod layout;
 pub mod long_press;

@@ -16,7 +16,7 @@ use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::new_meeting_dialog::{date_and_time, labeled};
+use super::new_meeting_dialog::date_and_time;
 use crate::app_state::AppState;
 use crate::call::scheduler::{Lane, LaneKind, LaneOwner, everybody, suggestions};
 use crate::call::week_grid::{wall_span, week_range};
@@ -546,13 +546,15 @@ impl Scheduler {
             .flex_wrap()
             .gap(px(8.))
             .items_end()
-            .child(labeled(
+            .child(date_and_time(
                 &tr("calls.meeting.start"),
-                date_and_time(&self.when.date, Some(&self.when.start)),
+                &self.when.date,
+                Some(&self.when.start),
             ))
-            .child(labeled(
+            .child(date_and_time(
                 &tr("calls.meeting.end"),
-                date_and_time(&self.when.end_date, Some(&self.when.end)),
+                &self.when.end_date,
+                Some(&self.when.end),
             ))
             .child(div().flex_1())
             .when(fits_a_day, |row| row.child(suggestions))
