@@ -25,7 +25,9 @@ use super::calendar_date_picker::{DatePickerButton, PageDates};
 use super::calendar_event_dialog::actions::{
     SWATCH_SIZE, cancels_meeting, category_choices, confirm_delete, duplicate_copy,
 };
-use super::calendar_event_dialog::{event_tooltip, known_details, open_calendar_event};
+use super::calendar_event_dialog::{
+    can_answer, event_tooltip, known_details, marked_if_cancelled, open_calendar_event,
+};
 use super::calendar_filter::{self, CalendarFilter};
 use super::calendar_month::month_grid;
 use super::calendar_picker;
@@ -2608,8 +2610,6 @@ fn menu_sections(event: &CalendarEvent, read_only: bool, categories: bool) -> Ve
     let own_copy = can_change_own_copy(event) && !read_only;
     let online = event.online && event.join_url.is_some();
     let duplicate = writable && !read_only;
-    let answer =
-        writable && event.response != ResponseType::Organizer && event.organizer_name.is_some();
     [
         vec![(MenuEntry::Open, true), (MenuEntry::Duplicate, duplicate)],
         vec![
@@ -2619,7 +2619,7 @@ fn menu_sections(event: &CalendarEvent, read_only: bool, categories: bool) -> Ve
             (MenuEntry::Forward, can_forward(event)),
         ],
         vec![(MenuEntry::Delete, writable && !read_only)],
-        vec![(MenuEntry::Answer, answer)],
+        vec![(MenuEntry::Answer, can_answer(event))],
         vec![
             (MenuEntry::ShowAs, own_copy),
             (MenuEntry::Categorize, own_copy && categories),
@@ -3047,11 +3047,7 @@ fn title_and_organizer(event: &CalendarEvent, title_color: Hsla) -> StyledText {
 }
 
 pub(super) fn event_title(event: &CalendarEvent) -> String {
-    let subject = if event.cancelled {
-        format!("{}{}", tr("calendar.peek.canceled_prefix"), event.subject)
-    } else {
-        event.subject.clone()
-    };
+    let subject = marked_if_cancelled(event, event.subject.clone());
     let label = source_label(event);
     if label.is_empty() {
         subject
@@ -4348,7 +4344,7 @@ mod tests {
         };
         let shown = sections(&cancelled).concat();
         assert!(
-            !shown.contains(&Join) && !shown.contains(&Forward),
+            !shown.contains(&Join) && !shown.contains(&Forward) && !shown.contains(&Answer),
             "{shown:?}"
         );
         let read_only_app = menu_sections(&invited, true, true).concat();

@@ -1649,6 +1649,7 @@ calendar:
     open_in_google: 在 Google 日历中打开
     email_guests: 向与会者发送电子邮件
     canceled_prefix: "已取消："
+    remove_event: "删除事件"
     no_title: （无标题）
     forward: 转发
     forward_occurrence: 转发本次会议

@@ -1649,6 +1649,7 @@ calendar:
     open_in_google: Google Takvim'de aç
     email_guests: Konuklara e-posta gönder
     canceled_prefix: "İptal edildi: "
+    remove_event: "Etkinliği kaldır"
     no_title: (Başlık yok)
     forward: "İlet"
     forward_occurrence: "Yalnızca bu toplantıyı ilet"

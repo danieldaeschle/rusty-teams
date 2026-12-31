@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::calendar_event_dialog::{event_tooltip, open_calendar_event};
-use super::calendar_view::event_menu;
+use super::calendar_view::{event_menu, event_title};
 use super::spoken_event::{SpokenEvent, event_id, spoken_day};
 use crate::CalendarState;
 use crate::call::week_grid::{
@@ -95,14 +95,13 @@ fn event_chip(
         .text_size(theme::text_caption())
         .text_color(theme::text())
         .children(time.map(|time| div().flex_none().text_color(theme::text_soft()).child(time)))
-        .child(div().flex_1().min_w_0().truncate().child({
-            let label = super::calendar_view::source_label(event);
-            if label.is_empty() {
-                event.subject.clone()
-            } else {
-                format!("{} · {label}", event.subject)
-            }
-        }))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(event_title(event)),
+        )
         .child(SpokenEvent {
             id: "spoken".into(),
             calendar: state.clone(),

@@ -1649,6 +1649,7 @@ calendar:
     open_in_google: Open in Google Calendar
     email_guests: Email guests
     canceled_prefix: "Canceled: "
+    remove_event: "Remove event"
     no_title: (No title)
     forward: Forward
     forward_occurrence: Forward occurrence

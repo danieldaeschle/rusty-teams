@@ -611,7 +611,8 @@ impl EventPeek {
     }
 
     /// The compact card, as Teams shows it on a single click: calendar, subject, time, place,
-    /// organizer with the accepted count, then Join, Chat and the reply.
+    /// organizer with the accepted count, then Join, Chat and the reply. A cancelled event has no
+    /// place and no count, and Remove event instead of these buttons.
     fn render_header(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let event = &self.event;
         let organizer = self.organizer_label();
@@ -674,7 +675,11 @@ impl EventPeek {
                 .flex_wrap()
                 .items_center()
                 .children(self.edit_button(cx))
-                .children(self.join_chat_buttons(cx))
+                .children(if event.cancelled {
+                    self.remove_button(cx).into_iter().collect()
+                } else {
+                    self.join_chat_buttons(cx)
+                })
                 .children(self.rsvp_menu(cx))
                 .children(self.google_action_buttons()),
         )
@@ -699,13 +704,16 @@ impl EventPeek {
             whose.unwrap_or_default(),
             with_pauses(&peek_when_label(&self.event)),
             self.spoken_series().unwrap_or_default(),
-            location_label(&self.event),
+            self.card_location(),
             self.organizer_line(),
         ])
     }
 
     /// "3 of 5 accepted", as Teams shows under the subject.
     fn accepted_of(&self) -> Option<String> {
+        if self.event.cancelled {
+            return None;
+        }
         let (accepted, total) = accepted_count(&self.event)?;
         let mut args = HashMap::new();
         args.insert("accepted".to_owned(), accepted.to_string());
@@ -749,8 +757,15 @@ impl EventPeek {
             })
     }
 
+    fn card_location(&self) -> String {
+        if self.event.cancelled {
+            return String::new();
+        }
+        location_label(&self.event)
+    }
+
     fn location_line(&self) -> Option<Stateful<Div>> {
-        let location = location_label(&self.event);
+        let location = self.card_location();
         (!location.is_empty()).then(|| {
             read_text("calendar-peek-location", location)
                 .w_full()
@@ -1300,9 +1315,7 @@ impl EventPeek {
     }
 
     fn can_rsvp(&self) -> bool {
-        !self.event.source.is_read_only()
-            && self.event.response != ResponseType::Organizer
-            && self.event.organizer_name.is_some()
+        can_answer(&self.event)
     }
 
     /// Outlook-only: Graph RSVP supports sendResponse + comment. Google does not.
@@ -1562,10 +1575,36 @@ fn subject_label(event: &CalendarEvent) -> String {
         "" => tr("calendar.peek.no_title"),
         subject => subject.to_owned(),
     };
-    if event.cancelled {
-        return format!("{}{subject}", tr("calendar.peek.canceled_prefix"));
+    marked_if_cancelled(event, subject)
+}
+
+/// Exchange writes "Canceled: " into the subject itself, in the organizer's language, and Teams
+/// shows that as it is. Other calendars may not, so only their events are marked here.
+pub(super) fn marked_if_cancelled(event: &CalendarEvent, subject: String) -> String {
+    let from_exchange = matches!(
+        event.source,
+        CalendarSource::Outlook | CalendarSource::OutlookOther
+    );
+    if !event.cancelled || from_exchange {
+        return subject;
     }
-    subject
+    let prefix = tr("calendar.peek.canceled_prefix");
+    let marked = ["Canceled:", "Cancelled:", prefix.trim_end()]
+        .iter()
+        .any(|mark| subject.starts_with(mark));
+    if marked {
+        subject
+    } else {
+        format!("{prefix}{subject}")
+    }
+}
+
+/// Nobody waits for an answer to a cancelled event, so Teams offers none.
+pub(super) fn can_answer(event: &CalendarEvent) -> bool {
+    !event.source.is_read_only()
+        && !event.cancelled
+        && event.response != ResponseType::Organizer
+        && event.organizer_name.is_some()
 }
 
 fn organizer_label(event: &CalendarEvent) -> String {
@@ -2038,6 +2077,31 @@ mod tests {
         };
         let time = format!("All day · {date}");
         assert_eq!(hover_lines(&all_day), ["Offsite", time.as_str()]);
+    }
+
+    #[test]
+    fn a_cancelled_event_is_marked_once() {
+        use super::{CalendarSource, subject_label};
+
+        let _guard = crate::i18n::locale_test_lock();
+        app_base::ui_locale::apply_locale("vi");
+        let shown = |source, subject: &str| {
+            subject_label(&CalendarEvent {
+                subject: subject.to_owned(),
+                cancelled: true,
+                source,
+                ..Default::default()
+            })
+        };
+        let outlook = shown(CalendarSource::Outlook, "Canceled: Standup");
+        let german = shown(CalendarSource::Outlook, "Abgesagt: Standup");
+        let google = shown(CalendarSource::Google, "Standup");
+        let feed = shown(CalendarSource::Ics, "Canceled: Standup");
+        app_base::ui_locale::apply_locale("en");
+        assert_eq!(outlook, "Canceled: Standup");
+        assert_eq!(german, "Abgesagt: Standup");
+        assert_eq!(google, "Đã hủy: Standup");
+        assert_eq!(feed, "Canceled: Standup");
     }
 
     #[test]

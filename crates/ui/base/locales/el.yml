@@ -1649,6 +1649,7 @@ calendar:
     open_in_google: Άνοιγμα στο Ημερολόγιο Google
     email_guests: Αποστολή email στους προσκεκλημένους
     canceled_prefix: "Ακυρώθηκε: "
+    remove_event: "Κατάργηση συμβάντος"
     no_title: (Χωρίς τίτλο)
     forward: Προώθηση
     forward_occurrence: Προώθηση συμβάντος

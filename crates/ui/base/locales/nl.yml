@@ -736,6 +736,7 @@ calendar:
     open_in_google: Openen in Google Agenda
     email_guests: E-mail naar genodigden
     canceled_prefix: "Geannuleerd: "
+    remove_event: "Gebeurtenis verwijderen"
     no_title: (Geen titel)
   view:
     title: Agenda

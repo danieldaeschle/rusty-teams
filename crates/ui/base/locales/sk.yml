@@ -1649,6 +1649,7 @@ calendar:
     open_in_google: Otvoriť v Kalendári Google
     email_guests: Napísať hosťom e-mail
     canceled_prefix: "Zrušené: "
+    remove_event: "Odstrániť udalosť"
     no_title: (Bez názvu)
     forward: Preposlať
     forward_occurrence: Preposlať túto udalosť

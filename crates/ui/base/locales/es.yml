@@ -748,6 +748,7 @@ calendar:
     open_in_google: Abrir en Google Calendar
     email_guests: Enviar correo a los invitados
     canceled_prefix: "Cancelado: "
+    remove_event: "Quitar evento"
     no_title: (Sin título)
   view:
     title: Calendario
