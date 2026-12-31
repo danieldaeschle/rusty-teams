@@ -1925,6 +1925,10 @@ auth:
     back_to_org: "Zurück zu %{name}"
     personal_account_unsupported: "Sie haben sich mit einem persönlichen Microsoft-Konto angemeldet. Die App sucht dessen Teams-Free-Sitzung. Sie können sich auch mit einem Arbeits- oder Schulkonto anmelden."
     live_unavailable: Live-Updates nicht verfügbar
+    browser_lost: "Die Verbindung zu %{name} ist fehlgeschlagen"
+    next_try_seconds: "Neuer Versuch in %{count} Sek."
+    next_try_minutes: "Neuer Versuch in %{count} Min."
+    trying_again: "Neuer Versuch läuft"
     last_synced: "Zuletzt synchronisiert %{time}"
     sign_in_page: "Anmeldeseite: %{host}"
   email_prompt:
@@ -4208,6 +4212,7 @@ errors:
     download: "Herunterladen fehlgeschlagen: %{error}"
   session:
     no_browser: "kein Browser auf %{endpoint}: %{reason}"
+    browser_stuck: "die Verbindung zum Browser der Teams-Sitzung ist fehlgeschlagen"
     no_app_tab: "kein geöffneter Teams- oder Outlook-Tab im Browser"
     login_required: "Microsoft-365-Anmeldung erforderlich: %{error}"
     no_fresh_token: "kein aktuelles Token für %{scope}%{detail}"

@@ -869,12 +869,50 @@ async fn watchdog_pauses_after_a_restart_that_did_not_come_up() {
     assert_eq!(next_event(&mut watchdog.events).await, BrowserEvent::Hung);
     assert_eq!(next_event(&mut watchdog.events).await, BrowserEvent::Died);
     let died = tokio::time::Instant::now();
+    assert!(harness.browser.restart_due().borrow().is_some());
     *harness.launcher.fail.lock().unwrap() = false;
     assert_eq!(
         next_event(&mut watchdog.events).await,
         BrowserEvent::Restarted
     );
     assert!(died.elapsed() > Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn a_restart_that_is_not_due_yet_is_announced_and_can_be_asked_for() {
+    let harness = harness().await;
+    harness.browser.ensure_running().await.unwrap();
+    let mut due = harness.browser.restart_due();
+    let config = WatchdogConfig {
+        probe_interval: Duration::from_millis(300),
+        probe_failures: 1000,
+        ..fast_watchdog()
+    };
+    let mut watchdog = Watchdog::spawn(harness.browser.clone(), config);
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Started
+    );
+    // Nothing to restart: the request must not wait for a later hang.
+    harness.browser.ask_restart();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(*due.borrow_and_update(), None);
+
+    harness.mock.stop_answering(false);
+    let announced = tokio::time::timeout(Duration::from_secs(10), due.changed());
+    announced.await.unwrap().unwrap();
+    let at = due.borrow_and_update().unwrap();
+    assert!(at > tokio::time::Instant::now() + Duration::from_secs(60));
+    assert!(watchdog.events.try_recv().is_err());
+
+    harness.browser.ask_restart();
+    assert_eq!(next_event(&mut watchdog.events).await, BrowserEvent::Hung);
+    assert_eq!(
+        next_event(&mut watchdog.events).await,
+        BrowserEvent::Restarted
+    );
+    assert_eq!(*due.borrow_and_update(), None);
+    assert_eq!(harness.launcher.requests.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]

@@ -924,6 +924,10 @@ auth:
     back_to_org: "Volver a %{name}"
     personal_account_unsupported: "Has iniciado sesión con una cuenta personal de Microsoft. La aplicación está buscando su sesión de Teams Free. También puedes iniciar sesión con una cuenta profesional o educativa."
     live_unavailable: Actualizaciones en directo no disponibles
+    browser_lost: "Error al conectar con %{name}"
+    next_try_seconds: "Nuevo intento en %{count} s"
+    next_try_minutes: "Nuevo intento en %{count} min"
+    trying_again: "Reintentando"
     last_synced: "Última sincronización %{time}"
     sign_in_page: "Página de inicio de sesión: %{host}"
 shell:
@@ -1238,6 +1242,8 @@ members:
   remove_agent_detail: "La aplicación del agente se elimina de este chat."
   view_in_call: "Ver participantes"
 errors:
+  session:
+    browser_stuck: "error al conectar con el navegador de la sesión"
   core:
     no_agent_entitlement: "este agente no tiene ninguna aplicación en el chat que eliminar"
 

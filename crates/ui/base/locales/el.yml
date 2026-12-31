@@ -1925,6 +1925,10 @@ auth:
     back_to_org: "Επιστροφή σε %{name}"
     personal_account_unsupported: "Συνδεθήκατε με προσωπικό λογαριασμό Microsoft. Η εφαρμογή αναζητά τη συνεδρία Teams Free του λογαριασμού. Μπορείτε επίσης να συνδεθείτε με εταιρικό ή σχολικό λογαριασμό."
     live_unavailable: Οι ενημερώσεις σε πραγματικό χρόνο δεν είναι διαθέσιμες
+    browser_lost: "Η σύνδεση με %{name} απέτυχε"
+    next_try_seconds: "Νέα προσπάθεια σε %{count} δευτ."
+    next_try_minutes: "Νέα προσπάθεια σε %{count} λεπ."
+    trying_again: "Νέα προσπάθεια"
     last_synced: "Τελευταίος συγχρονισμός: %{time}"
     sign_in_page: "Σελίδα σύνδεσης: %{host}"
   email_prompt:
@@ -4208,6 +4212,7 @@ errors:
     download: "αποτυχία λήψης: %{error}"
   session:
     no_browser: "δεν υπάρχει πρόγραμμα περιήγησης στο %{endpoint}: %{reason}"
+    browser_stuck: "η σύνδεση με το πρόγραμμα περιήγησης της συνεδρίας απέτυχε"
     no_app_tab: "δεν υπάρχει ανοιχτή καρτέλα Teams ή Outlook στο πρόγραμμα περιήγησης"
     login_required: "απαιτείται σύνδεση στο Microsoft 365: %{error}"
     no_fresh_token: "δεν υπάρχει ανανεωμένο token για %{scope}%{detail}"

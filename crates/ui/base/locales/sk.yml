@@ -1925,6 +1925,10 @@ auth:
     back_to_org: "Späť na budovu %{name}"
     personal_account_unsupported: "Prihlásili ste sa osobným účtom Microsoft. Aplikácia hľadá jeho reláciu Teams Free. Môžete sa prihlásiť aj pracovným alebo školským účtom."
     live_unavailable: Živé aktualizácie nie sú dostupné
+    browser_lost: "Spojenie s %{name} zlyhalo"
+    next_try_seconds: "Ďalší pokus o %{count} s"
+    next_try_minutes: "Ďalší pokus o %{count} min"
+    trying_again: "Skúša sa znova"
     last_synced: "Naposledy synchronizované %{time}"
     sign_in_page: "Prihlasovacia stránka: %{host}"
   email_prompt:
@@ -4208,6 +4212,7 @@ errors:
     download: "sťahovanie zlyhalo: %{error}"
   session:
     no_browser: "na adrese %{endpoint} nie je dostupný prehliadač: %{reason}"
+    browser_stuck: "spojenie s prehliadačom relácie zlyhalo"
     no_app_tab: "v prehliadači nie je otvorená karta Teams ani Outlook"
     login_required: "Vyžaduje sa prihlásenie do Microsoft 365: %{error}"
     no_fresh_token: "chýba platný token pre %{scope}%{detail}"

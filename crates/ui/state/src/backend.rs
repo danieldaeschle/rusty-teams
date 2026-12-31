@@ -130,6 +130,8 @@ pub enum BackendEvent {
     BrowserSignIn(BrowserSignInState),
     /// The host of the page the managed sign-in window shows, while it is open.
     SignInHost(Option<String>),
+    /// The managed browser does not answer and is restarted, or it answers again.
+    BrowserRestart(Option<crate::connection_banner::BrowserRestart>),
     /// Microsoft ended the login while the tokens already there still work, or it works again.
     LoginEnded(bool),
     Workplace(crate::workplace_link::Workplace),
@@ -211,6 +213,7 @@ impl BackendEvent {
             BackendEvent::Connection(_) => "Connection".into(),
             BackendEvent::BrowserSignIn(_) => "BrowserSignIn".into(),
             BackendEvent::SignInHost(_) => "SignInHost".into(),
+            BackendEvent::BrowserRestart(_) => "BrowserRestart".into(),
             BackendEvent::LoginEnded(ended) => format!("LoginEnded({ended})"),
             BackendEvent::Workplace(_) => "Workplace".into(),
             BackendEvent::Engine(_) => "Engine".into(),
@@ -294,7 +297,9 @@ impl EventSender {
 pub fn classify_session_error(error: &session::Error) -> ConnectionState {
     match error {
         other if other.other_account() => ConnectionState::OtherAccount,
-        session::Error::NoBrowser { .. } => ConnectionState::NoBrowser,
+        session::Error::NoBrowser { .. } | session::Error::BrowserStuck => {
+            ConnectionState::NoBrowser
+        }
         session::Error::NoAppTab => ConnectionState::NoAppTab,
         session::Error::LoginRequired(detail) if session::is_consumer_token_refused(detail) => {
             ConnectionState::UnsupportedAccount

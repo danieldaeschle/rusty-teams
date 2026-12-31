@@ -116,6 +116,8 @@ struct Inner {
     owner: std::sync::Mutex<Option<Owner>>,
     /// Counts the app's launches of the browser, so watchers reconnect at once.
     launches: tokio::sync::watch::Sender<u64>,
+    restart_due: tokio::sync::watch::Sender<Option<tokio::time::Instant>>,
+    restart_asked: AtomicBool,
     /// The user name of the account that signs in, when the app knows one.
     login_hint: std::sync::OnceLock<Box<dyn Fn() -> Option<String> + Send + Sync>>,
     /// Whether a call runs through the page, when the app can tell.
@@ -290,6 +292,8 @@ impl Browser {
                 sign_in_since_ms: AtomicU64::new(0),
                 owner: std::sync::Mutex::new(None),
                 launches: tokio::sync::watch::Sender::new(0),
+                restart_due: tokio::sync::watch::Sender::new(None),
+                restart_asked: AtomicBool::new(false),
                 login_hint: std::sync::OnceLock::new(),
                 page_held: std::sync::OnceLock::new(),
                 apps,
@@ -1353,6 +1357,26 @@ impl Browser {
     #[cfg(target_os = "linux")]
     pub(crate) fn launches(&self) -> tokio::sync::watch::Receiver<u64> {
         self.inner.launches.subscribe()
+    }
+
+    /// When the watchdog restarts a browser that does not answer, `None` while it answers.
+    pub fn restart_due(&self) -> tokio::sync::watch::Receiver<Option<tokio::time::Instant>> {
+        self.inner.restart_due.subscribe()
+    }
+
+    pub(crate) fn set_restart_due(&self, due: Option<tokio::time::Instant>) {
+        self.inner
+            .restart_due
+            .send_if_modified(|shown| std::mem::replace(shown, due) != due);
+    }
+
+    /// Lets the watchdog restart a browser that does not answer now, not when the restart is due.
+    pub fn ask_restart(&self) {
+        self.inner.restart_asked.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn take_restart_request(&self) -> bool {
+        self.inner.restart_asked.swap(false, Ordering::SeqCst)
     }
 
     fn mode(&self) -> Mode {

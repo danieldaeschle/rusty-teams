@@ -1925,6 +1925,10 @@ auth:
     back_to_org: "Quay lại %{name}"
     personal_account_unsupported: "Bạn đã đăng nhập bằng tài khoản Microsoft cá nhân. Ứng dụng đang tìm phiên Teams Free của tài khoản đó. Bạn cũng có thể đăng nhập bằng tài khoản cơ quan hoặc trường học."
     live_unavailable: "Không có cập nhật trực tiếp"
+    browser_lost: "Kết nối với %{name} không thành công"
+    next_try_seconds: "Thử lại sau %{count} giây"
+    next_try_minutes: "Thử lại sau %{count} phút"
+    trying_again: "Đang thử lại"
     last_synced: "Đồng bộ lần cuối lúc %{time}"
     sign_in_page: "Trang đăng nhập: %{host}"
   email_prompt:
@@ -4208,6 +4212,7 @@ errors:
     download: "tải xuống không thành công: %{error}"
   session:
     no_browser: "không có trình duyệt trên %{endpoint}: %{reason}"
+    browser_stuck: "kết nối với trình duyệt của phiên không thành công"
     no_app_tab: "không có thẻ Teams hoặc Outlook nào đang mở trong trình duyệt"
     login_required: "cần đăng nhập Microsoft 365: %{error}"
     no_fresh_token: "không có token mới cho %{scope}%{detail}"

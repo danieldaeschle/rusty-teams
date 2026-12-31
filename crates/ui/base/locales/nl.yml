@@ -912,6 +912,10 @@ auth:
     back_to_org: "Terug naar %{name}"
     personal_account_unsupported: "Je bent aangemeld met een persoonlijk Microsoft-account. De app zoekt de bijbehorende Teams Free-sessie. Je kunt je ook aanmelden met een werk- of schoolaccount."
     live_unavailable: Live-updates niet beschikbaar
+    browser_lost: "De verbinding met %{name} is mislukt"
+    next_try_seconds: "Nieuwe poging over %{count} s"
+    next_try_minutes: "Nieuwe poging over %{count} min"
+    trying_again: "Er wordt opnieuw geprobeerd"
     last_synced: "Laatst gesynchroniseerd %{time}"
     sign_in_page: "Aanmeldpagina: %{host}"
 shell:
@@ -1223,6 +1227,8 @@ members:
   remove_agent_detail: "De app van de agent wordt uit deze chat verwijderd."
   view_in_call: "Deelnemers weergeven"
 errors:
+  session:
+    browser_stuck: "de verbinding met de sessiebrowser is mislukt"
   core:
     no_agent_entitlement: "deze agent heeft geen app in de chat om te verwijderen"
 

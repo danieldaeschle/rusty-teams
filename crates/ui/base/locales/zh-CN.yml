@@ -1925,6 +1925,10 @@ auth:
     back_to_org: "返回 %{name}"
     personal_account_unsupported: "您使用的是个人 Microsoft 帐户。应用正在查找其 Teams Free 会话。您也可以使用工作或学校帐户登录。"
     live_unavailable: 实时更新不可用
+    browser_lost: "与 %{name} 的连接失败"
+    next_try_seconds: "将在 %{count} 秒后重试"
+    next_try_minutes: "将在 %{count} 分钟后重试"
+    trying_again: "正在重试"
     last_synced: "上次同步时间：%{time}"
     sign_in_page: "登录页面：%{host}"
   email_prompt:
@@ -4208,6 +4212,7 @@ errors:
     download: "下载失败：%{error}"
   session:
     no_browser: "在 %{endpoint} 上找不到浏览器：%{reason}"
+    browser_stuck: "与会话浏览器的连接失败"
     no_app_tab: "浏览器中没有打开的 Teams 或 Outlook 标签页"
     login_required: "需要登录 Microsoft 365：%{error}"
     no_fresh_token: "无法为 %{scope} 获取新令牌%{detail}"

@@ -379,6 +379,8 @@ pub struct AppState {
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
     pub sign_in_host: Option<String>,
+    pub(crate) browser_restart: Option<crate::connection_banner::BrowserRestart>,
+    pub(crate) browser_restart_countdown: Option<Task<()>>,
     pub(crate) login_ended: bool,
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
@@ -1002,6 +1004,8 @@ impl AppState {
             },
             browser_sign_in: BrowserSignInState::Idle,
             sign_in_host: None,
+            browser_restart: None,
+            browser_restart_countdown: None,
             login_ended: false,
             live: LiveState::Off,
             last_sync: None,
@@ -3913,6 +3917,7 @@ impl AppState {
                     cx.notify();
                 }
             }
+            BackendEvent::BrowserRestart(restart) => self.set_browser_restart(restart, cx),
             BackendEvent::LiveRetry(retry) => {
                 self.live_retry = Some(retry);
                 cx.notify();

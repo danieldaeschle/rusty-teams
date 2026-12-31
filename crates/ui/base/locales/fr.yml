@@ -1925,6 +1925,10 @@ auth:
     back_to_org: "Revenir à %{name}"
     personal_account_unsupported: "Vous vous êtes connecté avec un compte Microsoft personnel. L'application recherche sa session Teams Free. Vous pouvez aussi vous connecter avec un compte professionnel ou scolaire."
     live_unavailable: Mises à jour en direct indisponibles
+    browser_lost: "La connexion avec %{name} a échoué"
+    next_try_seconds: "Nouvel essai dans %{count} s"
+    next_try_minutes: "Nouvel essai dans %{count} min"
+    trying_again: "Nouvel essai en cours"
     last_synced: "Dernière synchronisation %{time}"
     sign_in_page: "Page de connexion : %{host}"
   email_prompt:
@@ -4208,6 +4212,7 @@ errors:
     download: "échec du téléchargement : %{error}"
   session:
     no_browser: "aucun navigateur sur %{endpoint} : %{reason}"
+    browser_stuck: "la connexion avec le navigateur de la session Teams a échoué"
     no_app_tab: "aucun onglet Teams ou Outlook ouvert dans le navigateur"
     login_required: "connexion à Microsoft 365 requise : %{error}"
     no_fresh_token: "aucun jeton récent pour %{scope}%{detail}"
