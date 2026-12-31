@@ -222,7 +222,13 @@ impl StatusMessageDialog {
             let input = self.input.read(cx);
             (input.value().to_string(), input.cursor())
         };
-        let Some((range, query)) = active_query(&value, cursor) else {
+        let is_picked = |start: usize| {
+            placed_mentions(&value, &self.mentions, true)
+                .iter()
+                .any(|(at, _)| *at == start)
+        };
+        let typed = active_query(&value, cursor).filter(|(range, _)| !is_picked(range.start));
+        let Some((range, query)) = typed else {
             self.suggestions = None;
             self.lookup = None;
             return;
