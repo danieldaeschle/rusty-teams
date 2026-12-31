@@ -383,6 +383,12 @@ pub enum AppRequest {
     StopShare,
     /// The participants of the running call, or null.
     CallParticipants,
+    /// Transfer candidates of the running call, or null.
+    CallTransferCandidates,
+    /// Reaction capability of the running call, or null.
+    CallReactState,
+    /// Audio and video devices on this computer.
+    Devices,
     Leave,
     TurnOff {
         microphone: bool,
@@ -576,6 +582,18 @@ pub enum ReviewedChange {
         call_id: u64,
         call_title: String,
         action: CallParticipantAction,
+    },
+    /// Transfers the active call to another person; outdated if the call or target changes.
+    CallTransfer {
+        call_id: u64,
+        call_title: String,
+        target: ProposalMention,
+    },
+    /// Sends a reaction in the active call; outdated if the call ends or changes.
+    CallReact {
+        call_id: u64,
+        call_title: String,
+        reaction: String,
     },
 }
 
@@ -3024,6 +3042,8 @@ impl AgentHub {
                     &state.pending_changes[i].change,
                     ReviewedChange::CallParticipants { call_id, .. }
                         | ReviewedChange::CallShare { call_id, .. }
+                        | ReviewedChange::CallTransfer { call_id, .. }
+                        | ReviewedChange::CallReact { call_id, .. }
                         if Some(*call_id) != active_call_id
                 );
                 if stale {

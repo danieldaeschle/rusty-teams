@@ -240,6 +240,14 @@ teams share stop
 
 `share list` shows the screens and windows of this computer. `share start` waits on a card that names the call, the window and the sound. The sound counts for this share only, your choice in the app stays. When the window was closed or has another title by then, or the call is on hold, nothing is shared and the result is `stale`. On Wayland the list has only `screen` and `window`, and your system asks which one after the card. `share stop` runs at once.
 
+```bash
+teams call transfer "8:orgid:..."
+teams call react applause
+teams device list
+```
+
+`call transfer` gives a call of two to a person you have a chat with, `call react` sends `like`, `heart`, `applause`, `laugh` or `surprised`, or the emoji of it. Both wait on a card and are `stale` when the call has ended by then. As with the participants, `done` means that the call has got the request. `device list` shows the microphones, speakers and cameras of this computer and which ones are chosen for calls.
+
 ## Agents and their runs
 
 ```bash

@@ -188,6 +188,25 @@ pub enum CallVerb {
         #[arg(long, value_name = "off", group = "part")]
         camera: Option<Off>,
     },
+    /// Transfers the active call to another person. You confirm it in the app.
+    Transfer {
+        person: String,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Sends a reaction in the active call. You confirm it in the app.
+    React {
+        /// like, heart, applause, laugh or surprised, or the emoji of it.
+        emoji: String,
+        #[command(flatten)]
+        review: Review,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DeviceVerb {
+    /// Microphones, speakers and cameras on this computer.
+    List,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -524,9 +543,43 @@ pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> 
             let off = |part: Option<Off>| part.map(|Off::Off| false);
             ("set", json!({"mic": off(mic), "camera": off(camera)}))
         }
+        CallVerb::Transfer { person, review } => {
+            let asked = json!({"person": person});
+            return write::run(&client, ["call", "transfer"], &asked, &review, printer).await;
+        }
+        CallVerb::React { emoji, review } => {
+            let asked = json!({"emoji": emoji});
+            return write::run(&client, ["call", "react"], &asked, &review, printer).await;
+        }
     };
     let call = client.ask("call", verb, &request).await?;
     printer.single(&call, fields)
+}
+
+pub async fn device(verb: DeviceVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        DeviceVerb::List => {
+            let mut answer = client.ask("device", "list", &json!({})).await?;
+            let Value::Array(items) = answer["items"].take() else {
+                return Err(Failure::internal("the app answered without a list"));
+            };
+            printer.items(items, |item| {
+                let selected = if item["selected"] == true {
+                    " (selected)"
+                } else {
+                    ""
+                };
+                format!(
+                    "{}  {}  {}{selected}",
+                    text_of(item, "id"),
+                    text_of(item, "kind"),
+                    text_of(item, "name"),
+                )
+            })?;
+            printer.end(None)
+        }
+    }
 }
 
 pub async fn share(verb: ShareVerb, printer: &mut Printer) -> Result<(), Failure> {

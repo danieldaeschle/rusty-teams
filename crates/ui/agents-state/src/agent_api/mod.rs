@@ -1317,6 +1317,12 @@ impl AgentApi {
         if let mcp::UiEvent::AppAsked { id, request } = event {
             // The answer reads the app state, which can be reading this entity.
             let hub = self.hub.clone();
+            if matches!(request, mcp::AppRequest::Devices) {
+                let listed = app_requests::list_devices(cx);
+                cx.background_spawn(async move { hub.app_answered(id, listed.await) })
+                    .detach();
+                return;
+            }
             cx.defer(move |cx| hub.app_answered(id, app_requests::answer(request, cx)));
             return;
         }

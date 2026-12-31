@@ -448,6 +448,15 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Ok(asked) => commands.set_call(asked).await,
             Err(error) => Err(error),
         },
+        ("call", "transfer") => match parse(&body) {
+            Ok(asked) => commands.transfer_call(asked).await,
+            Err(error) => Err(error),
+        },
+        ("call", "react") => match parse(&body) {
+            Ok(asked) => commands.react_call(asked).await,
+            Err(error) => Err(error),
+        },
+        ("device", "list") => commands.devices().await,
         ("share", "list") => commands.share_list().await,
         ("share", "start") => match parse(&body) {
             Ok(asked) => commands.start_share(asked).await,
@@ -701,6 +710,16 @@ struct StartShareAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct TransferCallAsked {
+    person: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReactCallAsked {
+    emoji: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct ParticipantPeopleAsked {
     people: Vec<String>,
 }
@@ -731,6 +750,23 @@ fn call_snapshot_meta(snapshot: &Value) -> Result<(u64, String), Failure> {
         .ok_or_else(|| Failure::internal("missing call_id in snapshot"))?;
     let title = snapshot["title"].as_str().unwrap_or_default().to_owned();
     Ok((call_id, title))
+}
+
+/// The five reactions of a call by the names Teams sends. The others in the call would not see
+/// any other name.
+fn call_reaction(asked: &str) -> Option<&'static str> {
+    // The emoji can come with a skin tone or a variation selector.
+    let plain: String = (asked.trim().to_lowercase().chars())
+        .filter(|letter| !matches!(letter, '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}'))
+        .collect();
+    Some(match plain.as_str() {
+        "like" | "👍" => "like",
+        "heart" | "❤" => "heart",
+        "applause" | "👏" => "applause",
+        "laugh" | "😂" | "😆" => "laugh",
+        "surprised" | "😮" => "surprised",
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -3174,6 +3210,78 @@ impl Commands {
         self.call(AppRequest::TurnOff { microphone, camera }).await
     }
 
+    async fn transfer_call(&self, asked: TransferCallAsked) -> Answer {
+        self.may_use_calls()?;
+        let snapshot = self.ask_app(AppRequest::CallTransferCandidates).await?;
+        if snapshot.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        if snapshot["can_transfer"] != true {
+            return Err(Failure::argument(
+                "this call cannot be transferred right now",
+            ));
+        }
+        let person = asked.person.trim();
+        let chosen = (snapshot["candidates"].as_array().into_iter().flatten()).find(|candidate| {
+            candidate["id"].as_str() == Some(person)
+                || candidate["user_id"].as_str() == Some(person)
+                || candidate["chat_id"].as_str() == Some(person)
+        });
+        let Some(chosen) = chosen else {
+            return Err(Failure::not_found(format!(
+                "no transfer target {}",
+                asked.person
+            )));
+        };
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        let target = ProposalMention {
+            user_id: chosen["id"].as_str().unwrap_or_default().to_owned(),
+            name: chosen["name"].as_str().unwrap_or_default().to_owned(),
+        };
+        self.propose(
+            String::new(),
+            ReviewedChange::CallTransfer {
+                call_id,
+                call_title,
+                target,
+            },
+        )
+    }
+
+    async fn react_call(&self, asked: ReactCallAsked) -> Answer {
+        self.may_use_calls()?;
+        let reaction = call_reaction(&asked.emoji).ok_or_else(|| {
+            Failure::argument("a call has the reactions like, heart, applause, laugh and surprised")
+        })?;
+        let snapshot = self.ask_app(AppRequest::CallReactState).await?;
+        if snapshot.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        if snapshot["can_react"] != true {
+            return Err(Failure::argument(
+                "reactions are not available in this call",
+            ));
+        }
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallReact {
+                call_id,
+                call_title,
+                reaction: reaction.to_owned(),
+            },
+        )
+    }
+
+    async fn devices(&self) -> Answer {
+        self.may_use_calls()?;
+        let mut answer = self.ask_app(AppRequest::Devices).await?;
+        Ok(json!({
+            "items": answer["items"].take(),
+            "next_cursor": null,
+        }))
+    }
+
     /// The app lists the screens and windows anew; that takes a moment and comes with the call.
     async fn share_sources(&self) -> Answer {
         let asked = self
@@ -3888,4 +3996,24 @@ fn files_of(message: &Value) -> Vec<Value> {
         ))
     });
     pictures.chain(files).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_call_takes_only_the_reactions_of_teams() {
+        for (asked, reaction) in [
+            ("like", "like"),
+            ("👍", "like"),
+            ("👏🏽", "applause"),
+            ("❤️", "heart"),
+            (" Laugh ", "laugh"),
+            ("😮", "surprised"),
+        ] {
+            assert_eq!(super::call_reaction(asked), Some(reaction), "{asked}");
+        }
+        for other in ["", "🚀", "hello"] {
+            assert_eq!(super::call_reaction(other), None, "{other}");
+        }
+    }
 }

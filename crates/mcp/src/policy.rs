@@ -210,9 +210,10 @@ impl AgentPolicy {
             ReviewedChange::Call { .. } => {
                 self.calls && self.can_read(ConversationKind::Chat, conversation_id)
             }
-            ReviewedChange::CallShare { .. } | ReviewedChange::CallParticipants { .. } => {
-                self.enabled && self.calls
-            }
+            ReviewedChange::CallShare { .. }
+            | ReviewedChange::CallParticipants { .. }
+            | ReviewedChange::CallTransfer { .. }
+            | ReviewedChange::CallReact { .. } => self.enabled && self.calls,
             ReviewedChange::AddFiles { channel_id, .. } => {
                 self.can_write(ConversationKind::Channel, channel_id)
             }
