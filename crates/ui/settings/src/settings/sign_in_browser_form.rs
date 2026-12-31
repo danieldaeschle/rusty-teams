@@ -68,6 +68,30 @@ fn custom_program(saved: &SignInBrowser) -> Option<PathBuf> {
     }
 }
 
+/// The newest keyring read wins, even when an older read finishes later.
+#[derive(Default)]
+struct KeyringCheck {
+    generation: u64,
+    without_keyring: bool,
+}
+
+impl KeyringCheck {
+    fn start(&mut self) -> u64 {
+        self.generation += 1;
+        self.generation
+    }
+
+    /// Whether the answer is current and changes the shown warning.
+    fn apply(&mut self, generation: u64, without_keyring: bool) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        let changed = self.without_keyring != without_keyring;
+        self.without_keyring = without_keyring;
+        changed
+    }
+}
+
 /// The Teams session browser picker. Changing the choice restarts the app, which stops the old
 /// browser on the way out and starts the new one.
 pub struct SignInBrowserForm {
@@ -84,7 +108,7 @@ pub struct SignInBrowserForm {
     /// wait on `flatpak-spawn`, so they are read once here instead of on every redraw.
     saved: SignInBrowser,
     saved_usable: bool,
-    without_keyring: bool,
+    keyring: KeyringCheck,
     /// The profile the account of this window signs in with.
     chrome_profile: String,
     /// Bumped per availability check, so an older background answer does not overwrite a newer one.
@@ -120,8 +144,7 @@ impl SignInBrowserForm {
             cx.subscribe_in(&input, window, Self::on_input_event),
             cx.subscribe_in(&user_agent_input, window, Self::on_user_agent_event),
         ];
-        Self::check_keyring(chrome_profile.clone(), cx);
-        SignInBrowserForm {
+        let mut form = SignInBrowserForm {
             chrome_profile,
             input,
             custom_open: saved_custom.is_some(),
@@ -133,10 +156,12 @@ impl SignInBrowserForm {
             user_agent_error: restart_pending.then_some(UserAgentFormError::Restart),
             saved: saved.clone(),
             saved_usable: saved.is_usable(),
-            without_keyring: false,
+            keyring: KeyringCheck::default(),
             availability_generation: 0,
             _subscriptions: subscriptions,
-        }
+        };
+        form.check_keyring(cx);
+        form
     }
 
     /// Reads the saved choice again after it changed, before the next redraw shows it. A check
@@ -147,15 +172,18 @@ impl SignInBrowserForm {
         self.availability_generation += 1;
     }
 
-    fn check_keyring(chrome_profile: String, cx: &mut Context<Self>) {
+    fn check_keyring(&mut self, cx: &mut Context<Self>) {
+        let generation = self.keyring.start();
+        let chrome_profile = self.chrome_profile.clone();
         cx.spawn(async move |this, cx| {
             let without_keyring = cx
                 .background_executor()
                 .spawn(async move { browser::saved_without_keyring(&chrome_profile) })
                 .await;
             this.update(cx, |this, cx| {
-                this.without_keyring = without_keyring;
-                cx.notify();
+                if this.keyring.apply(generation, without_keyring) {
+                    cx.notify();
+                }
             })
             .ok();
         })
@@ -165,7 +193,7 @@ impl SignInBrowserForm {
     /// Checks whether the saved browser can still run, off the UI thread: on Flatpak the host
     /// checks are subprocesses, and the drive can be back or gone while Settings is open.
     pub(super) fn refresh_availability(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        Self::check_keyring(self.chrome_profile.clone(), cx);
+        self.check_keyring(cx);
         let new_ua = load_saved_user_agent();
         if new_ua != self.saved_user_agent {
             let current = self.user_agent_input.read(cx).value().to_string();
@@ -459,7 +487,7 @@ impl Render for SignInBrowserForm {
                 tr("settings.general.sign_in_browser_port_note")
             );
         }
-        if self.without_keyring {
+        if self.keyring.without_keyring {
             detail = format!(
                 "{detail} {}",
                 tr("settings.general.sign_in_browser_no_keyring")
@@ -647,5 +675,25 @@ pub(super) fn restart_app(cx: &mut App) -> Result<(), std::io::Error> {
             Ok(())
         }
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KeyringCheck;
+
+    #[test]
+    fn an_old_keyring_answer_does_not_replace_a_newer_one() {
+        let mut check = KeyringCheck::default();
+        let older = check.start();
+        let newer = check.start();
+
+        assert!(check.apply(newer, true));
+        assert!(!check.apply(older, false));
+        assert!(check.without_keyring);
+
+        assert!(!check.apply(newer, true));
+        assert!(check.apply(newer, false));
+        assert!(!check.without_keyring);
     }
 }

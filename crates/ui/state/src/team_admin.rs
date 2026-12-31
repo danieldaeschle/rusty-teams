@@ -2,8 +2,8 @@ use crate::channel_menu::OwnerMenu;
 use gpui_kit::*;
 use store::{ChannelAccess, TeamRights};
 use teams_core::{
-    ChannelPrivacy, GroupPicture, LeaveTeamOutcome, MAX_CHANNEL_NAME_LENGTH, TeamChange,
-    TeamPrivacy,
+    ChannelArchiving, ChannelPrivacy, GroupPicture, LeaveTeamOutcome, MAX_CHANNEL_NAME_LENGTH,
+    TeamChange, TeamPrivacy,
 };
 
 use crate::app_state::{AppState, Selection};
@@ -85,6 +85,14 @@ pub struct ChannelAdmin {
     pub can_delete: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ChannelArchive {
+    #[default]
+    None,
+    Archive,
+    Restore,
+}
+
 /// Private channels are managed by team owners here, the channel's own owner role is not loaded.
 pub fn channel_admin(rights: TeamRights, kind: ChannelKind) -> ChannelAdmin {
     match kind {
@@ -134,6 +142,63 @@ impl AppState {
             .map(|team| team.team.name.clone())
     }
 
+    /// The owners of the team archive its channels, but not those another team shares with it.
+    /// The channel's own owner role is not loaded.
+    pub fn channel_archive(&self, channel_id: &str) -> ChannelArchive {
+        let lock = self.channel_access(channel_id).post_lock;
+        let Some(team_id) = self.channel_team_id(channel_id) else {
+            return ChannelArchive::None;
+        };
+        let general = self.store.team_thread_id(&team_id).ok().flatten();
+        let shared_with_team = || {
+            let incoming = self.store.incoming_channels(&team_id).unwrap_or_default();
+            incoming.iter().any(|(channel, _)| channel.id == channel_id)
+        };
+        if self.mode.read_only
+            || !self.team_rights(&team_id).owner
+            || lock == Some(store::ChannelLock::TeamArchived)
+            || general.as_deref() == Some(channel_id)
+            || shared_with_team()
+        {
+            ChannelArchive::None
+        } else if lock == Some(store::ChannelLock::ChannelArchived) {
+            ChannelArchive::Restore
+        } else {
+            ChannelArchive::Archive
+        }
+    }
+
+    pub fn archive_channel(
+        &mut self,
+        channel_id: &str,
+        change: ChannelArchiving,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return;
+        };
+        let (done, failed) = match change {
+            ChannelArchiving::Archive { .. } => ("archived", "archive_failed"),
+            ChannelArchiving::Restore => ("restored", "restore_failed"),
+        };
+        let text = |key: &str| app_base::ui_locale::tr(&format!("channel_archive.{key}"));
+        let channel_id = channel_id.to_owned();
+        let Some(engine) = engine else {
+            let archived = change != ChannelArchiving::Restore;
+            let _ = self.store.set_channel_archived(&channel_id, archived);
+            self.reload_sidebar(cx);
+            self.raise_notice(text(done), None, cx);
+            return;
+        };
+        self.run_channel_action(
+            text(failed),
+            async move { engine.archive_channel(&channel_id, change).await },
+            |_, _| {},
+            Some(text(done)),
+            cx,
+        );
+    }
+
     pub fn channel_admin(&self, channel_id: &str) -> ChannelAdmin {
         let Some((team, channel)) = self.sidebar.teams.iter().find_map(|team| {
             team.channels
@@ -150,7 +215,10 @@ impl AppState {
             .flatten()
             .is_some_and(|thread_id| thread_id == channel_id);
         let kind = ChannelKind::of(general, channel.membership_type.as_deref());
-        channel_admin(team.rights, kind)
+        let mut admin = channel_admin(team.rights, kind);
+        let lock = team.channel_access(channel_id).post_lock;
+        admin.can_edit &= lock != Some(store::ChannelLock::ChannelArchived);
+        admin
     }
 
     pub fn channel_kind(&self, channel_id: &str) -> ChannelKind {

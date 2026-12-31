@@ -170,10 +170,12 @@ impl Store {
         for row in channel_rows {
             if let Some(&index) = team_index.get(&row.channel.team_id) {
                 let team = &mut teams[index];
+                // Teams keeps an archived channel out of the channel list.
+                let archived = row.access.post_lock == Some(ChannelLock::ChannelArchived);
                 if row.access != ChannelAccess::default() {
                     team.access.insert(row.channel.id.clone(), row.access);
                 }
-                if row.hidden {
+                if row.hidden || archived {
                     team.hidden_channel_ids.push(row.channel.id.clone());
                 }
                 if row.threaded {
@@ -389,6 +391,16 @@ impl Store {
              )",
             params![id, threaded, team_thread],
         )? == 1)
+    }
+
+    pub fn set_channel_archived(&self, channel_id: &str, archived: bool) -> Result<()> {
+        let lock = archived.then(|| ChannelLock::ChannelArchived.key());
+        self.lock()?.execute(
+            "UPDATE channel_layout SET post_lock=?2, reply_lock=?2, change_tabs=?3
+             WHERE channel_id=?1",
+            params![channel_id, lock, !archived],
+        )?;
+        Ok(())
     }
 
     /// Whether Teams lays the channel out as Threads (`modality`), false while that is not known.

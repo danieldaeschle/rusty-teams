@@ -4,7 +4,7 @@ use gpui_kit::*;
 
 use crate::app_state::AppState;
 use crate::sidebar_model::channel_shown;
-use crate::team_admin::ChannelAdmin;
+use crate::team_admin::{ChannelAdmin, ChannelArchive};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChannelMenuItem {
@@ -20,9 +20,13 @@ pub enum ChannelMenuItem {
     Hide,
     EditChannel,
     ManageChannel,
+    /// A submenu with the link and, where the channel can have one, the email address.
+    CopyLinkAndEmail,
     CopyLink,
     Workflows,
     LeaveChannel,
+    ArchiveChannel,
+    RestoreChannel,
     DeleteChannel,
 }
 
@@ -64,9 +68,14 @@ impl ChannelMenuItem {
             ChannelMenuItem::Hide => app_base::ui_locale::tr("state.channel.hide"),
             ChannelMenuItem::EditChannel => app_base::ui_locale::tr("state.channel.edit"),
             ChannelMenuItem::ManageChannel => app_base::ui_locale::tr("state.channel.manage"),
+            ChannelMenuItem::CopyLinkAndEmail => {
+                app_base::ui_locale::tr("channel_email.copy_link_and_email")
+            }
             ChannelMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
             ChannelMenuItem::Workflows => app_base::ui_locale::tr("workflows_dialog.title"),
             ChannelMenuItem::LeaveChannel => app_base::ui_locale::tr("state.channel.leave"),
+            ChannelMenuItem::ArchiveChannel => app_base::ui_locale::tr("channel_archive.archive"),
+            ChannelMenuItem::RestoreChannel => app_base::ui_locale::tr("channel_archive.restore"),
             ChannelMenuItem::DeleteChannel => app_base::ui_locale::tr("state.channel.delete"),
         }
     }
@@ -121,6 +130,8 @@ pub struct ChannelMenuState {
     /// Only a private or shared channel has members of its own.
     pub can_leave: bool,
     pub workflows: bool,
+    pub archive: ChannelArchive,
+    pub archived: bool,
 }
 
 impl ChannelMenuState {
@@ -146,29 +157,39 @@ pub fn channel_menu_entries(state: ChannelMenuState) -> Vec<MenuEntry<ChannelMen
     if state.in_folder {
         entries.push(MenuEntry::Item(ChannelMenuItem::RemoveFromSection));
     }
-    entries.extend([
-        MenuEntry::Item(if state.shown {
+    // Nobody shows or hides an archived channel.
+    if !state.archived {
+        entries.push(MenuEntry::Item(if state.shown {
             ChannelMenuItem::Hide
         } else {
             ChannelMenuItem::Show
-        }),
-        MenuEntry::Separator,
-    ]);
+        }));
+    }
+    entries.push(MenuEntry::Separator);
     if state.admin.can_edit {
         entries.push(MenuEntry::Item(ChannelMenuItem::EditChannel));
     }
     entries.extend([
         MenuEntry::Item(ChannelMenuItem::ManageChannel),
-        MenuEntry::Item(ChannelMenuItem::CopyLink),
+        MenuEntry::Item(ChannelMenuItem::CopyLinkAndEmail),
     ]);
     if state.workflows {
         entries.push(MenuEntry::Item(ChannelMenuItem::Workflows));
     }
-    if state.can_leave || state.admin.can_delete {
+    if state.can_leave || state.admin.can_delete || state.archive != ChannelArchive::None {
         entries.push(MenuEntry::Separator);
     }
     if state.can_leave {
         entries.push(MenuEntry::Item(ChannelMenuItem::LeaveChannel));
+    }
+    match state.archive {
+        ChannelArchive::None => {}
+        ChannelArchive::Archive => {
+            entries.push(MenuEntry::Item(ChannelMenuItem::ArchiveChannel));
+        }
+        ChannelArchive::Restore => {
+            entries.push(MenuEntry::Item(ChannelMenuItem::RestoreChannel));
+        }
     }
     if state.admin.can_delete {
         entries.push(MenuEntry::Item(ChannelMenuItem::DeleteChannel));
@@ -299,6 +320,8 @@ pub fn post_pin_failure(pin: bool) -> String {
 
 impl AppState {
     pub fn channel_menu_state(&self, channel_id: &str) -> ChannelMenuState {
+        let lock = self.channel_access(channel_id).post_lock;
+        let archived = lock == Some(store::ChannelLock::ChannelArchived);
         ChannelMenuState {
             can_move: !self.channel_move_targets(channel_id).is_empty(),
             pinned: self.channel_pinned(channel_id),
@@ -316,7 +339,9 @@ impl AppState {
                 .is_none_or(|team| channel_shown(team, channel_id)),
             admin: self.channel_admin(channel_id),
             can_leave: self.channel_access(channel_id).can_leave,
-            workflows: self.can_set_up_workflows(channel_id),
+            workflows: self.can_set_up_workflows(channel_id) && !archived,
+            archive: self.channel_archive(channel_id),
+            archived,
         }
     }
 
@@ -587,7 +612,7 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use crate::team_admin::ChannelAdmin;
+    use crate::team_admin::{ChannelAdmin, ChannelArchive};
 
     use super::{
         ChannelMenuItem, ChannelMenuState, MenuEntry, OwnerMenu, TeamMenuItem, TeamMenuState,
@@ -636,7 +661,7 @@ mod tests {
                 "Hide",
                 "-",
                 "Manage channel",
-                "Copy link"
+                "Copy link and email"
             ]
         );
         let hidden_pinned = channel_menu_entries(ChannelMenuState {
@@ -652,7 +677,7 @@ mod tests {
                 "Show",
                 "-",
                 "Manage channel",
-                "Copy link"
+                "Copy link and email"
             ]
         );
     }
@@ -665,7 +690,7 @@ mod tests {
         });
         assert_eq!(
             channel_labels(&entries).split_off(4),
-            ["Manage channel", "Copy link", "Workflows"]
+            ["Manage channel", "Copy link and email", "Workflows"]
         );
     }
 
@@ -746,6 +771,8 @@ mod tests {
                 can_delete: true,
             },
             can_leave: true,
+            archive: ChannelArchive::Archive,
+            archived: false,
         };
         assert_eq!(
             channel_labels(&channel_menu_entries(admin)),
@@ -756,12 +783,26 @@ mod tests {
                 "-",
                 "Edit channel",
                 "Manage channel",
-                "Copy link",
+                "Copy link and email",
                 "-",
                 "Leave channel",
+                "Archive channel",
                 "Delete channel"
             ]
         );
+        let archived = ChannelMenuState {
+            admin: ChannelAdmin {
+                can_edit: false,
+                can_delete: true,
+            },
+            can_leave: false,
+            archive: ChannelArchive::Restore,
+            archived: true,
+            ..admin
+        };
+        let labels = channel_labels(&channel_menu_entries(archived));
+        assert!(labels.ends_with(&["Restore channel".to_owned(), "Delete channel".to_owned()]));
+        assert!(!labels.contains(&"Hide".to_owned()));
     }
 
     #[test]

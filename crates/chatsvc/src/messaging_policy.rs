@@ -11,6 +11,11 @@ pub fn messaging_policy_body() -> Value {
     json!({"messagingPolicy": true})
 }
 
+/// With what else the app asks once at the start.
+pub fn account_policy_body() -> Value {
+    json!({"messagingPolicy": true, "clientSettings": true, "userResourcesSettings": true})
+}
+
 pub fn storyline_policy_body() -> Value {
     json!({
         "userResourcesSettings": true,
@@ -24,14 +29,28 @@ pub struct MessagingPolicy {
     pub allow_priority_messages: bool,
     /// Recording a video clip.
     pub allow_video_messages: bool,
+    /// Channels can have an email address.
+    pub allow_channel_email: bool,
+    pub student: bool,
 }
 
-/// Without an answer Teams web allows urgent messages and no video clips.
+/// Without an answer Teams web allows urgent messages, no video clips and no email into channels.
 pub fn parse_messaging_policy(body: &Value) -> MessagingPolicy {
     let flag = |name: &str| body["messagingPolicy"]["value"][name].as_bool();
+    let told = |group: &str, name: &str| {
+        let group = &body[group];
+        group["value"]
+            .get(name)
+            .or_else(|| group.get(name))
+            .cloned()
+    };
+    // Some client settings come as text.
+    let is_on = |value: Value| value == true || value.as_str() == Some("true");
     MessagingPolicy {
         allow_priority_messages: flag("allowPriorityMessages").unwrap_or(true),
         allow_video_messages: flag("allowVideoMessages").unwrap_or(false),
+        allow_channel_email: told("clientSettings", "allowEmailIntoChannel").is_some_and(is_on),
+        student: told("userResourcesSettings", "licenseType").is_some_and(|kind| kind == "Student"),
     }
 }
 
@@ -86,6 +105,23 @@ mod tests {
         let silent = policy(json!({}));
         assert!(silent.allow_priority_messages);
         assert!(!silent.allow_video_messages);
+        assert!(!silent.allow_channel_email && !silent.student);
+    }
+
+    #[test]
+    fn email_into_channels_needs_the_yes_of_the_organization() {
+        for yes in [json!(true), json!("true")] {
+            let settings = json!({"allowEmailIntoChannel": yes});
+            let policy = parse_messaging_policy(&json!({"clientSettings": {"value": settings}}));
+            assert!(policy.allow_channel_email);
+        }
+        let no = json!({
+            "clientSettings": {"value": {"allowEmailIntoChannel": "false"}},
+            "userResourcesSettings": {"value": {"licenseType": "Student"}},
+        });
+        let policy = parse_messaging_policy(&no);
+        assert!(!policy.allow_channel_email);
+        assert!(policy.student);
     }
 
     #[test]

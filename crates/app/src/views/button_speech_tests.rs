@@ -233,7 +233,7 @@ fn the_card_of_a_person_is_read_and_its_buttons_can_be_pressed(cx: &mut TestAppC
     let mut read = spoken_texts(&mut visual);
     read.retain(|text| text != "Release 42 rollout");
     assert!(
-        read[0].contains("local time, Engineering Manager"),
+        read[0].contains("Work hours: ") && read[0].contains("local time, Engineering Manager"),
         "{read:?}"
     );
     assert_eq!(read[1..], ["Office: Berlin, Building A"]);

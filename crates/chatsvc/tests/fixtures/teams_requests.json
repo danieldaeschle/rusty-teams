@@ -479,6 +479,55 @@
       "path": "beta/teams/19:team@thread.tacv2/joinCode",
       "body": null
     },
+    "give a channel an email address": {
+      "source": "web worker inner~2 `CreateChannelEmailSettingsJob`, chunk services-teams-and-channels `createChannelEmailSettingsRequest`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/channels/19:channel@thread.tacv2/email",
+      "body": {"allowedDomains": null, "allowedSenderType": "members"}
+    },
+    "anyone can send email to a channel": {
+      "source": "chunk modal `updateChannelEmailSettings`, services-teams-and-channels `updateChannelEmailSettingsRequest`",
+      "service": "middle tier",
+      "method": "PUT",
+      "path": "beta/channels/19:channel@thread.tacv2/email",
+      "body": {"allowedSenderType": "anyone", "allowedDomains": null}
+    },
+    "some domains can send email to a channel": {
+      "source": "chunk modal `updateChannelEmailSettings`, services-teams-and-channels `updateChannelEmailSettingsRequest`",
+      "service": "middle tier",
+      "method": "PUT",
+      "path": "beta/channels/19:channel@thread.tacv2/email",
+      "body": {"allowedSenderType": "domains", "allowedDomains": ["contoso.com"]}
+    },
+    "remove the email address of a channel": {
+      "source": "chunk services-teams-and-channels `removeChannelEmailSettingsRequest`",
+      "service": "middle tier",
+      "method": "DELETE",
+      "path": "beta/channels/19:channel@thread.tacv2/email",
+      "body": null
+    },
+    "archive a channel": {
+      "source": "web worker inner~2 `archiveChannel`, inner~4 `teams/${group}/channels/${channel}/archive`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "teams/group/channels/19:channel@thread.tacv2/archive",
+      "body": null
+    },
+    "archive a channel and its site": {
+      "source": "web worker inner~2 `archiveChannel`, inner~4 `teams/${group}/channels/${channel}/archive?setSpoSiteReadOnlyForMembers=true`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "teams/group/channels/19:channel@thread.tacv2/archive?setSpoSiteReadOnlyForMembers=true",
+      "body": null
+    },
+    "bring an archived channel back": {
+      "source": "web worker inner~2 `unarchiveChannel`, inner~4 `teams/${group}/channels/${channel}/unarchive`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "teams/group/channels/19:channel@thread.tacv2/unarchive",
+      "body": null
+    },
     "restore a channel": {
       "source": "web worker inner~2 `RestoreChannelJob`, inner~4 `restoreChannel`",
       "service": "middle tier",
