@@ -403,7 +403,11 @@ fn a_screen_reader_keeps_a_row_when_its_own_one_goes(cx: &mut TestAppContext) {
     let chat = row_with_the_keyboard(&mut visual);
     visual.simulate_keystrokes("alt-q");
     let header = row_with_the_keyboard(&mut visual);
-    assert!(header.1.ends_with("Collapsed"), "{chat:?} {header:?}");
+    // Only a collapsed section says how much is unread in it.
+    assert!(
+        header.1.starts_with("Favorites, Unread: "),
+        "{chat:?} {header:?}"
+    );
 
     // The favorite channel stays open in the other tab, so the focus stays on the list.
     change(&mut visual, &app, |state, cx| {
