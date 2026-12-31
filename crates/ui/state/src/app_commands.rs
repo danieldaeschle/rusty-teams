@@ -99,6 +99,12 @@ pub(crate) fn shown_theme() -> String {
     if dark { "dark" } else { "default" }.to_owned()
 }
 
+fn known<T>(answer: T) -> oneshot::Receiver<T> {
+    let (sender, receiver) = oneshot::channel();
+    let _ = sender.send(answer);
+    receiver
+}
+
 impl AppState {
     pub fn command_apps(
         &self,
@@ -106,14 +112,13 @@ impl AppState {
         place: CommandPlace,
     ) -> oneshot::Receiver<Result<Vec<ChatApp>, String>> {
         if self.mode.demo {
-            return runtime::spawn(async move {
-                Ok(apps_with_commands(crate::demo_apps::apps(), place))
-            });
+            return known(Ok(apps_with_commands(crate::demo_apps::apps(), place)));
         }
-        let engine = self.engine.clone();
+        let Some(engine) = self.engine.clone() else {
+            return known(Err(not_connected()));
+        };
         let conversation_id = conversation_id.to_owned();
         runtime::spawn(async move {
-            let engine = engine.ok_or_else(not_connected)?;
             let apps = engine.command_apps(&conversation_id).await;
             apps.map(|apps| apps_with_commands(apps, place))
                 .map_err(|error| short_reason(&error.to_string()))
