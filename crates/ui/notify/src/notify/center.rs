@@ -48,7 +48,7 @@ use super::stack::{
 use super::taskbar::taskbar_badge_count;
 use super::text::{DrawnPreview, ToastText, describe};
 use super::tick_report::TickReport;
-use super::toast::{PillView, ToastView};
+use super::toast::{PillView, ToastView, target_name};
 use super::urgent_repeat::UrgentRepeats;
 use crate::active_appearance::{self, ActiveAppearance};
 use crate::active_locale::ActiveLocale;
@@ -68,7 +68,7 @@ use crate::org_watch::OrgMessage;
 use crate::outbox::deliver_personal;
 use crate::outgoing::Outgoing;
 use crate::own_status;
-use crate::rows::api_reaction;
+use crate::rows::{api_reaction, reaction_text};
 use crate::runtime;
 use crate::settings_section::SettingsSection;
 use crate::single_instance;
@@ -113,6 +113,9 @@ struct OpenWindow {
     placed: Cell<Option<(i32, i32, i32, i32)>>,
     /// The fallback options opened it, the first ones were refused.
     fallback: bool,
+    /// The X11 window that had the keyboard before the reply field took it.
+    #[cfg(target_os = "linux")]
+    earlier_keyboard: Cell<Option<u32>>,
     /// The slot of a card the compositor holds in place (Wayland layer shell).
     anchored: Option<Slot>,
 }
@@ -123,6 +126,13 @@ struct OpenWindow {
 static LAYER_SHELL_REFUSED: AtomicBool = AtomicBool::new(false);
 
 impl OpenWindow {
+    #[cfg(target_os = "linux")]
+    fn give_keyboard_back(&self, window: &Window) {
+        if let Some(earlier) = self.earlier_keyboard.take() {
+            platform::give_keyboard_back(window, earlier);
+        }
+    }
+
     fn place(&self, slot: Slot, x: i32, scale: f32, cx: &mut App) {
         let rect = (x, slot.y, slot.width, slot.height);
         let previous = self.placed.get();
@@ -2396,13 +2406,32 @@ impl NotificationCenter {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn take_keyboard(&self, id: u64, window: &Window) {
+        if let Some(card) = self.windows.get(&id) {
+            let earlier = platform::take_keyboard(window);
+            card.earlier_keyboard
+                .set(earlier.or(card.earlier_keyboard.get()));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn give_keyboard_back(&self, id: u64, window: &Window) {
+        if let Some(card) = self.windows.get(&id) {
+            card.give_keyboard_back(window);
+        }
+    }
+
     fn close_window(&mut self, id: u64, cx: &mut Context<Self>) {
-        let closed = self.windows.get(&id).is_some_and(|window| {
-            window
-                .handle
-                .update(cx, |_, window, _| window.remove_window())
+        let closed = self.windows.get(&id).is_some_and(|card| {
+            card.handle
+                .update(cx, |_, window, _| {
+                    #[cfg(target_os = "linux")]
+                    card.give_keyboard_back(window);
+                    window.remove_window()
+                })
                 .is_ok()
-                || !window_is_open(window.handle.window_id(), cx)
+                || !window_is_open(card.handle.window_id(), cx)
         });
         if closed {
             self.windows.remove(&id);
@@ -3440,7 +3469,8 @@ impl NotificationCenter {
     pub fn close_reply(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(toast) = self.stack.get_mut(id) {
             toast.close_reply();
-            if !self.hover_hold {
+            // A reaction that is still being sent keeps the card too.
+            if !toast.holds_open() && !self.hover_hold {
                 toast.timer.resume(Instant::now());
             }
         }
@@ -3626,6 +3656,8 @@ impl NotificationCenter {
         };
         let (conversation_id, message_id) =
             (toast.conversation_id.clone(), toast.message_id.clone());
+        // A newer message can take the card before the reaction is sent.
+        let target = target_name(toast);
         let state = source.read(cx);
         let store = state.store.clone();
         let (engine, session) = (state.engine.clone(), state.personal_session.clone());
@@ -3665,6 +3697,9 @@ impl NotificationCenter {
             }
             let leaves = this
                 .update(cx, |center, cx| {
+                    if sent {
+                        center.say_reaction(id, &glyph, target);
+                    }
                     center.finish_reaction(id, &message_id, glyph, sent, cx)
                 })
                 .unwrap_or(false);
@@ -3674,6 +3709,13 @@ impl NotificationCenter {
             }
         })
         .detach();
+    }
+
+    fn say_reaction(&mut self, id: u64, glyph: &str, target: String) {
+        if let Some(toast) = self.stack.get_mut(id) {
+            toast.sent_reactions.count += 1;
+            toast.sent_reactions.words = joined([reaction_text(glyph), target]);
+        }
     }
 
     /// Whether the card goes now: not with a reply being written, or when it shows a newer message.
@@ -3689,9 +3731,6 @@ impl NotificationCenter {
             return false;
         };
         let leaves = sent && toast.message_id == message_id && toast.reply == ReplyState::Closed;
-        if sent && !leaves {
-            toast.reactions_beside_reply.push(glyph.clone());
-        }
         toast.reaction = if leaves {
             ToastReaction::Sent(glyph)
         } else if sent || toast.message_id != message_id {
@@ -4279,6 +4318,8 @@ fn open_popup_or<V: Into<AnyView>>(
             opened: Instant::now(),
             placed: Cell::new(None),
             fallback,
+            #[cfg(target_os = "linux")]
+            earlier_keyboard: Cell::new(None),
             anchored: None,
         };
         center.update(cx, |this, cx| opened(this, Some(window), cx));
@@ -5401,6 +5442,39 @@ mod tests {
             assert!(!center.finish_reaction(id, &message_id, "x".into(), false, cx));
             assert_eq!(center.model(id).unwrap().reaction, ToastReaction::Failed);
         });
+        // A reply closed meanwhile leaves the card there until the reaction is sent.
+        center.update(visual, |center, cx| {
+            center.stack.get_mut(id).unwrap().reaction = ToastReaction::Sending;
+            center.close_reply(id, cx);
+            let later = Instant::now() + crate::notify::stack::MAX_TOTAL;
+            assert!(!center.model(id).unwrap().timer.expired(later));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_reaction_is_said_with_the_name_of_who_gets_it(cx: &mut TestAppContext) {
+        let _english = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (app, center) = window.update(read_only_center);
+        app.update(window, |state, _| state.mode.demo = true);
+        for newer_post in [false, true] {
+            let id = center.update(window, |center, cx| {
+                let id = push_post_in(center, &format!("chat {newer_post}"), "first");
+                center.react(id, "👍".into(), cx);
+                if newer_post {
+                    let toast = center.stack.get_mut(id).unwrap();
+                    toast.message_id = "second".into();
+                    toast.sender_name = "Priya Nair".into();
+                }
+                id
+            });
+            window.run_until_parked();
+            center.read_with(window, |center, _| {
+                let sent = &center.model(id).unwrap().sent_reactions;
+                assert_eq!((sent.count, sent.words.as_str()), (1, "👍, Tobias Klein"));
+            });
+        }
     }
 
     #[gpui_kit::test]
@@ -5872,6 +5946,8 @@ mod tests {
             opened: super::Instant::now(),
             placed: super::Cell::new(None),
             fallback: false,
+            #[cfg(target_os = "linux")]
+            earlier_keyboard: super::Cell::new(None),
             anchored: None,
         };
         let first = super::Slot {

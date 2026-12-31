@@ -59,9 +59,6 @@ pub struct ToastView {
     reaction_bar_hovered: bool,
     /// A press keeps the bar open until one more reaction than these is sent.
     reaction_bar_pressed: Option<usize>,
-    /// The X11 window that had the keyboard before the reply field took it.
-    #[cfg(target_os = "linux")]
-    earlier_keyboard: Option<u32>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -102,8 +99,6 @@ impl ToastView {
             reaction_button_hovered: false,
             reaction_bar_hovered: false,
             reaction_bar_pressed: None,
-            #[cfg(target_os = "linux")]
-            earlier_keyboard: None,
             _subscriptions: subscriptions,
         }
     }
@@ -131,9 +126,7 @@ impl ToastView {
         window.focus(&self.focus_handle, cx);
         self.reaction_bar_pressed = None;
         #[cfg(target_os = "linux")]
-        if let Some(earlier) = self.earlier_keyboard.take() {
-            platform::give_keyboard_back(window, earlier);
-        }
+        self.center.read(cx).give_keyboard_back(self.id, window);
     }
 
     fn open_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -148,7 +141,7 @@ impl ToastView {
         }
         #[cfg(target_os = "linux")]
         if !self.embedded {
-            self.earlier_keyboard = platform::take_keyboard(window).or(self.earlier_keyboard);
+            self.center.read(cx).take_keyboard(id, window);
         }
         let input = self.input.clone();
         cx.defer_in(window, move |_, window, cx| {
@@ -245,12 +238,9 @@ fn toast_news(model: &ToastModel, text: &ToastText) -> impl IntoElement {
     announcement(("toast-news", model.count as usize), joined(words))
 }
 
-/// A reaction sent while a reply is open leaves nothing to see on the card.
 fn reaction_news(model: &ToastModel) -> Option<impl IntoElement> {
-    let glyph = model.reactions_beside_reply.last()?;
-    let words = [reaction_text(glyph), target_name(model)];
-    let key = ("toast-reaction-sent", model.reactions_beside_reply.len());
-    Some(announcement(key, joined(words)))
+    let sent = &model.sent_reactions;
+    (sent.count > 0).then(|| announcement(("toast-reaction-sent", sent.count), sent.words.clone()))
 }
 
 fn when_several(model: &ToastModel) -> String {
@@ -403,7 +393,7 @@ impl ToastView {
         if glyphs.is_empty() {
             return None;
         }
-        let sent = model.reactions_beside_reply.len();
+        let sent = model.sent_reactions.count;
         let open = self.reaction_button_hovered
             || self.reaction_bar_hovered
             || self.reaction_bar_pressed == Some(sent);
@@ -876,7 +866,7 @@ fn reaction_picture(glyph: &str, size: f32, directory: &Directory) -> AnyElement
     }
 }
 
-fn target_name(model: &ToastModel) -> String {
+pub(super) fn target_name(model: &ToastModel) -> String {
     match &model.kind {
         ChatKind::Group { .. } => model.chat_title.clone(),
         _ => model.sender_name.clone(),

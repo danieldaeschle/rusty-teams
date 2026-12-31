@@ -242,6 +242,14 @@ pub enum ToastReaction {
     Failed,
 }
 
+/// For a screen reader: beside an open reply the card shows no sign of a reaction.
+#[derive(Debug, Clone, Default)]
+pub struct SentReactions {
+    pub count: usize,
+    /// What the last one is and whose message has it.
+    pub words: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ToastModel {
     pub id: u64,
@@ -263,8 +271,7 @@ pub struct ToastModel {
     pub reply_attempt: u64,
     /// The card stays as it is when a retry fails too, so a screen reader needs the number.
     pub reply_failures: usize,
-    /// Sent while the reply was open. The card then shows no sign of them.
-    pub reactions_beside_reply: Vec<String>,
+    pub sent_reactions: SentReactions,
     /// Original card ID for a recovery card, so a retry's success only clears its own recovery cards.
     pub reply_origin: Option<u64>,
     /// Set from opening the reply field of a channel post until it is closed. Stays when newer
@@ -497,7 +504,7 @@ impl ToastStack {
             reply: ReplyState::Failed,
             reply_attempt: 0,
             reply_failures: 0,
-            reactions_beside_reply: Vec::new(),
+            sent_reactions: SentReactions::default(),
             reply_origin: Some(origin),
             answering: Some(Answering {
                 newer_posts: is_channel,
@@ -554,7 +561,7 @@ impl ToastStack {
             reply_text: String::new(),
             reply_attempt: 0,
             reply_failures: 0,
-            reactions_beside_reply: Vec::new(),
+            sent_reactions: SentReactions::default(),
             reply_origin: None,
             answering: None,
             reaction: ToastReaction::None,
@@ -601,7 +608,7 @@ impl ToastStack {
             reply_text: String::new(),
             reply_attempt: 0,
             reply_failures: 0,
-            reactions_beside_reply: Vec::new(),
+            sent_reactions: SentReactions::default(),
             reply_origin: None,
             answering: None,
             reaction: ToastReaction::None,
@@ -649,7 +656,7 @@ impl ToastStack {
             reply_text: String::new(),
             reply_attempt: 0,
             reply_failures: 0,
-            reactions_beside_reply: Vec::new(),
+            sent_reactions: SentReactions::default(),
             reply_origin: None,
             answering: None,
             reaction: ToastReaction::None,
@@ -704,7 +711,7 @@ impl ToastStack {
             reply_text: String::new(),
             reply_attempt: 0,
             reply_failures: 0,
-            reactions_beside_reply: Vec::new(),
+            sent_reactions: SentReactions::default(),
             reply_origin: None,
             hovered: false,
             time: String::new(),
@@ -752,7 +759,7 @@ impl ToastStack {
             reply_text: String::new(),
             reply_attempt: 0,
             reply_failures: 0,
-            reactions_beside_reply: Vec::new(),
+            sent_reactions: SentReactions::default(),
             reply_origin: None,
             answering: None,
             reaction: ToastReaction::None,
