@@ -10282,6 +10282,59 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn the_arrows_of_the_date_picker_show_another_month(cx: &mut TestAppContext) {
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        calendar_keys(&mut visual, "ctrl-4");
+        let page_start = |visual: &mut VisualTestContext| {
+            visual.update(|_, cx| {
+                let calendar = app_calendar_state::calendar(&state, cx).read(cx);
+                calendar.calendar_week.start.expect("a week")
+            })
+        };
+        let first = crate::call::week_grid::first_of_month(page_start(&mut visual));
+        let middle = |months| first + chrono::Months::new(months) + chrono::Days::new(14);
+        let shows = |visual: &mut VisualTestContext, day: chrono::NaiveDate| {
+            let day = format!("date-picker-{day}");
+            visual.debug_bounds(day.leak()).is_some()
+        };
+        click_control(&mut visual, "calendar-date-title");
+        for months in 1..=2 {
+            click_control(&mut visual, "date-picker-forward");
+            assert!(shows(&mut visual, middle(months)), "{months}");
+        }
+        let day = format!("date-picker-{}", middle(2));
+        let day = visual.debug_bounds(day.leak()).expect("the day");
+        click_at(&mut visual, day.center());
+        collect(&mut visual, None);
+        assert!(
+            visual
+                .debug_bounds("shell/islands/calendar/date-picker")
+                .is_none()
+        );
+        let start = page_start(&mut visual);
+        assert!((middle(2) - start).num_days().abs() < 7, "{start}");
+
+        // Opened again, it starts at the month of the page and not where it was left.
+        click_control(&mut visual, "calendar-date-title");
+        click_control(&mut visual, "date-picker-back");
+        calendar_keys(&mut visual, "escape");
+        click_control(&mut visual, "calendar-date-title");
+        assert!(shows(&mut visual, middle(2)));
+
+        // The page moves under the open picker, as when a notification opens a meeting.
+        visual.update(|_, cx| {
+            let calendar = app_calendar_state::calendar(&state, cx);
+            calendar.update(cx, |calendar, cx| {
+                calendar.show_calendar_date(middle(4), cx)
+            })
+        });
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(shows(&mut visual, middle(4)));
+    }
+
+    #[gpui_kit::test]
     fn calendar_month_and_mini_month_with_week_numbers_fit_a_narrow_window(
         cx: &mut TestAppContext,
     ) {
