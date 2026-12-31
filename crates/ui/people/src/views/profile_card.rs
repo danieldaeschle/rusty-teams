@@ -689,8 +689,9 @@ impl ProfileCard {
             .hover(|button| button.underline())
             .child(label)
             .on_press(cx.listener(move |this, _, window, cx| {
-                open_contact_form(&this.app, saved.clone(), start.clone(), window, cx);
+                // The page gets the keyboard when the card closes, and the form takes it after that.
                 this.close(cx);
+                open_contact_form(&this.app, saved.clone(), start.clone(), window, cx);
             }));
         Some(button)
     }

@@ -232,6 +232,13 @@ impl CallRecorder {
             CallUpdate::Roster(entries) => {
                 for entry in entries {
                     self.remember_person(&entry.mri, &entry.display_name);
+                    // Both names have to be hidden in the report.
+                    if let Some(name) = &entry.renamed {
+                        let person = (entry.mri.clone(), name.clone());
+                        if !self.people.contains(&person) {
+                            self.people.push(person);
+                        }
+                    }
                 }
                 self.others_unmuted = entries
                     .iter()
@@ -368,6 +375,7 @@ fn describe(command: &CallCommand) -> Option<(&'static str, String)> {
         AdmitAll => ("people action", "admit all".to_owned()),
         Deny { mri } => ("people action", format!("deny {mri}")),
         MuteParticipant { mri } => ("people action", format!("mute {mri}")),
+        RenameSelf(_) => ("people action", "change the own name".to_owned()),
         MuteAll => ("people action", "mute all".to_owned()),
         ChooseTogetherScene(_) => ("layout", "together mode scene".to_owned()),
         TogetherForAll(on) => (

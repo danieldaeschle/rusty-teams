@@ -48,6 +48,7 @@ pub use actions::{
     load_share_sound, load_video_quality,
 };
 pub use agenda::{AgendaRow, fetch_window, join_available, response_label};
+pub use app_call_model::meeting_alerts::RenameNews;
 pub use app_call_model::speaker_level::SpeakerLevel;
 pub use background::{
     BackgroundLibrary, BackgroundPick, default_cache_directory, demo_library, load_background,
@@ -75,7 +76,7 @@ pub use model::{
     ActiveCall, CallKind, CallModel, Focus, ListedApp, REACTION_SHOWN, Tile, TileSize, TileState,
 };
 pub use options_dialog::OptionsDialog;
-pub use people::{PeopleSections, PersonRow, people_count, people_sections};
+pub use people::{PeopleSections, PersonRow, is_meeting_name, people_count, people_sections};
 pub use prejoin::{AudioChoice, JoinOptions, PendingJoin, load_join_options};
 pub use preview::CameraPreview;
 pub use record_rights::{RecordBlock, RecordFeature};

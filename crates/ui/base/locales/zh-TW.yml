@@ -906,6 +906,7 @@ calls:
     deny_failed: 無法拒絕該人員加入
     remove_participant_failed: 無法移除該人員
     mute_participant_failed: 無法靜音該人員
+    rename_failed: "無法更新顯示名稱"
     muted_by_someone: "您已被靜音。會議中有人將您靜音。"
     speaking_while_muted: "您的麥克風已設為靜音。"
     unmute: "取消靜音"
@@ -1499,6 +1500,16 @@ calls:
     remove_detail: "他們將離開通話，僅能透過重新加入回到通話中。"
     remove_from_meeting: "從會議移除..."
     remove_title: "要將 %{name} 從會議中移除嗎？"
+    rename: "編輯顯示名稱"
+    rename_invalid: "無效的字元"
+    rename_learn_more: "深入了解"
+    rename_label: "顯示名稱"
+    rename_new: "新名稱"
+    rename_note: "您的原始名稱仍會在其他地方顯示，例如出席報告和顯示您個人資料資訊的地方。"
+    rename_allowed: "人員可以變更其顯示名稱"
+    rename_allowed_note: "共用任何資訊之前，請務必檢查每個人的身分識別。"
+    renamed_someone: "有人變更了顯示名稱"
+    renamed_someone_note: "在共用任何敏感性資訊之前，請確保每個人的身分識別。"
     spotlight: "焦點顯示"
     spotlight_all: "設為每個人的焦點"
     stop_spotlight: "停止焦點顯示"
@@ -1513,6 +1524,7 @@ calls:
     muted: "已靜音"
     guest: "來賓"
     unverified: "未驗證"
+    edited: "已編輯"
     admit_all: "全部准許"
     allow_attendee_camera: "允許出席者使用攝影機"
     allow_attendee_mic: "允許出席者使用麥克風"

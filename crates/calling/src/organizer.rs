@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 
+use crate::meeting_timer::transaction_failed;
 use crate::roster::{AttendeeLimits, MeetingRole};
-use crate::signaling::{Callee, MEETING_MESSAGE_ID, MeetingTarget};
+use crate::signaling::{Callee, MEETING_MESSAGE_ID, MeetingTarget, Participant};
 use crate::together::{TOGETHER_BOT_MRI, TOGETHER_STATE};
 use crate::transfer::Replacement;
 use crate::trouter_events::{CallbackLinks, find_key};
@@ -43,6 +44,8 @@ pub struct MeetingCapability {
     pub recorder_option: RecorderOption,
     pub allow_cloud_recording: Option<bool>,
     pub allow_transcription: Option<bool>,
+    /// People may change the name the meeting shows for them.
+    pub renaming: bool,
     /// The label of the organization on the meeting.
     pub sensitivity_label: Option<uuid::Uuid>,
 }
@@ -69,6 +72,9 @@ impl MeetingCapability {
         }
         if let Some(allowed) = capability["allowTranscription"].as_bool() {
             self.allow_transcription = Some(allowed);
+        }
+        if let Some(allowed) = capability["enableParticipantRenaming"].as_bool() {
+            self.renaming = allowed;
         }
         if let Some(label) = capability["sensitivityLabelId"].as_str() {
             self.sensitivity_label = uuid::Uuid::parse_str(label).ok().filter(|id| !id.is_nil());
@@ -232,6 +238,43 @@ fn mute_body(from: Value, scope: &str, mris: &[String]) -> Value {
         "muteParticipants": mris.iter().map(|mri| json!({"id": mri})).collect::<Vec<_>>(),
         "mediaTypes": [AUDIO],
     })
+}
+
+/// `sequence_number` is the one of the name you have now. An empty name brings the own one back.
+pub fn rename_body(
+    from: &Participant,
+    name: &str,
+    sequence_number: u64,
+    status_url: &str,
+    operation: &str,
+) -> Value {
+    json!({
+        "from": {
+            "id": from.mri,
+            "endpointId": from.endpoint_id,
+            "participantId": from.participant_id,
+        },
+        "to": [{
+            "id": from.mri,
+            "propertyBag": {
+                "displayNameOverride": {
+                    "sequenceNumber": sequence_number,
+                    "value": {"displayNameOverrideValue": name},
+                },
+            },
+        }],
+        "links": {"updateParticipantPropertiesStatus": status_url},
+        "operationId": operation,
+    })
+}
+
+/// Whether the answer to a changed name says that the server did not take it.
+pub fn rename_refused(answer: &Value) -> bool {
+    answer["participantInfos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(transaction_failed)
 }
 
 pub fn spotlight_body(from: Value, sequence_number: u32, mri: &str, own_mri: &str) -> Value {
@@ -757,5 +800,31 @@ mod tests {
             vec![StateStep::Publish("attendeeVideoUnrestricted")]
         );
         assert!(modality_steps(Modality::Mic, true, open, &AttendeeLimits::default()).is_empty());
+    }
+
+    #[test]
+    fn the_meeting_says_whether_names_can_be_changed() {
+        let mut capability = MeetingCapability::default();
+        assert!(!capability.renaming);
+        assert!(
+            capability.apply(&json!({"meetingCapability": {"enableParticipantRenaming": true}}))
+        );
+        assert!(capability.renaming);
+        capability.apply(&json!({"meetingCapability": {}}));
+        assert!(capability.renaming);
+    }
+
+    #[test]
+    fn a_refused_name_is_told_from_an_accepted_one() {
+        let answer = |code: i64| {
+            json!({"operationId": "o", "participantInfos": [{
+                "participant": {"id": "8:orgid:me", "key": "displayNameOverride"},
+                "transactionEnd": {"code": code, "subCode": 0, "phrase": ""},
+            }]})
+        };
+        assert!(!rename_refused(&answer(0)));
+        assert!(!rename_refused(&answer(200)));
+        assert!(rename_refused(&answer(403)));
+        assert!(!rename_refused(&json!({})));
     }
 }

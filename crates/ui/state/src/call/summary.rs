@@ -222,8 +222,8 @@ impl AppState {
         let own = CallParticipantSummary {
             id: model.own_mri.clone().unwrap_or_default(),
             user_id: self.directory.me.as_ref().map(|me| me.user_id.clone()),
-            name: (self.directory.me.as_ref())
-                .map(|me| me.display_name.clone())
+            name: (model.own_renamed.clone())
+                .or_else(|| Some(self.directory.me.as_ref()?.display_name.clone()))
                 .unwrap_or_default(),
             state: if model.lobby { "in_lobby" } else { "in_call" },
             role: model.own_role.map(role_word),

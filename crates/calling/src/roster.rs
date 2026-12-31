@@ -187,10 +187,32 @@ pub enum OwnShareState {
     Downgraded,
 }
 
+/// A name somebody gave themselves for this meeting only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameOverride {
+    pub name: String,
+    pub sequence_number: u64,
+}
+
+impl NameOverride {
+    fn parse(details: &Value) -> Option<Self> {
+        let property = &details["propertyBag"]["displayNameOverride"];
+        Some(Self {
+            name: property["value"]["displayNameOverrideValue"]
+                .as_str()?
+                .trim()
+                .to_owned(),
+            sequence_number: property["sequenceNumber"].as_u64().unwrap_or_default(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
     pub mri: String,
+    /// The own name of the person, see `renamed`.
     pub display_name: String,
+    pub name_override: Option<NameOverride>,
     pub muted: bool,
     pub on_hold: bool,
     pub server_muted: bool,
@@ -225,10 +247,20 @@ pub struct Member {
     version: u64,
 }
 
+impl Member {
+    /// The changed name, when it is another one than the own.
+    pub fn renamed(&self) -> Option<&str> {
+        let name = self.name_override.as_ref()?.name.as_str();
+        (!name.is_empty() && name != self.display_name).then_some(name)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RosterEntry {
     pub mri: String,
     pub display_name: String,
+    /// The name to show instead, when the person changed it for this meeting.
+    pub renamed: Option<String>,
     pub muted: bool,
     pub on_hold: bool,
     pub in_lobby: bool,
@@ -289,6 +321,7 @@ impl Roster {
             .map(|member| RosterEntry {
                 mri: member.mri.clone(),
                 display_name: member.display_name.clone(),
+                renamed: member.renamed().map(str::to_owned),
                 muted: member.muted,
                 on_hold: member.on_hold,
                 in_lobby: member.in_lobby,
@@ -745,8 +778,17 @@ impl Roster {
         self.members
             .iter()
             .find(|member| member.mri == user_id || member.mri.ends_with(&suffix))
-            .map(|member| member.display_name.as_str())
+            .map(|member| member.renamed().unwrap_or(&member.display_name))
             .filter(|name| !name.is_empty())
+    }
+
+    /// What Teams sends along with a new name: the number of the current one, or 1.
+    pub fn name_sequence(&self, mri: &str) -> u64 {
+        self.members
+            .iter()
+            .find(|member| member.mri == mri)
+            .and_then(|member| member.name_override.as_ref())
+            .map_or(1, |name| name.sequence_number.max(1))
     }
 
     pub fn is_organizer(&self, mri: &str) -> bool {
@@ -1195,10 +1237,20 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             .filter_map(|key| participant[*key].as_str())
             .find_map(MeetingRole::parse)
     };
+    // Reduced updates can omit the details, or only the properties in them.
+    let details = &participant["details"];
+    let omits_name = participant.get("details").is_none()
+        || !has_endpoints && details.get("propertyBag").is_none();
+    let name_override = if omits_name {
+        previous.and_then(|member| member.name_override.clone())
+    } else {
+        NameOverride::parse(details)
+    };
     let omits_states = !has_endpoints && participant.get("publishedStates").is_none();
     Member {
         mri: mri.to_owned(),
         display_name,
+        name_override,
         muted,
         on_hold,
         server_muted,
@@ -3124,5 +3176,48 @@ mod tests {
                     source_id: Some(412),
                 })
         );
+    }
+
+    #[test]
+    fn a_name_changed_for_the_meeting_shows_until_it_is_taken_back() {
+        let ana = |version: u64, bag: Value| {
+            delta(json!({"8:orgid:ana": {
+                "version": version,
+                "state": ACTIVE,
+                "details": {"displayName": "Ana", "propertyBag": bag},
+                "endpoints": {"ep": {"call": {"mediaStreams": []}}},
+            }}))
+        };
+        let named = |name: &str| {
+            json!({"displayNameOverride": {
+                "sequenceNumber": 4, "value": {"displayNameOverrideValue": name},
+            }})
+        };
+        let mut roster = Roster::default();
+        roster.apply(&ana(1, json!({})));
+        assert_eq!(roster.entries()[0].renamed, None);
+        assert_eq!(roster.name_sequence("8:orgid:ana"), 1);
+
+        roster.apply(&ana(2, named("Annie")));
+        let entry = &roster.entries()[0];
+        assert_eq!(entry.renamed.as_deref(), Some("Annie"));
+        assert_eq!(entry.display_name, "Ana");
+        assert_eq!(roster.name_of("8:orgid:ana"), Some("Annie"));
+        assert_eq!(roster.name_sequence("8:orgid:ana"), 4);
+
+        // A reduced update says nothing about the name.
+        let endpoints = json!({"ep": {"call": {"mediaStreams": []}}});
+        for update in [
+            json!({"version": 3, "state": ACTIVE}),
+            json!({"version": 4, "state": ACTIVE, "endpoints": endpoints}),
+        ] {
+            roster.apply(&delta(json!({ "8:orgid:ana": update })));
+            assert_eq!(roster.entries()[0].renamed.as_deref(), Some("Annie"));
+        }
+
+        for (version, bag) in [(5, named("Ana")), (6, named("")), (7, json!({}))] {
+            roster.apply(&ana(version, bag));
+            assert_eq!(roster.entries()[0].renamed, None);
+        }
     }
 }

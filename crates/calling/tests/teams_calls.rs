@@ -71,6 +71,11 @@ fn a_call_says_what_teams_says() {
         organizer::mute_everyone_body(from(), &everyone),
     );
     let callbacks = CallbackLinks::new("https://trouter.example/v4/f/x/", "call");
+    let status = callbacks.conversation("updateParticipantPropertiesStatus");
+    check(
+        "change the own name in a meeting",
+        organizer::rename_body(&me, "Ada L", 1, &status, "operation"),
+    );
     let target = || Target {
         mri: &bo,
         display_name: "Bo",
