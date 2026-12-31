@@ -580,6 +580,10 @@ pub trait Remote {
         Err(Error::Unsupported("drive root"))
     }
 
+    async fn my_site_host(&self) -> Result<String> {
+        Err(Error::Unsupported("the address of the drive"))
+    }
+
     async fn cloud_file_reference(&self, _file: &CloudFile) -> Result<UploadedFile> {
         Err(Error::Unsupported("cloud files"))
     }
@@ -2045,6 +2049,10 @@ impl Remote for Graph {
 
     async fn drive_root(&self, site_id: Option<&str>) -> Result<DriveFolder> {
         Ok(Graph::drive_root(self, site_id).await?)
+    }
+
+    async fn my_site_host(&self) -> Result<String> {
+        Ok(Graph::my_site_host(self).await?)
     }
 
     async fn cloud_file_reference(&self, file: &CloudFile) -> Result<UploadedFile> {

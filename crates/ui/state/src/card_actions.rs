@@ -637,6 +637,7 @@ mod tests {
             accent_color: None,
             web_application_resource: None,
             valid_domains: Vec::new(),
+            tabs: Vec::new(),
         }
     }
 
@@ -737,6 +738,7 @@ mod tests {
                 accent_color: None,
                 web_application_resource: None,
                 valid_domains: Vec::new(),
+                tabs: Vec::new(),
             }],
         );
         assert_eq!(
@@ -779,6 +781,7 @@ mod tests {
             accent_color: None,
             web_application_resource: None,
             valid_domains: vec!["bot.example".into()],
+            tabs: Vec::new(),
         };
         let allowed = |candidate: &str| app.allows_task_url(candidate);
         let url = "https://bot.example/ok";
@@ -822,6 +825,7 @@ mod tests {
             accent_color: None,
             web_application_resource: None,
             valid_domains: vec!["bot.example".into()],
+            tabs: Vec::new(),
         };
         let (next, _) = finish(cx, Ok((dialog(kind), Some((app, "bot".into())))));
         assert_eq!(

@@ -438,7 +438,7 @@ fn a_document_takes_the_place_of_the_chats_until_it_is_closed(cx: &mut TestAppCo
         });
         collect(visual, None);
         assert!(visual.debug_bounds(PAGE).is_some());
-        assert!(visual.debug_bounds("sidebar").is_none());
+        assert!(visual.debug_bounds("shell/islands/sidebar").is_none());
     };
     open(&mut visual);
     click(&mut visual, "document-close");

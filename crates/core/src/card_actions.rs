@@ -72,6 +72,10 @@ impl<R: Remote> SyncEngine<R> {
         Ok(apps)
     }
 
+    pub async fn my_site_host(&self) -> Result<String> {
+        self.remote.my_site_host().await
+    }
+
     pub async fn dialog_identity(&self) -> Result<DialogIdentity> {
         let user_id = self.my_user_id().await?;
         self.ensure_display_name().await?;

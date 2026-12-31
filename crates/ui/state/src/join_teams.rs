@@ -58,6 +58,7 @@ impl AppState {
         self.contacts.open = false;
         self.organization = None;
         self.document = None;
+        self.app_page = None;
         self.manage_team = None;
         self.join_teams = Some(JoinTeams {
             query: String::new(),

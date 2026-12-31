@@ -592,6 +592,7 @@ fn leave_screen(state: &Entity<AppState>, cx: &mut App) {
     state.update(cx, |state, cx| {
         state.set_shown(false, cx);
         state.close_document(cx);
+        state.close_app_page(cx);
         // The dialog's page is drawn over the window, so it may not outlive its org there.
         state.close_url_dialog(cx);
         cx.notify();

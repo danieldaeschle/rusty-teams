@@ -35,6 +35,7 @@ use crate::views::channel_tabs::{ChannelPane, TITLE_TEXT_SIZE, render_chat_bar};
 use crate::views::chat_pop_out;
 use crate::views::recap_tab::{RecapCommand, RecapDownload, RecapRun, RecapView, render_recap};
 use crate::views::shared_tab::{SharedCommand, SharedRun};
+use state::app_page::RecapLink;
 
 const SEARCH_PLACEHOLDER: &str = "conversation.recap.search_transcript";
 const RECORDING_EXTENSION: &str = "mp4";
@@ -102,6 +103,8 @@ pub(super) struct RecapState {
     pub(super) access: RecordingAccess,
     pub(super) generation: u64,
     expiry_days: HashMap<String, i64>,
+    /// The recap that a click in Activity asked for, until the occurrences are listed.
+    asked: Option<RecapLink>,
 }
 
 impl Default for RecapState {
@@ -119,6 +122,7 @@ impl Default for RecapState {
             access: RecordingAccess::default(),
             generation: 0,
             expiry_days: HashMap::new(),
+            asked: None,
         }
     }
 }
@@ -139,6 +143,15 @@ impl RecapStart {
     pub fn message_id(&self) -> &str {
         &self.occurrences[self.selected].message_id
     }
+}
+
+/// The recording that the link names, or else the newest one.
+fn occurrence_of(occurrences: &[Occurrence], link: &RecapLink) -> usize {
+    let recorded = |occurrence: &Occurrence| {
+        let item = occurrence.file.as_ref().map(|file| file.item_id.as_str());
+        item.is_some() && item == link.drive_item_id.as_deref()
+    };
+    occurrences.iter().position(recorded).unwrap_or(0)
 }
 
 enum SaveEvent {
@@ -323,6 +336,7 @@ impl ConversationView {
                 if this.pane == ChannelPane::Recap {
                     this.select_occurrence(0, cx);
                 }
+                this.show_asked_recap(cx);
                 cx.notify();
             })
             .ok();
@@ -463,6 +477,29 @@ impl ConversationView {
             }
             (_, Some(url)) => app_base::open_link::open_url(cx, url),
             (_, None) => {}
+        }
+    }
+
+    /// Teams opens the Recap tab for "Recap is ready", at the meeting that the entry is about.
+    pub(super) fn open_recap_of(&mut self, link: RecapLink, cx: &mut Context<Self>) {
+        self.recap.asked = Some(link);
+        self.show_asked_recap(cx);
+    }
+
+    fn show_asked_recap(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.recap.listing, Load::Loading) {
+            return;
+        }
+        let Some(link) = self.recap.asked.take() else {
+            return;
+        };
+        let index = occurrence_of(self.occurrences(), &link);
+        if self.occurrences().is_empty() {
+            return;
+        }
+        self.select_pane(ChannelPane::Recap, cx);
+        if self.recap.selected != index {
+            self.select_occurrence(index, cx);
         }
     }
 
@@ -1150,7 +1187,37 @@ fn expiry_days(
 
 #[cfg(test)]
 mod tests {
-    use super::{Listed, MAX_LISTED_CHATS};
+    use super::{Listed, MAX_LISTED_CHATS, occurrence_of};
+    use chatsvc::{Occurrence, recap::RecordingFile};
+    use state::app_page::RecapLink;
+
+    #[test]
+    fn a_recap_link_finds_its_recording_or_the_newest() {
+        let recording = |item_id: Option<&str>| Occurrence {
+            message_id: String::new(),
+            started_at: None,
+            recording_url: String::new(),
+            recording_name: None,
+            duration_seconds: None,
+            organizer_id: None,
+            audio_only: false,
+            file: item_id.map(|item_id| RecordingFile {
+                drive_id: "drive".into(),
+                item_id: item_id.into(),
+            }),
+        };
+        let occurrences = [recording(None), recording(Some("a")), recording(Some("b"))];
+        let index = |drive_item_id: Option<&str>| {
+            let link = RecapLink {
+                chat_id: "chat".into(),
+                drive_item_id: drive_item_id.map(str::to_owned),
+            };
+            occurrence_of(&occurrences, &link)
+        };
+        assert_eq!(index(Some("b")), 2);
+        assert_eq!(index(Some("gone")), 0);
+        assert_eq!(index(None), 0);
+    }
 
     #[test]
     fn the_listing_cache_keeps_the_chats_listed_last() {

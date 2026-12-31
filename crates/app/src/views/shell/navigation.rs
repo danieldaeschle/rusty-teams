@@ -52,6 +52,7 @@ impl AppShell {
         }
         let state = self.state.read(cx);
         if state.quick_view.is_some()
+            || state.app_page.is_some()
             || state.new_chat
             || state.manage_team.is_some()
             || state.search_page.is_some()
@@ -188,6 +189,7 @@ impl AppShell {
     pub(super) fn transient_open(&self, cx: &App) -> bool {
         let state = self.state.read(cx);
         state.quick_view.is_some()
+            || state.app_page.is_some()
             || state.new_chat
             || state.manage_team.is_some()
             || state.search_page.is_some()
@@ -204,6 +206,7 @@ impl AppShell {
             && state.organization.is_none()
             && !state.contacts.open
             && state.document.is_none()
+            && state.app_page.is_none()
     }
 
     /// Closes what is open on top of the place.
@@ -214,6 +217,7 @@ impl AppShell {
                 return;
             }
             state.close_quick_view(cx);
+            state.close_app_page(cx);
             state.close_new_chat(cx);
             state.close_manage_team(cx);
             state.close_search_page(cx);

@@ -153,6 +153,7 @@ mod tests {
             accent_color: None,
             web_application_resource: resource.map(str::to_owned),
             valid_domains: vec!["flow.example".into()],
+            tabs: Vec::new(),
         }
     }
 

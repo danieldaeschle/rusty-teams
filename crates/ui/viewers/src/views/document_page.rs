@@ -154,7 +154,7 @@ fn give_to_browser(app: &Entity<AppState>, document: &OpenDocument, cx: &mut App
     open_url(cx, &document.web_url);
 }
 
-fn bar_button(id: &'static str, symbol: IconName, label: String) -> Stateful<Div> {
+pub(super) fn bar_button(id: &'static str, symbol: IconName, label: String) -> Stateful<Div> {
     h_flex()
         .id(id)
         .debug_selector(move || id.into())

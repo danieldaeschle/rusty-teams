@@ -33,6 +33,8 @@ pub struct HostContext {
     pub session_id: String,
     pub dark: bool,
     pub web_application_resource: Option<String>,
+    /// Where the page of a tab lies. It may sign in to that host itself.
+    pub page_host: Option<String>,
     /// The entity id when the page is a tab and not a dialog.
     pub tab: Option<String>,
     /// Optional sub-entity id for deep-linking inside a tab.
@@ -156,7 +158,16 @@ fn may_sign_in(resource: &str, context: &HostContext) -> bool {
             context.app_id.eq_ignore_ascii_case(app_id)
                 && resource.trim_end_matches('/') == *service
         });
-    is_own_service || is_app_sso_resource(resource)
+    is_own_service || is_host_of_page(resource, context) || is_app_sso_resource(resource)
+}
+
+fn is_host_of_page(resource: &str, context: &HostContext) -> bool {
+    let host = resource
+        .strip_prefix("https://")
+        .map(|host| host.trim_end_matches('/'));
+    context.tab.is_some()
+        && host.is_some_and(|host| !host.is_empty())
+        && host == context.page_host.as_deref()
 }
 
 fn call(request: &Request, context: &HostContext) -> Handled {
@@ -298,7 +309,9 @@ pub fn legacy_context(context: &HostContext) -> Value {
     } else {
         "chatId"
     };
-    put(conversation_key, json!(context.conversation_id));
+    if !context.conversation_id.is_empty() {
+        put(conversation_key, json!(context.conversation_id));
+    }
     Value::Object(fields)
 }
 
@@ -333,6 +346,7 @@ mod tests {
             session_id: "session-1".into(),
             dark: true,
             web_application_resource: Some("api://bot.example/app-1".into()),
+            page_host: None,
             tab: None,
             sub_entity_id: None,
         }
@@ -496,6 +510,33 @@ mod tests {
             Some("storyline"),
             "https://engage.cloud.microsoft"
         ));
+    }
+
+    #[test]
+    fn a_tab_signs_in_to_the_host_of_its_own_page_only() {
+        let asks = |host: &str, resource: &str| {
+            let mut asking = context();
+            asking.tab = Some("home".into());
+            asking.page_host = Some(host.into());
+            asking.web_application_resource = Some(resource.into());
+            let handled = handle(&call("authentication.getAuthToken", json!([])), &asking);
+            handled.directives[0]["kind"] == "authToken"
+        };
+        let host = "contoso.sharepoint.com";
+        assert!(asks(host, "https://contoso.sharepoint.com"));
+        assert!(asks(host, "https://contoso.sharepoint.com/"));
+        assert!(!asks(host, "http://contoso.sharepoint.com"));
+        assert!(!asks(host, "https://graph.microsoft.com"));
+        assert!(!asks("app.example", "https://contoso.sharepoint.com"));
+        assert!(!asks("", "https://"));
+    }
+
+    #[test]
+    fn a_page_outside_a_conversation_names_none() {
+        let mut page = context();
+        page.conversation_id = String::new();
+        let legacy = legacy_context(&page);
+        assert!(legacy.get("chatId").is_none() && legacy.get("channelId").is_none());
     }
 
     #[test]

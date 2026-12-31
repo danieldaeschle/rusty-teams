@@ -236,6 +236,8 @@ pub enum AppEvent {
         chat_id: String,
         sub_entity_id: Option<String>,
     },
+    /// Activity asked for the recap of a meeting.
+    OpenRecap(crate::app_page::RecapLink),
     RailOrder,
     FollowedStatus {
         user_id: String,
@@ -460,6 +462,8 @@ pub struct AppState {
     /// The main window can show Office files and PDFs itself.
     pub shows_documents: bool,
     pub document: Option<crate::documents::OpenDocument>,
+    pub app_page: Option<crate::app_page::AppPage>,
+    pub(crate) app_pages_opened: u64,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
     pub(crate) channel_about: Option<crate::channel_about::ChannelAbout>,
     pub join_teams: Option<crate::join_teams::JoinTeams>,
@@ -1053,6 +1057,8 @@ impl AppState {
             quick_view: None,
             shows_documents: false,
             document: None,
+            app_page: None,
+            app_pages_opened: 0,
             manage_team: None,
             channel_about: None,
             join_teams: None,
@@ -2392,6 +2398,7 @@ impl AppState {
         let left_search_page = self.search_page.take().is_some();
         let left_organization = self.organization.take().is_some();
         let left_document = self.document.take().is_some();
+        let left_app_page = self.app_page.take().is_some();
         left_quick_view
             || left_manage_team
             || left_join_teams
@@ -2399,6 +2406,7 @@ impl AppState {
             || left_organization
             || left_contacts
             || left_document
+            || left_app_page
     }
 
     fn on_done(
@@ -3477,6 +3485,7 @@ impl AppState {
         self.organization = None;
         self.contacts.open = false;
         self.document = None;
+        self.app_page = None;
         self.quick_view = Some(view);
         match view {
             QuickView::Saved => self.refresh_saved(cx),
@@ -3500,6 +3509,7 @@ impl AppState {
         self.organization = None;
         self.contacts.open = false;
         self.document = None;
+        self.app_page = None;
         self.new_chat = true;
         self.pending_jump = None;
         cx.emit(AppEvent::Selection);
@@ -5638,10 +5648,17 @@ mod tests {
         app.update(cx, |state, cx| {
             state.selection = Some(Selection::Chat("chat".into()));
             state.quick_view = Some(super::QuickView::Saved);
+            let link = "https://teams.microsoft.com/l/entity/app-1/home";
+            state.app_page = Some(crate::app_page::AppPage {
+                id: 1,
+                link: crate::app_page::AppLink::parse(link).unwrap(),
+                page: None,
+            });
             state.jump_to_message(Selection::Chat("chat".into()), "message".into(), cx);
         });
         app.read_with(cx, |state, _| {
             assert_eq!(state.quick_view, None);
+            assert!(state.app_page.is_none());
             assert!(state.pending_jump.is_some());
         });
     }

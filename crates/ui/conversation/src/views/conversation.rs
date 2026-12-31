@@ -1623,6 +1623,12 @@ impl ConversationView {
                 self.reload_channel_tabs(cx);
                 cx.notify();
             }
+            AppEvent::OpenRecap(link) => {
+                if !self.pinned && self.conversation_id().as_deref() == Some(link.chat_id.as_str())
+                {
+                    self.open_recap_of(link.clone(), cx);
+                }
+            }
             AppEvent::OpenStoryline {
                 chat_id,
                 sub_entity_id,

@@ -13,6 +13,7 @@ use gpui_kit::*;
 use super::actions::{NewChat, OpenSearch, OpenSwitcher, ReplyToHovered, ToggleCallMute};
 use super::activity_panel::{ActivityPanel, ActivityPanelEvent};
 use super::app_hooks::{AppHooks, UserInputHandle, pop_out_conversation};
+use super::app_page::AppPageView;
 use super::calendar_event_dialog::{EventPeek, EventPeekEvent};
 use super::calendar_view::CalendarView;
 use super::call_controls::ring_chat;
@@ -77,6 +78,7 @@ use app_ui_kit::render::hooks::RenderHooks;
 use app_ui_kit::render::link_menu::DocumentOpener;
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::prelude::FluentBuilder as _;
+use state::app_page::RecapLink;
 use state::documents;
 
 /// Closing the main window quits the app unless it goes to the tray. During a call
@@ -371,6 +373,7 @@ pub struct AppShell {
     calendar: Entity<CalendarView>,
     quick_pane: Entity<QuickViewPane>,
     document_page: Entity<DocumentPage>,
+    app_page: Entity<AppPageView>,
     manage_team_page: Entity<ManageTeamPage>,
     join_team_list: Entity<JoinTeamList>,
     join_team_page: Entity<JoinTeamPage>,
@@ -381,6 +384,7 @@ pub struct AppShell {
     calendar_shown: bool,
     list_shown: bool,
     document_shown: bool,
+    app_page_shown: bool,
     calls_shown: bool,
     organization_shown: bool,
     contacts_shown: bool,
@@ -584,6 +588,7 @@ impl AppShell {
         let activity_panel = cx.new(|cx| ActivityPanel::new(state.clone(), activity.clone(), cx));
         let quick_pane = cx.new(|cx| QuickViewPane::new(state.clone(), activity.clone(), cx));
         let document_page = cx.new(|cx| DocumentPage::new(state.clone(), cx));
+        let app_page = cx.new(|cx| AppPageView::new(state.clone(), cx));
         if state.read(cx).web_pages.is_some() || state.read(cx).mode.demo {
             state.update(cx, |state, _| state.shows_documents = true);
             cx.set_global(DocumentOpener(documents::open_link_in_app));
@@ -641,10 +646,17 @@ impl AppShell {
                         message_id,
                         link,
                     } => {
-                        if !this.open_message(conversation_id, message_id, cx)
+                        let recap = link.as_deref().and_then(RecapLink::parse);
+                        if let Some(recap) = recap
+                            && this.open_message(&recap.chat_id, "", cx)
+                        {
+                            this.state
+                                .update(cx, |_, cx| cx.emit(AppEvent::OpenRecap(recap)));
+                        } else if !this.open_message(conversation_id, message_id, cx)
                             && let Some(link) = link
                         {
-                            app_base::open_link::open_url(cx, link);
+                            this.state
+                                .update(cx, |state, cx| state.open_app_link(link, cx));
                         }
                     }
                 },
@@ -861,6 +873,7 @@ impl AppShell {
             calendar,
             quick_pane,
             document_page,
+            app_page,
             manage_team_page,
             join_team_list,
             join_team_page,
@@ -871,6 +884,7 @@ impl AppShell {
             calendar_shown: false,
             list_shown: false,
             document_shown: false,
+            app_page_shown: false,
             calls_shown: false,
             organization_shown: false,
             contacts_shown: false,
@@ -1094,7 +1108,9 @@ impl AppShell {
         }
         let idle = updater::is_idle(IdleInputs {
             window_active: window.is_window_active() || cx.active_window().is_some(),
-            unsent_message: any_unsent_message(cx) || self.state.read(cx).document.is_some(),
+            unsent_message: any_unsent_message(cx)
+                || self.state.read(cx).document.is_some()
+                || self.state.read(cx).app_page.is_some(),
             in_call: crate::loaded_accounts::call_holder(cx).is_some(),
         });
         // On Linux and macOS only the user restarts: the update dialog or the title bar button.
@@ -1967,6 +1983,7 @@ impl AppShell {
             || state.search_page.is_some()
             || state.organization.is_some()
             || state.contacts.open
+            || state.app_page.is_some()
             || state.document.is_some();
         !hides_conversation && self.conversation.read(cx).picks_cloud_files(cx)
     }
@@ -2171,6 +2188,7 @@ impl AppShell {
         organization_open: bool,
         contacts_open: bool,
         document_open: bool,
+        app_page_open: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -2244,6 +2262,7 @@ impl AppShell {
                     .clone()
                     .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
                     .into_any_element(),
+                _ if app_page_open => self.app_page.clone().into_any_element(),
                 _ if quick_view_open => self
                     .quick_pane
                     .clone()
@@ -2267,6 +2286,15 @@ impl AppShell {
         };
         islands.relative().children(self.rail_flyout_overlay(cx))
     }
+}
+
+/// The keys were in a web view, which is gone.
+fn take_keys_from_web_view(window: &mut Window, cx: &mut Context<AppShell>) {
+    cx.defer_in(window, |this, window, cx| {
+        if !in_open_popover(window) && !this.covers_calendar(window, cx) {
+            this.restore_focus(window, cx);
+        }
+    });
 }
 
 fn in_open_popover(window: &Window) -> bool {
@@ -2348,12 +2376,7 @@ impl Render for AppShell {
             .update(cx, |page, cx| page.sync(window, cx));
         let document_open = self.state.read(cx).document.is_some();
         if self.document_shown && !document_open {
-            // The keys were in the web view, which is gone.
-            cx.defer_in(window, |this, window, cx| {
-                if !in_open_popover(window) && !this.covers_calendar(window, cx) {
-                    this.restore_focus(window, cx);
-                }
-            });
+            take_keys_from_web_view(window, cx);
         }
         self.document_shown = document_open;
         let search_open = !document_open && self.state.read(cx).search_page.is_some();
@@ -2373,6 +2396,16 @@ impl Render for AppShell {
             && !search_open
             && self.state.read(cx).join_teams.is_some();
         let team_page_open = manage_team_open || join_team_open;
+        let activity_tab = self.sidebar.read(cx).tab() == SidebarTab::Activity;
+        let app_page_open =
+            activity_tab && !page_open && !team_page_open && self.state.read(cx).app_page.is_some();
+        if !app_page_open {
+            self.app_page.update(cx, |page, _| page.leave());
+            if self.app_page_shown {
+                take_keys_from_web_view(window, cx);
+            }
+        }
+        self.app_page_shown = app_page_open;
         let calendar_covered = !calendar_open || self.covers_calendar(window, cx);
         // Focus on a view that is no longer drawn would leave the keys without the shell.
         if self.calendar_shown && !calendar_open && self.calendar.read(cx).has_focus(window) {
@@ -2402,6 +2435,7 @@ impl Render for AppShell {
             calendar_open
                 || calls_open
                 || quick_view_open
+                || app_page_open
                 || team_page_open
                 || search_open
                 || organization_open
@@ -2611,6 +2645,7 @@ impl Render for AppShell {
                     state.close_organization(cx);
                     state.close_contacts(cx);
                     state.close_document(cx);
+                    state.close_app_page(cx);
                 });
                 this.conversation
                     .update(cx, |conversation, cx| conversation.open_find(window, cx));
@@ -2794,6 +2829,7 @@ impl Render for AppShell {
                             organization_open,
                             contacts_open,
                             document_open,
+                            app_page_open,
                             window,
                             cx,
                         ),

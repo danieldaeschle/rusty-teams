@@ -120,6 +120,16 @@ pub struct ChatApp {
     pub accent_color: Option<String>,
     pub web_application_resource: Option<String>,
     pub valid_domains: Vec<String>,
+    /// The pages of the app itself, outside a chat's or channel's own tabs.
+    pub tabs: Vec<AppTab>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppTab {
+    pub entity_id: String,
+    /// The address, with placeholders such as `{theme}`.
+    pub content_url: String,
+    pub scopes: Vec<String>,
 }
 
 impl ChatApp {
@@ -614,11 +624,51 @@ fn parse_app(definition: &Value) -> Option<ChatApp> {
             .flatten()
             .filter_map(|domain| domain.as_str().map(str::to_owned))
             .collect(),
+        tabs: definition
+            .get("staticTabs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(parse_tab)
+            .collect(),
+    })
+}
+
+fn parse_tab(tab: &Value) -> Option<AppTab> {
+    Some(AppTab {
+        entity_id: tab.get("entityId")?.as_str()?.to_owned(),
+        content_url: tab.get("contentUrl")?.as_str()?.to_owned(),
+        scopes: tab
+            .get("scopes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|scope| scope.as_str().map(str::to_owned))
+            .collect(),
     })
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_app_names_its_own_pages() {
+        let definition = serde_json::json!({
+            "id": "app-1",
+            "name": "Reports",
+            "staticTabs": [
+                {"entityId": "home", "contentUrl": "https://app.example/?t={theme}", "scopes": ["Personal"]},
+                {"entityId": "about", "scopes": ["Personal"]},
+            ],
+        });
+        let app = super::parse_app(&definition).expect("an app");
+        let home = super::AppTab {
+            entity_id: "home".into(),
+            content_url: "https://app.example/?t={theme}".into(),
+            scopes: vec!["Personal".into()],
+        };
+        assert_eq!(app.tabs, [home], "a page without an address is left out");
+    }
+
     use super::ChatApp;
 
     #[test]
@@ -632,6 +682,7 @@ mod tests {
             accent_color: None,
             web_application_resource: Some(resource.into()),
             valid_domains: vec!["*.bot.example".into()],
+            tabs: Vec::new(),
         };
         let page = "https://tasks.bot.example/dialog";
         for own in [
@@ -830,6 +881,7 @@ mod tests {
             accent_color: None,
             web_application_resource: None,
             valid_domains: domains.iter().map(|domain| (*domain).to_owned()).collect(),
+            tabs: Vec::new(),
         }
     }
 

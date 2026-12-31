@@ -270,6 +270,10 @@ pub fn my_drive() -> String {
     format!("{GRAPH}/v1.0/me/drive?$select=id")
 }
 
+pub fn my_drive_address() -> String {
+    format!("{GRAPH}/v1.0/me/drive?$select=webUrl")
+}
+
 pub fn site_drive(site_id: &str) -> String {
     format!("{GRAPH}/v1.0/sites/{}/drive?$select=id", segment(site_id))
 }

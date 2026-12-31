@@ -136,6 +136,7 @@ async fn run(
         session_id: uuid::Uuid::new_v4().to_string(),
         dark: true,
         web_application_resource: dialog.web_application_resource.clone(),
+        page_host: None,
         tab: None,
         sub_entity_id: None,
     };

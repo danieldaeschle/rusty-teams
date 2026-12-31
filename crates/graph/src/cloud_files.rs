@@ -227,6 +227,16 @@ impl Graph {
         })
     }
 
+    /// The host of the user's OneDrive, such as `contoso-my.sharepoint.com`.
+    pub async fn my_site_host(&self) -> Result<String> {
+        let scope = Scope::graph(FILES_SCOPE);
+        let drive = self.get(&urls::my_drive_address(), &scope).await?;
+        let origin = drive["webUrl"].as_str().and_then(crate::sharepoint_origin);
+        let host = origin.as_deref().and_then(|it| it.strip_prefix("https://"));
+        host.map(str::to_owned)
+            .ok_or_else(|| Error::Decode("a drive without a SharePoint address".into()))
+    }
+
     /// The file or folder behind a SharePoint address.
     pub async fn drive_entry_by_url(&self, web_url: &str) -> Result<DriveEntry> {
         let url = urls::shared_drive_item(&share_id(web_url));

@@ -1,3 +1,4 @@
+pub mod app_page;
 pub mod document_page;
 pub mod image_menu;
 pub mod image_viewer;

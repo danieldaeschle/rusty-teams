@@ -157,6 +157,7 @@ pub async fn storyline_page(
         session_id,
         dark: crate::theme::custom::is_dark(crate::theme::background_hex()),
         web_application_resource,
+        page_host: None,
         tab: Some(STORYLINE_ENTITY_ID.to_owned()),
         sub_entity_id,
     };

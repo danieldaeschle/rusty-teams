@@ -1,6 +1,7 @@
 pub mod absence_notice;
 pub mod account_context;
 pub mod activity;
+pub mod app_page;
 pub mod app_state;
 pub mod backend;
 pub mod banner_image;

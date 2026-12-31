@@ -2,6 +2,8 @@ pub mod add_team_members_dialog;
 #[cfg(test)]
 mod agents_speech_tests;
 #[cfg(test)]
+mod app_page_tests;
+#[cfg(test)]
 mod button_speech_tests;
 #[cfg(test)]
 mod calendar_speech_tests;
@@ -101,7 +103,7 @@ pub(crate) use app_sidebar::views::{
 pub(crate) use app_ui_kit::widgets;
 #[cfg(test)]
 pub(crate) use app_ui_kit::{reaction_proposal_pill, settings_rows};
-pub(crate) use app_viewers::views::{document_page, image_viewer, lightbox, text_viewer};
+pub(crate) use app_viewers::views::{app_page, document_page, image_viewer, lightbox, text_viewer};
 pub(crate) use app_widgets::views::{
     actions, app_hooks, avatar, custom_keys, shortcuts, title_bar,
 };
