@@ -406,6 +406,7 @@ fn roster_of(people: &[Person], cameras: usize) -> Vec<RosterEntry> {
         .map(|(index, (mri, name))| RosterEntry {
             mri: mri.clone(),
             display_name: name.clone(),
+            renamed: None,
             muted: index % 3 == 1,
             on_hold: false,
             in_lobby: false,
@@ -722,11 +723,14 @@ async fn speak_until_hangup(
     let mut output = DeviceChoice::SystemDefault;
     let mut ticks = 0u32;
     let mut share_sound = false;
-    let mut capability = MeetingCapability::default();
+    let mut capability = MeetingCapability {
+        renaming: true,
+        ..MeetingCapability::default()
+    };
     if scene == DemoScene::Recording {
         capability.sensitivity_label = Some(DEMO_SENSITIVITY_LABEL);
-        control.send(CallUpdate::Capability(capability));
     }
+    control.send(CallUpdate::Capability(capability));
     let mut interpretation = calling::Interpretation::default();
     if scene == DemoScene::Interpretation {
         interpretation.apply(&demo_language_groups(), DEMO_OWN_MRI, "demo");
@@ -863,6 +867,14 @@ async fn speak_until_hangup(
                 }
                 Some(CallCommand::MuteParticipant { mri }) => {
                     roster.iter_mut().filter(|entry| entry.mri == mri).for_each(|entry| entry.muted = true);
+                    control.send(CallUpdate::Roster(roster.clone()));
+                }
+                Some(CallCommand::RenameSelf(name)) => {
+                    let renamed = Some(name).filter(|name| !name.is_empty());
+                    match roster.iter_mut().find(|entry| entry.mri == DEMO_OWN_MRI) {
+                        Some(own) => own.renamed = renamed,
+                        None => roster.push(RosterEntry { mri: DEMO_OWN_MRI.to_owned(), renamed, ..RosterEntry::default() }),
+                    }
                     control.send(CallUpdate::Roster(roster.clone()));
                 }
                 Some(CallCommand::MuteAll) => {
@@ -1213,7 +1225,9 @@ fn set_demo_hand(roster: &mut Vec<RosterEntry>, mri: &str, raised: bool) {
         if let Some(entry) = roster.iter_mut().find(|entry| entry.mri == mri) {
             entry.hand = None;
         }
-        roster.retain(|entry| entry.mri != DEMO_OWN_MRI || entry.hand.is_some());
+        roster.retain(|entry| {
+            entry.mri != DEMO_OWN_MRI || entry.hand.is_some() || entry.renamed.is_some()
+        });
         return;
     }
     match roster.iter_mut().find(|entry| entry.mri == mri) {

@@ -387,6 +387,7 @@ mod tests {
         RosterEntry {
             mri: format!("8:orgid:p{index}"),
             display_name: format!("P{index}"),
+            renamed: None,
             muted: false,
             on_hold: false,
             in_lobby: false,

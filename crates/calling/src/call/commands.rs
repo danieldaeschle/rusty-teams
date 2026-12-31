@@ -1330,6 +1330,20 @@ pub(super) async fn on_command(
                 timeline,
             );
         }
+        Some(CallCommand::RenameSelf(name)) => {
+            let sequence_number = s.roster.name_sequence(&s.own_mri);
+            let result = on_heap(|| {
+                s.remote.signaling.rename_self(
+                    &s.remote.conversation,
+                    &s.remote.participant,
+                    &name,
+                    sequence_number,
+                    &s.links,
+                )
+            })
+            .await;
+            report_organizer_result(result, "rename", RENAME_FAILED_NOTICE, control, timeline);
+        }
         Some(CallCommand::MuteAll) => {
             let others: Vec<String> = s
                 .roster

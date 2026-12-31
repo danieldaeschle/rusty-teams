@@ -2171,6 +2171,12 @@ pub(super) async fn on_callback(
                 None => {}
             }
         }
+        Ok(CallEvent::ParticipantPropertiesStatus(body)) => {
+            if rename_refused(&body) {
+                timeline.record("rename refused", "");
+                control.send(CallUpdate::Notice(RENAME_FAILED_NOTICE.into()));
+            }
+        }
         Ok(_) => {}
         Err(error) => {
             timeline.record("callback not understood", error.to_string());

@@ -277,6 +277,8 @@ pub struct Tile {
     pub mri: String,
     pub user_id: Option<String>,
     pub name: String,
+    /// `name` is one the person chose for this meeting.
+    pub renamed: bool,
     pub muted: bool,
     pub on_hold: bool,
     pub state: TileState,
@@ -294,6 +296,7 @@ impl Tile {
             mri: mri.to_owned(),
             user_id: user_id_from_mri(mri),
             name: name.to_owned(),
+            renamed: false,
             muted: false,
             on_hold: false,
             state: TileState::Invited,
@@ -436,6 +439,8 @@ pub struct CallModel {
     pub own_spotlight: Option<u64>,
     pub organizer: bool,
     pub own_role: Option<MeetingRole>,
+    /// The own name in this meeting, when it was changed.
+    pub own_renamed: Option<String>,
     pub together: super::together::Together,
     pub own_limits: AttendeeLimits,
     pub capability: MeetingCapability,
@@ -536,6 +541,7 @@ impl CallModel {
             own_spotlight: None,
             organizer: false,
             own_role: None,
+            own_renamed: None,
             together: super::together::Together::default(),
             own_limits: AttendeeLimits::default(),
             capability: MeetingCapability::default(),
@@ -977,6 +983,10 @@ impl CallModel {
         self.can_end_meeting || self.organizer
     }
 
+    pub fn can_rename_self(&self) -> bool {
+        self.kind == CallKind::Meeting && self.capability.renaming && !self.lobby
+    }
+
     pub fn organizes_meeting(&self) -> bool {
         self.kind == CallKind::Meeting && self.can_manage()
     }
@@ -1213,6 +1223,7 @@ impl CallModel {
             self.own_spotlight = entry.spotlight.as_ref().map(|spotlight| spotlight.rank);
             self.organizer = entry.organizer;
             self.own_role = entry.role;
+            self.own_renamed = entry.renamed.clone();
             self.own_limits = entry.limits.clone();
         }
         self.follow_together_bot(entries);
@@ -1243,9 +1254,14 @@ impl CallModel {
                     tile.spotlight = entry.spotlight.as_ref().map(|spotlight| spotlight.rank);
                     tile.role = entry.role;
                     tile.limits = entry.limits.clone();
-                    if tile.name.is_empty() {
+                    if let Some(name) = &entry.renamed {
+                        tile.name = name.clone();
+                    } else if tile.name.is_empty()
+                        || (tile.renamed && !entry.display_name.is_empty())
+                    {
                         tile.name = entry.display_name.clone();
                     }
+                    tile.renamed = entry.renamed.is_some();
                     if let Some(old_mri) = old_mri {
                         self.rename_tile_mri(&old_mri, &entry.mri);
                     }
@@ -1254,7 +1270,12 @@ impl CallModel {
                 None => self.tiles.push(Tile {
                     mri: entry.mri.clone(),
                     user_id: user_id_from_mri(&entry.mri),
-                    name: entry.display_name.clone(),
+                    name: entry
+                        .renamed
+                        .as_ref()
+                        .unwrap_or(&entry.display_name)
+                        .clone(),
+                    renamed: entry.renamed.is_some(),
                     muted: entry.muted,
                     on_hold: entry.on_hold,
                     state,
@@ -1914,6 +1935,7 @@ mod tests {
         RosterEntry {
             mri: mri.into(),
             display_name: name.into(),
+            renamed: None,
             muted,
             on_hold: false,
             in_lobby,

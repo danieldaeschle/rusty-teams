@@ -219,6 +219,35 @@
         ]
       }
     },
+    "change the own name in a meeting": {
+      "source": "teams-modular-packages `rename` of the self participant, calling-pluginless `UpdateParticipantsProperties`",
+      "method": "POST",
+      "link": "updateParticipantProperties",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>"
+        },
+        "to": [
+          {
+            "id": "<string>",
+            "propertyBag": {
+              "displayNameOverride": {
+                "sequenceNumber": 1,
+                "value": {
+                  "displayNameOverrideValue": "<string>"
+                }
+              }
+            }
+          }
+        ],
+        "links": {
+          "updateParticipantPropertiesStatus": "<string>"
+        },
+        "operationId": "<string>"
+      }
+    },
     "join shared content": {
       "source": "calling-shell `requestName` JOIN_CONTENT_SHARING",
       "method": "POST",
