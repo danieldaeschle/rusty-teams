@@ -3177,6 +3177,8 @@ state:
     chat_open_failed: "채팅을 열 수 없습니다: %{reason}"
     local_time: "현지 시간 %{time}"
     status_local_time: "%{availability} - 현지 시간 %{time}"
+    next_available: "다음 가능 시간: %{time}"
+    work_hours: "근무 시간: %{time}"
   reactions:
     and_last: "%{names} 및 %{last}"
     and_others: "%{names} 외 %{count}명"

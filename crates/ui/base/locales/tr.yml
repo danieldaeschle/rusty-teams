@@ -3177,6 +3177,8 @@ state:
     chat_open_failed: "Sohbet açılamadı: %{reason}"
     local_time: Yerel saat %{time}
     status_local_time: "%{availability} - yerel saat %{time}"
+    next_available: "Sonraki müsait zaman: %{time}"
+    work_hours: "Çalışma saatleri: %{time}"
   reactions:
     and_last: "%{names} ve %{last}"
     and_others: "%{names} ve %{count} katılımcı daha"

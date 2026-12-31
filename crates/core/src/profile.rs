@@ -1,5 +1,5 @@
 use chatsvc::{PresenceService, PresenceStatus, StatusMention, WorkLocation};
-use graph::{Graph, ProfileDetails};
+use graph::{Graph, PersonCalendar, ProfileDetails};
 
 pub use graph::OrgPerson;
 
@@ -23,7 +23,7 @@ pub struct PersonProfile {
     pub mobile_phone: Option<String>,
     pub manager: Option<OrgPerson>,
     pub direct_reports: Vec<OrgPerson>,
-    pub time_zone: Option<String>,
+    pub calendar: PersonCalendar,
     pub availability: Option<Availability>,
     pub status_message: Option<String>,
     pub status_mentions: Vec<StatusMention>,
@@ -34,7 +34,7 @@ pub struct PersonProfile {
 impl PersonProfile {
     pub fn from_remote(
         details: ProfileDetails,
-        time_zone: Option<String>,
+        calendar: PersonCalendar,
         presence: Option<PresenceStatus>,
     ) -> Self {
         let ProfileDetails {
@@ -58,7 +58,7 @@ impl PersonProfile {
             mobile_phone: user.mobile_phone,
             manager,
             direct_reports,
-            time_zone,
+            calendar,
             availability: presence
                 .as_ref()
                 .map(|detail| Availability::from_service(&detail.availability)),
@@ -107,19 +107,15 @@ pub(crate) async fn load_profile(graph: &Graph, user_id: &str) -> Result<PersonP
         .mail
         .clone()
         .or_else(|| details.user.user_principal_name.clone());
-    let zone = async {
+    let calendar = async {
         match mail {
-            Some(mail) => graph.time_zone_name(&mail).await.ok().flatten(),
-            None => None,
+            Some(mail) => graph.person_calendar(&mail).await.unwrap_or_default(),
+            None => PersonCalendar::default(),
         }
     };
     let presence_service = PresenceService::new(graph.session());
-    let (time_zone, presence) = tokio::join!(zone, presence_service.status(user_id));
-    Ok(PersonProfile::from_remote(
-        details,
-        time_zone,
-        presence.ok(),
-    ))
+    let (calendar, presence) = tokio::join!(calendar, presence_service.status(user_id));
+    Ok(PersonProfile::from_remote(details, calendar, presence.ok()))
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -150,7 +146,7 @@ mod tests {
             user_principal_name: Some("ada@example.com".into()),
             ..Default::default()
         };
-        let profile = PersonProfile::from_remote(details(user), None, None);
+        let profile = PersonProfile::from_remote(details(user), PersonCalendar::default(), None);
         assert_eq!(profile.email.as_deref(), Some("ada@example.com"));
         assert_eq!(profile.user_principal_name, None);
         assert_eq!(profile.availability, None);
@@ -164,7 +160,8 @@ mod tests {
                 user_principal_name: Some(principal_name.into()),
                 ..Default::default()
             };
-            let profile = PersonProfile::from_remote(details(user), None, None);
+            let profile =
+                PersonProfile::from_remote(details(user), PersonCalendar::default(), None);
             assert_eq!(profile.email.as_deref(), Some(mail));
             profile.user_principal_name
         };
@@ -201,12 +198,15 @@ mod tests {
         };
         let profile = PersonProfile::from_remote(
             details(UserProfile::default()),
-            Some("UTC".into()),
+            PersonCalendar {
+                time_zone: Some("UTC".into()),
+                ..Default::default()
+            },
             Some(presence),
         );
         assert_eq!(profile.availability, Some(Availability::DoNotDisturb));
         assert_eq!(profile.status_message.as_deref(), Some("Focus"));
         assert_eq!(profile.out_of_office.as_deref(), Some("Away until Monday"));
-        assert_eq!(profile.time_zone.as_deref(), Some("UTC"));
+        assert_eq!(profile.calendar.time_zone.as_deref(), Some("UTC"));
     }
 }

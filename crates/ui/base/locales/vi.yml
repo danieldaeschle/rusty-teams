@@ -3177,6 +3177,8 @@ state:
     chat_open_failed: "Không mở được cuộc trò chuyện: %{reason}"
     local_time: "%{time} giờ địa phương"
     status_local_time: "%{availability} - %{time} giờ địa phương"
+    next_available: "Thời gian rảnh tiếp theo: %{time}"
+    work_hours: "Giờ làm việc: %{time}"
   reactions:
     and_last: "%{names} và %{last}"
     and_others: "%{names} và %{count} người khác"

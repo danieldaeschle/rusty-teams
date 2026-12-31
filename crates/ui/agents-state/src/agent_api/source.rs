@@ -208,7 +208,7 @@ impl TeamsSource for AppSource {
                 work_phones: profile.work_phones,
                 mobile_phone: profile.mobile_phone,
                 manager: profile.manager.and_then(|manager| manager.display_name),
-                time_zone: profile.time_zone,
+                time_zone: profile.calendar.time_zone,
                 status_message: profile.status_message,
                 out_of_office: profile.out_of_office,
             })

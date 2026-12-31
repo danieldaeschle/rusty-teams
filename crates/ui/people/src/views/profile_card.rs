@@ -3,6 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::i18n::{tr, tr_with};
+use app_base::format::Zone;
 use app_ui_kit::spoken::{
     SpokenControl as _, announcement, counted, joined, open_words, read_news,
 };
@@ -27,7 +28,8 @@ use crate::people::resolve_names;
 use crate::presence_follow::{notify_when_available, turn_off_notifications};
 use crate::profile_model::{
     ContactKind, ContactRow, StatusBox, contact_rows, has_organization, local_time_label,
-    mailto_url, overlay_own_status, status_box, status_line, work_location_label,
+    mailto_url, next_available_label, overlay_own_status, status_box, status_line,
+    work_hours_label, work_location_label,
 };
 use crate::theme::{self, ElevatedSurface as _};
 
@@ -326,6 +328,17 @@ impl ProfileCard {
         }
     }
 
+    /// Left out when the status beside it says the opposite.
+    fn next_available(&self, profile: Option<&PersonProfile>, cx: &App) -> Option<String> {
+        use PresenceKind::{Away, Busy, DoNotDisturb, Offline, Unknown};
+        match self.presence(profile, cx).kind() {
+            Busy | DoNotDisturb | Away | Offline | Unknown => {
+                next_available_label(profile?, Utc::now(), Zone::Local)
+            }
+            _ => None,
+        }
+    }
+
     /// Short, because a screen reader says it again when the status changes.
     fn spoken_name(&self, profile: Option<&PersonProfile>, cx: &App) -> String {
         let directory = &self.app.read(cx).directory;
@@ -350,8 +363,8 @@ impl ProfileCard {
             .gap(px(1.))
             .children(profile.into_iter().flat_map(|profile| {
                 [
-                    ("job", 4, &profile.job_title),
-                    ("department", 5, &profile.department),
+                    ("job", 6, &profile.job_title),
+                    ("department", 7, &profile.department),
                 ]
                 .into_iter()
                 .filter_map(|(id, order, text)| Some((id, order, text.as_ref()?)))
@@ -376,6 +389,12 @@ impl ProfileCard {
                         work_location_label(location),
                     )))
             });
+        let reachable = [
+            ("next-available", 4, self.next_available(profile, cx)),
+            ("work-hours", 5, profile.and_then(work_hours_label)),
+        ]
+        .into_iter()
+        .filter_map(|(id, order, text)| Some(muted_text(self.text(id, order, text?))));
         let loading = profile.is_none() && !failed;
         h_flex().gap(px(12.)).items_center().child(photo).child(
             v_flex()
@@ -394,6 +413,7 @@ impl ProfileCard {
                     column.child(muted_line(self.text("status", 2, subline)))
                 })
                 .children(work_location)
+                .children(reachable)
                 .child(details)
                 .when(loading, |column| column.child(skeleton(0.6))),
         )
@@ -428,7 +448,7 @@ impl ProfileCard {
             return div()
                 .line_clamp(STATUS_LINES)
                 .text_ellipsis()
-                .child(self.text("note", 6, status.text.clone()));
+                .child(self.text("note", 8, status.text.clone()));
         }
         // line_clamp does not apply across the wrapped segments, so cap the
         // height at the same STATUS_LINES of small text instead.
@@ -1049,8 +1069,8 @@ fn spoken_time(profile: Option<&PersonProfile>) -> String {
     status_line("", time.as_deref())
 }
 
-/// What stands at the top of the card, without what its spoken name says already. The time is left
-/// out, because Orca reads the whole description again when it changes.
+/// What stands at the top of the card, without what its spoken name says already. The times are left
+/// out, because Orca reads the whole description again when one changes.
 fn spoken_details(name: &str, profile: Option<&PersonProfile>, failed: bool) -> String {
     let failure = failed.then(|| tr("profile_card.load_failed"));
     let Some(profile) = profile else {
@@ -1213,7 +1233,15 @@ impl Render for ProfileCard {
         });
         let read = spoken
             .as_ref()
-            .map(|(_, details)| joined([spoken_time(profile.as_deref()), details.clone()]))
+            .map(|(_, details)| {
+                let profile = profile.as_deref();
+                joined([
+                    spoken_time(profile),
+                    self.next_available(profile, cx).unwrap_or_default(),
+                    profile.and_then(work_hours_label).unwrap_or_default(),
+                    details.clone(),
+                ])
+            })
             .filter(|words| !words.is_empty());
         let header = self
             .header(profile.as_deref(), entry_state.failed, cx)

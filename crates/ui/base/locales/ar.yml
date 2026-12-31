@@ -3177,6 +3177,8 @@ state:
     chat_open_failed: "تعذر فتح الدردشة: %{reason}"
     local_time: "%{time} بالتوقيت المحلي"
     status_local_time: "%{availability} - %{time} بالتوقيت المحلي"
+    next_available: "الموعد المتاح التالي: %{time}"
+    work_hours: "ساعات العمل: %{time}"
   reactions:
     and_last: "%{names} و%{last}"
     and_others: "%{names} و%{count} آخر"

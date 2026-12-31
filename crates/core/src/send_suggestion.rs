@@ -45,22 +45,31 @@ fn next_start<Z: TimeZone>(
     zone: &Z,
     now: DateTime<Utc>,
 ) -> Option<DateTime<Utc>> {
-    if hours.start >= hours.end {
-        return None;
-    }
+    working_times(hours, zone, now)
+        .next()
+        .map(|(start, _)| start)
+        .filter(|start| *start - Duration::minutes(EARLY_MINUTES) > now)
+        .filter(|start| *start <= now + Duration::days(DAYS_AHEAD as i64))
+}
+
+/// Start and end of each working day of the next week, without those that are over. Empty for
+/// hours that go past midnight.
+pub(crate) fn working_times<Z: TimeZone>(
+    hours: &MailboxWorkingHours,
+    zone: &Z,
+    now: DateTime<Utc>,
+) -> impl Iterator<Item = (DateTime<Utc>, DateTime<Utc>)> {
     let moment = |day: NaiveDate, time: NaiveTime| {
         let local = zone.from_local_datetime(&day.and_time(time)).earliest()?;
         Some(local.with_timezone(&Utc))
     };
     let today = now.with_timezone(zone).date_naive();
     (0..=DAYS_AHEAD)
-        .filter_map(|ahead| today.checked_add_days(Days::new(ahead)))
+        .filter(|_| hours.start < hours.end)
+        .filter_map(move |ahead| today.checked_add_days(Days::new(ahead)))
         .filter(|day| hours.days.contains(&day.weekday()))
-        .filter_map(|day| Some((moment(day, hours.start)?, moment(day, hours.end)?)))
-        .find(|(_, end)| now <= *end)
-        .map(|(start, _)| start)
-        .filter(|start| *start - Duration::minutes(EARLY_MINUTES) > now)
-        .filter(|start| *start <= now + Duration::days(DAYS_AHEAD as i64))
+        .filter_map(move |day| Some((moment(day, hours.start)?, moment(day, hours.end)?)))
+        .filter(move |(_, end)| now <= *end)
 }
 
 pub(crate) async fn load(

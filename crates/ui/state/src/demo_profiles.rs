@@ -1,8 +1,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use chrono::{DateTime, NaiveTime, Utc, Weekday};
 use teams_core::{
-    Availability, OrgPerson, PersonProfile, WorkLocation, WorkLocationKind, WorkLocationSource,
+    Availability, MailboxWorkingHours, OrgPerson, PersonCalendar, PersonProfile, WorkLocation,
+    WorkLocationKind, WorkLocationSource,
 };
 
 use crate::demo::{DEMO_USER_ID, JONAS_ID, LEA_ID, MARA_ID, PRIYA_ID, TOBIAS_ID};
@@ -34,6 +36,36 @@ fn person_in(id: &str, name: &str, title: &str, department: &str) -> OrgPerson {
     }
 }
 
+/// Works from 8 to 17 o'clock on weekdays. `in_meeting` until the next half hour that is at least
+/// 30 minutes away.
+fn calendar(zone: &str, in_meeting: bool) -> PersonCalendar {
+    let time = |hour| NaiveTime::from_hms_opt(hour, 0, 0).expect("a full hour of the day");
+    let now = Utc::now();
+    let step = 30 * 60;
+    let end = DateTime::from_timestamp((now.timestamp() / step + 2) * step, 0).unwrap_or(now);
+    PersonCalendar {
+        time_zone: Some(zone.to_owned()),
+        working_hours: Some(MailboxWorkingHours {
+            days: vec![
+                Weekday::Mon,
+                Weekday::Tue,
+                Weekday::Wed,
+                Weekday::Thu,
+                Weekday::Fri,
+            ],
+            start: time(8),
+            end: time(17),
+            time_zone: Some(zone.to_owned()),
+            locale: None,
+        }),
+        busy: Some(if in_meeting {
+            vec![(now, end)]
+        } else {
+            Vec::new()
+        }),
+    }
+}
+
 fn base(id: &str, name: &str, title: &str, department: &str) -> PersonProfile {
     let address = name.to_lowercase().replace(' ', ".");
     PersonProfile {
@@ -49,7 +81,7 @@ fn base(id: &str, name: &str, title: &str, department: &str) -> PersonProfile {
         mobile_phone: Some("+49 151 5550 2000".to_owned()),
         manager: None,
         direct_reports: Vec::new(),
-        time_zone: Some("W. Europe Standard Time".to_owned()),
+        calendar: calendar("W. Europe Standard Time", false),
         availability: Some(Availability::Available),
         status_message: None,
         status_mentions: Vec::new(),
@@ -70,6 +102,7 @@ pub fn profile(user_id: &str) -> Option<PersonProfile> {
     Some(match user_id {
         MARA_ID => PersonProfile {
             manager: Some(henrik()),
+            calendar: calendar("W. Europe Standard Time", true),
             availability: Some(Availability::Busy),
             status_message: Some(LONG_STATUS.to_owned()),
             work_location: Some(WorkLocation {
@@ -109,7 +142,7 @@ pub fn profile(user_id: &str) -> Option<PersonProfile> {
                 name: "Jonas Ortega".to_owned(),
                 at: 29,
             }],
-            time_zone: Some("Pacific Standard Time".to_owned()),
+            calendar: calendar("Pacific Standard Time", true),
             ..base(PRIYA_ID, "Priya Nair", "Engineering Manager", "Engineering")
         },
         LEA_ID => PersonProfile {
@@ -121,7 +154,7 @@ pub fn profile(user_id: &str) -> Option<PersonProfile> {
             )),
             availability: Some(Availability::Offline),
             out_of_office: Some(OUT_OF_OFFICE.to_owned()),
-            time_zone: Some("GMT Standard Time".to_owned()),
+            calendar: calendar("GMT Standard Time", false),
             mobile_phone: None,
             ..base(
                 LEA_ID,
@@ -137,7 +170,7 @@ pub fn profile(user_id: &str) -> Option<PersonProfile> {
                 kind: WorkLocationKind::Remote,
                 source: WorkLocationSource::Set,
             }),
-            time_zone: Some("AUS Eastern Standard Time".to_owned()),
+            calendar: calendar("AUS Eastern Standard Time", false),
             office_location: None,
             ..base(
                 TOBIAS_ID,

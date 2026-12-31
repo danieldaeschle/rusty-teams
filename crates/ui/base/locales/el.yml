@@ -3177,6 +3177,8 @@ state:
     chat_open_failed: "Δεν ήταν δυνατό το άνοιγμα συνομιλίας: %{reason}"
     local_time: "%{time} τοπική ώρα"
     status_local_time: "%{availability} — %{time} τοπική ώρα"
+    next_available: "Επόμενη διαθεσιμότητα: %{time}"
+    work_hours: "Ώρες εργασίας: %{time}"
   reactions:
     and_last: "%{names} και %{last}"
     and_others: "%{names} και %{count} ακόμη"
