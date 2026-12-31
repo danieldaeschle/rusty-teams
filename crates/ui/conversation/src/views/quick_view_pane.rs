@@ -1,9 +1,10 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Instant;
 
 use app_base::format::Zone;
 use app_ui_kit::render::elements::emoji_text;
-use app_ui_kit::spoken::SpokenControl as _;
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_heading, read_news, read_text};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -27,9 +28,10 @@ use crate::i18n::tr;
 use crate::app_state::{
     AppEvent, AppState, QuickView, selection_for, selection_for_or_store, selection_title,
 };
-use crate::data::Person;
+use crate::data::{Person, PresenceKind};
 use crate::format;
 use crate::local_previews::LocalPreview;
+use crate::notice::truncated;
 use crate::reminders::ReminderSet;
 use crate::scheduled::{conversation_of, thread_root_of};
 use crate::sidebar_model::{AvatarSpec, avatar_for, chat_is_group, chat_presence_user};
@@ -45,6 +47,8 @@ const BUTTON_SIZE: f32 = 24.;
 const PREVIEW_LINES: usize = 2;
 const LIST_MAX_WIDTH: f32 = 860.;
 const SAVED_LIST_WIDTH: f32 = 500.;
+const SPOKEN_PREVIEW_LIMIT: usize = 120;
+const SPOKEN_ROW_LIMIT: usize = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickRow {
@@ -65,6 +69,108 @@ pub struct QuickRow {
     pub reminder: bool,
     /// The time shows as due, in Teams' alert colour.
     pub due: bool,
+}
+
+/// What the button in a row does, which only shows under the mouse.
+struct RowAction {
+    name: String,
+    /// The words of the row, for a screen reader.
+    row: String,
+    icon: IconName,
+    run: Rc<dyn Fn(&mut App)>,
+}
+
+impl QuickRow {
+    fn words(&self) -> String {
+        joined([
+            self.author.clone(),
+            truncated(&self.preview, SPOKEN_PREVIEW_LIMIT),
+            self.place.clone(),
+            self.time.clone(),
+        ])
+    }
+
+    /// A saved message is listed under its chat, and names its author only in a group.
+    fn saved_words(&self, presence: Option<PresenceKind>) -> String {
+        let author = self.is_group.then(|| self.author.clone());
+        joined([
+            self.place.clone(),
+            presence.map(PresenceKind::label).unwrap_or_default(),
+            author.unwrap_or_default(),
+            truncated(&self.preview, SPOKEN_PREVIEW_LIMIT),
+            self.time.clone(),
+        ])
+    }
+
+    fn key(&self) -> String {
+        let message = self.message_id.as_deref().unwrap_or_default();
+        format!("quick-row-{}-{message}", self.conversation_id)
+    }
+}
+
+/// Rows come and go, so an id does not count them. One message can be listed twice: the lower row
+/// is older and has the first id, so it keeps it when a newer one comes.
+fn row_ids(rows: &[QuickRow]) -> Vec<SharedString> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let id = |row: &QuickRow| {
+        let key = row.key();
+        let times = seen.entry(key.clone()).or_default();
+        *times += 1;
+        SharedString::from(format!("{key}-{times}"))
+    };
+    let mut ids: Vec<_> = rows.iter().rev().map(id).collect();
+    ids.reverse();
+    ids
+}
+
+/// The button in a row has no role: a screen reader would miss it without the mouse. It gets one
+/// of its own beside the row.
+fn spoken_row(id: SharedString, row: Stateful<Div>, action: Option<&RowAction>) -> AnyElement {
+    let spoken_action = action.map(|action| {
+        let run = action.run.clone();
+        div()
+            .id("spoken-action")
+            .absolute()
+            .bottom_0()
+            .right_0()
+            .size(px(1.))
+            .button_named(joined([
+                action.name.clone(),
+                truncated(&action.row, SPOKEN_ROW_LIMIT),
+            ]))
+            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| run(cx))
+    });
+    div()
+        .id(id)
+        .relative()
+        .w_full()
+        .child(row)
+        .children(spoken_action)
+        .into_any_element()
+}
+
+fn action_button(action: &RowAction, group: SharedString) -> Stateful<Div> {
+    let (name, run) = (action.name.clone(), action.run.clone());
+    div()
+        .id("quick-row-action")
+        .absolute()
+        .right(px(8.))
+        .top(px(8.))
+        .size(px(BUTTON_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .cursor_pointer()
+        .invisible()
+        .group_hover(group, |button| button.visible())
+        .hover(|button| button.bg(theme::popup_hover()))
+        .child(icon(action.icon, 14., theme::text_muted()))
+        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            run(cx)
+        })
 }
 
 fn place_of(sidebar: &Sidebar, conversation_id: &str) -> Option<String> {
@@ -508,6 +614,7 @@ impl QuickViewPane {
     }
 
     fn header(&self, view: QuickView, count: usize) -> Div {
+        let shows_count = view != QuickView::Saved && count > 0;
         h_flex()
             .h(px(HEADER_HEIGHT))
             .flex_none()
@@ -515,13 +622,15 @@ impl QuickViewPane {
             .gap(px(8.))
             .items_center()
             .child(
-                div()
+                read_heading("quick-view-title", view.title())
+                    .when(shows_count, |title| {
+                        title.heading_reading(counted(&view.title(), count))
+                    })
                     .text_size(theme::text_heading())
                     .font_weight(FontWeight::BOLD)
-                    .text_color(theme::text())
-                    .child(view.title()),
+                    .text_color(theme::text()),
             )
-            .when(view != QuickView::Saved && count > 0, |header| {
+            .when(shows_count, |header| {
                 header.child(
                     div()
                         .text_size(theme::text_small())
@@ -576,77 +685,49 @@ impl QuickViewPane {
             }))
     }
 
-    fn unsave_button(
-        &self,
-        item: SavedMessage,
-        index: usize,
-        group: SharedString,
-    ) -> Stateful<Div> {
+    fn row_action(&self, row: &QuickRow) -> Option<RowAction> {
         let app = self.app.clone();
-        div()
-            .id(ElementId::Name(format!("quick-unsave-{index}").into()))
-            .absolute()
-            .right(px(8.))
-            .top(px(8.))
-            .size(px(BUTTON_SIZE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .invisible()
-            .group_hover(group, |button| button.visible())
-            .hover(|button| button.bg(theme::popup_hover()))
-            .child(icon(IconName::BookmarkOff, 14., theme::text_muted()))
-            .tooltip(|window, cx| Tooltip::new(tr("quick_view.unsave")).build(window, cx))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let entry = item.clone();
-                app.update(cx, |state, cx| state.set_saved(entry, false, cx));
-            })
+        if let Some(item) = row.saved.clone() {
+            return Some(RowAction {
+                name: tr("quick_view.unsave"),
+                row: row.saved_words(None),
+                icon: IconName::BookmarkOff,
+                run: Rc::new(move |cx| {
+                    let entry = item.clone();
+                    app.update(cx, |state, cx| state.set_saved(entry, false, cx));
+                }),
+            });
+        }
+        let conversation_id = row.conversation_id.clone();
+        let message_id = row.message_id.clone().unwrap_or_default();
+        row.reminder.then(|| RowAction {
+            name: tr("quick_view.complete"),
+            row: row.words(),
+            icon: IconName::Check,
+            run: Rc::new(move |cx| {
+                app.update(cx, |state, cx| {
+                    state.complete_reminder(&conversation_id, &message_id, cx)
+                })
+            }),
+        })
     }
 
-    fn row(&self, row: &QuickRow, index: usize, cx: &Context<Self>) -> AnyElement {
-        let group = SharedString::from(format!("quick-row-group-{index}"));
+    fn row(&self, id: SharedString, row: &QuickRow, cx: &Context<Self>) -> AnyElement {
+        let group = SharedString::from(format!("{id}-group"));
         let (conversation_id, message_id) = (row.conversation_id.clone(), row.message_id.clone());
-        let unsave = row
-            .saved
-            .clone()
-            .map(|item| self.unsave_button(item, index, group.clone()));
-        let complete = row.reminder.then(|| {
-            let (app, conversation_id) = (self.app.clone(), row.conversation_id.clone());
-            let message_id = row.message_id.clone().unwrap_or_default();
-            div()
-                .id(ElementId::Name(format!("quick-complete-{index}").into()))
-                .absolute()
-                .right(px(8.))
-                .top(px(8.))
-                .size(px(BUTTON_SIZE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .invisible()
-                .group_hover(group.clone(), |button| button.visible())
-                .hover(|button| button.bg(theme::popup_hover()))
-                .child(icon(IconName::Check, 14., theme::text_muted()))
-                .tooltip(|window, cx| Tooltip::new(tr("quick_view.complete")).build(window, cx))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    app.update(cx, |state, cx| {
-                        state.complete_reminder(&conversation_id, &message_id, cx)
-                    });
-                })
-        });
+        let action = self.row_action(row);
         let time_color = if row.due {
             theme::red()
         } else {
             theme::text_muted()
         };
         let directory = &self.app.read(cx).directory;
-        h_flex()
-            .id(ElementId::Name(format!("quick-row-{index}").into()))
+        let button = action
+            .as_ref()
+            .map(|action| action_button(action, group.clone()));
+        let drawn = h_flex()
+            .id("quick-row")
+            .button_named(row.words())
             .group(group)
             .relative()
             .w_full()
@@ -707,15 +788,14 @@ impl QuickViewPane {
                             .child(emoji_text(row.preview.clone())),
                     ),
             )
-            .children(unsave)
-            .children(complete)
-            .on_click(cx.listener(move |_, _, _, cx| {
+            .children(button)
+            .on_press(cx.listener(move |_, _, _, cx| {
                 cx.emit(QuickViewEvent::Open {
                     conversation_id: conversation_id.clone(),
                     message_id: message_id.clone(),
                 });
-            }))
-            .into_any_element()
+            }));
+        spoken_row(id, drawn, action.as_ref())
     }
 
     fn saved_avatar(&self, row: &QuickRow, ring: Hsla, cx: &App) -> AnyElement {
@@ -787,8 +867,8 @@ impl QuickViewPane {
             .into_any_element()
     }
 
-    fn saved_row(&self, row: &QuickRow, index: usize, cx: &Context<Self>) -> AnyElement {
-        let group = SharedString::from(format!("quick-saved-group-{index}"));
+    fn saved_row(&self, id: SharedString, row: &QuickRow, cx: &Context<Self>) -> AnyElement {
+        let group = SharedString::from(format!("{id}-group"));
         let selected = self
             .selected_saved
             .as_ref()
@@ -803,15 +883,20 @@ impl QuickViewPane {
         };
         let avatar = self.saved_avatar(row, ring, cx);
         let message_line = self.saved_message_line(row, cx);
-        let unsave = row
-            .saved
-            .clone()
-            .map(|item| self.unsave_button(item, index, group.clone()));
+        let presence = (row.presence_user.as_deref())
+            .map(|user_id| self.app.read(cx).directory.presence_of(user_id).kind())
+            .filter(|kind| *kind != PresenceKind::Unknown);
+        let action = self.row_action(row);
+        let button = action
+            .as_ref()
+            .map(|action| action_button(action, group.clone()));
         let conversation_id = row.conversation_id.clone();
         let message_id = row.message_id.clone();
         let root_id = row.root_id.clone();
-        h_flex()
-            .id(ElementId::Name(format!("quick-row-{index}").into()))
+        let drawn = h_flex()
+            .id("quick-row")
+            .button_named(row.saved_words(presence))
+            .aria_toggled(selected.into())
             .group(group.clone())
             .relative()
             .w_full()
@@ -855,8 +940,8 @@ impl QuickViewPane {
                     )
                     .child(message_line),
             )
-            .children(unsave)
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .children(button)
+            .on_press(cx.listener(move |this, _, window, cx| {
                 this.select_saved(
                     &conversation_id,
                     message_id.as_deref().unwrap_or_default(),
@@ -864,8 +949,8 @@ impl QuickViewPane {
                     window,
                     cx,
                 );
-            }))
-            .into_any_element()
+            }));
+        spoken_row(id, drawn, action.as_ref())
     }
 
     fn saved_detail_pane(&self, cx: &App) -> AnyElement {
@@ -898,7 +983,10 @@ impl QuickViewPane {
                     .text_size(theme::text_body())
                     .line_height(relative(1.45))
                     .text_color(theme::text_muted())
-                    .child(tr("quick_view.saved_detail_empty")),
+                    .child(read_text(
+                        "saved-detail-empty",
+                        tr("quick_view.saved_detail_empty"),
+                    )),
             )
             .into_any_element()
     }
@@ -921,12 +1009,15 @@ impl QuickViewPane {
                     .text_center()
                     .text_size(theme::text_label())
                     .text_color(theme::text_muted())
-                    .child(match self.saved_filter {
-                        Some(filter) if view == QuickView::Saved && filters.is_some() => {
-                            filter.empty_text()
-                        }
-                        _ => view.empty_text(),
-                    })
+                    .child(read_news(
+                        "quick-view-empty",
+                        match self.saved_filter {
+                            Some(filter) if view == QuickView::Saved && filters.is_some() => {
+                                filter.empty_text()
+                            }
+                            _ => view.empty_text(),
+                        },
+                    ))
                     .into_any_element(),
             );
         }
@@ -997,8 +1088,8 @@ impl Render for QuickViewPane {
 
             let list: Vec<AnyElement> = rows
                 .iter()
-                .enumerate()
-                .map(|(index, row)| self.saved_row(row, index, cx))
+                .zip(row_ids(&rows))
+                .map(|(row, id)| self.saved_row(id, row, cx))
                 .collect();
             let any_saved = !self.app.read(cx).saved.items().is_empty();
             let filters = any_saved.then(|| self.saved_filter_bar(cx));
@@ -1030,8 +1121,8 @@ impl Render for QuickViewPane {
         }
         let list: Vec<AnyElement> = rows
             .iter()
-            .enumerate()
-            .map(|(index, row)| self.row(row, index, cx))
+            .zip(row_ids(&rows))
+            .map(|(row, id)| self.row(id, row, cx))
             .collect();
         let filters = (view == QuickView::Reminders).then(|| self.reminder_filter_bar(cx));
         self.list_column(view, list, rows.len(), Some(LIST_MAX_WIDTH), filters)
@@ -1049,7 +1140,7 @@ impl Render for QuickViewPane {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     use chrono::{FixedOffset, NaiveDate, TimeZone, Utc};
     use store::{ChatRecord, MemberRecord, Sidebar};
@@ -1075,6 +1166,24 @@ mod tests {
             updated_at: Utc.with_ymd_and_hms(2026, 11, 8, 9, minute, 0).unwrap(),
             ..Entry::default()
         }
+    }
+
+    /// Two rows with one id can't both be in the accessibility tree.
+    #[test]
+    fn a_message_listed_twice_has_two_ids() {
+        let entries = [
+            entry("a", Kind::Mention, 1),
+            entry("a", Kind::Mention, 2),
+            entry("b", Kind::Mention, 3),
+        ];
+        let offset = FixedOffset::east_opt(0).unwrap().into();
+        let today = NaiveDate::from_ymd_opt(2026, 11, 8).unwrap();
+        let rows = mention_rows(&entries, &Sidebar::default(), today, offset);
+        let ids = super::row_ids(&rows);
+        let distinct: HashSet<_> = ids.iter().collect();
+        assert_eq!(distinct.len(), 3, "{ids:?}");
+        let before = super::row_ids(&rows[2..]);
+        assert_eq!(before[0], ids[2], "a row keeps its id under a newer one");
     }
 
     #[test]
