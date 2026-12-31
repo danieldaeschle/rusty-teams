@@ -13,28 +13,31 @@ pub fn long_press_right_click() -> impl IntoElement {
                 }
                 window.prevent_default();
                 let position = event.start_position;
-                window.defer(cx, move |window, cx| {
-                    window.dispatch_event(
-                        PlatformInput::MouseDown(MouseDownEvent {
-                            button: MouseButton::Right,
-                            position,
-                            modifiers: Modifiers::default(),
-                            click_count: 1,
-                            first_mouse: false,
-                        }),
-                        cx,
-                    );
-                    window.dispatch_event(
-                        PlatformInput::MouseUp(MouseUpEvent {
-                            button: MouseButton::Right,
-                            position,
-                            modifiers: Modifiers::default(),
-                            click_count: 1,
-                        }),
-                        cx,
-                    );
-                });
+                window.defer(cx, move |window, cx| right_click_at(position, window, cx));
             });
         },
     )
+}
+
+/// Opens the menu that the right mouse button opens there.
+pub fn right_click_at(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    window.dispatch_event(
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Right,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+        cx,
+    );
+    window.dispatch_event(
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Right,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }),
+        cx,
+    );
 }
