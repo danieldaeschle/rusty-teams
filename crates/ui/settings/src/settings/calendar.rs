@@ -1,5 +1,4 @@
 use app_ui_kit::spoken::{SpokenControl as _, joined};
-use gpui_kit::ClipboardItem;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use store::{CalendarProvider, CalendarRef};
@@ -15,8 +14,8 @@ use crate::call::calendar_prefs::{CalendarPrefs, DefaultView, TimeScale, Weekend
 use crate::i18n::tr;
 use crate::theme;
 use crate::views::settings_rows::{
-    Choice, Detail, caption, control_group, control_row, locked_toggle_row, named_part, select,
-    select_with_width, text_button, toggle_row,
+    Choice, Detail, caption, control_group, control_row, copy_button, locked_toggle_row,
+    named_part, select, select_with_width, text_button, toggle_row,
 };
 use app_calendar_state::CalendarState;
 
@@ -269,16 +268,11 @@ fn connect_row(
                         reopen.update(cx, |state, cx| state.reopen_google_connect(cx))
                     }),
                 )
-                .child(
-                    text_button("settings-google-copy", tr("settings.calendar.copy_link"))
-                        .on_press(move |_, _, cx| {
-                            if let Some(url) =
-                                copy.read(cx).google_connect_pending().map(str::to_owned)
-                            {
-                                cx.write_to_clipboard(ClipboardItem::new_string(url));
-                            }
-                        }),
-                )
+                .child(copy_button(
+                    "settings-google-copy",
+                    tr("settings.calendar.copy_link"),
+                    move |cx| copy.read(cx).google_connect_pending().map(str::to_owned),
+                ))
                 .child(
                     text_button("settings-google-cancel", tr("common.cancel")).on_press(
                         move |_, _, cx| {

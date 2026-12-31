@@ -241,7 +241,6 @@ impl AppState {
         };
         call.transcript_open = false;
         call.meeting_info_open = false;
-        call.join_info_copied_at = None;
         self.transcript_panel = None;
         self.breakout_panel = None;
         call.share_menu_open = false;

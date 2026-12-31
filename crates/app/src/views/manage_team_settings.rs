@@ -1,5 +1,6 @@
 //! What the owners of a team allow its members and guests, as the settings of a team in Teams.
 
+use app_ui_kit::copied::{copied_news, copy_at_button, copy_label};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -202,6 +203,20 @@ fn section(title: &str, about: &str) -> Div {
     v_flex().w_full().gap(px(10.)).child(head)
 }
 
+/// A new code was not copied yet.
+fn copy_code_key(code: &str) -> String {
+    format!("code-copy-{code}")
+}
+
+fn copy_code_button(code: String) -> Button {
+    let copy = copy_code_key(&code);
+    Button::new("code-copy")
+        .outline()
+        .label(copy_label(&copy, tr("common.copy")))
+        .accessibility_label(tr("common.copy"))
+        .on_click(move |_, _, cx| copy_at_button(&copy, code.clone(), cx))
+}
+
 fn join_code(app: &Entity<AppState>, team: &ManageTeam) -> Div {
     let action = |id: &'static str, label: &str, request: JoinCodeRequest| {
         let app = app.clone();
@@ -215,51 +230,44 @@ fn join_code(app: &Entity<AppState>, team: &ManageTeam) -> Div {
     };
     let buttons = || h_flex().flex_wrap().gap(px(8.));
     let part = section("team_page.team_code", "team_page.team_code_about");
-    let part = match &team.settings.code {
-        JoinCodeLoad::Loading => part.child(muted(tr("team_page.loading_settings"))),
-        JoinCodeLoad::Failed => part.child(muted(tr("state.team.change_failed"))),
-        JoinCodeLoad::Loaded(None) => {
-            part.child(buttons().child(
+    let part =
+        match &team.settings.code {
+            JoinCodeLoad::Loading => part.child(muted(tr("team_page.loading_settings"))),
+            JoinCodeLoad::Failed => part.child(muted(tr("state.team.change_failed"))),
+            JoinCodeLoad::Loaded(None) => part.child(buttons().child(
                 action("code-new", "team_page.generate_code", JoinCodeRequest::New).outline(),
-            ))
-        }
-        JoinCodeLoad::Loaded(Some(code)) => {
-            let copied = code.clone();
-            part.child(
-                div()
-                    .debug_selector(|| "manage-team/code".into())
-                    .text_size(theme::text_heading())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .child(code.clone()),
-            )
-            .child(
-                buttons()
-                    .child(
-                        Button::new("code-copy")
-                            .outline()
-                            .label(tr("common.copy"))
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                            }),
-                    )
-                    .child(
-                        action("code-reset", "team_page.reset_code", JoinCodeRequest::New)
-                            .outline()
-                            .tooltip(tr("team_page.reset_code_about")),
-                    )
-                    .child(
-                        action(
-                            "code-remove",
-                            "team_page.remove_code",
-                            JoinCodeRequest::Remove,
+            )),
+            JoinCodeLoad::Loaded(Some(code)) => {
+                let copy = copy_code_button(code.clone());
+                part.child(
+                    div()
+                        .debug_selector(|| "manage-team/code".into())
+                        .text_size(theme::text_heading())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text())
+                        .child(code.clone()),
+                )
+                .child(
+                    buttons()
+                        .child(copy)
+                        .children(copied_news(&copy_code_key(code)))
+                        .child(
+                            action("code-reset", "team_page.reset_code", JoinCodeRequest::New)
+                                .outline()
+                                .tooltip(tr("team_page.reset_code_about")),
                         )
-                        .outline()
-                        .tooltip(tr("team_page.remove_code_about")),
-                    ),
-            )
-        }
-    };
+                        .child(
+                            action(
+                                "code-remove",
+                                "team_page.remove_code",
+                                JoinCodeRequest::Remove,
+                            )
+                            .outline()
+                            .tooltip(tr("team_page.remove_code_about")),
+                        ),
+                )
+            }
+        };
     part.child(muted(tr("team_page.team_code_guests")))
 }
 

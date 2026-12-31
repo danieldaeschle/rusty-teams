@@ -405,3 +405,27 @@ fn the_meeting_options_say_what_they_set(cx: &mut TestAppContext) {
     assert_eq!(microphones["toggled"], "True");
     assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
 }
+
+#[gpui_kit::test]
+fn each_copy_button_of_the_meeting_info_says_copied(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut call = organized_meeting();
+    call.meeting_info_open = true;
+    call.meeting_info.join_url = Some("https://teams.example/join".into());
+    call.meeting_info.meeting_code = Some("123456789".into());
+    call.meeting_info.passcode = Some("Xy12".into());
+    let mut window = CallWindow::open(cx, call, 1600.);
+    for (button, text) in [
+        ("Copy, Passcode", "Xy12"),
+        ("Copy, Meeting ID", "123 456 789"),
+        ("Copy join info", "https://teams.example/join"),
+    ] {
+        window.click(button);
+        let copied = window.visual.read_from_clipboard();
+        let copied = copied.and_then(|item| item.text()).unwrap_or_default();
+        assert!(copied.contains(text), "{button}: {copied}");
+        let said = read_texts(&mut window);
+        let times = said.iter().filter(|text| *text == "Copied").count();
+        assert_eq!(times, 1, "{button}: {said:?}");
+    }
+}

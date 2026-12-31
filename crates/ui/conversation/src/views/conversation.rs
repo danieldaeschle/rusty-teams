@@ -20,6 +20,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use app_ui_kit::copied::{copied_news, copy_at_button, copy_label};
 use app_ui_kit::copy_guard::is_blocked;
 use store::{ChannelTabRecord, MessageRecord, OutboxTarget, is_bot_id};
 use teams_core::{
@@ -2552,6 +2553,7 @@ const HEADER_DIVIDER_HEIGHT: f32 = 20.;
 impl ConversationView {
     fn render_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
         let notice = self.notice.as_ref()?;
+        let copy_notice = format!("copy-notice-{}-{notice}", cx.entity_id());
         let sync_failed = self
             .current
             .as_ref()
@@ -2575,14 +2577,17 @@ impl ConversationView {
                         .child(SelectableText::new("conversation-notice", notice.clone())),
                 )
                 .children(error_details(notice).map(|details| {
+                    let copy = copy_notice.clone();
                     Button::new("copy-notice")
                         .ghost()
                         .compact()
-                        .label(tr("common.copy"))
+                        .label(copy_label(&copy, tr("common.copy")))
+                        .accessibility_label(tr("common.copy"))
                         .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(details.clone()))
+                            copy_at_button(&copy, details.clone(), cx);
                         })
                 }))
+                .children(copied_news(&copy_notice))
                 .when(sync_failed, |bar| {
                     bar.child(
                         Button::new("retry-fetch")

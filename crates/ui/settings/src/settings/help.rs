@@ -1,3 +1,4 @@
+use app_ui_kit::copied::{copied_news, copy_at_button, is_copied};
 use app_ui_kit::spoken::{
     SpokenControl as _, announcement, joined, open_words, read_heading, read_text,
 };
@@ -18,7 +19,9 @@ use crate::app_state::AppState;
 use crate::external_browser;
 use crate::i18n::{tr, tr_with};
 use crate::theme::{self, ElevatedSurface as _};
-use crate::views::settings_rows::{ROW_INSET, caption, control_row, text_button, toggle_row};
+use crate::views::settings_rows::{
+    ROW_INSET, caption, control_row, copy_button, text_button, toggle_row,
+};
 use crate::views::widgets::icon;
 
 const COPY_ICON_SIZE: f32 = 14.;
@@ -164,8 +167,12 @@ impl HelpView {
         cx.notify();
     }
 
-    fn copy_path_button(id: &'static str, path: String) -> Stateful<Div> {
-        div()
+    fn copy_path_button(id: &'static str, path: String) -> Div {
+        let symbol = match is_copied(id) {
+            true => IconName::Check,
+            false => IconName::Copy,
+        };
+        let button = div()
             .id(id)
             .cursor_pointer()
             .p(px(4.))
@@ -174,9 +181,10 @@ impl HelpView {
             .icon_button_named(tr("settings.help.copy_path_tooltip"))
             .on_press(move |_, _, cx| {
                 cx.stop_propagation();
-                cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                copy_at_button(id, path.clone(), cx);
             })
-            .child(icon(IconName::Copy, COPY_ICON_SIZE, theme::text_muted()))
+            .child(icon(symbol, COPY_ICON_SIZE, theme::text_muted()));
+        div().flex_none().child(button).children(copied_news(id))
     }
 
     fn path_row(
@@ -593,10 +601,10 @@ impl HelpView {
             .child(control_row(
                 tr("settings.help.copy_summary"),
                 tr("settings.help.copy_summary_detail"),
-                text_button("settings-help-copy", tr("settings.help.copy_button")).on_press(
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy_summary.clone()));
-                    },
+                copy_button(
+                    "settings-help-copy",
+                    tr("settings.help.copy_button"),
+                    move |_| Some(copy_summary.clone()),
                 ),
             ))
             .child(control_row(

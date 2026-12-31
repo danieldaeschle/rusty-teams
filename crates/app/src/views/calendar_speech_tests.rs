@@ -286,3 +286,16 @@ fn a_press_on_join_works_in_a_column_too_narrow_to_draw_it(cx: &mut TestAppConte
     click(&mut visual, "Join, Huddle 8");
     assert!(refused(&mut visual));
 }
+
+#[gpui_kit::test]
+fn copying_the_join_info_is_confirmed_by_a_notice(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = calendar_page(cx);
+    click(&mut visual, &standup(16));
+    press(&mut visual, "More actions, Join", AccessibleAction::Click);
+    press(&mut visual, "Copy join info", AccessibleAction::Click);
+    let copied = visual.read_from_clipboard().and_then(|item| item.text());
+    assert!(copied.is_some_and(|text| text.contains("https://")));
+    let notice = visual.update(|_, cx| app.read(cx).notice.as_ref().map(|one| one.text.clone()));
+    assert_eq!(notice.as_deref(), Some("Copied to clipboard"));
+}

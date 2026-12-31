@@ -2043,31 +2043,6 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn mark_call_join_info_copied(&mut self, cx: &mut Context<Self>) {
-        let Some(call) = self.call.as_mut() else {
-            return;
-        };
-        let call_id = call.id;
-        let copied_at = Instant::now();
-        call.join_info_copied_at = Some(copied_at);
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(super::meeting_info::JOIN_INFO_COPIED_DURATION)
-                .await;
-            this.update(cx, |state, cx| {
-                if let Some(call) = state.call.as_mut().filter(|call| {
-                    call.id == call_id && call.join_info_copied_at == Some(copied_at)
-                }) {
-                    call.join_info_copied_at = None;
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     pub fn call_chat_target(&self) -> Option<CallChatTarget<'_>> {
         CallChatTarget::resolve(self.call.as_ref()?, &self.sidebar)
     }
