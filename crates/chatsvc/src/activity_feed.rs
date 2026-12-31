@@ -239,6 +239,8 @@ impl<T: MessageTransport> ActivityFeed<T> {
                 .filter(|next| *next != url);
         }
         items.sort_by_key(|item| std::cmp::Reverse(item.timestamp_ms));
+        let mut listed = HashSet::new();
+        items.retain(|item: &ActivityItem| listed.insert(item.message_id.clone()));
         Ok(ActivitySnapshot { items, horizons })
     }
 
@@ -677,7 +679,8 @@ mod tests {
             ),
             (
                 200,
-                json!({"messages": [message("b", 20, json!({"activityType": "call", "activityTimestamp": "20"}), "false")],
+                json!({"messages": [message("b", 20, json!({"activityType": "call", "activityTimestamp": "20"}), "false"),
+                                    message("a", 10, json!({"activityType": "mention", "activityTimestamp": "10"}), "true")],
                        "_metadata": {"backwardLink": ""}}),
             ),
         ]);

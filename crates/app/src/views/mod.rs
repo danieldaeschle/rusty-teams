@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod activity_speech_tests;
 pub mod add_team_members_dialog;
 #[cfg(test)]
 mod agent_cards_speech_tests;
