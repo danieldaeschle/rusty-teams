@@ -1,3 +1,5 @@
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use gpui_kit::Window;
@@ -44,31 +46,64 @@ pub fn make_input_transparent(window: &Window) {
 }
 
 /// Window managers leave pop-ups alone, so one that is typed into takes the keyboard itself.
-/// Returns the window that had it.
-pub fn take_keyboard(window: &Window) -> Option<u32> {
-    move_keyboard(None, x11_window_id(window)?).ok().flatten()
+#[derive(Default)]
+pub struct BorrowedKeyboard {
+    /// The window that had it before the first pop-up.
+    owner: Cell<Option<u32>>,
+    pop_ups: RefCell<HashSet<u32>>,
 }
 
-/// Leaves the keyboard alone when the user already moved it to another window.
-pub fn give_keyboard_back(window: &Window, earlier: u32) {
-    if let Some(id) = x11_window_id(window) {
-        let _ = return_keyboard(None, id, earlier);
+impl BorrowedKeyboard {
+    pub fn take(&self, pop_up: &Window) {
+        if let Some(pop_up) = x11_window_id(pop_up) {
+            let _ = self.take_for(None, pop_up);
+        }
+    }
+
+    /// Leaves the keyboard alone when the user already moved it to another window.
+    pub fn give_back(&self, pop_up: &Window) {
+        if let Some(pop_up) = x11_window_id(pop_up) {
+            let _ = self.give_back_from(None, pop_up);
+        }
+    }
+
+    fn take_for(
+        &self,
+        display: Option<&str>,
+        pop_up: u32,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.pop_ups.borrow_mut().insert(pop_up);
+        let earlier = move_keyboard(display, pop_up)?;
+        if !self.pop_ups.borrow().contains(&earlier) {
+            self.owner.set(Some(earlier));
+        }
+        Ok(())
+    }
+
+    fn give_back_from(
+        &self,
+        display: Option<&str>,
+        pop_up: u32,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let had_it = self.pop_ups.borrow().contains(&pop_up);
+        match self.owner.get().filter(|_| had_it) {
+            Some(owner) => return_keyboard(display, pop_up, owner),
+            None => Ok(()),
+        }
     }
 }
 
-pub fn move_keyboard(
-    display: Option<&str>,
-    window: u32,
-) -> Result<Option<u32>, Box<dyn std::error::Error>> {
+/// Returns the window that had it.
+fn move_keyboard(display: Option<&str>, window: u32) -> Result<u32, Box<dyn std::error::Error>> {
     let (connection, _) = RustConnection::connect(display)?;
     let earlier = connection.get_input_focus()?.reply()?.focus;
     connection
         .set_input_focus(InputFocus::PARENT, window, x11rb::CURRENT_TIME)?
         .check()?;
-    Ok((earlier != window).then_some(earlier))
+    Ok(earlier)
 }
 
-pub fn return_keyboard(
+fn return_keyboard(
     display: Option<&str>,
     window: u32,
     earlier: u32,
@@ -249,7 +284,7 @@ mod tests {
         };
         let (connection, screen_number) = RustConnection::connect(Some(&display)).unwrap();
         let root = connection.setup().roots[screen_number].root;
-        let [chat, pop_up, browser] = [0, 1, 0].map(|override_redirect| {
+        let [chat, pop_up, other_pop_up, browser] = [0, 1, 1, 0].map(|override_redirect| {
             let window = connection.generate_id().unwrap();
             connection
                 .create_window(
@@ -271,16 +306,28 @@ mod tests {
         });
         let focused = || connection.get_input_focus().unwrap().reply().unwrap().focus;
         let display = Some(display.as_str());
-        move_keyboard(display, chat).unwrap();
-        assert_eq!(move_keyboard(display, pop_up).unwrap(), Some(chat));
-        assert_eq!(focused(), pop_up);
-        assert_eq!(move_keyboard(display, pop_up).unwrap(), None);
-        return_keyboard(display, pop_up, chat).unwrap();
-        assert_eq!(focused(), chat);
+        let keyboard = BorrowedKeyboard::default();
+        let take = |pop_up| keyboard.take_for(display, pop_up).unwrap();
+        let give_back = |pop_up| keyboard.give_back_from(display, pop_up).unwrap();
 
+        move_keyboard(display, chat).unwrap();
+        take(pop_up);
+        assert_eq!(focused(), pop_up);
+        take(pop_up);
+        give_back(pop_up);
+        assert_eq!(focused(), chat, "a second press does not forget the chat");
+
+        take(pop_up);
+        take(other_pop_up);
+        give_back(pop_up);
+        assert_eq!(focused(), other_pop_up, "it is still typed into");
+        give_back(other_pop_up);
+        assert_eq!(focused(), chat, "not the pop-up that closed");
+
+        take(pop_up);
         move_keyboard(display, browser).unwrap();
-        return_keyboard(display, pop_up, chat).unwrap();
-        assert_eq!(focused(), browser, "the user moved on in the meantime");
+        give_back(pop_up);
+        assert_eq!(focused(), browser, "the user moved on");
     }
 
     #[test]

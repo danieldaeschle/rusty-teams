@@ -113,9 +113,6 @@ struct OpenWindow {
     placed: Cell<Option<(i32, i32, i32, i32)>>,
     /// The fallback options opened it, the first ones were refused.
     fallback: bool,
-    /// The X11 window that had the keyboard before the reply field took it.
-    #[cfg(target_os = "linux")]
-    earlier_keyboard: Cell<Option<u32>>,
     /// The slot of a card the compositor holds in place (Wayland layer shell).
     anchored: Option<Slot>,
 }
@@ -126,13 +123,6 @@ struct OpenWindow {
 static LAYER_SHELL_REFUSED: AtomicBool = AtomicBool::new(false);
 
 impl OpenWindow {
-    #[cfg(target_os = "linux")]
-    fn give_keyboard_back(&self, window: &Window) {
-        if let Some(earlier) = self.earlier_keyboard.take() {
-            platform::give_keyboard_back(window, earlier);
-        }
-    }
-
     fn place(&self, slot: Slot, x: i32, scale: f32, cx: &mut App) {
         let rect = (x, slot.y, slot.width, slot.height);
         let previous = self.placed.get();
@@ -215,6 +205,9 @@ pub struct NotificationCenter {
     /// Org, conversation and message of each tag mention waiting for whether I am in the tag.
     tag_lookups: HashSet<(EntityId, String, String)>,
     windows: HashMap<u64, OpenWindow>,
+    /// A card with an open reply field has it.
+    #[cfg(target_os = "linux")]
+    pub(super) keyboard: platform::BorrowedKeyboard,
     opening: HashSet<u64>,
     call_windows: HashMap<CallToast, OpenWindow>,
     call_opening: HashSet<CallToast>,
@@ -433,6 +426,8 @@ impl NotificationCenter {
             urgent_repeats: UrgentRepeats::default(),
             tag_lookups: HashSet::new(),
             windows: HashMap::new(),
+            #[cfg(target_os = "linux")]
+            keyboard: Default::default(),
             opening: HashSet::new(),
             call_windows: HashMap::new(),
             call_opening: HashSet::new(),
@@ -2406,28 +2401,12 @@ impl NotificationCenter {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    pub(super) fn take_keyboard(&self, id: u64, window: &Window) {
-        if let Some(card) = self.windows.get(&id) {
-            let earlier = platform::take_keyboard(window);
-            card.earlier_keyboard
-                .set(earlier.or(card.earlier_keyboard.get()));
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    pub(super) fn give_keyboard_back(&self, id: u64, window: &Window) {
-        if let Some(card) = self.windows.get(&id) {
-            card.give_keyboard_back(window);
-        }
-    }
-
     fn close_window(&mut self, id: u64, cx: &mut Context<Self>) {
         let closed = self.windows.get(&id).is_some_and(|card| {
             card.handle
                 .update(cx, |_, window, _| {
                     #[cfg(target_os = "linux")]
-                    card.give_keyboard_back(window);
+                    self.keyboard.give_back(window);
                     window.remove_window()
                 })
                 .is_ok()
@@ -4318,8 +4297,6 @@ fn open_popup_or<V: Into<AnyView>>(
             opened: Instant::now(),
             placed: Cell::new(None),
             fallback,
-            #[cfg(target_os = "linux")]
-            earlier_keyboard: Cell::new(None),
             anchored: None,
         };
         center.update(cx, |this, cx| opened(this, Some(window), cx));
@@ -5946,8 +5923,6 @@ mod tests {
             opened: super::Instant::now(),
             placed: super::Cell::new(None),
             fallback: false,
-            #[cfg(target_os = "linux")]
-            earlier_keyboard: super::Cell::new(None),
             anchored: None,
         };
         let first = super::Slot {

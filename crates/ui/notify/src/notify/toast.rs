@@ -126,7 +126,7 @@ impl ToastView {
         window.focus(&self.focus_handle, cx);
         self.reaction_bar_pressed = None;
         #[cfg(target_os = "linux")]
-        self.center.read(cx).give_keyboard_back(self.id, window);
+        self.center.read(cx).keyboard.give_back(window);
     }
 
     fn open_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -141,7 +141,7 @@ impl ToastView {
         }
         #[cfg(target_os = "linux")]
         if !self.embedded {
-            self.center.read(cx).take_keyboard(id, window);
+            self.center.read(cx).keyboard.take(window);
         }
         let input = self.input.clone();
         cx.defer_in(window, move |_, window, cx| {
