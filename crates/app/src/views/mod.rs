@@ -41,6 +41,8 @@ mod dialog_speech_tests;
 mod downloads_speech_tests;
 #[cfg(test)]
 mod find_speech_tests;
+#[cfg(test)]
+mod form_speech_tests;
 pub mod join_team_page;
 mod manage_team_channels;
 pub mod manage_team_page;

@@ -1136,6 +1136,7 @@ calls:
     title_placeholder: "Thêm tiêu đề"
     people: "Mọi người"
     date: "Ngày"
+    time: "Giờ"
     start: "Bắt đầu"
     end: "Kết thúc"
     details: "Chi tiết"

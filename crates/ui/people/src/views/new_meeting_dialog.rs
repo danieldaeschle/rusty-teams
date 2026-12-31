@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
-use app_ui_kit::spoken::read_news;
+use app_ui_kit::form_field::{labeled, labeled_group, under_label};
+use app_ui_kit::spoken::{joined, read_news};
 use calling::{LabelChoice, LabelPick, OptionPicks};
 use chatsvc::ical::{TimeZoneChoice, computer_zone_label, time_zone_choices};
 use chatsvc::{CalendarEvent, EventOptions, EventReminder, Repeat, ShowAs};
@@ -342,7 +343,7 @@ impl MeetingForm {
                 })
             },
         );
-        Some(labeled(
+        Some(under_label(
             &tr("calendar.peek.sensitivity"),
             div().w(px(OPTION_WIDTH)).child(menu),
         ))
@@ -850,28 +851,25 @@ pub fn show_as_label(show_as: ShowAs) -> String {
     })
 }
 
-pub fn labeled(label: &str, field: impl IntoElement) -> Div {
-    v_flex()
-        .gap(px(4.))
-        .child(
-            div()
-                .text_size(px(LABEL_SIZE))
-                .text_color(theme::text_muted())
-                .child(label.to_owned()),
-        )
-        .child(field)
-}
-
-/// A date beside its time. A whole day has no `time`.
-pub fn date_and_time(date: &Entity<DatePickerState>, time: Option<&Entity<TimeFieldState>>) -> Div {
-    h_flex()
-        .gap(px(8.))
-        .child(
-            div()
-                .w(px(DATE_FIELD_WIDTH))
-                .child(DatePicker::new(date).cleanable(false)),
-        )
-        .children(time.map(|time| div().w(px(TIME_FIELD_WIDTH)).child(TimeField::new(time))))
+/// A date beside its time, named after what they set. A whole day has no `time`.
+pub fn date_and_time(
+    label: &str,
+    date: &Entity<DatePickerState>,
+    time: Option<&Entity<TimeFieldState>>,
+) -> Div {
+    let named = |part: &str| joined([label.to_owned(), tr(part)]);
+    let date = DatePicker::new(date)
+        .accessibility_label(named("calls.meeting.date"))
+        .cleanable(false);
+    let time =
+        time.map(|time| TimeField::new(time).accessibility_label(named("calls.meeting.time")));
+    under_label(
+        label,
+        h_flex()
+            .gap(px(8.))
+            .child(div().w(px(DATE_FIELD_WIDTH)).child(date))
+            .children(time.map(|time| div().w(px(TIME_FIELD_WIDTH)).child(time))),
+    )
 }
 
 impl Render for MeetingForm {
@@ -902,6 +900,10 @@ impl Render for MeetingForm {
             .outline()
             .w(px(OPTION_WIDTH))
             .label(show_as_label(current_show_as))
+            .accessibility_label(joined([
+                tr("calls.meeting.show_as"),
+                show_as_label(current_show_as),
+            ]))
             .icon(IconName::ChevronDown)
             .dropdown_menu(move |menu, _, _| {
                 ShowAs::ALL.into_iter().fold(menu, |menu, show_as| {
@@ -923,6 +925,10 @@ impl Render for MeetingForm {
             .outline()
             .w(px(OPTION_WIDTH))
             .label(reminder_label(current_reminder))
+            .accessibility_label(joined([
+                tr("calls.meeting.reminder"),
+                reminder_label(current_reminder),
+            ]))
             .icon(IconName::ChevronDown)
             .dropdown_menu(move |menu, _, _| {
                 std::iter::once(EventReminder::Off)
@@ -943,14 +949,15 @@ impl Render for MeetingForm {
         let picked = self.options.categories.clone();
         let category_button = (!categories.is_empty()).then(|| {
             let category_form = form.clone();
+            let shown = match picked.is_empty() {
+                true => tr("calls.meeting.category_none"),
+                false => picked.join(", "),
+            };
             Button::new("meeting-category")
                 .outline()
                 .w(px(OPTION_WIDTH))
-                .label(if picked.is_empty() {
-                    tr("calls.meeting.category_none")
-                } else {
-                    picked.join(", ")
-                })
+                .accessibility_label(joined([tr("calls.meeting.category"), shown.clone()]))
+                .label(shown)
                 .icon(IconName::ChevronDown)
                 .dropdown_menu(move |menu, _, _| {
                     let menu = menu.max_h(px(CATEGORY_MENU_HEIGHT)).scrollable(true);
@@ -973,17 +980,19 @@ impl Render for MeetingForm {
         let picked_zone = self.zone;
         let computer_label = computer_zone_label();
         let zone_form = form.clone();
+        let shown_zone = picked_zone
+            .map(|picked| picked.label())
+            .or_else(|| computer_label.clone());
+        let zone_name = tr("calls.meeting.time_zone");
         let zone_button = Button::new("meeting-time-zone")
             .debug_selector(|| TIME_ZONE_TAG.into())
             .ghost()
             .small()
             .icon(IconName::Globe)
-            .label(
-                picked_zone
-                    .map(|picked| picked.label())
-                    .or_else(|| computer_label.clone())
-                    .unwrap_or_else(|| tr("calls.meeting.time_zone")),
-            )
+            .accessibility_label(joined(
+                std::iter::once(zone_name.clone()).chain(shown_zone.clone()),
+            ))
+            .label(shown_zone.unwrap_or(zone_name))
             .tooltip(tr("calls.meeting.time_zone"))
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.max_h(px(CATEGORY_MENU_HEIGHT)).scrollable(true);
@@ -1069,12 +1078,12 @@ impl Render for MeetingForm {
                 &tr("calls.meeting.title_label"),
                 Input::new(&self.title),
             ))
-            .child(labeled(
+            .child(labeled_group(
                 &tr("calls.meeting.people"),
                 people_field(&self.people).debug_selector(|| "new-meeting/people".into()),
             ))
             .child(if self.optional_shown {
-                labeled(
+                labeled_group(
                     &tr("calls.meeting.optional_people"),
                     people_field(&self.optional)
                         .debug_selector(|| "new-meeting/optional-people".into()),
@@ -1098,9 +1107,10 @@ impl Render for MeetingForm {
                     .debug_selector(|| "new-meeting/when".into())
                     .gap(px(8.))
                     .items_end()
-                    .child(labeled(
+                    .child(date_and_time(
                         &tr("calls.meeting.start"),
-                        date_and_time(&self.date, (!all_day).then_some(&self.start)),
+                        &self.date,
+                        (!all_day).then_some(&self.start),
                     )),
             )
             .child(
@@ -1108,9 +1118,10 @@ impl Render for MeetingForm {
                     .debug_selector(|| "new-meeting/until".into())
                     .gap(px(8.))
                     .items_end()
-                    .child(labeled(
+                    .child(date_and_time(
                         &tr("calls.meeting.end"),
-                        date_and_time(&self.end_date, (!all_day).then_some(&self.end)),
+                        &self.end_date,
+                        (!all_day).then_some(&self.end),
                     ))
                     // An edit keeps the kind of meeting: with times, online or not, private or not.
                     .when(!editing, |row| {
@@ -1151,7 +1162,7 @@ impl Render for MeetingForm {
                     }),
             )
             .when(recurring, |form| form.child(self.series.clone()))
-            .child(labeled(
+            .child(labeled_group(
                 &tr("calls.meeting.location"),
                 div()
                     .rounded(px(6.))
@@ -1163,11 +1174,11 @@ impl Render for MeetingForm {
                 h_flex()
                     .debug_selector(|| "new-meeting/options".into())
                     .gap(px(8.))
-                    .child(labeled(&tr("calls.meeting.show_as"), show_as_button))
-                    .child(labeled(&tr("calls.meeting.reminder"), reminder_button)),
+                    .child(under_label(&tr("calls.meeting.show_as"), show_as_button))
+                    .child(under_label(&tr("calls.meeting.reminder"), reminder_button)),
             )
             .children(category_button.map(|button| {
-                labeled(&tr("calls.meeting.category"), button)
+                under_label(&tr("calls.meeting.category"), button)
                     .debug_selector(|| CATEGORY_TAG.into())
             }))
             .children(

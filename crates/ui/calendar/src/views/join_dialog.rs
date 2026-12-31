@@ -1,3 +1,4 @@
+use app_ui_kit::form_field::labeled;
 use app_ui_kit::spoken::read_news;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -69,18 +70,6 @@ impl JoinForm {
         cx.notify();
         joined.is_ok()
     }
-}
-
-fn labeled(label: &str, field: impl IntoElement) -> Div {
-    v_flex()
-        .gap(px(4.))
-        .child(
-            div()
-                .text_size(px(LABEL_SIZE))
-                .text_color(theme::text_muted())
-                .child(label.to_owned()),
-        )
-        .child(field)
 }
 
 impl Render for JoinForm {

@@ -656,6 +656,7 @@ calls:
     title_placeholder: "Agregar un título"
     people: Personas
     date: Fecha
+    time: Hora
     start: Inicio
     end: Fin
     details: Detalles

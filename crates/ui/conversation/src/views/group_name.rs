@@ -121,7 +121,7 @@ impl Render for GroupNameForm {
                     .text_color(theme::text_soft())
                     .child(tr("group_name.field_label")),
             )
-            .child(Input::new(&self.input))
+            .child(Input::new(&self.input).aria_label(tr("group_name.field_label")))
             .when_some(problem, |form, problem| {
                 form.child(
                     read_news("group-name-problem", problem_text(problem))

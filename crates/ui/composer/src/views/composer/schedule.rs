@@ -494,7 +494,10 @@ impl Composer {
                                 }
                                 cx.stop_propagation();
                             }))
-                            .child(TimeField::new(&custom.time_field)),
+                            .child(
+                                TimeField::new(&custom.time_field)
+                                    .accessibility_label(tr("calls.meeting.time")),
+                            ),
                     )
                     .child(div().flex_1())
                     .child(

@@ -98,8 +98,10 @@ pub fn label_menu(
 ) -> AnyElement {
     let current = current.clone();
     let on_pick = Rc::new(on_pick);
+    let title = label_title(&current);
     button
-        .label(label_title(&current))
+        .accessibility_label(joined([tr("calendar.peek.sensitivity"), title.clone()]))
+        .label(title)
         .icon(IconName::ChevronDown)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |popup, _, _| {
             let popup = popup
@@ -127,9 +129,7 @@ fn label_title(label: &LabelChoice) -> String {
 
 fn label_dropdown(edit_options: &EditOptions, label: &LabelOption) -> AnyElement {
     let edit_options = edit_options.clone();
-    let name = joined([tr("calendar.peek.sensitivity"), label_title(&label.current)]);
     let button = Button::new("options-sensitivity")
-        .accessibility_label(name)
         .debug_selector(|| "options-sensitivity".into())
         .ghost()
         .h(px(FIELD_HEIGHT));

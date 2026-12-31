@@ -1136,6 +1136,7 @@ calls:
     title_placeholder: Додайте назву
     people: Люди
     date: Дата
+    time: Час
     start: Початок
     end: Кінець
     details: "Відомості"

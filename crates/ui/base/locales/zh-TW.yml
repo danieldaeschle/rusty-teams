@@ -1136,6 +1136,7 @@ calls:
     title_placeholder: 新增標題
     people: 人員
     date: 日期
+    time: 時間
     start: 開始
     end: 結束
     details: 詳細資料

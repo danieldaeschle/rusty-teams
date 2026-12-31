@@ -21,18 +21,19 @@ fn chat() -> Selection {
     Selection::Chat(CHAT.into())
 }
 
-/// The buttons and menu entries that say nothing, or can neither be pressed nor say that they are off.
+/// The buttons, fields and menu entries that say nothing, or can neither be pressed nor say that they are off.
 pub(super) fn mute_controls(visual: &mut VisualTestContext) -> Vec<Value> {
     let is_pressed = |role: &str| {
         role.starts_with("MenuItem")
             || ["Button", "Switch", "CheckBox", "RadioButton"].contains(&role)
     };
+    let is_field = |role: &str| role.ends_with("Input") || role == "ComboBox";
     let is_mute = |aria: &&Value| {
         let role = aria["role"].as_str().unwrap_or_default();
         let named = aria["label"].as_str().is_some_and(|name| !name.is_empty());
         let is_chosen = role == "RadioButton" && aria["toggled"] == "True";
         let usable = offers(aria, "Click") || aria["disabled"] == true || is_chosen;
-        (is_pressed(role) && !(named && usable)) || (role.ends_with("Input") && !named)
+        (is_pressed(role) && !(named && usable)) || (is_field(role) && !named)
     };
     let nodes = tree(visual);
     let controls = nodes.values().map(|node| &node["aria"]);

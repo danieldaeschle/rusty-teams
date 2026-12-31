@@ -1,3 +1,4 @@
+use app_ui_kit::form_field::{labeled, labeled_group};
 use app_ui_kit::spoken::read_text;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -10,7 +11,6 @@ use gpui_kit::*;
 use teams_core::{MAX_TEAM_NAME_LENGTH, TeamChange, TeamPrivacy};
 
 use super::create_team_dialog::privacy_options;
-use super::new_meeting_dialog::labeled;
 use crate::app_state::AppState;
 use crate::i18n::{tr, tr_with};
 
@@ -141,11 +141,11 @@ impl Render for EditTeamForm {
                 &tr("team_dialog.description"),
                 Input::new(&self.description),
             ))
-            .children(privacy.map(|options| labeled(&tr("team_dialog.privacy"), options)))
+            .children(privacy.map(|options| labeled_group(&tr("team_dialog.privacy"), options)))
     }
 }
 
-pub(super) fn open_edit_team_dialog(
+pub fn open_edit_team_dialog(
     state: Entity<AppState>,
     team_id: &str,
     window: &mut Window,

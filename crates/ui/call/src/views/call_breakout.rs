@@ -397,6 +397,10 @@ impl BreakoutPanel {
         let panel = cx.entity();
         let minutes = settings.minutes;
         let limit = Button::new("rooms-limit")
+            .accessibility_label(joined([
+                tr("calls.breakout.time_limit"),
+                limit_label(minutes),
+            ]))
             .label(limit_label(minutes))
             .icon(IconName::Timer)
             .small()

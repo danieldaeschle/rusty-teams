@@ -1136,6 +1136,7 @@ calls:
     title_placeholder: "إضافة عنوان"
     people: الأشخاص
     date: التاريخ
+    time: الوقت
     start: البداية
     end: النهاية
     details: التفاصيل

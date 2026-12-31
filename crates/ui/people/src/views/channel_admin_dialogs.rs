@@ -1,4 +1,5 @@
 use super::widgets::icon;
+use app_ui_kit::form_field::{labeled, labeled_group};
 use app_ui_kit::spoken::{read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -10,7 +11,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::ChannelArchiving;
 
-use super::new_meeting_dialog::labeled;
 use crate::app_state::AppState;
 use crate::i18n::{tr, tr_with};
 use crate::team_admin::{can_create_channel, channel_name_problem};
@@ -250,6 +250,11 @@ impl EditChannelForm {
         };
         v_flex()
             .id(id)
+            .role(Role::RadioButton)
+            .aria_label(tr(title))
+            .aria_description(tr(detail))
+            .aria_toggled(selected.into())
+            .aria_disabled(!enabled)
             .flex_1()
             .min_w_0()
             .p(px(8.))
@@ -518,13 +523,12 @@ impl Render for EditChannelForm {
                     .child(self.layout_card(false, cx))
                     .child(self.layout_card(true, cx));
                 let field = v_flex().gap_2().child(choices);
-                form.child(labeled(
+                form.child(labeled_group(
                     &tr("channel_dialog.layout"),
                     field.child(
-                        div()
+                        read_text("channel-layout-note", tr(message))
                             .text_size(px(13.))
-                            .text_color(theme::text_muted())
-                            .child(tr(message)),
+                            .text_color(theme::text_muted()),
                     ),
                 ))
             })

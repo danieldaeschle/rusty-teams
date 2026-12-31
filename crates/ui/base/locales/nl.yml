@@ -644,6 +644,7 @@ calls:
     title_placeholder: Een titel toevoegen
     people: Personen
     date: Datum
+    time: Tijd
     start: Begin
     end: Einde
     details: Details
