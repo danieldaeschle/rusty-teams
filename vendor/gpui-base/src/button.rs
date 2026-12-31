@@ -10,6 +10,7 @@ use smallvec::SmallVec;
 
 use crate::{RoleOverride, Selectable, StateStyle, StyledExt as _, TestSupportExt as _};
 
+const CONTEXT: &str = "Button";
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// An unstyled button that owns interaction, focus, keyboard, and accessibility behavior.
@@ -247,9 +248,11 @@ impl RenderOnce for Button {
             .when_some(
                 (!disabled).then_some(on_click).flatten(),
                 |this, on_click| {
-                    this.on_click(move |event, window, cx| {
-                        on_click(event, window, cx);
-                    })
+                    // Not for the button of a popover: that one opens with the keys of `Popover`.
+                    this.key_context(CONTEXT)
+                        .on_click(move |event, window, cx| {
+                            on_click(event, window, cx);
+                        })
                 },
             )
             .children(self.children)

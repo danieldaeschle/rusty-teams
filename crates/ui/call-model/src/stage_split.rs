@@ -16,6 +16,9 @@ pub const FILMSTRIP_TILE_MAX: f32 = 220.;
 pub const PAGER_HEIGHT: f32 = 32.;
 const FALLBACK_STAGE: (f32, f32) = (900., 560.);
 const VIDEO_ASPECT: (f32, f32) = (16., 9.);
+const PANORAMA_ASPECT: (f32, f32) = (6.667, 1.);
+/// Of the stage. The rest belongs to the content.
+const PANORAMA_HEIGHT_MAX: f32 = 0.35;
 
 pub fn measured_stage(call: &ActiveCall) -> (f32, f32) {
     let (width, height) = call.stage_size.get();
@@ -233,6 +236,24 @@ pub fn beside_content(stage: (f32, f32)) -> BesideContent {
     }
 }
 
+/// The wide picture of together mode above shared content.
+pub fn panorama_size(stage: (f32, f32)) -> (f32, f32) {
+    let place = (
+        (stage.0 - 2. * GRID_PADDING).max(0.),
+        stage.1 * PANORAMA_HEIGHT_MAX,
+    );
+    contain_size(place, PANORAMA_ASPECT)
+}
+
+/// The scene of together mode in the middle of its place.
+pub fn scene_size(place: (f32, f32)) -> (f32, f32) {
+    let padding = 2. * GRID_PADDING;
+    contain_size(
+        ((place.0 - padding).max(0.), (place.1 - padding).max(0.)),
+        VIDEO_ASPECT,
+    )
+}
+
 /// Device pixels of a tile `width` layout pixels wide, rounded up to 16 so a window that is
 /// dragged a few pixels does not resend the wants.
 fn device_width(width: f32, scale: f32) -> u32 {
@@ -298,8 +319,17 @@ pub fn video_wants(
     };
     let strip_tile = |tile_mri: &str, width: f32| small(tile_mri, width, scale);
     if model.has_content() && !aside {
-        if model.effective_layout() == CallLayout::Content {
-            return Vec::new();
+        match model.effective_layout() {
+            CallLayout::Content => return Vec::new(),
+            CallLayout::Together => {
+                let wide = calling::together::TOGETHER_PANORAMA;
+                let (width, _) = panorama_size(stage);
+                return (model.together.has_panorama)
+                    .then(|| sized(wide, width, None))
+                    .into_iter()
+                    .collect();
+            }
+            _ => {}
         }
         let split = strip_split(model, stage);
         return split.others[..split.plan.overflow.shown]
@@ -308,7 +338,7 @@ pub fn video_wants(
             .collect();
     }
     if model.effective_layout() == CallLayout::Together {
-        let shown = (contain_size(stage, VIDEO_ASPECT).0, None);
+        let shown = (scene_size(stage).0, None);
         let bot = calling::together::TOGETHER_BOT_MRI;
         return (model.together.bot_here)
             .then(|| sized(bot, shown.0, shown.1))
@@ -398,6 +428,7 @@ mod tests {
             role: None,
             limits: Default::default(),
             together_for_all: None,
+            has_panorama: false,
         }
     }
 

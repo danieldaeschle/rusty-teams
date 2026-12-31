@@ -1,6 +1,6 @@
 //! Together mode: everybody in one scene, drawn by a bot of Teams that joins the meeting.
 
-use calling::together::TOGETHER_BOT_MRI;
+use calling::together::{Seats, TOGETHER_BOT_MRI};
 use calling::{MeetingRole, RosterEntry};
 use chatsvc::teams_cdn::{SCENE_BASE_URL, SCENE_PICTURE_BASE_URL};
 
@@ -8,7 +8,7 @@ use super::model::{CallKind, CallModel};
 
 /// Teams offers it from here on; the organizer always may.
 const PEOPLE_NEEDED: usize = 4;
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Together {
     /// This window shows it.
     pub shown: bool,
@@ -18,6 +18,9 @@ pub struct Together {
     pub scene: Option<String>,
     /// Who applied it for everyone.
     pub for_all: Option<String>,
+    /// The bot sends the wide picture too.
+    pub has_panorama: bool,
+    pub seats: Seats,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -149,9 +152,16 @@ impl CallModel {
                 || self.present_others() + 1 >= PEOPLE_NEEDED)
     }
 
-    /// Together mode is seen with the people, not beside shared content.
+    /// The whole scene, in the place of the people.
     pub fn shows_together(&self) -> bool {
         self.together.shown && (!self.has_content() || self.content_aside)
+    }
+
+    /// Above shared content Teams shows a wide picture of the scene.
+    pub fn shows_panorama(&self) -> bool {
+        let together = &self.together;
+        let comes = together.has_panorama || !together.bot_here;
+        together.shown && comes && self.has_content() && !self.content_aside
     }
 
     /// While it applies to everyone only the organizer changes the scene.
@@ -181,8 +191,10 @@ impl CallModel {
         } else if was_for_all || (was_here && bot.is_none()) {
             together.shown = false;
         }
+        together.has_panorama = bot.is_some_and(|bot| bot.has_panorama);
         if was_here && bot.is_none() {
             together.scene = None;
+            together.seats = Seats::default();
         }
     }
 }
@@ -190,6 +202,7 @@ impl CallModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view_settings::CallLayout;
 
     fn person(index: usize) -> RosterEntry {
         RosterEntry {
@@ -263,6 +276,27 @@ mod tests {
         assert_eq!(model.tiles.len(), 3, "the bot is nobody in the meeting");
         roster(&mut model, None);
         assert!(!model.together.shown);
+    }
+
+    #[test]
+    fn shared_content_takes_the_large_place_below_the_wide_picture() {
+        let mut model = meeting(3);
+        model.together.shown = true;
+        let wide = RosterEntry {
+            has_panorama: true,
+            ..bot(None)
+        };
+        roster(&mut model, Some(wide));
+        assert!(model.shows_together() && !model.shows_panorama());
+        model.screen_sharer = Some("8:orgid:p0".into());
+        assert!(model.shows_panorama() && !model.shows_together());
+        assert_eq!(model.effective_layout(), CallLayout::Together);
+        model.set_content_aside(true);
+        assert!(model.shows_together() && !model.shows_panorama());
+
+        model.set_content_aside(false);
+        roster(&mut model, Some(bot(None)));
+        assert_eq!(model.effective_layout(), CallLayout::Gallery);
     }
 
     #[test]

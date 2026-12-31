@@ -94,8 +94,8 @@ pub use speed_dial::SpeedDialEntry;
 pub use stage_layout::{contain_size, focus_stage_size, gallery_grid};
 pub use stage_split::{
     GRID_PADDING, PAGER_HEIGHT, STRIP_GAP, SpeakerSplit, StripSplit, TILE_GAP, beside_content,
-    drawn_scale, gallery_page, gallery_page_grid, measured_stage, own_on_top_width, speaker_split,
-    stage_gallery_cells, strip_split, video_wants,
+    drawn_scale, gallery_page, gallery_page_grid, measured_stage, own_on_top_width, panorama_size,
+    scene_size, speaker_split, stage_gallery_cells, strip_split, video_wants,
 };
 pub use target::{
     asks_before_ringing, has_group_room, is_echo_chat, plan_for_chat, too_big_to_ring,

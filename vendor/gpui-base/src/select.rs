@@ -288,7 +288,6 @@ impl RenderOnce for Select {
                         return;
                     }
 
-                    cx.propagate();
                     if open {
                         if let Some(handler) = on_confirm.as_ref() {
                             handler(window, cx);

@@ -673,6 +673,15 @@ pub(super) async fn promote_escalation(
     Ok(DriveStep::Stay)
 }
 
+/// The ids of the pictures come with the roster, the seats over the data channel, in any order.
+fn send_seats(s: &DriveState, control: &CallControl) {
+    if let Some(bot) = s.roster.together_bot() {
+        control.send(CallUpdate::TogetherSeats(
+            s.seat_plan.seats(bot.compositions),
+        ));
+    }
+}
+
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn on_callback(
     s: &mut DriveState,
@@ -1698,6 +1707,11 @@ pub(super) async fn on_callback(
                     timeline.record("roster", line);
                 }
                 control.send(CallUpdate::Roster(entries));
+                match s.roster.together_bot() {
+                    Some(_) if !s.seat_plan.is_empty() => send_seats(s, control),
+                    Some(_) => commands::ask_for_seats(s),
+                    None => s.seat_plan = SeatPlan::default(),
+                }
                 follow_roster_consent(s, live, control, timeline);
                 let own_server_muted = s
                     .roster
@@ -2443,9 +2457,18 @@ pub(super) async fn on_peer_event(
             let message = s.depacketizer.push(&frame);
             if let Some(message) = &message
                 && message.data_id == TOGETHER_DATA_ID
-                && let Some(news) = parse_together_message(&message.payload)
             {
-                control.send(CallUpdate::TogetherScene(news));
+                if let Some(news) = parse_together_message(&message.payload) {
+                    control.send(CallUpdate::TogetherScene(news));
+                }
+                match s.seat_plan.read(&message.payload) {
+                    SeatChange::Changed => send_seats(s, control),
+                    SeatChange::Missed => {
+                        send_seats(s, control);
+                        commands::ask_for_seats(s);
+                    }
+                    SeatChange::None => {}
+                }
             }
             if let Some(message) = message
                 && message.data_id == CAPTIONS_DATA_ID
@@ -2713,12 +2736,12 @@ fn cancel_replacement(pending: NextPeer, negotiator: &mut MediaNegotiator, timel
 
 #[cfg(test)]
 mod share_sync_tests {
+    use super::super::peer_sdp::re_offer_tests::REMOTE_SHARE;
     use super::*;
     use libwebrtc::audio_source::native::NativeAudioSource;
     use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 
     const OFFER: &str = include_str!("../../tests/fixtures/teams_p2p_offer.sdp");
-    const REMOTE_SHARE: &str = "m=video 1234 RTP/SAVP 107 99\r\nc=IN IP4 192.0.2.1\r\na=mid:video_2\r\na=sendonly\r\na=label:applicationsharing-video\r\na=rtpmap:107 H264/90000\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=107\r\na=ssrc:99001 cname:remote-share\r\n";
 
     async fn answered_direct_share_session() -> (PeerSession, String, OfferPlan) {
         let factory = devices::shared_factory();

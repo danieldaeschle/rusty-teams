@@ -316,6 +316,8 @@ fn copies(visual: &mut VisualTestContext, button: &str) -> String {
 #[gpui_kit::test]
 fn the_error_of_a_pop_up_is_copied_out_loud(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
+    // A pop-up that still slides in can be outside the window, where nothing is clicked.
+    cx.update(|cx| cx.set_reduce_motion(true));
     let (mut visual, app) = opened(cx, chat(), 1280.);
     let error = short_error(&"The disk is full".to_owned());
     change(&mut visual, &app, |state, cx| {
