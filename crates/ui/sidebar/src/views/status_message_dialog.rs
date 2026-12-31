@@ -89,6 +89,18 @@ fn active_query(text: &str, cursor: usize) -> Option<(Range<usize>, String)> {
     (!rejected).then(|| (at..cursor, query.to_owned()))
 }
 
+/// The people of the last answer that fit what was typed since, until the next answer comes.
+fn still_matching(
+    people: Vec<(String, String, String)>,
+    query: &str,
+) -> Vec<(String, String, String)> {
+    let query = query.to_lowercase();
+    people
+        .into_iter()
+        .filter(|(_, name, _)| name.to_lowercase().contains(&query))
+        .collect()
+}
+
 fn marked(mention: &StatusMention) -> String {
     format!("@{}", mention.name)
 }
@@ -279,7 +291,7 @@ impl StatusMessageDialog {
         let people = self
             .suggestions
             .take()
-            .map(|open| open.people)
+            .map(|open| still_matching(open.people, &query))
             .unwrap_or_default();
         self.suggestions = Some(Suggestions {
             range,
@@ -324,10 +336,11 @@ impl StatusMessageDialog {
                 .filter_map(|user| {
                     Some((
                         user.id,
-                        user.display_name?,
+                        user.display_name?.trim().to_owned(),
                         user.mail.or(user.user_principal_name).unwrap_or_default(),
                     ))
                 })
+                .filter(|(_, name, _)| !name.is_empty())
                 .take(6)
                 .collect();
             this.update(cx, |this, cx| this.apply_suggestions(&query, people, cx))
@@ -774,7 +787,7 @@ impl Render for StatusMessageDialog {
 mod tests {
     use super::{
         NOTE_LIMIT, active_query, can_finish, clamp_edited, editor_text, moved_mentions, note_text,
-        saved_length,
+        saved_length, still_matching,
     };
     use teams_core::StatusMention;
 
@@ -808,6 +821,16 @@ mod tests {
             assert_eq!(placed, saved, "the @ stands where the name starts");
             assert_eq!(note_text(&shown, &placed), (text.to_owned(), saved));
         }
+    }
+
+    #[test]
+    fn only_people_who_fit_the_new_letters_stay_until_the_answer() {
+        let people = ["Mara Example", "Marek Sample"]
+            .map(|name| (name.to_owned(), name.to_owned(), String::new()));
+        let left = still_matching(people.to_vec(), "mara");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].1, "Mara Example");
+        assert!(still_matching(people.to_vec(), "Bo").is_empty());
     }
 
     #[test]
