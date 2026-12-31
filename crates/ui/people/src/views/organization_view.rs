@@ -421,25 +421,6 @@ impl OrganizationView {
             .px(px(PAGE_PADDING))
             .gap(px(6.))
             .items_center()
-            .child(
-                div()
-                    .id("organization-close")
-                    .debug_selector(|| "organization-close".into())
-                    .size(px(28.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .hover(|button| button.bg(theme::row_hover()))
-                    .child(icon(IconName::ArrowLeft, 16., theme::text_soft()))
-                    .icon_button_named(tr("title_bar.back"))
-                    .on_press(cx.listener(|this, _, _, cx| {
-                        this.app
-                            .update(cx, |state, cx| state.close_organization(cx));
-                    })),
-            )
             .child(read_heading("organization-title", title))
             .child(div().w(px(4.)))
             .child(self.nav_button(
@@ -483,6 +464,25 @@ impl OrganizationView {
                             .min_w_0()
                             .child(Input::new(&self.search).appearance(false).bordered(false)),
                     ),
+            )
+            .child(
+                div()
+                    .id("organization-close")
+                    .debug_selector(|| "organization-close".into())
+                    .size(px(28.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|button| button.bg(theme::row_hover()))
+                    .child(icon(IconName::Close, 16., theme::text_soft()))
+                    .icon_button_named(tr("common.close"))
+                    .on_press(cx.listener(|this, _, _, cx| {
+                        this.app
+                            .update(cx, |state, cx| state.close_organization(cx));
+                    })),
             )
     }
 
@@ -771,8 +771,7 @@ impl OrganizationView {
                 let selector = format!("organization-card/{}", card.user_id);
                 move || selector.clone()
             })
-            .w(relative(0.48))
-            .min_w(px(260.))
+            .min_w_0()
             .p(px(12.))
             .gap(px(10.))
             .items_center()
@@ -1050,11 +1049,11 @@ impl OrganizationView {
                             &[("name", &focus.name)],
                         )));
                     let shown = self.reports_shown.min(chart.reports.len());
-                    let mut grid = h_flex().w_full().flex_wrap().gap(px(12.));
+                    let mut grid = div().grid().grid_cols(2).w_full().gap(px(12.));
                     for report in &chart.reports[..shown] {
                         grid = grid.child(self.report_card(report, cx));
                     }
-                    column = column.child(grid.pb(px(4.)));
+                    column = column.child(grid.pt(px(12.)).pb(px(4.)));
                     if shown < chart.reports.len() {
                         column = column.child(self.show_more_reports(cx).mt(px(4.)));
                     }

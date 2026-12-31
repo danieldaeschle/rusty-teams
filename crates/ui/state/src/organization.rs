@@ -429,7 +429,9 @@ mod tests {
             )
         });
         app.update(cx, |state, cx| state.open_organization("me", cx));
-        assert!(app.read(cx).organization.is_none());
-        assert!(!app.read(cx).supports_organization());
+        app.read_with(cx, |state, _| {
+            assert!(state.organization.is_none());
+            assert!(!state.supports_organization());
+        });
     }
 }
