@@ -1,5 +1,5 @@
-//! What a screen reader says about downloads: the first one that starts, and how they ended once
-//! none is running.
+//! What a screen reader says about downloads: the first one that starts, one that is tried again,
+//! and how they ended once none is running.
 
 use std::path::{Path, PathBuf};
 
@@ -24,11 +24,13 @@ struct Download {
 
 impl DownloadNews {
     pub(crate) fn begin(&mut self, key: &DownloadKey, name: &str) {
-        if !self.is_running() {
-            self.run.clear();
+        let is_retry = self.run.iter().any(|download| &download.key == key);
+        let is_first = !self.is_running();
+        if is_first || is_retry {
             self.say(joined([name.to_owned(), tr("base.download.saving")]));
         }
-        self.run.retain(|download| &download.key != key);
+        self.run
+            .retain(|download| !is_first && &download.key != key);
         self.run.push(Download {
             key: key.clone(),
             name: name.to_owned(),
@@ -166,7 +168,7 @@ mod tests {
         assert_eq!(news.number, 4);
     }
 
-    /// A retry while another file runs counts once, with how it ended last.
+    /// A retry while another file runs is said, and counts once with how it ended last.
     #[test]
     fn a_retry_replaces_the_failure() {
         let _english = locale_test_lock();
@@ -174,7 +176,10 @@ mod tests {
         news.begin(&key("a.pdf"), "a.pdf");
         news.begin(&key("b.pdf"), "b.pdf");
         end(&mut news, "a.pdf", Err("offline"));
+        news.forget(1);
+        assert_eq!(news.words, "");
         news.begin(&key("a.pdf"), "a.pdf");
+        assert_eq!((news.number, news.words.as_str()), (2, "a.pdf, Saving"));
         end(&mut news, "b.pdf", Ok(()));
         end(&mut news, "a.pdf", Ok(()));
         assert_eq!(news.words, "Downloads, Saved: 2");
