@@ -1,0 +1,145 @@
+//! Enter that is still held from opening a chat or from picking a name or a chat sends nothing.
+
+use gpui_kit::{Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+use state::outgoing::Outgoing;
+use state::stored_outgoing;
+
+use super::chat_list_speech_tests::{
+    change, combined_list, nodes, row_with_the_keyboard, rows_until_the_end, spoken_texts,
+};
+use super::forward_dialog::FORWARD_CARD_TAG;
+use crate::app_state::{AppState, Selection};
+use crate::i18n::locale_test_lock;
+
+const CHAT: &str = "demo-chat-release";
+const OTHER_CHAT: &str = "demo-chat-mara";
+const DRAFT: &str = "Not finished yet";
+const NOTHING_SENT: &str = "nothing was sent";
+const REPEATS: usize = 4;
+
+/// The demo refuses to send and says so.
+fn tried_to_send(visual: &mut VisualTestContext) -> bool {
+    let texts = spoken_texts(visual);
+    texts.iter().any(|text| text.contains(NOTHING_SENT))
+}
+
+fn message_box(visual: &mut VisualTestContext) -> String {
+    let field = nodes(visual, "MultilineTextInput", "Type a message").remove(0);
+    field["value"].as_str().unwrap_or_default().to_owned()
+}
+
+fn save_draft(store: &store::Store) {
+    let draft = stored_outgoing::encode(&Outgoing::from_markdown(DRAFT)).unwrap();
+    let record = store::DraftRecord {
+        conversation_id: CHAT.to_owned(),
+        payload: draft.payload,
+        preview: DRAFT.to_owned(),
+        images: draft.images,
+        updated_at: chrono::Utc::now(),
+    };
+    store.save_draft(&record).unwrap();
+}
+
+fn open(visual: &mut VisualTestContext, app: &Entity<AppState>, chat: &str) {
+    let chat = Selection::Chat(chat.to_owned());
+    change(visual, app, |state, cx| state.select(chat, cx));
+}
+
+fn assert_open(visual: &VisualTestContext, app: &Entity<AppState>, chat: &str) {
+    let open = app.read_with(visual, |state, _| state.selection.clone());
+    assert_eq!(open, Some(Selection::Chat(chat.to_owned())));
+}
+
+fn key_down(visual: &mut VisualTestContext, is_held: bool) {
+    visual.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+        is_held,
+        prefer_character_input: false,
+    });
+    visual.run_until_parked();
+}
+
+fn hold_enter(visual: &mut VisualTestContext) {
+    key_down(visual, false);
+    for _ in 0..REPEATS {
+        key_down(visual, true);
+    }
+    let keystroke = Keystroke::parse("enter").unwrap();
+    visual.simulate_event(KeyUpEvent { keystroke });
+    visual.run_until_parked();
+}
+
+/// The ring goes to the row of the chat with the draft, while another chat is open.
+fn go_to_the_row_of_the_draft(visual: &mut VisualTestContext, app: &Entity<AppState>) {
+    open(visual, app, CHAT);
+    visual.simulate_keystrokes("ctrl-l");
+    let row = row_with_the_keyboard(visual);
+    open(visual, app, OTHER_CHAT);
+    app.read_with(visual, |state, _| save_draft(&state.store));
+    visual.simulate_keystrokes("ctrl-l");
+    rows_until_the_end(visual, "up");
+    while row_with_the_keyboard(visual) != row {
+        visual.simulate_keystrokes("down");
+    }
+}
+
+fn search_for_the_chat(visual: &mut VisualTestContext, app: &Entity<AppState>) {
+    open(visual, app, OTHER_CHAT);
+    app.read_with(visual, |state, _| save_draft(&state.store));
+    visual.simulate_keystrokes("ctrl-k");
+    visual.simulate_input("Release pl");
+    visual.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_held_enter_opens_the_chat_and_keeps_its_draft(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    for find_the_chat in [go_to_the_row_of_the_draft, search_for_the_chat] {
+        let (mut visual, app) = combined_list(cx);
+        find_the_chat(&mut visual, &app);
+        hold_enter(&mut visual);
+        assert_open(&visual, &app, CHAT);
+        assert!(!tried_to_send(&mut visual));
+        assert_eq!(message_box(&mut visual), DRAFT);
+        key_down(&mut visual, false);
+        assert!(tried_to_send(&mut visual), "the next Enter sends");
+    }
+}
+
+#[gpui_kit::test]
+fn a_held_enter_picks_a_name_and_does_not_send_it(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+    open(&mut visual, &app, OTHER_CHAT);
+    open(&mut visual, &app, CHAT);
+    visual.simulate_input("Thanks @Mar");
+    visual.run_until_parked();
+    hold_enter(&mut visual);
+    let text = message_box(&mut visual);
+    assert!(text.contains("Mara Lindqvist"), "{text}");
+    assert!(!tried_to_send(&mut visual));
+    key_down(&mut visual, false);
+    assert!(tried_to_send(&mut visual), "the next Enter sends");
+}
+
+#[gpui_kit::test]
+fn a_held_enter_picks_a_chat_and_does_not_forward_to_it(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = combined_list(cx);
+    open(&mut visual, &app, OTHER_CHAT);
+    change(&mut visual, &app, |state, cx| {
+        state.mode.read_only = false;
+        let message = state.store.messages(OTHER_CHAT, None, 1).unwrap().remove(0);
+        state.request_forward(OTHER_CHAT, &message.message_id, cx);
+    });
+    assert!(visual.debug_bounds(FORWARD_CARD_TAG).is_some());
+    visual.simulate_input("Release pl");
+    visual.run_until_parked();
+    hold_enter(&mut visual);
+    assert!(visual.debug_bounds(FORWARD_CARD_TAG).is_some());
+    key_down(&mut visual, false);
+    assert!(
+        visual.debug_bounds(FORWARD_CARD_TAG).is_none(),
+        "the next Enter forwards"
+    );
+}

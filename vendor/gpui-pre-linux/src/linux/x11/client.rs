@@ -229,6 +229,8 @@ pub struct X11ClientState {
     pub(crate) pre_edit_text: Option<String>,
     pub(crate) composing: bool,
     pub(crate) pre_key_char_down: Option<Keystroke>,
+    pub(crate) keys_down: KeysDown,
+    pub(crate) key_is_held: bool,
     pub(crate) cursor_handle: cursor::Handle,
     pub(crate) cursor_styles: HashMap<xproto::Window, CursorStyle>,
     pub(crate) cursor_cache: HashMap<CursorStyle, Option<xproto::Cursor>>,
@@ -575,6 +577,8 @@ impl X11Connection {
                 compose_state,
                 pre_edit_text: None,
                 pre_key_char_down: None,
+                keys_down: KeysDown::default(),
+                key_is_held: false,
                 composing: false,
 
                 cursor_handle,
@@ -782,6 +786,7 @@ impl X11Client {
 
             for event in events.into_iter() {
                 let mut state = self.0.borrow_mut();
+                state.follow_the_keys(&event);
                 if !state.has_xim() {
                     drop(state);
                     self.handle_event(event);
@@ -1193,6 +1198,7 @@ impl X11Client {
                 let modifiers = modifiers_from_state(event.state);
                 state.modifiers = modifiers;
                 state.pre_key_char_down.take();
+                let is_held = state.key_is_held;
                 let key_event_state = xkb_state_for_key_event(&state.xkb, event.state);
 
                 let keystroke = {
@@ -1246,7 +1252,7 @@ impl X11Client {
                 drop(state);
                 window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
                     keystroke,
-                    is_held: false,
+                    is_held,
                     prefer_character_input: false,
                 }));
             }
@@ -1970,6 +1976,23 @@ impl X11Client {
 }
 
 impl X11ClientState {
+    /// Runs for every event before the input method, which can keep a key press for itself.
+    fn follow_the_keys(&mut self, event: &Event) {
+        match event {
+            Event::KeyPress(key) => self.key_is_held = self.keys_down.press(key.detail),
+            Event::KeyRelease(key) => self.keys_down.release(key.detail),
+            // A key can go down or come up while another program has the focus.
+            Event::FocusIn(_) => self.keys_down = self.read_the_keys(),
+            _ => {}
+        }
+    }
+
+    fn read_the_keys(&self) -> KeysDown {
+        let keymap = self.xcb_connection.query_keymap().ok();
+        let keymap = keymap.and_then(|request| request.reply().ok());
+        KeysDown(keymap.map_or([0; 32], |keymap| keymap.keys))
+    }
+
     /// Connects to the input method. A restart or a reload of it ends the old connection.
     fn open_xim(&mut self) {
         self.xim_opened_at = Instant::now();
@@ -2938,9 +2961,53 @@ fn xkb_state_for_key_event(xkb: &xkbc::State, event_state: xproto::KeyButMask) -
     key_event_state
 }
 
+/// One bit for every key, the lowest key code first, as the X server sends them.
+#[derive(Default)]
+pub(crate) struct KeysDown([u8; 32]);
+
+impl KeysDown {
+    /// Whether the key was down before, so that this press is a repeat.
+    fn press(&mut self, key: xproto::Keycode) -> bool {
+        let (byte, bit) = Self::place(key);
+        let was_down = self.0[byte] & bit != 0;
+        self.0[byte] |= bit;
+        was_down
+    }
+
+    fn release(&mut self, key: xproto::Keycode) {
+        let (byte, bit) = Self::place(key);
+        self.0[byte] &= !bit;
+    }
+
+    fn place(key: xproto::Keycode) -> (usize, u8) {
+        (usize::from(key / 8), 1 << (key % 8))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_press_is_a_repeat_until_the_key_comes_up() {
+        const ENTER: xproto::Keycode = 36;
+        const SHIFT: xproto::Keycode = 50;
+        let mut keys = KeysDown::default();
+        assert!(!keys.press(ENTER));
+        assert!(!keys.press(SHIFT));
+        keys.release(SHIFT);
+        assert!(keys.press(ENTER));
+        keys.release(ENTER);
+        assert!(!keys.press(ENTER));
+    }
+
+    #[test]
+    fn a_key_that_was_down_when_the_window_got_the_focus_repeats() {
+        let mut keymap = [0; 32];
+        keymap[4] = 0b0001_0000;
+        assert!(KeysDown(keymap).press(36));
+        assert!(!KeysDown(keymap).press(37));
+    }
 
     fn test_keymap(layouts: &str) -> xkbc::Keymap {
         test_keymap_with_variant(layouts, "")

@@ -638,6 +638,10 @@ impl Composer {
             self.schedule_spellcheck(true, cx);
             cx.emit(ComposerEvent::Edited);
         }
+        // A held Enter opened this chat or picked a name: the user has not read what it would send.
+        if window.key_is_held() {
+            return;
+        }
         let value = input.read(cx).value();
         if submitted_text(event, &value).is_some() || (is_plain_enter(event) && self.can_send(cx)) {
             self.submit_current(window, cx);
