@@ -477,6 +477,7 @@ pub struct AppState {
     pub manage_team: Option<crate::manage_team::ManageTeam>,
     pub(crate) channel_about: Option<crate::channel_about::ChannelAbout>,
     pub join_teams: Option<crate::join_teams::JoinTeams>,
+    pub page_news: crate::page_news::RecentNews,
     /// `None` when the organization does not let the user create teams, or did not tell yet.
     pub team_creation: Option<teams_core::TeamCreation>,
     pub(crate) team_creation_known: bool,
@@ -1079,6 +1080,7 @@ impl AppState {
             manage_team: None,
             channel_about: None,
             join_teams: None,
+            page_news: Default::default(),
             team_creation: None,
             team_creation_known: false,
             tag_policy: None,

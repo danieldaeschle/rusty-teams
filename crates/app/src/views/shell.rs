@@ -34,6 +34,7 @@ use super::lightbox::Lightbox;
 use super::manage_team_page::ManageTeamPage;
 use super::notice_toast::NoticeToasts;
 use super::organization_view::OrganizationView;
+use super::page_news::PageNewsView;
 use super::profile_card::{ProfileCard, ProfileCardEvent};
 use super::quick_view_pane::{QuickViewEvent, QuickViewPane};
 use super::rail::RailView;
@@ -393,6 +394,7 @@ pub struct AppShell {
     switcher: Option<Entity<Switcher>>,
     notifications: Entity<NotificationCenter>,
     in_app_notifications: Entity<InAppNotifications>,
+    page_news: Entity<PageNewsView>,
     _call_windows: Entity<CallWindows>,
     forward_dialog: Option<Entity<ForwardDialog>>,
     lightbox: Option<Lightbox>,
@@ -813,6 +815,7 @@ impl AppShell {
             let center = notifications.clone();
             cx.new(|cx| InAppNotifications::new(center, cx))
         };
+        let page_news = cx.new(|cx| PageNewsView::new(state.clone(), cx));
         let user_input = cx.global::<UserInputHandle>().0.clone();
         let escape_observation = cx.observe_keystrokes(|this, event, window, cx| {
             this.user_input.touch();
@@ -893,6 +896,7 @@ impl AppShell {
             switcher: None,
             notifications,
             in_app_notifications,
+            page_news,
             _call_windows: call_windows,
             forward_dialog: None,
             lightbox: None,
@@ -2853,6 +2857,7 @@ impl Render for AppShell {
             .children(self.profile_card.clone())
             .children(self.citation_card.clone())
             .child(self.in_app_notifications.clone())
+            .child(self.page_news.clone())
             .child(crate::frame_log::probe("last"))
     }
 }
