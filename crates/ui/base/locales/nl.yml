@@ -1427,6 +1427,17 @@ contacts:
 search_page:
   did_you_mean: "Bedoelde u %{suggestion}?"
 composer:
+  schedule:
+    suggestion: "Een bericht verzenden wanneer hun werkuren beginnen op %{day} om %{time}?"
+  apps:
+    title: "Apps"
+    back: "Terug"
+    more: "Meer weergeven"
+    no_results: "Geen resultaten gevonden"
+    search: "Apps zoeken"
+    search_in_app: "Zoeken"
+    sign_in: "Aanmelden"
+    sign_in_needed: "Je moet je eerst aanmelden om %{app} te kunnen gebruiken"
   clip:
     camera: "Camera"
     windows: "Vensters"

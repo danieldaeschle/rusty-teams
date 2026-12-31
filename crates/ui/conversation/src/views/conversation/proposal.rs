@@ -882,6 +882,7 @@ mod tests {
                         background: BannerBackground::Color(String::new()),
                     }),
                     share_in_main: false,
+                    cards: Vec::new(),
                 };
                 let composer = view.composer.clone();
                 composer.update(cx, |composer, cx| {

@@ -92,10 +92,34 @@ pub struct KeptAttachment {
     pub teams_app_id: Option<String>,
 }
 
+/// A card that an app made for the message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutgoingCard {
+    pub id: String,
+    pub app_id: String,
+    pub app_name: String,
+    pub app_icon: Option<String>,
+    pub content_type: String,
+    /// The card as JSON.
+    pub content: String,
+}
+
+impl OutgoingCard {
+    pub fn attachment(&self) -> Value {
+        json!({
+            "id": self.id,
+            "contentType": self.content_type,
+            "content": self.content,
+            "teamsAppId": self.app_id,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MessageExtras {
     pub images: Vec<HostedImage>,
     pub files: Vec<FileReference>,
+    pub cards: Vec<OutgoingCard>,
     /// How many of `files`, from the end, an edit adds to those the message has.
     pub new_file_count: usize,
     /// The URLs of the message's pictures that the edited text has at their place, or no longer
@@ -114,7 +138,10 @@ pub struct MessageExtras {
 
 impl MessageExtras {
     pub fn is_empty(&self) -> bool {
-        self.images.is_empty() && self.files.is_empty() && self.kept.is_empty()
+        self.images.is_empty()
+            && self.files.is_empty()
+            && self.cards.is_empty()
+            && self.kept.is_empty()
     }
 
     pub fn new_files(&self) -> &[FileReference] {
@@ -125,6 +152,13 @@ impl MessageExtras {
         self.kept
             .iter()
             .map(|kept| format!("<attachment id=\"{}\"></attachment>", kept.id))
+            .collect()
+    }
+
+    pub fn cards_html(&self) -> String {
+        self.cards
+            .iter()
+            .map(|card| format!("<attachment id=\"{}\"></attachment>", card.id))
             .collect()
     }
 
@@ -145,6 +179,7 @@ fn extras_html(html: &str, extras: &MessageExtras) -> String {
             content.push_str(&format!("<p><img {source}></p>"));
         }
     }
+    content.push_str(&extras.cards_html());
     content.push_str(&extras.files_html());
     content
 }
@@ -195,7 +230,7 @@ pub(crate) fn message_body(
                 .collect(),
         );
     }
-    if !extras.files.is_empty() || !extras.kept.is_empty() {
+    if !extras.files.is_empty() || !extras.cards.is_empty() || !extras.kept.is_empty() {
         let kept = extras.kept.iter().map(|kept| {
             let mut attachment = json!({
                 "id": kept.id,
@@ -209,6 +244,7 @@ pub(crate) fn message_body(
             }
             attachment
         });
+        let cards = extras.cards.iter().map(OutgoingCard::attachment);
         let files = extras.files.iter().map(|file| {
             json!({
                 "id": file.attachment_id,
@@ -217,7 +253,7 @@ pub(crate) fn message_body(
                 "name": file.name,
             })
         });
-        body["attachments"] = Value::Array(kept.chain(files).collect());
+        body["attachments"] = Value::Array(kept.chain(cards).chain(files).collect());
     }
     if let Some(importance) = extras.importance {
         body["importance"] = json!(importance);
@@ -387,6 +423,7 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            cards: Vec::new(),
             kept: Vec::new(),
             images: vec![image("image/png", &[1, 2, 3]), image("image/jpeg", &[4])],
             files: Vec::new(),
@@ -415,6 +452,7 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            cards: Vec::new(),
             kept: Vec::new(),
             images: vec![
                 image("image/png", &[1]),
@@ -437,6 +475,7 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            cards: Vec::new(),
             kept: Vec::new(),
             images: vec![image("image/png", &[1]), image("image/png", &[2])],
             files: Vec::new(),
@@ -458,6 +497,7 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            cards: Vec::new(),
             kept: Vec::new(),
             images: Vec::new(),
             files: vec![FileReference {
@@ -487,6 +527,7 @@ mod tests {
             placed_pictures: Vec::new(),
             images: Vec::new(),
             files: Vec::new(),
+            cards: Vec::new(),
             kept: vec![KeptAttachment {
                 id: "Q1".into(),
                 content_type: Some("messageReference".into()),
@@ -514,6 +555,7 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            cards: Vec::new(),
             kept: Vec::new(),
             images: Vec::new(),
             files: vec![FileReference {

@@ -114,6 +114,39 @@ pub struct StatusNote {
     pub text: String,
     pub show_when_messaged: bool,
     pub expires_at: Option<DateTime<Utc>>,
+    /// People named in `text`, in the order their names appear there.
+    pub mentions: Vec<StatusMention>,
+}
+
+/// A person mentioned in a status note; `name` is how `text` names them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusMention {
+    pub user_id: String,
+    pub name: String,
+    /// Where `name` starts in `text`, in bytes.
+    pub at: usize,
+}
+
+/// `text` cut at the mentioned names: the words before each name with its mention, then the rest.
+/// A mention whose name is not at its place is left out.
+pub fn note_parts<'a>(
+    text: &'a str,
+    mentions: &'a [StatusMention],
+) -> (Vec<(&'a str, &'a StatusMention)>, &'a str) {
+    let mut ordered: Vec<&StatusMention> = mentions.iter().collect();
+    ordered.sort_by_key(|mention| mention.at);
+    let mut parts = Vec::new();
+    let mut from = 0;
+    for mention in ordered {
+        let named = text
+            .get(mention.at..)
+            .is_some_and(|rest| rest.starts_with(&mention.name));
+        if named && mention.at >= from {
+            parts.push((&text[from..mention.at], mention));
+            from = mention.at + mention.name.len();
+        }
+    }
+    (parts, &text[from..])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -381,9 +414,70 @@ fn note_body(note: &StatusNote) -> Value {
         ""
     };
     json!({
-        "message": format!("{}{suffix}", escape_text(&note.text)),
+        "message": format!("{}{suffix}", note_message(note)),
         "expiry": format_expiry(note.expires_at),
     })
+}
+
+/// Teams web wraps a mentioned name in a mention span (captured 2026-12-31);
+/// the rest of the note stays escaped plain text.
+fn note_message(note: &StatusNote) -> String {
+    let (parts, rest) = note_parts(&note.text, &note.mentions);
+    let mut message = String::new();
+    for (itemid, (before, mention)) in parts.into_iter().enumerate() {
+        message.push_str(&escape_text(before));
+        message.push_str(&format!(
+            "<span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"{itemid}\" \
+             data-itemprops=\"{{&quot;mri&quot;:&quot;{ORGID_PREFIX}{}&quot;,&quot;mentionType&quot;:&quot;person&quot;}}\">\
+             {}</span>",
+            escape_text(&mention.user_id),
+            escape_text(&mention.name)
+        ));
+    }
+    message.push_str(&escape_text(rest));
+    message
+}
+
+/// The mention spans in a note message, in order. The span text is the name
+/// as the plain text shows it.
+fn parse_mentions(message: &str) -> Vec<StatusMention> {
+    let mut mentions = Vec::new();
+    let text = without_tags(message);
+    let trimmed = text.len() - text.trim_start().len();
+    let mut rest = message;
+    while let Some(at) = rest.find("schema.skype.com/Mention") {
+        rest = &rest[at..];
+        // A malformed or non-person span must not hide the mentions after it.
+        let Some((tag, after_tag)) = rest.split_once('>') else {
+            break;
+        };
+        let user_id = tag
+            .split_once("&quot;mri&quot;:&quot;")
+            .or_else(|| tag.split_once("\"mri\":\""))
+            .and_then(|(_, tail)| tail.strip_prefix(ORGID_PREFIX))
+            .and_then(|tail| tail.split(['&', '"']).next());
+        let Some(user_id) = user_id else {
+            rest = after_tag;
+            continue;
+        };
+        let Some((name, tail)) = after_tag.split_once("</span>") else {
+            rest = after_tag;
+            continue;
+        };
+        let before = without_tags(&message[..message.len() - after_tag.len()]);
+        let raw_name = without_tags(name);
+        let name = raw_name.trim();
+        if !name.is_empty() {
+            let start = before.len() + raw_name.len() - raw_name.trim_start().len();
+            mentions.push(StatusMention {
+                user_id: user_id.to_owned(),
+                name: name.to_owned(),
+                at: start.saturating_sub(trimmed),
+            });
+        }
+        rest = tail;
+    }
+    mentions
 }
 
 fn escape_text(text: &str) -> String {
@@ -402,7 +496,7 @@ fn unescape_text(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn plain_text(message: &str) -> Option<String> {
+fn without_tags(message: &str) -> String {
     let mut text = String::with_capacity(message.len());
     let mut inside_tag = false;
     for character in message.chars() {
@@ -413,7 +507,11 @@ fn plain_text(message: &str) -> Option<String> {
             _ => {}
         }
     }
-    let text = unescape_text(&text);
+    unescape_text(&text)
+}
+
+fn plain_text(message: &str) -> Option<String> {
+    let text = without_tags(message);
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
 }
@@ -445,6 +543,7 @@ fn parse_note(note: &Value, now: DateTime<Utc>) -> Option<StatusNote> {
     let expires_at = parse_expiry(note.get("expiry"));
     let expired = expires_at.is_some_and(|expires_at| expires_at <= now);
     (!expired).then_some(StatusNote {
+        mentions: parse_mentions(&message),
         text,
         show_when_messaged,
         expires_at,
@@ -743,6 +842,7 @@ mod tests {
             text: "Out <b> & about".into(),
             show_when_messaged: true,
             expires_at: Some(at(18, 0)),
+            mentions: Vec::new(),
         };
         service.set_note(Some(&note)).await.unwrap();
         let (request, _) = only_request(&service);
@@ -767,6 +867,7 @@ mod tests {
             text: "Focus".into(),
             show_when_messaged: false,
             expires_at: None,
+            mentions: Vec::new(),
         };
         service.set_note(Some(&note)).await.unwrap();
         let (request, _) = only_request(&service);
@@ -782,6 +883,137 @@ mod tests {
         service.set_note(None).await.unwrap();
         let (request, _) = only_request(&service);
         assert_eq!(request.body, Some(json!({"message": ""})));
+    }
+
+    #[tokio::test]
+    async fn note_with_a_mention_wraps_the_name_in_a_mention_span() {
+        let service = service(200, Value::Null);
+        let note = StatusNote {
+            text: "Ask Mara Example or Bo Sample".into(),
+            show_when_messaged: false,
+            expires_at: None,
+            mentions: vec![
+                StatusMention {
+                    user_id: "mara".into(),
+                    name: "Mara Example".into(),
+                    at: 4,
+                },
+                StatusMention {
+                    user_id: "bo".into(),
+                    name: "Bo Sample".into(),
+                    at: 20,
+                },
+            ],
+        };
+        service.set_note(Some(&note)).await.unwrap();
+        let (request, _) = only_request(&service);
+        assert_eq!(
+            request.body,
+            Some(json!({
+                "message": "Ask <span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"0\" data-itemprops=\"{&quot;mri&quot;:&quot;8:orgid:mara&quot;,&quot;mentionType&quot;:&quot;person&quot;}\">Mara Example</span> or <span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"1\" data-itemprops=\"{&quot;mri&quot;:&quot;8:orgid:bo&quot;,&quot;mentionType&quot;:&quot;person&quot;}\">Bo Sample</span>",
+                "expiry": "9999-12-31T23:59:59.999Z",
+            }))
+        );
+    }
+
+    #[test]
+    fn a_note_message_with_a_mention_span_parses_back() {
+        let body = json!([{"mri": "8:orgid:me", "presence": {
+            "availability": "Available",
+            "note": {
+                "message": "<p>Ask <span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"0\" data-itemprops=\"{&quot;mri&quot;:&quot;8:orgid:mara&quot;,&quot;mentionType&quot;:&quot;person&quot;}\">Mara Example</span></p>",
+                "expiry": "9999-12-31T23:59:59.9999999Z"
+            }
+        }}]);
+        let note = parse_status(&body, "8:orgid:me", at(12, 0))
+            .unwrap()
+            .note
+            .unwrap();
+        assert_eq!(note.text, "Ask Mara Example");
+        assert_eq!(
+            note.mentions,
+            vec![StatusMention {
+                user_id: "mara".into(),
+                name: "Mara Example".into(),
+                at: 4,
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn mentions_picked_out_of_order_still_wrap_their_own_names() {
+        let service = service(200, Value::Null);
+        let note = StatusNote {
+            text: "Ask Mara Example or Bo Sample".into(),
+            show_when_messaged: false,
+            expires_at: None,
+            // Picked Bo first, Mara second; the text names Mara first.
+            mentions: vec![
+                StatusMention {
+                    user_id: "bo".into(),
+                    name: "Bo Sample".into(),
+                    at: 20,
+                },
+                StatusMention {
+                    user_id: "mara".into(),
+                    name: "Mara Example".into(),
+                    at: 4,
+                },
+            ],
+        };
+        service.set_note(Some(&note)).await.unwrap();
+        let (request, _) = only_request(&service);
+        assert_eq!(
+            request.body,
+            Some(json!({
+                "message": "Ask <span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"0\" data-itemprops=\"{&quot;mri&quot;:&quot;8:orgid:mara&quot;,&quot;mentionType&quot;:&quot;person&quot;}\">Mara Example</span> or <span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"1\" data-itemprops=\"{&quot;mri&quot;:&quot;8:orgid:bo&quot;,&quot;mentionType&quot;:&quot;person&quot;}\">Bo Sample</span>",
+                "expiry": "9999-12-31T23:59:59.999Z",
+            }))
+        );
+    }
+
+    #[test]
+    fn a_malformed_mention_span_does_not_hide_the_next_mention() {
+        let message = "<p><span itemtype=\"http://schema.skype.com/Mention\" itemscope \
+            data-itemprops=\"{&quot;mri&quot;:&quot;28:bot&quot;}\">Helper</span> ask \
+            <span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"1\" \
+            data-itemprops=\"{&quot;mri&quot;:&quot;8:orgid:mara&quot;,&quot;mentionType&quot;:&quot;person&quot;}\">Mara Example</span></p>";
+        assert_eq!(
+            parse_mentions(message),
+            vec![StatusMention {
+                user_id: "mara".into(),
+                name: "Mara Example".into(),
+                at: 11,
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_picked_name_is_linked_not_the_same_letters_before_it() {
+        let service = service(200, Value::Null);
+        let note = StatusNote {
+            text: "Annual <review>: Ann".into(),
+            show_when_messaged: false,
+            expires_at: None,
+            mentions: vec![StatusMention {
+                user_id: "ann".into(),
+                name: "Ann".into(),
+                at: 17,
+            }],
+        };
+        service.set_note(Some(&note)).await.unwrap();
+        let (request, _) = only_request(&service);
+        let message = request.body.unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            message.starts_with("Annual &lt;review&gt;: <span "),
+            "{message}"
+        );
+        assert_eq!(parse_mentions(&message), note.mentions);
+        let padded = format!("<p>  {message}</p>");
+        assert_eq!(parse_mentions(&padded), note.mentions);
     }
 
     #[tokio::test]
@@ -842,6 +1074,7 @@ mod tests {
                 text: "In <focus>".into(),
                 show_when_messaged: true,
                 expires_at: Some(at(18, 0)),
+                mentions: Vec::new(),
             })
         );
         assert!(status.out_of_office);

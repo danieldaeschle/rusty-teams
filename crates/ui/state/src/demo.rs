@@ -2148,6 +2148,22 @@ fn bot_messages() -> Vec<MessageRecord> {
     messages
 }
 
+/// `TEAMS_DEMO_SEND_SUGGESTION`: the other person works tomorrow, not today.
+pub(crate) fn send_suggestion() -> Option<teams_core::SendSuggestion> {
+    std::env::var_os("TEAMS_DEMO_SEND_SUGGESTION")?;
+    let tomorrow = Utc::now().date_naive().succ_opt()?;
+    Some(teams_core::SendSuggestion {
+        hours: graph::MailboxWorkingHours {
+            days: vec![chrono::Datelike::weekday(&tomorrow)],
+            start: chrono::NaiveTime::from_hms_opt(7, 0, 0)?,
+            end: chrono::NaiveTime::from_hms_opt(16, 0, 0)?,
+            time_zone: Some("UTC".to_owned()),
+            locale: None,
+        },
+        quiet_until: None,
+    })
+}
+
 /// A card asking for the full width as Teams documents it, with a stretched bar across it.
 fn full_width_card() -> serde_json::Value {
     let (option, _, percent) = POLL_RESULTS[0];
@@ -2435,6 +2451,7 @@ fn bot_app() -> ChatApp {
         // The demo page dialog shows example.com.
         valid_domains: vec!["example.com".to_owned()],
         tabs: Vec::new(),
+        commands: Vec::new(),
     }
 }
 
@@ -2442,6 +2459,10 @@ pub async fn card_answer(task: CardTask) -> CardAnswer {
     tokio::time::sleep(CARD_ANSWER_DELAY).await;
     let data = match task {
         CardTask::Feedback(..) => return Ok((CardActionOutcome::Sent, None)),
+        CardTask::Command(run, step) => {
+            let outcome = crate::demo_apps::answer(step).await?.into();
+            return Ok((outcome, Some(run.recipient())));
+        }
         CardTask::FeedbackForm(_) => return Err("Not supported".to_owned()),
         CardTask::Submit(_) => {
             return Ok((

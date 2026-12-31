@@ -158,6 +158,11 @@ pub enum AppEvent {
     Directory,
     Cards(String),
     TaskDialog,
+    /// An app made a card for the message box that asked for it.
+    AppCard {
+        run: Box<crate::app_commands::CommandRun>,
+        card: teams_core::OutgoingCard,
+    },
     Typing,
     LocalPreviews,
     /// Drafts from another Teams client replaced local ones.
@@ -394,6 +399,7 @@ pub struct AppState {
     pub copilot_refused: bool,
     /// Whether the licence includes Copilot: what Teams last said, `None` before it ever did.
     pub copilot_licence: Option<bool>,
+    pub send_suggestions: crate::send_suggestion::SendSuggestions,
     pub directory: Directory,
     pub collapsed: HashSet<String>,
     pub expanded_lists: HashSet<String>,
@@ -438,6 +444,8 @@ pub struct AppState {
     pub url_dialog_window: Option<AnyWindowHandle>,
     pub bot_apps: HashMap<String, Vec<ChatApp>>,
     pub bot_apps_pending: HashSet<String>,
+    /// The apps with an action on a message by conversation, `None` while they are read.
+    pub message_apps: HashMap<String, Option<Vec<ChatApp>>>,
     /// Empty while loading.
     pub user_apps: Option<Vec<ChatApp>>,
     pub notice: Option<Notice>,
@@ -1016,6 +1024,7 @@ impl AppState {
             mode,
             copilot_refused: false,
             copilot_licence,
+            send_suggestions: Default::default(),
             directory: Directory::default(),
             collapsed: HashSet::new(),
             expanded_lists: HashSet::new(),
@@ -1043,6 +1052,7 @@ impl AppState {
             url_dialog_window: None,
             bot_apps: HashMap::new(),
             bot_apps_pending: HashSet::new(),
+            message_apps: HashMap::new(),
             user_apps: None,
             notice: None,
             waiting_notice: None,

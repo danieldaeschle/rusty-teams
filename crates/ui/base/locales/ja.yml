@@ -1728,6 +1728,7 @@ status:
   duration_never: なし
   duration_4_hours: 4 時間
   placeholder: "ステータス メッセージを入力"
+  mention_hint: "ステータス メッセージ内で他のユーザーにメンションする場合は @ を入力します"
   clear_after: "ステータス メッセージの有効期間"
   show_when_messaged: "他のユーザーが自分にメッセージを送るときに表示する"
   clear_message: メッセージを消去
@@ -2235,6 +2236,15 @@ composer:
   message_to: "%{name} にメッセージを送信"
   reply_in_thread: スレッドで返信
   enter_hint: "%{key} で改行します。"
+  apps:
+    title: "アプリ"
+    back: "戻る"
+    more: "さらに表示"
+    no_results: "該当する結果はありません"
+    search: "アプリの検索"
+    search_in_app: "検索"
+    sign_in: "サインイン"
+    sign_in_needed: "%{app} を使うにはサインインする必要があります"
   attach:
     attach_failed: "%{name} を添付できませんでした。"
     button: "ファイルを添付"
@@ -2394,6 +2404,7 @@ composer:
     blocked_notes: "メモでは利用できません"
     blocked_chat_thread: "チャットのスレッドではまだ利用できません"
     blocked_read_only: "読み取り専用モード"
+    suggestion: "%{day} の %{time} に勤務時間が始まるときにメッセージを送信しますか?"
     confirm: "スケジュール"
     custom: "カスタム..."
     send: "送信のスケジュール設定"

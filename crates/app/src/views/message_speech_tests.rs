@@ -594,7 +594,7 @@ fn the_dialog_of_a_card_is_read_and_can_be_closed(cx: &mut TestAppContext) {
             width: chatsvc::DialogLength::Small,
             height: chatsvc::DialogLength::Small,
             recipient: None,
-            feedback: None,
+            purpose: Default::default(),
         });
         cx.emit(AppEvent::TaskDialog);
     });

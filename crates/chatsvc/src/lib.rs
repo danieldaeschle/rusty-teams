@@ -40,6 +40,7 @@ pub mod language_settings;
 pub mod links;
 mod mask;
 pub mod members;
+pub mod message_extensions;
 pub mod message_reminders;
 pub mod messages;
 pub mod messaging_policy;
@@ -120,7 +121,7 @@ pub use chat_settings::{
     MissedActivityEmails, NotificationAccountSettings, NotificationPreset, SignLanguageSettings,
     UpArrowBehavior,
 };
-pub use conversations::{ConversationState, Conversations};
+pub use conversations::{ConversationState, Conversations, send_suggestion_quiet_until};
 pub use copy_restriction::copy_blocked;
 pub use deleted_channels::DeletedChannel;
 pub use drafts::{ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts};
@@ -166,8 +167,8 @@ pub use pins::{
 pub use post_follow::PostFollowState;
 pub use presence::{
     ActivityReporting, EndpointPresence, ForcedAvailability, ForcedKind, PresenceLookup,
-    PresenceService, PresenceStatus, StatusNote, UserPresence, WorkLocation, WorkLocationKind,
-    WorkLocationSource, error_status, is_endpoint_missing,
+    PresenceService, PresenceStatus, StatusMention, StatusNote, UserPresence, WorkLocation,
+    WorkLocationKind, WorkLocationSource, error_status, is_endpoint_missing, note_parts,
 };
 pub use priority_contacts::list_priority_contacts;
 pub use rc_list::RcList;

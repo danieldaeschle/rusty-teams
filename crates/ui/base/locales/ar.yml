@@ -1966,6 +1966,7 @@ status:
   duration_never: أبدًا
   duration_4_hours: 4 ساعات
   placeholder: "ما هي رسالة حالتك؟"
+  mention_hint: "اكتب @ لذكر شخص ما في حالتك"
   clear_after: مسح رسالة الحالة بعد
   show_when_messaged: "إظهار عندما يرسل الأشخاص رسائل لي"
   clear_message: مسح الرسالة
@@ -2544,6 +2545,15 @@ proposal:
   revision_unheard: "%{agent} غير متصل: %{feedback}"
   write_myself: "سأكتبه بنفسي"
 composer:
+  apps:
+    title: "التطبيقات"
+    back: "رجوع"
+    more: "عرض المزيد"
+    no_results: "لم يتم العثور على أي نتائج"
+    search: "بحث عن تطبيقات"
+    search_in_app: "بحث"
+    sign_in: "تسجيل الدخول"
+    sign_in_needed: "ستحتاج إلى تسجيل الدخول لاستخدام %{app}"
   clip:
     camera: "الكاميرا"
     windows: "النوافذ"
@@ -2756,6 +2766,7 @@ composer:
     blocked_new_chat: "غير متاح في محادثة جديدة بعد"
     blocked_notes: "غير متاح في ملاحظاتك"
     blocked_read_only: "وضع القراءة فقط"
+    suggestion: "هل تريد إرسال رسالة عند بدء ساعات العمل الخاصة به يوم %{day} على %{time}؟"
     confirm: "جدولة"
     custom: "مخصص..."
     send: "جدولة الإرسال"

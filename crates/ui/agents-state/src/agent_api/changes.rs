@@ -230,6 +230,7 @@ async fn set_status(engine: &Engine, change: Option<StatusChange>) -> teams_core
             text,
             show_when_messaged: false,
             expires_at,
+            mentions: Vec::new(),
         };
         engine.set_own_status_note(Some(note)).await?;
     }

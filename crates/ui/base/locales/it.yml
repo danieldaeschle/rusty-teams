@@ -1966,6 +1966,7 @@ status:
   duration_never: Mai
   duration_4_hours: 4 ore
   placeholder: "Qual è il tuo messaggio di stato?"
+  mention_hint: "Digita @ per menzionare un utente nel tuo stato"
   clear_after: "Cancella messaggio di stato tra"
   show_when_messaged: "Mostra quando qualcuno mi invia un messaggio"
   clear_message: Cancella messaggio
@@ -2592,6 +2593,15 @@ composer:
     select_all: Seleziona tutto
     edit_link: "Modifica link"
     remove_link: "Rimuovi link"
+  apps:
+    title: "App"
+    back: "Indietro"
+    more: "Visualizza altro"
+    no_results: "Nessun risultato trovato"
+    search: "Cerca app"
+    search_in_app: "Cerca"
+    sign_in: "Accedi"
+    sign_in_needed: "Dovrai accedere per usare %{app}"
   attach:
     attach_failed: "Impossibile allegare %{name}."
     button: Allega file
@@ -2756,6 +2766,7 @@ composer:
     blocked_new_chat: Non ancora disponibile in una nuova chat
     blocked_notes: Non disponibile nelle tue note
     blocked_read_only: Modalità di sola lettura
+    suggestion: "Inviare un messaggio quando l'orario di lavoro inizia il %{day} alle %{time}?"
     confirm: Pianifica
     custom: Personalizzato...
     send: Pianifica invio

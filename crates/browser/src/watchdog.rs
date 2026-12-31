@@ -270,13 +270,21 @@ async fn run(browser: Browser, config: WatchdogConfig, sender: mpsc::Sender<Brow
         if restart_failed {
             let now = tokio::time::Instant::now();
             if !hung_backoff.ready(now) && !browser.take_restart_request() {
+                browser.set_restart_due(hung_backoff.next_restart(Some(now)));
                 tokio::time::sleep(config.poll_interval).await;
                 continue;
             }
-            hung_backoff.record_restart(now);
-            browser.set_restart_due(hung_backoff.next_restart(Some(now)));
+            browser.set_restart_due(Some(now));
         }
-        if browser.ensure_running().await.is_err() {
+        let started = browser.ensure_running().await;
+        // A click on Retry during the start does not ask for another one.
+        browser.take_restart_request();
+        if restart_failed {
+            hung_backoff.record_restart(tokio::time::Instant::now());
+            if started.is_ok() {
+                browser.set_restart_due(None);
+            }
+        } else if started.is_err() {
             tokio::time::sleep(backoff).await;
             backoff = next_backoff(backoff, config.max_backoff);
         }

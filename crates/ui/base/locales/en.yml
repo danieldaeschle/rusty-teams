@@ -1966,6 +1966,7 @@ status:
   duration_never: Never
   duration_4_hours: 4 hours
   placeholder: "What's your status message?"
+  mention_hint: "Type @ to mention someone in your status"
   clear_after: Clear status message after
   show_when_messaged: Show when people message me
   clear_message: Clear message
@@ -2592,6 +2593,15 @@ composer:
     select_all: Select all
     edit_link: "Edit link"
     remove_link: "Remove link"
+  apps:
+    title: "Apps"
+    back: "Back"
+    more: "See more"
+    no_results: "No results found"
+    search: "Search for apps"
+    search_in_app: "Search"
+    sign_in: "Sign in"
+    sign_in_needed: "You'll need to sign in to use %{app}"
   attach:
     attach_failed: "Couldn't attach %{name}."
     button: "Attach file"
@@ -2756,6 +2766,7 @@ composer:
     blocked_new_chat: "Not available in a new chat yet"
     blocked_notes: "Not available in your notes"
     blocked_read_only: "Read-only mode"
+    suggestion: "Send a message when their work hours start on %{day} at %{time}?"
     confirm: "Schedule"
     custom: "Custom..."
     send: "Schedule send"

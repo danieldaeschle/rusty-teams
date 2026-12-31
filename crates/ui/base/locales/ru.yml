@@ -1966,6 +1966,7 @@ status:
   duration_never: Никогда
   duration_4_hours: 4 часа
   placeholder: "Какое у вас сообщение статуса?"
+  mention_hint: "Введите знак \"@\", чтобы упомянуть кого-либо в статусе"
   clear_after: "Очистить подпись к статусу после"
   show_when_messaged: "Показывать, когда пользователи отправляют мне сообщения"
   clear_message: Очистить сообщение
@@ -2592,6 +2593,15 @@ composer:
     select_all: Выделить все
     edit_link: "Изменить ссылку"
     remove_link: "Удалить ссылку"
+  apps:
+    title: "Приложения"
+    back: "Назад"
+    more: "Показать больше"
+    no_results: "Результаты не найдены"
+    search: "Поиск приложений"
+    search_in_app: "Поиск"
+    sign_in: "Войти"
+    sign_in_needed: "Нужно войти для использования %{app}"
   attach:
     attach_failed: "Не удалось вложить %{name}."
     button: "Прикрепить файл"
@@ -2756,6 +2766,7 @@ composer:
     blocked_new_chat: "В новом чате пока недоступно"
     blocked_notes: "Недоступно в ваших заметках"
     blocked_read_only: "Режим только для чтения"
+    suggestion: "Отправить сообщение, когда их рабочее время начинается %{day} в %{time}?"
     confirm: "Запланировать"
     custom: "Другое..."
     send: "Отложить отправку"

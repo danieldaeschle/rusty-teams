@@ -423,6 +423,7 @@ pub fn outgoing_for(
         link_preview: None,
         importance: entry.proposal.importance,
         share_in_main: false,
+        cards: Vec::new(),
     }
 }
 

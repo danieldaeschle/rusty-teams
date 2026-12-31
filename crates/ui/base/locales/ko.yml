@@ -1966,6 +1966,7 @@ status:
   duration_never: "사용 안 함"
   duration_4_hours: "4시간"
   placeholder: "여기에 상태 메시지 입력"
+  mention_hint: "상태에서 다른 사람을 멘션하려면 @ 기호를 입력하세요"
   clear_after: "다음 시간이 지나면 상태 메시지 지우기"
   show_when_messaged: "사람들이 나에게 메시지를 보낼 때 표시"
   clear_message: "메시지 지우기"
@@ -2544,6 +2545,15 @@ proposal:
   revision_unheard: "%{agent}이(가) 연결되어 있지 않습니다: %{feedback}"
   write_myself: "직접 작성"
 composer:
+  apps:
+    title: "앱"
+    back: "뒤로"
+    more: "더 보기"
+    no_results: "검색 결과 없음"
+    search: "앱 검색"
+    search_in_app: "검색"
+    sign_in: "로그인"
+    sign_in_needed: "%{app}을(를) 사용하려면 로그인해야 합니다"
   clip:
     camera: "카메라"
     windows: "창"
@@ -2756,6 +2766,7 @@ composer:
     blocked_new_chat: "새 채팅에서는 아직 사용할 수 없습니다"
     blocked_notes: "내 메모에서는 사용할 수 없습니다"
     blocked_read_only: "읽기 전용 모드"
+    suggestion: "업무 시간이 %{day}에 %{time}에 시작되면 메시지를 보내시겠습니까?"
     confirm: "예약하기"
     custom: "사용자 지정..."
     send: "보내기 예약"

@@ -3219,6 +3219,7 @@ mod tests {
             link_preview: None,
             importance: Default::default(),
             share_in_main: false,
+            cards: Vec::new(),
         };
         let mut pending = crate::pending_rows::pending_row(
             "pending-1".into(),

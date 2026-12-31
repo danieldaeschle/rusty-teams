@@ -76,6 +76,8 @@ pub mod shortcuts_dialog;
 #[cfg(test)]
 mod shortcuts_tests;
 pub mod splash;
+#[cfg(test)]
+mod status_mention_tests;
 mod tag_dialog;
 #[cfg(test)]
 mod team_page_speech_tests;

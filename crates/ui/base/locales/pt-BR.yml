@@ -1966,6 +1966,7 @@ status:
   duration_never: "Nunca"
   duration_4_hours: "4 horas"
   placeholder: "Qual é a sua mensagem de status?"
+  mention_hint: "Digite @ para mencionar alguém no seu status"
   clear_after: "Limpar mensagem de status após"
   show_when_messaged: "Mostrar quando as pessoas me enviarem uma mensagem"
   clear_message: "Limpar mensagem"
@@ -2544,6 +2545,15 @@ proposal:
   revision_unheard: "Sem conexão com %{agent}: %{feedback}"
   write_myself: "Escrever por conta própria"
 composer:
+  apps:
+    title: "Aplicativos"
+    back: "Voltar"
+    more: "Ver mais"
+    no_results: "Nenhum resultado encontrado"
+    search: "Pesquisar aplicativos"
+    search_in_app: "Pesquisar"
+    sign_in: "Entrar"
+    sign_in_needed: "Você precisará entrar para usar %{app}"
   clip:
     camera: "Câmera"
     windows: "Janelas"
@@ -2756,6 +2766,7 @@ composer:
     blocked_new_chat: "Ainda não disponível em um novo chat"
     blocked_notes: "Não disponível nas suas anotações"
     blocked_read_only: "Modo somente leitura"
+    suggestion: "Enviar uma mensagem quando o horário de trabalho deles começar em %{day} às %{time}?"
     confirm: "Agendar"
     custom: "Personalizado..."
     send: "Agendar envio"

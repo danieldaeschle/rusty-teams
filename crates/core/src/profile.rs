@@ -1,4 +1,4 @@
-use chatsvc::{PresenceService, PresenceStatus, WorkLocation};
+use chatsvc::{PresenceService, PresenceStatus, StatusMention, WorkLocation};
 use graph::{Graph, ProfileDetails};
 
 pub use graph::OrgPerson;
@@ -26,6 +26,7 @@ pub struct PersonProfile {
     pub time_zone: Option<String>,
     pub availability: Option<Availability>,
     pub status_message: Option<String>,
+    pub status_mentions: Vec<StatusMention>,
     pub out_of_office: Option<String>,
     pub work_location: Option<WorkLocation>,
 }
@@ -64,6 +65,10 @@ impl PersonProfile {
             status_message: presence
                 .as_ref()
                 .and_then(|detail| detail.note.as_ref().map(|note| note.text.clone())),
+            status_mentions: presence
+                .as_ref()
+                .and_then(|detail| detail.note.as_ref().map(|note| note.mentions.clone()))
+                .unwrap_or_default(),
             work_location: presence.as_ref().and_then(|detail| detail.work_location),
             out_of_office: presence.and_then(|detail| {
                 detail
@@ -188,6 +193,7 @@ mod tests {
                 text: "Focus".into(),
                 show_when_messaged: false,
                 expires_at: None,
+                mentions: Vec::new(),
             }),
             out_of_office: true,
             out_of_office_note: Some("Away until Monday".into()),

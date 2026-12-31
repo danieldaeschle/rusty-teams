@@ -18,6 +18,7 @@ pub(crate) fn chat_app(app_id: &str, name: &str, bot_ids: &[&str]) -> chatsvc::C
         web_application_resource: None,
         valid_domains: Vec::new(),
         tabs: Vec::new(),
+        commands: Vec::new(),
     }
 }
 fn bot_message(application_id: &str) -> Message {
@@ -70,7 +71,7 @@ async fn card_submit_invokes_the_matching_bot_and_caches_the_apps() {
     assert_eq!(invokes[0].bot_id, BOT_GUID);
     assert_eq!(invokes[0].name.as_deref(), Some("messageback"));
     assert_eq!(invokes[0].value, json!({"type": "unwatch"}));
-    assert_eq!(invokes[0].server_message_id, "m0001");
+    assert_eq!(invokes[0].server_message_id.as_deref(), Some("m0001"));
     assert_eq!(invokes[0].conversation_id, CHAT);
     assert_eq!(invokes[0].display_name, "Me Myself");
 }
@@ -525,4 +526,85 @@ async fn feedback_goes_to_the_bot_that_answered() {
             "feedback": "{\"feedbackText\":\"Too long\"}",
         }})
     );
+}
+
+fn app_with_an_action() -> teams_core::ChatApp {
+    teams_core::apps_in_answer(&json!({"value": {"definitions": [{
+        "id": "app-tasks", "name": "Tasks", "inputExtensions": [{"botId": BOT_GUID, "commands": [
+            {"id": "create", "title": "Create", "type": "action", "context": ["message"]},
+        ]}],
+    }]}}))
+    .remove(0)
+}
+
+#[tokio::test]
+async fn an_action_on_a_message_gets_the_message() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    fake.set_chat_messages(vec![message(1, 1, "hi")]);
+    engine.fetch_newer(CHAT).await.unwrap();
+    *fake.extension_answer.lock().unwrap() =
+        Some(teams_core::ExtensionAnswer::Message("Done".into()));
+    let app = app_with_an_action();
+    let step = teams_core::CommandStep::Open {
+        theme: "default".into(),
+    };
+    let on = |message_id: &str| teams_core::CommandOrigin {
+        conversation_id: CHAT.into(),
+        message_id: Some(message_id.into()),
+    };
+    let command = &app.commands[0];
+    let known = message(1, 1, "hi").id;
+    let answer = engine
+        .run_command(&app, command, &on(&known), step.clone())
+        .await
+        .unwrap();
+    assert_eq!(answer, teams_core::ExtensionAnswer::Message("Done".into()));
+    let unknown = engine.run_command(&app, command, &on("nobody"), step).await;
+    assert!(unknown.is_err());
+    let invokes = fake.invokes.lock().unwrap();
+    assert_eq!(invokes.len(), 1);
+    assert_eq!(invokes[0].value["messagePayload"]["id"], known.as_str());
+    assert_eq!(invokes[0].value["commandContext"], "message");
+    assert_eq!(invokes[0].server_message_id, None);
+}
+
+#[tokio::test]
+async fn a_message_carries_the_card_of_an_app() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    let card = teams_core::OutgoingCard {
+        id: "card1".into(),
+        app_id: "app-tasks".into(),
+        app_name: "Tasks".into(),
+        app_icon: None,
+        content_type: "application/vnd.microsoft.card.adaptive".into(),
+        content: r#"{"type":"AdaptiveCard","body":[{"type":"TextBlock","text":"Plan"}]}"#.into(),
+    };
+    let extras = teams_core::ScheduledExtras {
+        cards: std::slice::from_ref(&card),
+        ..Default::default()
+    };
+    engine
+        .schedule_message_with_extras(CHAT, None, "<p>look</p>", &[], extras, base())
+        .await
+        .unwrap();
+    let extras = teams_core::MessageExtras {
+        cards: vec![card],
+        ..Default::default()
+    };
+    engine
+        .send_message_with_extras(CHAT, "<p>look</p>", None, &[], &extras)
+        .await
+        .unwrap();
+    let posts = fake.chatsvc_posts.lock().unwrap();
+    let (_, html, _, properties) = posts.last().expect("a post");
+    assert!(html.contains(r#"itemid="card1""#), "{html}");
+    let cards: serde_json::Value =
+        serde_json::from_str(properties["cards"].as_str().unwrap()).unwrap();
+    assert_eq!(cards[0]["cardClientId"], "card1");
+    assert_eq!(cards[0]["content"]["body"][0]["text"], "Plan");
+    let stored = engine.store().messages(CHAT, None, 5).unwrap();
+    let shown = teams_core::attachments(stored.last().unwrap());
+    assert!(shown[0].adaptive_card().is_some());
 }

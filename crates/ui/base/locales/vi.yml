@@ -1966,6 +1966,7 @@ status:
   duration_never: "Không bao giờ"
   duration_4_hours: "4 giờ"
   placeholder: "Thông báo trạng thái của bạn là gì?"
+  mention_hint: "Nhập @ để đề cập đến người khác trong trạng thái của bạn"
   clear_after: "Xóa thông báo trạng thái sau"
   show_when_messaged: "Hiển thị khi có người nhắn tin cho tôi"
   clear_message: "Xóa thông báo"
@@ -2544,6 +2545,15 @@ proposal:
   revision_unheard: "%{agent} chưa kết nối: %{feedback}"
   write_myself: "Tự viết"
 composer:
+  apps:
+    title: "Ứng dụng"
+    back: "Quay lại"
+    more: "Xem thêm"
+    no_results: "Không tìm thấy kết quả nào"
+    search: "Tìm kiếm ứng dụng"
+    search_in_app: "Tìm kiếm"
+    sign_in: "Đăng nhập"
+    sign_in_needed: "Bạn sẽ cần đăng nhập để sử dụng %{app}"
   clip:
     camera: "Camera"
     windows: "Cửa sổ"
@@ -2756,6 +2766,7 @@ composer:
     blocked_new_chat: "Chưa dùng được trong cuộc trò chuyện mới"
     blocked_notes: "Không dùng được trong ghi chú của bạn"
     blocked_read_only: "Chế độ chỉ đọc"
+    suggestion: "Gửi tin nhắn khi giờ làm việc của họ bắt đầu vào %{day} lúc %{time}?"
     confirm: "Lên lịch"
     custom: "Tùy chỉnh..."
     send: "Lên lịch gửi"

@@ -1,5 +1,7 @@
+use crate::chat_send::{put_cards, stored_card_marks};
 use chatsvc::{ConversationRef, ScheduledDraft};
 use chrono::{DateTime, Utc};
+use graph::OutgoingCard;
 use graph::{FileReference, HostedImage};
 use store::MessageImportance;
 
@@ -22,6 +24,7 @@ pub struct ScheduledExtras<'a> {
     pub files: &'a [FileReference],
     /// In the order of their `../hostedContents/{n}/$value` places in the text.
     pub images: &'a [HostedImage],
+    pub cards: &'a [OutgoingCard],
 }
 
 const REPLY_ITEMTYPE: &str = "http://schema.skype.com/Reply";
@@ -202,6 +205,10 @@ impl<R: Remote> SyncEngine<R> {
         if let Some(files) = draft.properties.get("files") {
             content.properties["files"] = files.clone();
         }
+        if let Some(cards) = draft.properties.get("cards") {
+            content.html.push_str(&stored_card_marks(cards));
+            content.properties["cards"] = cards.clone();
+        }
         let display_name = self.display_name().await?;
         self.remote
             .update_scheduled(draft, &content.html, &content.properties, &display_name)
@@ -270,7 +277,10 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[MentionInput],
         ScheduledExtras {
-            quoted_ids, files, ..
+            quoted_ids,
+            files,
+            cards,
+            ..
         }: ScheduledExtras<'_>,
         saved_html: &str,
     ) -> Result<ComposeContent> {
@@ -296,10 +306,13 @@ impl<R: Remote> SyncEngine<R> {
                 })
                 .collect()
         };
-        compose_content_with_extras(html, &mentions, MessageImportance::Normal, &quoted, files)
-            .ok_or(Error::Unsupported(
-                "a team or tag mention in a scheduled message",
-            ))
+        let mut content =
+            compose_content_with_extras(html, &mentions, MessageImportance::Normal, &quoted, files)
+                .ok_or(Error::Unsupported(
+                    "a team or tag mention in a scheduled message",
+                ))?;
+        put_cards(&mut content.html, &mut content.properties, cards);
+        Ok(content)
     }
 
     fn inner_thread_id(

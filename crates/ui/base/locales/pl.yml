@@ -1966,6 +1966,7 @@ status:
   duration_never: Nigdy
   duration_4_hours: 4 godziny
   placeholder: "Jaki jest Twój komunikat o stanie?"
+  mention_hint: "Wpisz znak @, aby wzmiankować kogoś w swoim statusie"
   clear_after: Wyczyść komunikat o stanie po
   show_when_messaged: "Pokaż, kiedy ktoś wysyła do mnie wiadomość"
   clear_message: Wyczyść komunikat
@@ -2544,6 +2545,15 @@ proposal:
   revision_unheard: "%{agent} nie jest połączony: %{feedback}"
   write_myself: "Napisz samodzielnie"
 composer:
+  apps:
+    title: "Aplikacje"
+    back: "Wstecz"
+    more: "Zobacz więcej"
+    no_results: "Nie znaleziono wyników"
+    search: "Wyszukaj aplikacje"
+    search_in_app: "Wyszukaj"
+    sign_in: "Zaloguj się"
+    sign_in_needed: "Musisz się zalogować, aby korzystać z aplikacji %{app}"
   clip:
     camera: "Kamera"
     windows: "Okna"
@@ -2756,6 +2766,7 @@ composer:
     blocked_new_chat: "Jeszcze niedostępne w nowym czacie"
     blocked_notes: "Niedostępne w Twoich notatkach"
     blocked_read_only: "Tryb tylko do odczytu"
+    suggestion: "Wysłać wiadomość, gdy ich godziny pracy rozpoczną się w dniu %{day} o %{time}?"
     confirm: "Zaplanuj"
     custom: "Niestandardowa..."
     send: "Zaplanuj wysłanie"

@@ -1,3 +1,4 @@
+use chatsvc::message_extensions::{ExtensionAnswer, ExtensionCard};
 use chatsvc::{
     ChatApp, DialogLength, InvokeRequest, InvokeResponse, TaskContent, TaskContinue, TaskResponse,
 };
@@ -27,6 +28,10 @@ pub enum CardActionOutcome {
     Dialog(TaskDialog),
     Message(String),
     Failed(String),
+    /// A card for the message box.
+    Composed(ExtensionCard),
+    /// A page to sign in at first.
+    SignIn(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -309,7 +314,7 @@ impl<R: Remote> SyncEngine<R> {
                 name: name.map(str::to_owned),
                 value,
                 display_name,
-                server_message_id: message_id.to_owned(),
+                server_message_id: Some(message_id.to_owned()),
                 client_message_id: None,
                 conversation_id: conversation_id.to_owned(),
             })
@@ -353,8 +358,22 @@ impl<R: Remote> SyncEngine<R> {
             .filter(|sender| app.has_bot(sender))
             .map(str::to_owned)
             .or_else(|| app.bot_ids.first().cloned())
+            .or_else(|| app.commands.first().map(|command| command.bot_id.clone()))
             .ok_or(Error::Unsupported("a card from an app without a bot"))?;
         Ok((app, bot_id))
+    }
+}
+
+impl From<ExtensionAnswer> for CardActionOutcome {
+    fn from(answer: ExtensionAnswer) -> Self {
+        match answer {
+            ExtensionAnswer::Cards { cards, .. } => (cards.into_iter().next())
+                .map_or(CardActionOutcome::Sent, CardActionOutcome::Composed),
+            ExtensionAnswer::Message(text) => CardActionOutcome::Message(text),
+            ExtensionAnswer::SignIn { url, .. } => CardActionOutcome::SignIn(url),
+            ExtensionAnswer::Dialog(response) => outcome_of(response),
+            ExtensionAnswer::Nothing => CardActionOutcome::Sent,
+        }
     }
 }
 

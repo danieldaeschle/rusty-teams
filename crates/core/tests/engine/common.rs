@@ -197,6 +197,7 @@ pub(crate) struct Fake {
     pub(crate) apps_slow_chat: Mutex<Option<String>>,
     pub(crate) invokes: Mutex<Vec<chatsvc::InvokeRequest>>,
     pub(crate) invoke_answer: Mutex<Option<chatsvc::InvokeResponse>>,
+    pub(crate) extension_answer: Mutex<Option<teams_core::ExtensionAnswer>>,
     pub(crate) muted_states: Mutex<Vec<(String, bool)>>,
     pub(crate) hidden_states: Mutex<Vec<(String, bool)>>,
     /// Chats hidden at a time (chatsvc `hiddenTime`), without the hidden flag.
@@ -1736,6 +1737,15 @@ impl Remote for Handle {
             properties: properties.clone(),
             ..draft.clone()
         })
+    }
+
+    async fn ask_extension(
+        &self,
+        invoke: chatsvc::InvokeRequest,
+    ) -> Result<teams_core::ExtensionAnswer> {
+        self.invokes.lock().unwrap().push(invoke);
+        let answer = self.extension_answer.lock().unwrap().clone();
+        Ok(answer.unwrap_or(teams_core::ExtensionAnswer::Nothing))
     }
 
     async fn invoke_card(&self, invoke: chatsvc::InvokeRequest) -> Result<chatsvc::InvokeResponse> {

@@ -1966,6 +1966,7 @@ status:
   duration_never: Nie
   duration_4_hours: 4 Stunden
   placeholder: "Wie lautet Ihre Statusnachricht?"
+  mention_hint: "Geben Sie «@» ein, um jemanden in Ihrem Status zu erwähnen"
   clear_after: Statusnachricht löschen nach
   show_when_messaged: "Bei geschickten Nachrichten anzeigen"
   clear_message: Nachricht löschen
@@ -2592,6 +2593,15 @@ composer:
     select_all: Alles auswählen
     edit_link: "Link bearbeiten"
     remove_link: "Link entfernen"
+  apps:
+    title: "Apps"
+    back: "Zurück"
+    more: "Mehr anzeigen"
+    no_results: "Keine Ergebnisse gefunden"
+    search: "Nach Apps suchen"
+    search_in_app: "Suchen"
+    sign_in: "Anmelden"
+    sign_in_needed: "Sie müssen sich anmelden, um %{app} zu verwenden"
   attach:
     attach_failed: "%{name} konnte nicht angehängt werden."
     button: "Datei anhängen"
@@ -2756,6 +2766,7 @@ composer:
     blocked_new_chat: "In einem neuen Chat noch nicht verfügbar"
     blocked_notes: "In Ihren Notizen nicht verfügbar"
     blocked_read_only: "Schreibgeschützter Modus"
+    suggestion: "Eine Nachricht senden, wenn ihre Arbeitszeit am %{day} um %{time} beginnt?"
     confirm: "Planen"
     custom: "Benutzerdefiniert..."
     send: "Sendeplanung"

@@ -1966,6 +1966,7 @@ status:
   duration_never: Hiçbir zaman
   duration_4_hours: 4 saat
   placeholder: Durum iletiniz nedir?
+  mention_hint: "Durumunuzda birisinden bahsetmek için @ yazın"
   clear_after: "Şu sürenin sonunda durum mesajını temizle:"
   show_when_messaged: "Kişiler bana mesaj gönderdiğinde göster"
   clear_message: İletiyi temizle
@@ -2592,6 +2593,15 @@ composer:
     select_all: "Tümünü seç"
     edit_link: "Bağlantıyı düzenle"
     remove_link: "Bağlantıyı kaldır"
+  apps:
+    title: "Uygulamalar"
+    back: "Geri"
+    more: "Daha fazla göster"
+    no_results: "Sonuç bulunamadı"
+    search: "Uygulama arayın"
+    search_in_app: "Ara"
+    sign_in: "Oturum aç"
+    sign_in_needed: "%{app} uygulamasını kullanmak için oturum açmanız gerekiyor"
   attach:
     attach_failed: "%{name} eklenemedi."
     button: Dosya ekle
@@ -2756,6 +2766,7 @@ composer:
     blocked_new_chat: Yeni bir sohbette henüz kullanılamıyor
     blocked_notes: Notlarınızda kullanılamıyor
     blocked_read_only: Salt okunur mod
+    suggestion: "Çalışma saatleri %{day} günü, saat %{time}'te başladığında ileti gönderilsin mi?"
     confirm: Zamanla
     custom: Özel...
     send: Gönderimi zamanla

@@ -1391,6 +1391,7 @@ mod tests {
             importance: Default::default(),
             banner: None,
             share_in_main: false,
+            cards: Vec::new(),
         }
     }
 

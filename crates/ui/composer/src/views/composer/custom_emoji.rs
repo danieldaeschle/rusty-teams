@@ -40,8 +40,10 @@ impl Composer {
                 self.request_glyph_pictures(cx);
             }
             AppEvent::Sidebar | AppEvent::Directory => self.follow_files_refusal(window, cx),
+            AppEvent::AppCard { run, card } => self.receive_app_card(run, card, cx),
             AppEvent::Images(_)
-                if self.emoji_popup.is_some()
+                if self.app_picker.is_some()
+                    || self.emoji_popup.is_some()
                     || self.shows_emoji_pictures(cx)
                     || self.draft.custom_emojis().next().is_some() =>
             {

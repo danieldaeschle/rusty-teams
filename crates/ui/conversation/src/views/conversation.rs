@@ -110,7 +110,7 @@ use super::composer::{Composer, ComposerEvent, Outgoing};
 use super::find_panel::{FIND_PANEL_WIDTH, FindPanel};
 use super::group_name::GroupNameSlot;
 use super::jump_highlight::JumpHighlight;
-use super::message_actions::{Action, DelegateEntry, MessageMenu, RemindAction};
+use super::message_actions::{Action, AppActionEntry, DelegateEntry, MessageMenu, RemindAction};
 use super::message_context_menu::OpenContextMenu;
 use super::message_row::{
     AVATAR_GAP, AVATAR_SIZE, RightPress, render_message_row, render_skeleton_row,
@@ -1601,7 +1601,8 @@ impl ConversationView {
             AppEvent::LocalPreviews if self.covered => self.take_over_draft(window, cx),
             // The paint that follows marks the entries on screen (`mark_activity_after_paint`).
             AppEvent::Activity | AppEvent::Calendar(CalendarRequest::CameOnline) => cx.notify(),
-            AppEvent::TaskDialog
+            AppEvent::AppCard { .. }
+            | AppEvent::TaskDialog
             | AppEvent::PersonalSessionChanged
             | AppEvent::ShowConversation
             | AppEvent::Document
@@ -1976,6 +1977,11 @@ impl ConversationView {
         }
         *pointer = Some(key.to_owned());
         self.hover_leave_serial += 1;
+        if let Some(conversation_id) = self.conversation_id() {
+            self.app.update(cx, |state, cx| {
+                state.request_message_apps(&conversation_id, cx)
+            });
+        }
         match slot {
             HoverSlot::Row => self.hovered_message = Some(key.to_owned()),
             HoverSlot::Toolbar => self.toolbar_hovered = Some(key.to_owned()),
@@ -2358,6 +2364,11 @@ impl ConversationView {
         let (delegate, manage_agents) = self.delegate_entries(key, cx);
         let post_followed = self.post_follow(key, cx);
         let readable = !message.hides_content();
+        let app_actions = if readable {
+            self.app_actions(key, view.clone(), cx)
+        } else {
+            Vec::new()
+        };
         MessageMenu {
             app: self.app.clone(),
             key: key.to_owned(),
@@ -2404,6 +2415,7 @@ impl ConversationView {
             refresh_card,
             read_by,
             pop_out,
+            app_actions,
             delegate,
             manage_agents,
             pin,
@@ -2418,6 +2430,34 @@ impl ConversationView {
             done: action(|this, key, _, cx| this.suppress_toolbar(key, cx)),
             offer: self.reaction_offer(),
         }
+    }
+
+    fn app_actions(&self, key: &str, view: WeakEntity<Self>, cx: &App) -> Vec<AppActionEntry> {
+        let state = self.app.read(cx);
+        let conversation = self.conversation_id();
+        let apps = conversation.and_then(|id| state.message_apps.get(&id)?.as_ref());
+        let sent = state.mode.demo || key.parse::<u64>().is_ok();
+        (apps.into_iter().flatten().filter(|_| sent))
+            .flat_map(|app| app.commands.iter().map(move |command| (app, command)))
+            .map(|(app, command)| {
+                let (view, key) = (view.clone(), key.to_owned());
+                let (run_app, run_command) = (app.clone(), command.clone());
+                AppActionEntry {
+                    title: command.title.clone(),
+                    app_name: app.name.clone(),
+                    icon_url: app.icon_url.clone(),
+                    start: Rc::new(move |_, cx| {
+                        view.update(cx, |this, cx| {
+                            this.set_pinned(&key, false, cx);
+                            this.composer.update(cx, |composer, cx| {
+                                composer.start_message_action(&run_app, &run_command, &key, cx)
+                            });
+                        })
+                        .ok();
+                    }),
+                }
+            })
+            .collect()
     }
 
     /// Not while a notice or a chat request stands in place of the composer.
