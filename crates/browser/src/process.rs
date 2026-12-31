@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "macos", test))]
+use std::net::IpAddr;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -30,12 +32,130 @@ pub(crate) fn parse_netstat_pid(output: &str, port: u16) -> Option<u32> {
     })
 }
 
-/// First LISTEN row's PID column from `lsof -nP -iTCP:<port> -sTCP:LISTEN`.
-pub(crate) fn parse_lsof_pid(output: &str) -> Option<u32> {
-    output.lines().skip(1).find_map(|line| {
-        let columns: Vec<&str> = line.split_whitespace().collect();
-        columns.get(1)?.parse().ok()
-    })
+/// `insi_vflag` bits in Darwin `in_sockinfo` (`sys/proc_info.h`).
+#[cfg(target_os = "macos")]
+const INI_IPV4: u8 = 0x1;
+#[cfg(target_os = "macos")]
+const INI_IPV6: u8 = 0x2;
+
+/// How specifically a listening socket bound to `ip` matches `127.0.0.1`.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoopbackMatch {
+    Exact,
+    Wildcard,
+}
+
+/// Whether a listening socket bound to `ip` accepts connections to `127.0.0.1`.
+#[cfg(any(target_os = "macos", test))]
+fn loopback_match(ip: IpAddr) -> Option<LoopbackMatch> {
+    match ip {
+        IpAddr::V4(v4) if v4.is_loopback() => Some(LoopbackMatch::Exact),
+        IpAddr::V4(v4) if v4.is_unspecified() => Some(LoopbackMatch::Wildcard),
+        IpAddr::V6(v6) if v6.is_unspecified() => Some(LoopbackMatch::Wildcard),
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().and_then(|v4| {
+            if v4.is_loopback() {
+                Some(LoopbackMatch::Exact)
+            } else if v4.is_unspecified() {
+                Some(LoopbackMatch::Wildcard)
+            } else {
+                None
+            }
+        }),
+        _ => None,
+    }
+}
+
+/// PID of this user's process listening on TCP `port` on macOS, via `libproc`.
+#[cfg(target_os = "macos")]
+fn macos_listener_pid(port: u16, localhost_only: bool) -> Result<Option<u32>, BrowserError> {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    use libproc::bsd_info::BSDInfo;
+    use libproc::file_info::{ListFDs, ProcFDType, pidfdinfo};
+    use libproc::net_info::{SocketFDInfo, SocketInfoKind, TcpSIState};
+    use libproc::proc_pid::{listpidinfo, pidinfo};
+    use libproc::processes::{ProcFilter, pids_by_type};
+
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let user = unsafe { libc::geteuid() };
+    let mut pids = pids_by_type(ProcFilter::ByUID { uid: user })
+        .map_err(|err| BrowserError::Cdp(format!("libproc pids_by_type failed: {err}")))?;
+    pids.sort_unstable();
+    let socket_match = |socket: &SocketFDInfo| -> Option<LoopbackMatch> {
+        if !matches!(
+            SocketInfoKind::from(socket.psi.soi_kind),
+            SocketInfoKind::Tcp
+        ) {
+            return None;
+        }
+        // SAFETY: `soi_kind` is TCP (checked above), so `soi_proto` holds a `pri_tcp`, and
+        // `pidfdinfo` has fully initialized the struct.
+        let tcp = unsafe { socket.psi.soi_proto.pri_tcp };
+        if !matches!(TcpSIState::from(tcp.tcpsi_state), TcpSIState::Listen) {
+            return None;
+        }
+        let ini = tcp.tcpsi_ini;
+        if u16::from_be(ini.insi_lport as u16) != port {
+            return None;
+        }
+        if !localhost_only {
+            return Some(LoopbackMatch::Exact);
+        }
+        // An IPv6-only `[::]` listener has only `INI_IPV6` set and does not accept `127.0.0.1`;
+        // dual-stack `[::]` sets both `INI_IPV4` and `INI_IPV6`.
+        if ini.insi_vflag & INI_IPV4 == 0 {
+            return None;
+        }
+        let ip = if ini.insi_vflag & INI_IPV6 != 0 {
+            // SAFETY: `INI_IPV6` is set, so `ina_6` holds the 16-byte IPv6 address.
+            IpAddr::V6(Ipv6Addr::from(unsafe { ini.insi_laddr.ina_6.s6_addr }))
+        } else {
+            // SAFETY: `INI_IPV4` is set (checked above), so `ina_46.i46a_addr4` holds the IPv4 address.
+            IpAddr::V4(Ipv4Addr::from(
+                unsafe { ini.insi_laddr.ina_46.i46a_addr4.s_addr }.to_ne_bytes(),
+            ))
+        };
+        loopback_match(ip)
+    };
+    let mut wildcard_pid = None;
+    for pid in pids {
+        let Ok(pid_i32) = i32::try_from(pid) else {
+            continue;
+        };
+        let Ok(info) = pidinfo::<BSDInfo>(pid_i32, 0) else {
+            continue;
+        };
+        if info.pbi_uid != user {
+            continue;
+        }
+        let Ok(fds) = listpidinfo::<ListFDs>(pid_i32, info.pbi_nfiles as usize) else {
+            continue;
+        };
+        for fd in &fds {
+            if !matches!(ProcFDType::from(fd.proc_fdtype), ProcFDType::Socket) {
+                continue;
+            }
+            let Ok(socket) = pidfdinfo::<SocketFDInfo>(pid_i32, fd.proc_fd) else {
+                continue;
+            };
+            match socket_match(&socket) {
+                Some(LoopbackMatch::Exact) => return Ok(Some(pid)),
+                Some(LoopbackMatch::Wildcard) => {
+                    wildcard_pid.get_or_insert(pid);
+                }
+                None => {}
+            }
+        }
+    }
+    Ok(wildcard_pid)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn macos_listener_pid(_port: u16, _localhost_only: bool) -> Result<Option<u32>, BrowserError> {
+    Err(BrowserError::Cdp(
+        "libproc is only available on macOS".into(),
+    ))
 }
 
 fn run(program: &str, arguments: &[&str]) -> Result<String, BrowserError> {
@@ -46,10 +166,7 @@ fn run(program: &str, arguments: &[&str]) -> Result<String, BrowserError> {
 fn listener_pid(platform: Platform, port: u16) -> Result<u32, BrowserError> {
     let pid = match platform {
         Platform::Linux => parse_ss_pid(&run("ss", &["-ltnpH", &format!("sport = :{port}")])?),
-        Platform::Macos => parse_lsof_pid(&run(
-            "lsof",
-            &["-nP", &format!("-iTCP:{port}"), "-sTCP:LISTEN"],
-        )?),
+        Platform::Macos => macos_listener_pid(port, false)?,
         Platform::Windows => parse_netstat_pid(&run("netstat", &["-ano", "-p", "TCP"])?, port),
         Platform::Wsl => parse_netstat_pid(&run("netstat.exe", &["-ano", "-p", "TCP"])?, port),
     };
@@ -59,7 +176,7 @@ fn listener_pid(platform: Platform, port: u16) -> Result<u32, BrowserError> {
 #[derive(Debug, PartialEq)]
 enum Listener {
     Nobody,
-    /// `ss` and `lsof` show no PID for a socket of another user.
+    /// `ss` and `libproc` show no PID for a socket of another user.
     Hidden,
     Pid(u32),
 }
@@ -80,9 +197,9 @@ fn parse_ss_listener(output: &str, port: u16) -> Listener {
         })
 }
 
-/// `lsof` hides other users' sockets: an answering port with no listed PID is not ours.
-fn parse_lsof_listener(output: &str, port: u16) -> Listener {
-    parse_lsof_pid(output).map_or_else(
+/// `libproc` only inspects our own processes: an answering port with no listed PID is not ours.
+fn macos_listener_from_pid(pid: Option<u32>, port: u16) -> Listener {
+    pid.map_or_else(
         || {
             if crate::launch::listening(port) {
                 Listener::Hidden
@@ -116,11 +233,10 @@ fn localhost_listener(platform: Platform, port: u16) -> Result<Listener, Browser
             let output = run_listing("ss", &["-ltnpH", &format!("sport = :{port}")], None)?;
             Ok(parse_ss_listener(&output, port))
         }
-        Platform::Macos => {
-            let address = format!("-iTCP@127.0.0.1:{port}");
-            let output = run_listing("lsof", &["-nP", &address, "-sTCP:LISTEN"], Some(1))?;
-            Ok(parse_lsof_listener(&output, port))
-        }
+        Platform::Macos => Ok(macos_listener_from_pid(
+            macos_listener_pid(port, true)?,
+            port,
+        )),
         Platform::Windows | Platform::Wsl => Err(BrowserError::Cdp(
             "the owner of a port is not read here".into(),
         )),
@@ -915,13 +1031,57 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_listener_from_lsof() {
-        let table = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nHelium 4242 joe 45u IPv4 0xabc 0t0 TCP 127.0.0.1:9222 (LISTEN)\n";
+    fn maps_macos_listener_pid_to_listener_state() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        assert_eq!(parse_lsof_listener(table, port), Listener::Pid(4242));
-        assert_eq!(parse_lsof_listener("", port), Listener::Hidden);
-        assert_eq!(parse_lsof_listener("", 0), Listener::Nobody);
+        assert_eq!(
+            macos_listener_from_pid(Some(4242), port),
+            Listener::Pid(4242)
+        );
+        assert_eq!(macos_listener_from_pid(None, port), Listener::Hidden);
+        assert_eq!(macos_listener_from_pid(None, 0), Listener::Nobody);
+    }
+
+    #[test]
+    fn loopback_match_distinguishes_exact_wildcard_and_other() {
+        use std::net::{Ipv4Addr, Ipv6Addr};
+
+        assert_eq!(
+            loopback_match(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            Some(LoopbackMatch::Exact)
+        );
+        assert_eq!(
+            loopback_match(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
+            Some(LoopbackMatch::Wildcard)
+        );
+        assert_eq!(
+            loopback_match(IpAddr::V6(Ipv6Addr::UNSPECIFIED)),
+            Some(LoopbackMatch::Wildcard)
+        );
+        assert_eq!(
+            loopback_match(IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped())),
+            Some(LoopbackMatch::Exact)
+        );
+        assert_eq!(loopback_match(IpAddr::V6(Ipv6Addr::LOCALHOST)), None);
+        assert_eq!(
+            loopback_match(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1))),
+            None
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_listener_pid_finds_own_loopback_listener() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert_eq!(
+            macos_listener_pid(port, true).unwrap(),
+            Some(std::process::id())
+        );
+        assert_eq!(
+            macos_listener_pid(port, false).unwrap(),
+            Some(std::process::id())
+        );
     }
 
     #[test]
@@ -929,12 +1089,5 @@ mod tests {
         let table = "  TCP    127.0.0.1:19222        0.0.0.0:0              LISTENING       111\r\n  TCP    127.0.0.1:9222         0.0.0.0:0              LISTENING       5150\r\n  TCP    127.0.0.1:9222         127.0.0.1:50000        ESTABLISHED     5150\r\n";
         assert_eq!(parse_netstat_pid(table, 9222), Some(5150));
         assert_eq!(parse_netstat_pid(table, 9333), None);
-    }
-
-    #[test]
-    fn reads_pid_from_lsof() {
-        let table = "COMMAND     PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME\nGoogle\\x20Ch 4242 joe   45u  IPv4 0xabc      0t0  TCP 127.0.0.1:9222 (LISTEN)\n";
-        assert_eq!(parse_lsof_pid(table), Some(4242));
-        assert_eq!(parse_lsof_pid("COMMAND PID\n"), None);
     }
 }
