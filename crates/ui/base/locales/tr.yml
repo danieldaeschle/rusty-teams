@@ -2188,6 +2188,7 @@ shortcuts:
     open_help: "Yardım'ı aç"
     show_commands: "Komutları göster"
     open_conversation_in_new_window: "Konuşmayı yeni pencerede aç"
+    start_a_chat_in_a_new_window: "Yeni pencerede sohbet başlat"
     go_back: "Geri dön"
     go_forward: "İleri git"
     open_history_menu: "Geçmiş menüsünü aç"
@@ -3447,6 +3448,7 @@ chat_menu:
   unmute: Sesi aç
 chat_pop_out:
   close_again: "Bu penceredeki dosya, sesli mesaj, düzenleme veya yanıt henüz gönderilmedi. Atmak için pencereyi yeniden kapatın."
+  close_again_new_chat: "Bu penceredeki mesaj henüz gönderilmedi ve kaybolabilir. Yine de kapatmak için pencereyi yeniden kapatın."
   new_window: "Yeni pencerede aç"
   new_window_thread: "Konuşmayı yeni pencerede aç"
   not_sent: "Önce bu penceredeki dosyayı, sesli mesajı, düzenlemeyi veya yanıtı gönderin ya da kaldırın."

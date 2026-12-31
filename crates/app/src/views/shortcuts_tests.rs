@@ -349,6 +349,7 @@ fn teams_message_presence_and_call_keys_resolve(cx: &mut TestAppContext) {
         ("ctrl-shift-a", "Accept video call"),
         ("ctrl-shift-s", "Accept audio call"),
         ("ctrl-shift-p", "Toggle background blur"),
+        ("ctrl-shift-n", "Start a chat in a new window"),
     ] {
         assert_eq!(
             bound_action(cx, keys, &typing),

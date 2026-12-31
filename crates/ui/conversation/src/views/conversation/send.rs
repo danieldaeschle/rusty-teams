@@ -1,5 +1,6 @@
 use super::*;
 
+use super::super::chat_pop_out;
 use super::super::composer::{EditPreview, KeptAttachments, MAX_REPLIES, Outgoing, ReplyPreview};
 use crate::app_state::Selection;
 use crate::notice::short_error;
@@ -749,7 +750,7 @@ impl ConversationView {
             return;
         }
         if mode.demo {
-            self.send_demo_new_chat(&outgoing, &recipients, topic.as_deref(), cx);
+            self.send_demo_new_chat(&outgoing, &recipients, topic.as_deref(), window, cx);
             return;
         }
         let Some(engine) = engine else {
@@ -879,8 +880,8 @@ impl ConversationView {
                     state.give_edit_access(chat_id.clone(), to_edit, cx);
                 }
             });
-            this.update_in(cx, |this, _, cx| {
-                this.finish_new_chat(&key, recipients_for_finish, unsent, result, cx)
+            this.update_in(cx, |this, window, cx| {
+                this.finish_new_chat(&key, recipients_for_finish, unsent, result, window, cx)
             })
             .ok();
         })
@@ -901,6 +902,7 @@ impl ConversationView {
         user_ids: Vec<String>,
         unsent: UnsentNewChat,
         result: Result<NewChatResult, tokio::sync::oneshot::error::RecvError>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let outcome = result.unwrap_or(NewChatResult::Failed {
@@ -938,17 +940,14 @@ impl ConversationView {
                     });
                 }
                 self.draft_created = Some((user_ids, chat_id.clone()));
-                self.app.update(cx, |state, cx| {
-                    state.reload_sidebar(cx);
-                    state.select(Selection::Chat(chat_id), cx);
-                });
+                self.show_started_chat(chat_id, window, cx);
             }
             NewChatResult::Failed {
                 created: Some(chat_id),
                 error,
             } => {
                 log::warn!("chat: first message not sent: {error}");
-                self.show_failed_first_message(chat_id, cx);
+                self.show_failed_first_message(chat_id, window, cx);
             }
             NewChatResult::Failed {
                 created: None,
@@ -964,13 +963,42 @@ impl ConversationView {
         }
     }
 
-    /// The chat exists, and shows the message that didn't go out.
-    pub(super) fn show_failed_first_message(&mut self, chat_id: String, cx: &mut Context<Self>) {
-        self.clear_pending();
+    /// Goes from the new chat to the chat it became. A window of its own does that alone: the main
+    /// one stays where it is.
+    fn show_started_chat(&mut self, chat_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let chat = Selection::Chat(chat_id.clone());
         self.app.update(cx, |state, cx| {
             state.reload_sidebar(cx);
-            state.select(Selection::Chat(chat_id), cx);
+            if !self.pinned {
+                state.select(chat.clone(), cx);
+            }
         });
+        if self.pinned {
+            self.carry_typed_into(chat_id, cx);
+            self.end_draft(window, cx);
+            self.open(chat.clone(), window, cx);
+            chat_pop_out::new_chat_became(&self.app, &chat, window, cx);
+        }
+    }
+
+    /// What was typed since the first message was sent goes along into its chat.
+    pub(super) fn carry_typed_into(&self, chat_id: String, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, cx| {
+            if composer.has_live_content(cx) {
+                composer.carry_images_into(chat_id);
+            }
+        });
+    }
+
+    /// The chat exists, and shows the message that didn't go out.
+    pub(super) fn show_failed_first_message(
+        &mut self,
+        chat_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_pending();
+        self.show_started_chat(chat_id, window, cx);
         self.say_after_opening(crate::i18n::tr("message_row.send_failed"), cx);
     }
 
@@ -979,6 +1007,7 @@ impl ConversationView {
         outgoing: &Outgoing,
         recipients: &[super::super::new_chat::Pick],
         topic: Option<&str>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (store, chats) = {
@@ -1007,10 +1036,7 @@ impl ConversationView {
         };
         let _ = store.upsert_chats(std::slice::from_ref(&chat));
         let _ = store.upsert_messages(std::slice::from_ref(&message));
-        self.app.update(cx, |state, cx| {
-            state.reload_sidebar(cx);
-            state.select(Selection::Chat(chat.id.clone()), cx);
-        });
+        self.show_started_chat(chat.id, window, cx);
     }
     pub(super) fn begin_edit(
         &mut self,

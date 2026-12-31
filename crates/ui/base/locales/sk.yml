@@ -2188,6 +2188,7 @@ shortcuts:
     open_help: "Otvoriť Pomocníka"
     show_commands: "Zobraziť príkazy"
     open_conversation_in_new_window: "Otvoriť konverzáciu v novom okne"
+    start_a_chat_in_a_new_window: "Začať chat v novom okne"
     go_back: "Prejsť späť"
     go_forward: "Prejsť dopredu"
     open_history_menu: "Otvoriť ponuku histórie"
@@ -3447,6 +3448,7 @@ chat_menu:
   unmute: "Zrušiť stlmenie"
 chat_pop_out:
   close_again: "Súbor, hlasová správa, úprava alebo odpoveď v tomto okne ešte nebola odoslaná. Ak to chcete zahodiť, zatvorte okno znova."
+  close_again_new_chat: "Správa v tomto okne ešte nebola odoslaná a môže sa stratiť. Ak chcete okno aj tak zatvoriť, zatvorte ho znova."
   new_window: "Otvoriť v novom okne"
   new_window_thread: "Otvoriť konverzáciu v novom okne"
   not_sent: "Najprv odošlite alebo odstráňte súbor, hlasovú správu, úpravu alebo odpoveď v tomto okne."

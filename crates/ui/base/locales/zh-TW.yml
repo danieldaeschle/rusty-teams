@@ -2188,6 +2188,7 @@ shortcuts:
     open_help: "開啟 [說明]"
     show_commands: "顯示命令"
     open_conversation_in_new_window: "在新視窗中開啟交談"
+    start_a_chat_in_a_new_window: "在新視窗中開始聊天"
     go_back: "返回"
     go_forward: "下一頁"
     open_history_menu: "開啟 [歷程記錄] 功能表"
@@ -3447,6 +3448,7 @@ chat_menu:
   unmute: "取消靜音"
 chat_pop_out:
   close_again: "此視窗中的檔案、語音訊息、編輯或回覆尚未傳送。再次關閉視窗即可捨棄。"
+  close_again_new_chat: "此視窗中的訊息尚未傳送，可能會遺失。再次關閉視窗即可仍要關閉。"
   new_window: "在新視窗中開啟"
   new_window_thread: "在新視窗中開啟交談"
   not_sent: "請先傳送或移除此視窗中的檔案、語音訊息、編輯或回覆。"

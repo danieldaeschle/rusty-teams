@@ -2188,6 +2188,7 @@ shortcuts:
     open_help: "Apri Guida"
     show_commands: "Mostra comandi"
     open_conversation_in_new_window: "Apri conversazione in una nuova finestra"
+    start_a_chat_in_a_new_window: "Avvia una chat in una nuova finestra"
     go_back: Torna indietro
     go_forward: Vai avanti
     open_history_menu: "Apri menu cronologia"
@@ -3447,6 +3448,7 @@ chat_menu:
   unmute: Riattiva notifiche
 chat_pop_out:
   close_again: "Il file, il messaggio vocale, la modifica o la risposta in questa finestra non è ancora stato inviato. Chiudila di nuovo per eliminarlo."
+  close_again_new_chat: "Il messaggio in questa finestra non è ancora stato inviato e potrebbe andare perso. Chiudila di nuovo per chiuderla comunque."
   new_window: "Apri in una nuova finestra"
   new_window_thread: "Apri conversazione in una nuova finestra"
   not_sent: "Prima invia o rimuovi il file, il messaggio vocale, la modifica o la risposta in questa finestra."

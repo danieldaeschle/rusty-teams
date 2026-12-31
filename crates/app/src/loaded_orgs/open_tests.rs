@@ -24,9 +24,10 @@ use crate::main_window;
 use crate::org_actions::{OpenTarget, OrgRequest};
 use crate::user_activity::UserInput;
 use crate::views::app_hooks::{PopOutTarget, UserActive, active_pop_out, pop_out};
-use crate::views::chat_pop_out::{ChatPopOutView, return_to_main_window};
+use crate::views::chat_pop_out::{ChatPopOutView, pop_out_new_chat, return_to_main_window};
 use crate::views::conversation::ConversationView;
-use crate::views::shell::{Startup, install_globals, notification_center};
+use crate::views::shell::{Startup, bind_keys, install_globals, notification_center};
+use crate::views::shortcuts::SHORTCUTS;
 use crate::views::sidebar::SidebarTab;
 
 const OPEN_CHAT: &str = "demo-chat-priya";
@@ -860,6 +861,14 @@ fn pop_out_chat(
     };
     cx.update(|cx| pop_out(org, &target, cx));
     cx.run_until_parked();
+    new_chat_window(&before, cx)
+}
+
+/// The one window that is not in `before`, and its conversation.
+fn new_chat_window(
+    before: &[AnyWindowHandle],
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<ConversationView>) {
     let mut windows = cx.windows();
     windows.retain(|window| !before.contains(window));
     let [window] = windows[..] else {
@@ -873,6 +882,131 @@ fn pop_out_chat(
         })
         .unwrap();
     (window, conversation)
+}
+
+/// Presses the keys of "Start a chat in a new window" in the main window.
+fn start_chat_in_new_window(
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<ConversationView>) {
+    let label = "Start a chat in a new window";
+    let shortcut = SHORTCUTS.iter().find(|shortcut| shortcut.label == label);
+    let main = cx.update(|cx| {
+        bind_keys(cx);
+        main_window::current(cx).unwrap()
+    });
+    let before = cx.windows();
+    let mut main = VisualTestContext::from_window(main, cx);
+    main.simulate_keystrokes(shortcut.unwrap().keys_for_platform());
+    cx.run_until_parked();
+    new_chat_window(&before, cx)
+}
+
+#[gpui_kit::test]
+fn a_chat_started_in_a_new_window_stays_there(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    for main_starts_one_too in [false, true] {
+        select(&running.home, OPEN_CHAT, cx);
+        if main_starts_one_too {
+            (running.home).update(cx, |state, cx| state.start_new_chat(cx));
+            cx.run_until_parked();
+        }
+        let main_is_untouched = |cx: &TestAppContext| {
+            let new_chat = running.home.read_with(cx, |state, _| state.new_chat);
+            assert_eq!(shown_conversation(&running, cx).as_deref(), Some(OPEN_CHAT));
+            assert_eq!(new_chat, main_starts_one_too);
+        };
+        let (window, conversation) = start_chat_in_new_window(cx);
+        let shown = |cx: &TestAppContext| {
+            conversation.read_with(cx, |view, cx| {
+                (view.drafted_people(cx), view.shown_conversation())
+            })
+        };
+        assert_eq!(shown(cx), (Some(vec![]), None));
+
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_keystrokes("escape escape");
+        main_is_untouched(cx);
+        visual.simulate_input("lea");
+        visual.simulate_keystrokes("enter enter");
+        visual.simulate_input("Hello Lea");
+        visual.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        main_is_untouched(cx);
+        let (people, chat) = shown(cx);
+        assert_eq!(people, None, "it is no longer a new chat");
+        let chat = chat.expect("the chat with Lea");
+        let store = running.home.read_with(cx, |state, _| state.store.clone());
+        let preview = store.chat(&chat).unwrap().unwrap().last_message_preview;
+        assert_eq!(preview.as_deref(), Some("Hello Lea"));
+
+        let windows = cx.windows().len();
+        let target = PopOutTarget {
+            conversation_id: chat,
+            thread_root: None,
+        };
+        cx.update(|cx| pop_out(&running.home, &target, cx));
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), windows, "the chat has its window");
+        assert!(VisualTestContext::from_window(window, cx).simulate_close());
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .ok();
+        cx.run_until_parked();
+    }
+}
+
+/// Otherwise the chat in front would still notify.
+#[gpui_kit::test]
+fn a_new_chat_window_counts_as_in_front_when_its_chat_has_another(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let (_sender, active) = tokio::sync::watch::channel(true);
+    cx.update(|cx| cx.set_global(UserActive(active)));
+    pop_out_chat(&running.home, CHAT_WITH_MARA, cx);
+    let (window, conversation) = start_chat_in_new_window(cx);
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_input("mara");
+    visual.simulate_keystrokes("enter enter");
+    visual.simulate_input("Hello Mara");
+    visual.simulate_keystrokes("enter");
+    window
+        .update(cx, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    let drafted = conversation.read_with(cx, |view, cx| view.drafted_people(cx));
+    assert_eq!(drafted, None, "sent");
+    let target = cx.update(|cx| active_pop_out(&running.home, cx));
+    let shown = target.map(|target| target.conversation_id);
+    assert_eq!(shown.as_deref(), Some(CHAT_WITH_MARA));
+}
+
+#[gpui_kit::test]
+fn a_new_chat_window_closes_with_its_org_unless_it_holds_text(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let open = |text: &str, cx: &mut TestAppContext| {
+        let before = cx.windows();
+        cx.update(|cx| pop_out_new_chat(&running.guest, cx));
+        cx.run_until_parked();
+        let (window, conversation) = new_chat_window(&before, cx);
+        window
+            .update(cx, |_, window, cx| {
+                conversation.update(cx, |view, cx| view.set_composer_text(text, window, cx))
+            })
+            .unwrap();
+        window
+    };
+    let empty = open("", cx);
+    let typed = open("not sent yet", cx);
+    running.home.update(cx, |_, cx| {
+        cx.emit(AppEvent::Org(OrgRequest::Refused(GUEST_TENANT.to_owned())))
+    });
+    cx.run_until_parked();
+    let windows = cx.windows();
+    assert!(!windows.contains(&empty));
+    assert!(windows.contains(&typed), "no draft holds the text");
+
+    let mut typed = VisualTestContext::from_window(typed, cx);
+    assert!(!typed.simulate_close(), "it says so first");
+    assert!(typed.simulate_close());
 }
 
 #[gpui_kit::test]

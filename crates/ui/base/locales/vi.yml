@@ -2188,6 +2188,7 @@ shortcuts:
     open_help: "Mở Trợ giúp"
     show_commands: "Hiển thị lệnh"
     open_conversation_in_new_window: "Mở cuộc trò chuyện trong cửa sổ mới"
+    start_a_chat_in_a_new_window: "Bắt đầu trò chuyện trong cửa sổ mới"
     go_back: "Quay lại"
     go_forward: "Tiến về phía trước"
     open_history_menu: "Mở menu lịch sử"
@@ -3447,6 +3448,7 @@ chat_menu:
   unmute: "Bật tiếng"
 chat_pop_out:
   close_again: "Tệp, tin nhắn thoại, nội dung chỉnh sửa hoặc câu trả lời trong cửa sổ này chưa được gửi. Đóng cửa sổ lần nữa để bỏ."
+  close_again_new_chat: "Tin nhắn trong cửa sổ này chưa được gửi và có thể bị mất. Đóng cửa sổ lần nữa để vẫn đóng."
   new_window: "Mở trong cửa sổ mới"
   new_window_thread: "Mở cuộc trò chuyện trong cửa sổ mới"
   not_sent: "Trước tiên, hãy gửi hoặc xóa tệp, tin nhắn thoại, nội dung chỉnh sửa hoặc câu trả lời trong cửa sổ này."

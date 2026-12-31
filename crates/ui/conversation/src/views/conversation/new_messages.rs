@@ -281,7 +281,7 @@ mod tests {
             view.update(cx, |view, cx| {
                 view.enter_draft(window, cx);
                 view.say("said in the last chat".into(), cx);
-                view.show_failed_first_message("19:new".into(), cx);
+                view.show_failed_first_message("19:new".into(), window, cx);
             });
         })
         .unwrap();
