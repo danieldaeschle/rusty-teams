@@ -1007,6 +1007,9 @@ calls:
     call_options: Параметри виклику
     meet_now: "Миттєва нарада"
     stop_sharing: Зупинити поширення
+    pause_sharing: "Призупинити спільний доступ"
+    resume_sharing: "Відновити спільний доступ"
+    sharing_paused: "Спільний доступ призупинено"
     raise_hand: Підняти руку
     lower_hand: Опустити руку
     end_meeting_for_all: Завершити нараду для всіх
@@ -1644,6 +1647,8 @@ calendar:
     previous_day: Перейти до попереднього дня
     previous_week: Перейти до попереднього тижня
     previous_month: Перейти до попереднього місяця
+    collapse_all_day: "Згорнути розділ подій на весь день"
+    expand_all_day: "Розгорнути розділ подій на весь день"
     next_day: Перейти до наступного дня
     next_week: Перейти до наступного тижня
     next_month: Перейти до наступного місяця

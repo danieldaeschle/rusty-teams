@@ -1007,6 +1007,9 @@ calls:
     call_options: خيارات المكالمة
     meet_now: "الاجتماع الآن"
     stop_sharing: إيقاف المشاركة
+    pause_sharing: "إيقاف المشاركة مؤقتاً"
+    resume_sharing: "استئناف المشاركة"
+    sharing_paused: "المشاركة متوقفة مؤقتاً"
     raise_hand: رفع اليد
     lower_hand: خفض اليد
     end_meeting_for_all: إنهاء الاجتماع للجميع
@@ -1644,6 +1647,8 @@ calendar:
     previous_day: الانتقال إلى اليوم السابق
     previous_week: الانتقال إلى الأسبوع السابق
     previous_month: الانتقال إلى الشهر السابق
+    collapse_all_day: "طي قسم جميع أحداث اليوم"
+    expand_all_day: "توسيع قسم جميع أحداث اليوم"
     next_day: الانتقال إلى اليوم التالي
     next_week: الانتقال إلى الأسبوع التالي
     next_month: الانتقال إلى الشهر التالي

@@ -245,7 +245,8 @@ pub(super) fn software_wanted(
     local_video: &LocalVideo,
     audio: Option<&AudioSetup>,
 ) -> Option<SoftwareAudioPlan> {
-    let sharing_sound = share_sound_wanted && local_video.share_live();
+    let sharing_sound =
+        share_sound_wanted && local_video.share_live() && !local_video.share_frozen();
     SoftwareAudioPlan::wanted(
         mic_settings,
         sharing_sound,

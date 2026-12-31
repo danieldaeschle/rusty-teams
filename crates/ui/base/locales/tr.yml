@@ -1007,6 +1007,9 @@ calls:
     call_options: Arama seçenekleri
     meet_now: "Şimdi toplantı yapın"
     stop_sharing: Paylaşımı durdur
+    pause_sharing: "Paylaşımı duraklat"
+    resume_sharing: "Paylaşımı sürdür"
+    sharing_paused: "Paylaşım duraklatıldı"
     raise_hand: El kaldır
     lower_hand: Eli indir
     end_meeting_for_all: Toplantıyı herkes için sonlandır
@@ -1644,6 +1647,8 @@ calendar:
     previous_day: Önceki güne git
     previous_week: Önceki haftaya git
     previous_month: Önceki aya git
+    collapse_all_day: "Tüm gün etkinlikleri bölümünü daralt"
+    expand_all_day: "Tüm gün etkinlikleri bölümünü genişlet"
     next_day: Sonraki güne git
     next_week: Sonraki haftaya git
     next_month: Sonraki aya git

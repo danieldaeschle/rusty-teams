@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
 use gpui_kit::*;
 
-use super::call_view::{camera_button, mute_button, round_control};
+use super::call_view::{camera_button, mute_button, pause_label, round_control};
 use crate::app_state::AppState;
 use crate::call::CallWindows;
 use crate::theme;
@@ -70,6 +70,19 @@ fn sound_button(app: &Entity<AppState>, sound: bool) -> Stateful<Div> {
         .on_press(move |_, _, cx| {
             app.update(cx, |state, cx| state.set_call_share_sound(!sound, cx))
         })
+}
+
+fn pause_button(app: &Entity<AppState>, paused: bool) -> Stateful<Div> {
+    let app = app.clone();
+    let (glyph, background, foreground) = if paused {
+        (IconName::Play, theme::accent(), theme::on_accent())
+    } else {
+        (IconName::Pause, theme::surface(), theme::text())
+    };
+    round_control("share-bar-pause", glyph, background, foreground)
+        .size(px(BUTTON_SIZE))
+        .icon_button_named(pause_label(paused))
+        .on_press(move |_, _, cx| app.update(cx, |state, cx| state.pause_call_share(!paused, cx)))
 }
 
 fn pin_button(windows: &Entity<CallWindows>, pinned: bool) -> Stateful<Div> {
@@ -162,11 +175,17 @@ impl Render for ShareBarView {
                 )
                 .into_any_element();
         }
-        let text = windows.share_text();
+        let running = windows.share_text();
         let pinned = windows.pinned();
         let state = self.app.read(cx);
         let Some(call) = state.call.as_ref() else {
             return div().into_any_element();
+        };
+        let paused = call.model.share_paused;
+        let text = if paused {
+            tr("calls.chrome.sharing_paused")
+        } else {
+            running
         };
         h_flex()
             .id("share-bar")
@@ -191,6 +210,7 @@ impl Render for ShareBarView {
             ))
             .child(camera_button(&self.app, &call.model).size(px(BUTTON_SIZE)))
             .child(sound_button(&self.app, state.call_share_sound))
+            .child(pause_button(&self.app, paused))
             .child(stop_button(&self.app))
             .child(pin_button(&self.windows, pinned))
             .into_any_element()

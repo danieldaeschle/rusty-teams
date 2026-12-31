@@ -1007,6 +1007,9 @@ calls:
     call_options: Opções de chamada
     meet_now: Reunir agora
     stop_sharing: Parar compartilhamento
+    pause_sharing: "Pausar compartilhamento"
+    resume_sharing: "Retomar compartilhamento"
+    sharing_paused: "O compartilhamento está pausado"
     raise_hand: Levantar a mão
     lower_hand: Abaixar a mão
     end_meeting_for_all: Encerrar reunião para todos
@@ -1644,6 +1647,8 @@ calendar:
     previous_day: Ir para o dia anterior
     previous_week: Ir para a semana anterior
     previous_month: Ir para o mês anterior
+    collapse_all_day: "Recolher seção de eventos de dia inteiro"
+    expand_all_day: "Expandir seção de eventos de dia inteiro"
     next_day: Ir para o próximo dia
     next_week: Ir para a próxima semana
     next_month: Ir para o próximo mês

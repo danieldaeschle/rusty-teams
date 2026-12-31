@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use crate::notify::platform::{ScreenRect, WorkArea};
 
-pub const BAR_WIDTH: f32 = 380.;
+pub const BAR_WIDTH: f32 = 412.;
 pub const BAR_HEIGHT: f32 = 40.;
 pub const HANDLE_WIDTH: f32 = 120.;
 pub const HANDLE_HEIGHT: f32 = 6.;
@@ -145,7 +145,7 @@ mod tests {
         let rect = bar_rect(work(1.), false);
         assert_eq!(
             (rect.left, rect.top, rect.right, rect.bottom),
-            (770, 0, 1150, 40)
+            (754, 0, 1166, 40)
         );
     }
 
@@ -159,10 +159,10 @@ mod tests {
             scale: 1.5,
         };
         let rect = bar_rect(second, false);
-        assert_eq!(rect.width(), 570);
+        assert_eq!(rect.width(), 618);
         assert_eq!(rect.height(), 60);
         assert_eq!(rect.top, 100);
-        assert_eq!(rect.left, 1920 + (1920 - 570) / 2);
+        assert_eq!(rect.left, 1920 + (1920 - 618) / 2);
     }
 
     #[test]

@@ -1007,6 +1007,9 @@ calls:
     call_options: 通话选项
     meet_now: 立即开会
     stop_sharing: 停止共享
+    pause_sharing: "暂停共享"
+    resume_sharing: "继续共享"
+    sharing_paused: "共享已暂停"
     raise_hand: 举手
     lower_hand: 放下手
     end_meeting_for_all: 为所有人结束会议
@@ -1644,6 +1647,8 @@ calendar:
     previous_day: 转到前一天
     previous_week: 转到上一周
     previous_month: 转到上个月
+    collapse_all_day: "折叠全天事件部分"
+    expand_all_day: "展开全天事件部分"
     next_day: 转到后一天
     next_week: 转到下一周
     next_month: 转到下个月

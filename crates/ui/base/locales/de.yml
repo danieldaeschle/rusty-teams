@@ -1007,6 +1007,9 @@ calls:
     call_options: Anrufoptionen
     meet_now: Jetzt besprechen
     stop_sharing: Freigabe beenden
+    pause_sharing: "Freigabe anhalten"
+    resume_sharing: "Freigabe fortsetzen"
+    sharing_paused: "Die Freigabe ist pausiert"
     raise_hand: Hand heben
     lower_hand: Hand senken
     end_meeting_for_all: Besprechung für alle beenden
@@ -1644,6 +1647,8 @@ calendar:
     previous_day: Zum vorherigen Tag
     previous_week: Zur vorherigen Woche
     previous_month: Zum vorherigen Monat
+    collapse_all_day: "Abschnitt für ganztägige Ereignisse reduzieren"
+    expand_all_day: "Abschnitt für ganztägige Ereignisse erweitern"
     next_day: Zum nächsten Tag
     next_week: Zur nächsten Woche
     next_month: Zum nächsten Monat
