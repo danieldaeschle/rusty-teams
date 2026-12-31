@@ -147,14 +147,10 @@ impl AppShell {
                 ForcedKind::Away,
             ))
             .on_action(cx.listener(|this, _: &AcceptCall, _, cx| {
-                this.state.update(cx, |state, cx| {
-                    state.accept_ringing_call(AcceptMode::Video, cx)
-                });
+                this.accept_or_pass_on(AcceptMode::Video, cx);
             }))
             .on_action(cx.listener(|this, _: &AcceptAudioCall, _, cx| {
-                this.state.update(cx, |state, cx| {
-                    state.accept_ringing_call(AcceptMode::Audio, cx)
-                });
+                this.accept_or_pass_on(AcceptMode::Audio, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleBackgroundBlur, _, cx| {
                 this.state
@@ -164,6 +160,17 @@ impl AppShell {
                 this.state
                     .update(cx, |state, cx| state.toggle_call_captions(cx));
             }))
+    }
+
+    /// The keys that accept a call can start another one while none rings in any account. They must
+    /// not do that right after a call was answered, which would end it, or after the caller gave up.
+    fn accept_or_pass_on(&mut self, mode: AcceptMode, cx: &mut Context<Self>) {
+        if !self.state.read(cx).call_coming() && !self.notifications.read(cx).call_coming(cx) {
+            cx.propagate();
+            return;
+        }
+        self.state
+            .update(cx, |state, cx| state.accept_ringing_call(mode, cx));
     }
 
     fn select_unread(&mut self, step: Step, cx: &mut Context<Self>) {

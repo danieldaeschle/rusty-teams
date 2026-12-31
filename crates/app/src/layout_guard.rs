@@ -1085,6 +1085,63 @@ pub(crate) mod frames {
         assert_eq!(shown(&mut visual), at_other);
     }
 
+    /// Teams does this on a Mac with Cmd+Shift+S.
+    #[gpui_kit::test]
+    fn one_key_accepts_a_ringing_call_and_starts_one_otherwise(cx: &mut TestAppContext) {
+        use crate::views::{custom_keys, shortcuts::SHORTCUTS};
+
+        // The demo call answers from its own thread.
+        cx.executor().allow_parking();
+        let (window, state) = mount(cx);
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let shortcut = |label| SHORTCUTS.iter().find(|entry| entry.label == label).unwrap();
+        let accept = shortcut("Accept audio call");
+        let start = shortcut("Start a video call in this chat");
+        visual.update(|_, cx| custom_keys::assign(accept, Some("ctrl-alt-f9"), None, cx));
+        visual.update(|_, cx| custom_keys::assign(start, Some("ctrl-alt-f9"), None, cx));
+        assert_eq!(accept.current_keys().as_deref(), Some("ctrl-alt-f9"));
+
+        state.update(&mut visual, |state, cx| {
+            state.select(Selection::Chat("demo-chat-priya".to_owned()), cx)
+        });
+        visual.run_until_parked();
+        let mut press = |ringing: bool, answering: bool| {
+            state.update(&mut visual, |state, cx| {
+                state.call = None;
+                state.answering = answering;
+                if ringing {
+                    state.demo_incoming_ring(cx);
+                }
+            });
+            visual.simulate_keystrokes("ctrl-alt-f9");
+            state.read_with(&visual, |state, _| {
+                state.call.as_ref().map(|call| call.model.title.clone())
+            })
+        };
+        let nothing_rings = press(false, false);
+        let while_answering = press(false, true);
+        let accepted_and_pressed_again = [press(true, false), press(false, false)];
+        // The caller gives up just before the key is pressed.
+        state.update(&mut visual, |state, cx| {
+            state.call = None;
+            state.ring_ended = None;
+            state.demo_incoming_ring(cx);
+            state.decline_ringing_call(cx);
+        });
+        visual.simulate_keystrokes("ctrl-alt-f9");
+        let after_the_ring = state.read_with(&visual, |state, _| state.call.is_some());
+        visual.update(|_, cx| custom_keys::reset_all(None, cx));
+        let caller = crate::call::demo::demo_ring().caller.display_name;
+        assert_eq!(nothing_rings.as_deref(), Some("Priya Nair"));
+        assert_eq!(
+            while_answering, None,
+            "it would end the call being answered"
+        );
+        assert_eq!(accepted_and_pressed_again, [Some(caller), None]);
+        assert!(!after_the_ring);
+    }
+
     #[gpui_kit::test]
     fn the_history_menu_goes_back_over_several_places(cx: &mut TestAppContext) {
         let (window, state) = mount(cx);

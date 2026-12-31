@@ -1,15 +1,20 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{KeyContext, Keystroke, Modifiers, TestAppContext};
 
 use super::custom_keys;
 use super::shortcuts::{
-    Group, MAC_TEXT_FIELD_KEYS, SHORTCUTS, Scope, Shortcut, display_keys, label_text, number_tabs,
-    push_to_talk_modifier_held, set_english_keyboard, shortcuts_in,
+    Group, MAC_TEXT_FIELD_KEYS, SHORTCUTS, Scope, Shortcut, display_keys, label_text,
+    may_share_keys, number_tabs, push_to_talk_modifier_held, set_english_keyboard, shortcuts_in,
 };
 use crate::views::shell::bind_keys;
 
 fn bound_action(cx: &mut TestAppContext, keys: &str, contexts: &[&str]) -> Option<String> {
+    bound_actions(cx, keys, contexts).into_iter().next()
+}
+
+/// The first one goes first.
+fn bound_actions(cx: &mut TestAppContext, keys: &str, contexts: &[&str]) -> Vec<String> {
     let stack: Vec<KeyContext> = contexts
         .iter()
         .map(|context| KeyContext::parse(context).unwrap())
@@ -19,8 +24,9 @@ fn bound_action(cx: &mut TestAppContext, keys: &str, contexts: &[&str]) -> Optio
         let keymap = cx.key_bindings();
         let (bindings, _) = keymap.borrow().bindings_for_input(&[keystroke], &stack);
         bindings
-            .first()
+            .iter()
             .map(|binding| binding.action().name().to_owned())
+            .collect()
     })
 }
 
@@ -119,7 +125,9 @@ fn global_shortcuts_survive_typing_in_the_composer(cx: &mut TestAppContext) {
         .iter()
         .filter(|shortcut| shortcut.scope == Scope::GlobalOverTextFields)
         .filter(|shortcut| {
-            !(cfg!(target_os = "macos") && MAC_TEXT_FIELD_KEYS.contains(&shortcut.keys))
+            !(cfg!(target_os = "macos")
+                && (MAC_TEXT_FIELD_KEYS.contains(&shortcut.keys)
+                    || shortcut.yields_to_typing(shortcut.keys)))
         })
     {
         assert_eq!(
@@ -140,6 +148,79 @@ fn push_to_talk_is_not_bound_while_typing_in_a_text_field(cx: &mut TestAppContex
         bound_action(cx, "ctrl-space", &["AppShell", "Composer", "Input"]),
         None
     );
+}
+
+/// On a Mac, Option+Shift+A is Å. Teams has other keys there, which also work while typing.
+#[gpui_kit::test]
+fn mac_keys_of_teams_leave_option_to_typing(cx: &mut TestAppContext) {
+    registered(cx);
+    let mac = cfg!(target_os = "macos");
+    let typing = ["AppShell", "Composer", "Input"];
+    for (keys, mac_keys, label) in [
+        (
+            "alt-shift-a",
+            "cmd-alt-s",
+            "Start an audio call in this chat",
+        ),
+        (
+            "alt-shift-v",
+            "cmd-shift-s",
+            "Start a video call in this chat",
+        ),
+        ("alt-shift-c", "cmd-shift-a", "Toggle live captions"),
+        ("alt-shift-o", "cmd-alt-o", "Attach file"),
+        (
+            "alt-r",
+            "cmd-shift-r",
+            "Reply to the message under the pointer",
+        ),
+        (
+            "alt-shift-k",
+            "alt-shift-i",
+            "Set presence status to Be Right Back",
+        ),
+    ] {
+        let action = Some(action_for(label));
+        let while_typing = action.clone().filter(|_| !mac);
+        assert_eq!(bound_action(cx, keys, &typing), while_typing, "{keys}");
+        if mac {
+            let actions = bound_actions(cx, mac_keys, &typing);
+            assert!(
+                actions.contains(&action.unwrap()),
+                "{mac_keys}: {actions:?}"
+            );
+        }
+    }
+}
+
+/// A new version can bring default keys that the user has already given to something else.
+fn saved_keys_win_over_the_default_ones_of(label: &str, cx: &mut TestAppContext) {
+    let shortcut = SHORTCUTS.iter().find(|shortcut| shortcut.label == label);
+    let shortcut = shortcut.unwrap();
+    let keys = shortcut.keys_for_platform();
+    // As the dialog saves them, with another order of the modifiers than in the list.
+    let pressed = Keystroke::parse(keys).unwrap().unparse();
+    let store = store::Store::open_in_memory().unwrap();
+    let saved = format!(r#"{{"Settings":"{pressed}"}}"#);
+    store.set_meta("shortcuts", &saved).unwrap();
+    custom_keys::load(&store);
+    registered(cx);
+    let actions = bound_actions(cx, keys, &["AppShell"]);
+    let shown = shortcut.current_keys();
+    cx.update(|cx| custom_keys::reset_all(None, cx));
+    assert!(actions.contains(&action_for("Settings")), "{actions:?}");
+    assert!(!actions.contains(&action_for(label)), "{actions:?}");
+    assert_eq!(shown, None, "the list shows no key");
+}
+
+#[gpui_kit::test]
+fn saved_keys_win_over_the_new_ones_of_a_video_call(cx: &mut TestAppContext) {
+    saved_keys_win_over_the_default_ones_of("Start a video call in this chat", cx);
+}
+
+#[gpui_kit::test]
+fn saved_keys_win_over_the_new_ones_of_an_audio_call(cx: &mut TestAppContext) {
+    saved_keys_win_over_the_default_ones_of("Start an audio call in this chat", cx);
 }
 
 /// On a Mac, Option+Q types a character.
@@ -223,7 +304,7 @@ fn shifted_digits_resolve_as_they_arrive(cx: &mut TestAppContext) {
 /// On a Mac both `keys` and `mac_keys` are bound, so neither may clash.
 #[test]
 fn no_two_shortcuts_share_keys_in_the_same_scope() {
-    let mut seen = HashSet::new();
+    let mut seen: HashMap<_, &Shortcut> = HashMap::new();
     for shortcut in SHORTCUTS {
         let scope = match shortcut.scope {
             Scope::Composer => 1,
@@ -232,7 +313,11 @@ fn no_two_shortcuts_share_keys_in_the_same_scope() {
             _ => 0,
         };
         for keys in std::iter::once(shortcut.keys).chain(shortcut.mac_keys) {
-            assert!(seen.insert((keys, scope)), "{keys}");
+            let other = seen.insert((keys, scope), shortcut);
+            assert!(
+                other.is_none_or(|other| may_share_keys(shortcut, other)),
+                "{keys}"
+            );
         }
     }
 }
@@ -260,12 +345,10 @@ fn teams_message_presence_and_call_keys_resolve(cx: &mut TestAppContext) {
         ("alt-shift-q", "Set presence status to Available"),
         ("alt-shift-y", "Set presence status to Busy"),
         ("alt-shift-u", "Set presence status to Do Not Disturb"),
-        ("alt-shift-k", "Set presence status to Be Right Back"),
         ("alt-shift-w", "Set presence status to Away"),
         ("ctrl-shift-a", "Accept video call"),
         ("ctrl-shift-s", "Accept audio call"),
         ("ctrl-shift-p", "Toggle background blur"),
-        ("alt-shift-c", "Toggle live captions"),
     ] {
         assert_eq!(
             bound_action(cx, keys, &typing),
