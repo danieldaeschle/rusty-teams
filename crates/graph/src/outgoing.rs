@@ -98,6 +98,9 @@ pub struct MessageExtras {
     pub files: Vec<FileReference>,
     /// How many of `files`, from the end, an edit adds to those the message has.
     pub new_file_count: usize,
+    /// The URLs of the message's pictures that the edited text has at their place, or no longer
+    /// has. An edit puts every other picture back itself.
+    pub placed_pictures: Vec<String>,
     pub kept: Vec<KeptAttachment>,
     /// Graph `importance`: `"high"` or `"urgent"`, absent for a standard message.
     pub importance: Option<&'static str>,
@@ -383,6 +386,7 @@ mod tests {
     fn images_go_after_the_text_with_matching_temporary_ids() {
         let extras = MessageExtras {
             new_file_count: 0,
+            placed_pictures: Vec::new(),
             kept: Vec::new(),
             images: vec![image("image/png", &[1, 2, 3]), image("image/jpeg", &[4])],
             files: Vec::new(),
@@ -410,6 +414,7 @@ mod tests {
     fn hosted_image_order_follows_the_body_and_skips_other_images() {
         let extras = MessageExtras {
             new_file_count: 0,
+            placed_pictures: Vec::new(),
             kept: Vec::new(),
             images: vec![
                 image("image/png", &[1]),
@@ -431,6 +436,7 @@ mod tests {
     fn images_already_placed_in_the_text_are_not_appended_again() {
         let extras = MessageExtras {
             new_file_count: 0,
+            placed_pictures: Vec::new(),
             kept: Vec::new(),
             images: vec![image("image/png", &[1]), image("image/png", &[2])],
             files: Vec::new(),
@@ -451,6 +457,7 @@ mod tests {
     fn an_edit_keeps_the_original_files_and_image_elements() {
         let extras = MessageExtras {
             new_file_count: 0,
+            placed_pictures: Vec::new(),
             kept: Vec::new(),
             images: Vec::new(),
             files: vec![FileReference {
@@ -477,6 +484,7 @@ mod tests {
     fn an_edit_sends_the_quote_back_unchanged_before_the_text() {
         let extras = MessageExtras {
             new_file_count: 0,
+            placed_pictures: Vec::new(),
             images: Vec::new(),
             files: Vec::new(),
             kept: vec![KeptAttachment {
@@ -505,6 +513,7 @@ mod tests {
     fn files_become_reference_attachments_with_a_tag_in_the_html() {
         let extras = MessageExtras {
             new_file_count: 0,
+            placed_pictures: Vec::new(),
             kept: Vec::new(),
             images: Vec::new(),
             files: vec![FileReference {

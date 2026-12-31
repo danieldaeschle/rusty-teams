@@ -592,6 +592,7 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
     let engine = chat_engine(&fake, small_pages()).await;
     let extras = MessageExtras {
         new_file_count: 0,
+        placed_pictures: Vec::new(),
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),
@@ -932,6 +933,43 @@ async fn an_edit_adds_a_file_and_a_picture_once() {
     let edit = edit.unwrap();
     assert!(!edit.contains("hostedContents"), "{edit}");
     assert_eq!(edit.matches("<img").count(), 1);
+}
+#[tokio::test]
+async fn an_edit_leaves_the_pictures_its_text_places_alone() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(2));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let mut cached = engine.store().messages(CHAT, None, 10).unwrap().remove(0);
+    let message_id = cached.message_id.clone();
+    cached.body_html = r#"<p><img src="https://pictures.example/a"></p><p><img src="https://pictures.example/b"></p>"#.into();
+    engine.store().upsert_messages(&[cached]).unwrap();
+    let added = MessageExtras {
+        placed_pictures: vec![
+            "https://pictures.example/a".into(),
+            "https://pictures.example/b".into(),
+        ],
+        ..MessageExtras::default()
+    };
+    engine
+        .edit_post_with(
+            CHAT,
+            &message_id,
+            r#"<p>one</p><p><img src="https://pictures.example/b"></p><p>two</p>"#,
+            &[],
+            None,
+            &added,
+        )
+        .await
+        .unwrap();
+    let calls = fake.calls();
+    let edit = calls.iter().find(|call| call.starts_with("edit ")).unwrap();
+    assert!(!edit.contains("pictures.example/a"), "{edit}");
+    assert_eq!(edit.matches("pictures.example/b").count(), 1, "{edit}");
+    assert!(
+        edit.contains(r#"one</p><p><img src="https://pictures.example/b"></p><p>two"#),
+        "{edit}"
+    );
 }
 #[tokio::test]
 async fn editing_a_reply_keeps_its_reference_before_and_after_sync() {

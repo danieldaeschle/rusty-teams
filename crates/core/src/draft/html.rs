@@ -871,6 +871,10 @@ struct SpanLines<'a> {
     mentions: Vec<(usize, usize, MentionInput)>,
     /// The sources of the images kept as an `IMAGE_SLOT` each, `None` when images are dropped.
     images: Option<Vec<String>>,
+    /// The sources of the images an edit shows, an `OBJECT_MARK` each.
+    shown: &'a [String],
+    /// The images of `shown` that have a place, in order.
+    placed: Vec<String>,
     /// Clipboard HTML: colours snap to the Teams palettes or go, as the Teams compose box
     /// pastes them.
     pasted: bool,
@@ -895,6 +899,7 @@ impl SpanLines<'_> {
         // Also decoded from an entity: in the message box these characters stand for something.
         let taken = |character: char| {
             (self.images.is_some() && character == IMAGE_SLOT)
+                || (!self.shown.is_empty() && character == super::OBJECT_MARK)
                 || (self.pasted
                     && (character == super::OBJECT_MARK
                         || character == TABLE_MARK
@@ -1136,6 +1141,15 @@ impl SpanLines<'_> {
                         .get_or_insert_default()
                         .push(hosted_content_url.trim().to_owned());
                 }
+                Span::Image { hosted_content_url } if self.shown.contains(hosted_content_url) => {
+                    if !self.open {
+                        self.start_line(&continue_or_keep(kind), None);
+                    }
+                    if let Some(line) = self.lines.last_mut() {
+                        line.content.push(super::OBJECT_MARK);
+                        self.placed.push(hosted_content_url.clone());
+                    }
+                }
                 Span::CustomEmoji { name, url, .. } => {
                     if let Some(key) = custom_emoji_key(name, url) {
                         self.append(
@@ -1243,11 +1257,33 @@ impl Draft {
         spans: &[Span],
         infos: &[MentionInfo],
     ) -> (Draft, Vec<MentionInput>) {
+        let (draft, mentions, _) = Draft::from_sent_spans(spans, infos, &[]);
+        (draft, mentions)
+    }
+
+    /// A sent message to edit, with an `OBJECT_MARK` where each picture of `shown` stands.
+    /// The last value names the picture of each mark. One that also stands where no mark can, as
+    /// in a table, gets none.
+    pub fn from_sent_spans(
+        spans: &[Span],
+        infos: &[MentionInfo],
+        shown: &[String],
+    ) -> (Draft, Vec<MentionInput>, Vec<String>) {
         let mut builder = SpanLines {
             mention_info: infos,
+            shown,
             ..Default::default()
         };
         builder.walk(spans, &LineKind::Text, &[]);
+        let count =
+            |urls: &[String], url: &String| urls.iter().filter(|other| *other == url).count();
+        let partly = |url: &&String| {
+            builder.placed.contains(url) && count(&builder.placed, url) < count(shown, url)
+        };
+        if shown.iter().any(|url| partly(&url)) {
+            let whole: Vec<String> = shown.iter().filter(|url| !partly(url)).cloned().collect();
+            return Self::from_sent_spans(spans, infos, &whole);
+        }
         let draft = Draft::from_lines(&builder.lines);
         let mentions = builder
             .mentions
@@ -1256,7 +1292,7 @@ impl Draft {
                 input.at_offset(&draft, draft.content_range(line).start + column)
             })
             .collect();
-        (draft.trimmed(), mentions)
+        (draft.trimmed(), mentions, builder.placed)
     }
 
     /// Teams chat HTML.

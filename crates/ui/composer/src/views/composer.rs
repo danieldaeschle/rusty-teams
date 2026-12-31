@@ -75,7 +75,7 @@ use crate::active_locale::{ActiveLocale, follow_placeholder};
 use crate::app_state::{AppEvent, AppState};
 use crate::emoji;
 use crate::i18n::tr;
-pub use crate::outgoing::{EditPreview, MAX_REPLIES, Outgoing, ReplyPreview};
+pub use crate::outgoing::{EditPreview, KeptAttachments, MAX_REPLIES, Outgoing, ReplyPreview};
 #[cfg(test)]
 use crate::remote_image::RemoteImage;
 use crate::theme;
@@ -444,7 +444,7 @@ impl Composer {
             cx.notify();
         });
         let image_observer = cx.observe(&app, |this, _, cx| {
-            if this.link_image_pending(cx) {
+            if this.link_image_pending(cx) || this.missing_pictures(cx).next().is_some() {
                 cx.notify();
             }
         });
@@ -617,9 +617,7 @@ impl Composer {
             cx.emit(ComposerEvent::Edited);
         }
         let value = input.read(cx).value();
-        if submitted_text(event, &value).is_some()
-            || (is_plain_enter(event) && self.has_attachments(cx))
-        {
+        if submitted_text(event, &value).is_some() || (is_plain_enter(event) && self.can_send(cx)) {
             self.submit_current(window, cx);
         }
     }
@@ -1550,6 +1548,11 @@ impl Composer {
         if draft.edit.as_ref().is_some_and(|edit| edit.post) {
             self.begin_post_edit(draft.subject.as_deref(), window, cx);
         }
+        let missing: Vec<_> = self.missing_pictures(cx).collect();
+        if !missing.is_empty() {
+            self.app
+                .update(cx, |state, cx| state.request_images(missing, cx));
+        }
         self.focus(window, cx);
     }
 
@@ -1703,11 +1706,8 @@ impl Composer {
             link_preview: (self.link.shown())
                 .filter(|_| self.editing.is_none())
                 .cloned(),
-            images: if attachments_apply {
-                self.tray.images_in(&image_ids)
-            } else {
-                Vec::new()
-            },
+            // Where nothing can be added these are the pictures the message has already.
+            images: self.tray.images_in(&image_ids),
             files: if attachments_apply {
                 self.tray.outgoing_files()
             } else {
@@ -1739,9 +1739,13 @@ impl Composer {
     }
 
     fn can_send(&self, cx: &App) -> bool {
-        let has_text = !self.is_draft_blank(cx);
+        // Files the message keeps need no text beside them.
+        let has_text =
+            !self.is_draft_blank(cx) || (self.editing.as_ref()).is_some_and(|edit| edit.kept.files);
         if !self.can_add_attachments(cx) {
-            return has_text || self.edits_scheduled_files(cx);
+            return has_text
+                || !self.live_image_ids(cx).is_empty()
+                || self.edits_scheduled_files(cx);
         }
         (has_text || self.has_attachments(cx)) && !self.tray.blocks_send()
     }

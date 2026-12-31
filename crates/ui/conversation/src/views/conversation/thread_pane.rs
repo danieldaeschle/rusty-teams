@@ -1162,6 +1162,7 @@ mod tests {
                         excerpt: String::new(),
                         scheduled: None,
                         post: false,
+                        kept: Default::default(),
                     });
                     composer.set_text("", window, cx);
                     composer.begin_edit(sent, window, cx);
@@ -1191,6 +1192,7 @@ mod tests {
                         excerpt: String::new(),
                         scheduled: None,
                         post: false,
+                        kept: Default::default(),
                     });
                     composer.set_text("", window, cx);
                     composer.set_share_in_main(true, cx);

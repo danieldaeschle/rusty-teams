@@ -28,7 +28,7 @@ use super::super::actions::{
     ToggleUnderline,
 };
 use super::super::attachment_tray::{
-    AccessAction, AltButton, Destination, PreviewImage, inline_preview, render_tray,
+    AccessAction, AltButton, Destination, ItemKind, PreviewImage, inline_preview, render_tray,
 };
 use super::super::format_toolbar::{self};
 use super::super::link_preview::{draft_link, link_preview_card, meeting_join_chip};
@@ -42,6 +42,7 @@ use super::rule::{is_rule_token, render_rule_token};
 use super::table::{SelectTableLine, TableKey, TableLineMenu, is_table_token};
 use super::toolbar;
 use crate::i18n::{platform_keys, tr, tr_with};
+use crate::remote_image::RemoteKind;
 use crate::runtime;
 use crate::scheduled_rows::scheduled_label;
 use crate::theme::{self};
@@ -60,6 +61,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use std::rc::Rc;
+use teams_core::ImageRef;
 use teams_core::{LineKind, LinkPreview, MarkKind, TableEdit};
 
 fn send_divider() -> Div {
@@ -183,6 +185,42 @@ impl Composer {
         }
         cx.notify();
     }
+    /// Teams' own pictures need the sign-in, so they come from the app's picture cache.
+    fn picture(&self, id: u64, cx: &App) -> Option<PreviewImage> {
+        let picture = self.tray.image(id)?;
+        let PreviewImage::Remote(remote) = &picture else {
+            return Some(picture);
+        };
+        if !matches!(remote.kind, RemoteKind::Sent(_)) {
+            return Some(picture);
+        }
+        let entry = self.app.read(cx).directory.image(&remote.url)?;
+        Some(PreviewImage::Sent {
+            path: entry.path.clone(),
+            dimensions: (entry.size).or(Some((remote.width, remote.height))),
+        })
+    }
+
+    /// The pictures of the edited message that are not loaded yet.
+    pub(super) fn missing_pictures<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> impl Iterator<Item = ImageRef> + 'a {
+        let directory = &self.app.read(cx).directory;
+        self.tray
+            .items()
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::Remote(remote)
+                    if matches!(remote.kind, RemoteKind::Sent(_))
+                        && directory.image(&remote.url).is_none() =>
+                {
+                    Some(remote.image_ref())
+                }
+                _ => None,
+            })
+    }
+
     pub(super) fn link_image_pending(&self, cx: &App) -> bool {
         self.link
             .shown()
@@ -617,7 +655,7 @@ impl Render for Composer {
                     .flatten()
                 {
                     let preview = tokens_composer
-                        .read_with(cx, |this, _| this.tray.image(id))
+                        .read_with(cx, |this, cx| this.picture(id, cx))
                         .ok()
                         .flatten();
                     let alt = matches!(preview, Some(PreviewImage::Inline { .. })).then(|| {

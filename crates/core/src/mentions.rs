@@ -309,7 +309,7 @@ fn text_characters(html: &str, positioned: bool) -> Vec<TextChar> {
             offset += close + 1;
             // Match a real inline image to the draft's object boundary. Emoji
             // images must keep the same non-opening boundary as their glyphs.
-            if positioned && name == "img" && !closing {
+            if positioned && matches!(name.as_str(), "img" | "video") && !closing {
                 let emoji =
                     chatsvc::graph_events::attribute(tag, "itemtype").is_some_and(|itemtype| {
                         matches!(

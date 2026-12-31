@@ -107,7 +107,8 @@ fn stored_object(image: &OutgoingImage) -> StoredObject {
     };
     match remote.kind {
         RemoteKind::Gif => StoredObject::Gif(stored),
-        RemoteKind::Sticker => StoredObject::Sticker(stored),
+        // An edit is not stored; its picture would stay a link.
+        RemoteKind::Sticker | RemoteKind::Sent(_) => StoredObject::Sticker(stored),
     }
 }
 
