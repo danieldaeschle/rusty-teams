@@ -232,10 +232,22 @@ fn new_message_and_new_section_sit_next_to_new_chat(cx: &mut TestAppContext) {
     let (mut visual, app) = shell(cx);
     assert_eq!(
         open_menu(&mut visual, "chat-list-new-items"),
-        ["New message", "New section"]
+        ["New message", "New storyline post", "New section"]
     );
     choose(&mut visual, "New message");
     app.read_with(&visual, |state, _| assert!(state.new_chat));
+}
+
+#[gpui_kit::test]
+fn a_new_storyline_post_is_offered_only_to_those_who_may_write_one(cx: &mut TestAppContext) {
+    let (mut visual, app) = shell(cx);
+    app.update(&mut visual, |state, _| {
+        state.storyline_policy.allow_storyline_post = false;
+    });
+    assert_eq!(
+        open_menu(&mut visual, "chat-list-new-items"),
+        ["New message", "New section"]
+    );
 }
 
 #[gpui_kit::test]
