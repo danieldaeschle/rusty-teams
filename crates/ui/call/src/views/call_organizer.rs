@@ -23,7 +23,7 @@ use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::interpretation::open_interpretation_dialog;
-use super::rename_self::{own_name, rename_item};
+use super::rename_self::{edited_mark, own_name, rename_item, spoken_name};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{CallModel, CaptionPosition, Focus, contain_size};
@@ -156,8 +156,7 @@ pub fn lobby_banner(
         .lobby_guests()
         .into_iter()
         .map(|tile| {
-            let name =
-                directory.meeting_name(&tile.mri, &tile.name, tile.renamed, LOBBY_NAME_LIMIT);
+            let name = directory.tagged_name(&tile.mri, &tile.name, LOBBY_NAME_LIMIT);
             (tile.mri.clone(), name)
         })
         .collect();
@@ -968,9 +967,10 @@ pub fn render_focus_stage(
     let call = state.call.as_ref()?;
     let model = &call.model;
     let me = state.directory.me.as_ref();
-    let (name, user_id, speaking, muted, key, caption, hand) = if focus.own {
+    let (name, renamed, user_id, speaking, muted, key, caption, hand) = if focus.own {
         (
             own_name(model, NAME_LIMIT),
+            model.own_renamed.is_some(),
             me.map(|person| person.user_id.clone()),
             model.local_speaking,
             model.muted,
@@ -981,7 +981,8 @@ pub fn render_focus_stage(
     } else {
         let tile = model.tiles.iter().find(|tile| tile.mri == focus.mri)?;
         (
-            (state.directory).meeting_name(&tile.mri, &tile.name, tile.renamed, usize::MAX),
+            tile.name.clone(),
+            tile.renamed,
             tile.user_id.clone(),
             model.tile_speaking(tile),
             tile.muted,
@@ -993,7 +994,7 @@ pub fn render_focus_stage(
     let image: Option<Arc<RenderImage>> =
         call.pictures.live(&key, now).filter(|_| caption.is_none());
     let avatar_only = image.is_none();
-    let spoken = tile_words(&name, caption, muted);
+    let spoken = tile_words(&spoken_name(&name, renamed), caption, muted);
     let (picture_size, picture) = match image {
         Some(image) => {
             let pixels = image.size(0);
@@ -1072,6 +1073,12 @@ pub fn render_focus_stage(
                 .text_size(theme::text_label())
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name.clone())
+                .when(renamed, |plate| {
+                    plate.child(edited_mark(
+                        "call-focus-edited",
+                        theme::white().opacity(0.7),
+                    ))
+                })
                 .when(muted, |plate| {
                     plate.child(icon(IconName::MicOff, 14., theme::red()))
                 }),

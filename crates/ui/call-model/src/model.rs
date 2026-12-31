@@ -1256,12 +1256,13 @@ impl CallModel {
                     tile.limits = entry.limits.clone();
                     if let Some(name) = &entry.renamed {
                         tile.name = name.clone();
-                    } else if tile.name.is_empty()
-                        || (tile.renamed && !entry.display_name.is_empty())
+                        tile.renamed = true;
+                    } else if !entry.display_name.is_empty()
+                        && (tile.name.is_empty() || tile.renamed)
                     {
                         tile.name = entry.display_name.clone();
+                        tile.renamed = false;
                     }
-                    tile.renamed = entry.renamed.is_some();
                     if let Some(old_mri) = old_mri {
                         self.rename_tile_mri(&old_mri, &entry.mri);
                     }

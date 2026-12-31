@@ -1501,6 +1501,7 @@ calls:
     remove_title: "%{name} 님을 모임에서 제거하시겠습니까?"
     rename: "표시 이름 편집"
     rename_invalid: "잘못된 문자"
+    rename_learn_more: "자세히 알아보기"
     rename_label: "표시 이름"
     rename_new: "새 이름"
     rename_note: "원래 이름은 참석 보고서 및 프로필 정보가 표시되는 위치와 같은 다른 곳에 계속 표시됩니다."

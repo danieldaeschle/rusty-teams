@@ -54,7 +54,7 @@ use super::camera_menu::{CameraMenu, MENU_WIDTH};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::interpretation::interpretation_banner;
-use super::rename_self::own_name;
+use super::rename_self::{edited_mark, own_name, spoken_name};
 use super::share_camera::{self, share_camera_page};
 use super::share_panel::share_panel;
 use super::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
@@ -179,6 +179,8 @@ struct TileExtras {
     spotlight: bool,
     pinned: bool,
     fitted: bool,
+    /// The name was changed for this meeting.
+    renamed: bool,
     /// Whose tile it is.
     mri: String,
 }
@@ -190,6 +192,14 @@ impl TileExtras {
 
     fn has_chips(&self) -> bool {
         self.spotlight || self.pinned
+    }
+
+    fn spoken(&self, name: &str) -> String {
+        spoken_name(name, self.renamed)
+    }
+
+    fn edited_mark(&self, color: Hsla) -> Option<impl IntoElement + use<>> {
+        (self.renamed).then(|| edited_mark(format!("edited-{}", self.mri), color))
     }
 
     fn tile_id(&self) -> SharedString {
@@ -501,9 +511,11 @@ fn name_plate(
                         .flex_shrink_0()
                         .max_w(relative(1.))
                         .truncate()
+                        .when(extras.renamed, |name| name.flex_shrink(1.).min_w_0())
                         .debug_selector(|| NAME_PLATE_NAME.into())
                         .child(name.to_owned()),
                 )
+                .children(extras.edited_mark(theme::white().opacity(0.7)))
                 .children(caption.map(|caption| {
                     div()
                         .min_w_0()
@@ -544,7 +556,7 @@ fn video_tile(
 ) -> Stateful<Div> {
     div()
         .id(extras.tile_id())
-        .group_named(tile_words(name, None, muted))
+        .group_named(tile_words(&extras.spoken(name), None, muted))
         .relative()
         .w(px(size.width))
         .h(px(size.height))
@@ -586,7 +598,8 @@ fn tile(
     extras: &TileExtras,
 ) -> Stateful<Div> {
     let badge = mute_badge();
-    let spoken = tile_words(name, caption.as_ref().map(|caption| &*caption.text), muted);
+    let words = caption.as_ref().map(|caption| &*caption.text);
+    let spoken = tile_words(&extras.spoken(name), words, muted);
     let caption = caption.map(Caption::drawn);
     let (below, plate) = if name_fits_below_avatar(size, caption.is_some()) {
         let below = v_flex()
@@ -594,12 +607,14 @@ fn tile(
             .gap(px(2.))
             .max_w(px(size.width - 16.))
             .child(
-                div()
+                h_flex()
                     .max_w_full()
-                    .truncate()
+                    .gap(px(4.))
+                    .items_center()
                     .text_size(theme::text_body())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(name.to_owned()),
+                    .child(div().min_w_0().truncate().child(name.to_owned()))
+                    .children(extras.edited_mark(theme::text_muted())),
             )
             .children(caption);
         (Some(below), None)
@@ -1517,6 +1532,7 @@ pub(super) fn plain_person_tile(
         spotlight: remote.spotlight.is_some(),
         pinned: model.is_pinned(&remote.mri),
         fitted: model.is_fitted(&remote.mri),
+        renamed: remote.renamed,
         mri: remote.mri.clone(),
     };
     person_tile_body(state, model, remote, size, now, &extras)
@@ -1540,7 +1556,7 @@ fn person_tile_body(
         });
     let name = state
         .directory
-        .meeting_name(&remote.mri, &remote.name, remote.renamed, usize::MAX);
+        .tagged_name(&remote.mri, &remote.name, usize::MAX);
     if let Some(image) = video {
         return video_tile(
             size,
@@ -1606,6 +1622,7 @@ pub(super) fn plain_own_tile(
         spotlight: model.own_spotlight.is_some(),
         pinned: model.is_pinned(own_mri),
         fitted: false,
+        renamed: model.own_renamed.is_some(),
         mri: own_mri.to_owned(),
     };
     own_tile_body(state, model, size, now, &extras)

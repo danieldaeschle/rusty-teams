@@ -1501,6 +1501,7 @@ calls:
     remove_title: "%{name} aus der Besprechung entfernen?"
     rename: "Anzeigename bearbeiten"
     rename_invalid: "Ungültiges Zeichen"
+    rename_learn_more: "Weitere Informationen"
     rename_label: "Anzeigename"
     rename_new: "Neuer Name"
     rename_note: "Ihr ursprünglicher Name wird weiterhin an anderer Stelle angezeigt, wie im Anwesenheitsbericht und an Orten, an denen Ihre Profilinformationen angezeigt werden."

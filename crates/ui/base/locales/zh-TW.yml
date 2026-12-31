@@ -1501,6 +1501,7 @@ calls:
     remove_title: "要將 %{name} 從會議中移除嗎？"
     rename: "編輯顯示名稱"
     rename_invalid: "無效的字元"
+    rename_learn_more: "深入了解"
     rename_label: "顯示名稱"
     rename_new: "新名稱"
     rename_note: "您的原始名稱仍會在其他地方顯示，例如出席報告和顯示您個人資料資訊的地方。"

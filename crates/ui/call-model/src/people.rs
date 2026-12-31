@@ -28,7 +28,6 @@ pub struct PersonRow {
 pub struct LobbyRow {
     pub mri: String,
     pub name: String,
-    pub renamed: bool,
     pub user_id: Option<String>,
 }
 
@@ -209,7 +208,6 @@ pub fn people_sections(model: &CallModel) -> PeopleSections {
             TileState::InLobby => lobby.push(LobbyRow {
                 mri: tile.mri.clone(),
                 name: tile.name.clone(),
-                renamed: tile.renamed,
                 user_id: tile.user_id.clone(),
             }),
             TileState::Present | TileState::Invited => {
@@ -531,6 +529,9 @@ mod tests {
         model.apply(renamed(Some("Annie")));
         model.apply(CallUpdate::Roster(vec![entry("8:orgid:ana", "", None)]));
         assert_eq!(model.tiles[0].name, "Annie");
+        model.apply(renamed(None));
+        assert_eq!(model.tiles[0].name, "Ana");
+        assert!(!model.tiles[0].renamed);
     }
 
     #[test]

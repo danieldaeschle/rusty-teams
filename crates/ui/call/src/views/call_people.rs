@@ -24,7 +24,7 @@ use super::camera_menu::MENU_WIDTH;
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::label_reason_dialog::ask_label_reason;
 use super::meeting_options::{EditOptions, meeting_options_body};
-use super::rename_self::{own_name, rename_item};
+use super::rename_self::{edited_mark, own_name, rename_item, spoken_name};
 use super::scroll_edge::with_top_edge;
 use super::widgets::{Corner, corner_badge_at, count_badge, icon};
 use crate::app_state::AppState;
@@ -396,7 +396,7 @@ fn person_row(
     let model = state.call.as_ref().map(|call| &call.model);
     let name = match model.filter(|_| row.own) {
         Some(model) => own_name(model, NAME_LIMIT),
-        None => (state.directory).meeting_name(&row.mri, &row.name, row.renamed, NAME_LIMIT),
+        None => (state.directory).tagged_name(&row.mri, &row.name, NAME_LIMIT),
     };
     let own = row.own;
     let has_menu = !own || model.is_some_and(CallModel::can_rename_self);
@@ -405,7 +405,11 @@ fn person_row(
             "call-people-row-{section}-{}",
             row.mri
         )))
-        .group_named(row_words(&name, subtitle.as_deref(), row))
+        .group_named(row_words(
+            &spoken_name(&name, row.renamed),
+            subtitle.as_deref(),
+            row,
+        ))
         .group(group.clone())
         .w_full()
         .h(px(ROW_HEIGHT))
@@ -425,11 +429,16 @@ fn person_row(
                 .flex_1()
                 .min_w_0()
                 .child(
-                    div()
-                        .truncate()
+                    h_flex()
+                        .gap(px(4.))
+                        .items_center()
                         .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(name.clone()),
+                        .child(div().min_w_0().truncate().child(name.clone()))
+                        .children(row.renamed.then(|| {
+                            let id = format!("call-people-edited-{section}-{}", row.mri);
+                            edited_mark(id, theme::text_muted())
+                        })),
                 )
                 .children(subtitle.map(|text| {
                     div()
@@ -518,12 +527,9 @@ fn lobby_section(
             .children(sections.lobby.iter().map(|guest| {
                 let (admit_app, deny_app) = (app.clone(), app.clone());
                 let (admit_mri, deny_mri) = (guest.mri.clone(), guest.mri.clone());
-                let name = state.directory.meeting_name(
-                    &guest.mri,
-                    &guest.name,
-                    guest.renamed,
-                    NAME_LIMIT,
-                );
+                let name = state
+                    .directory
+                    .tagged_name(&guest.mri, &guest.name, NAME_LIMIT);
                 h_flex()
                     .id(SharedString::from(format!(
                         "call-people-lobby-{}",

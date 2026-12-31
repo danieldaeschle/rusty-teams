@@ -1501,6 +1501,7 @@ calls:
     remove_title: "Đưa %{name} ra khỏi cuộc họp?"
     rename: "Chỉnh sửa tên hiển thị"
     rename_invalid: "Ký tự không hợp lệ"
+    rename_learn_more: "Tìm hiểu thêm"
     rename_label: "Tên hiển thị"
     rename_new: "Tên Mới"
     rename_note: "Tên gốc của bạn sẽ vẫn xuất hiện ở những nơi khác, như báo cáo tình trạng tham dự và nơi hiển thị thông tin hồ sơ của bạn."

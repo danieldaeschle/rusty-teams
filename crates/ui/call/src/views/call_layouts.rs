@@ -19,6 +19,7 @@ use gpui_kit::*;
 use super::avatar::person_avatar;
 use super::call_organizer::render_focus_stage;
 use super::call_view::{own_tile, person_tile, picture_filling};
+use super::rename_self::{edited_mark, spoken_name};
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{
@@ -286,10 +287,7 @@ fn overflow_tile(
     size: TileSize,
     hidden: &[&Tile],
 ) -> AnyElement {
-    let people: Vec<(String, String, Option<String>)> = hidden
-        .iter()
-        .map(|tile| (tile.mri.clone(), tile.name.clone(), tile.user_id.clone()))
-        .collect();
+    let people: Vec<Tile> = hidden.iter().copied().cloned().collect();
     let diameter = (size.height * 0.3).clamp(22., 44.);
     let face = v_flex()
         .w(px(size.width))
@@ -328,13 +326,17 @@ fn overflow_tile(
                 .max_h(px(HIDDEN_LIST_HEIGHT))
                 .overflow_y_scroll()
                 .gap(px(2.))
-                .children(people.iter().map(|(mri, name, user_id)| {
+                .children(people.iter().map(|tile| {
+                    let (mri, name) = (&tile.mri, &tile.name);
                     let app_for_click = app.clone();
                     let popover = popover.clone();
                     let pinned_mri = mri.clone();
                     h_flex()
                         .id(SharedString::from(format!("call-hidden-{mri}")))
-                        .button_named(joined([name.clone(), tr("calls.organizer.pin_for_me")]))
+                        .button_named(joined([
+                            spoken_name(name, tile.renamed),
+                            tr("calls.organizer.pin_for_me"),
+                        ]))
                         .flex_none()
                         .w_full()
                         .px(px(8.))
@@ -346,11 +348,14 @@ fn overflow_tile(
                         .hover(|row| row.bg(theme::row_hover()))
                         .child(person_avatar(
                             &app.read(cx).directory,
-                            user_id.as_deref(),
+                            tile.user_id.as_deref(),
                             name,
                             HIDDEN_AVATAR,
                         ))
-                        .child(div().min_w_0().flex_1().truncate().child(name.clone()))
+                        .child(div().min_w_0().truncate().child(name.clone()))
+                        .children(tile.renamed.then(|| {
+                            edited_mark(format!("call-hidden-edited-{mri}"), theme::text_muted())
+                        }))
                         .on_press(move |_, window, cx| {
                             app_for_click
                                 .update(cx, |state, cx| state.toggle_call_pin(&pinned_mri, cx));

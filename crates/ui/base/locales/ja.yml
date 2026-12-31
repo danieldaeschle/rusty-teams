@@ -1306,6 +1306,7 @@ calls:
     remove_title: "%{name} を会議から削除しますか?"
     rename: "表示名を編集"
     rename_invalid: "無効な文字です。"
+    rename_learn_more: "詳細を表示"
     rename_label: "表示名"
     rename_new: "新しい名前"
     rename_note: "元の名前は引き続き、出席レポートやプロファイル情報が表示される場所など、他の場所に表示されます。"

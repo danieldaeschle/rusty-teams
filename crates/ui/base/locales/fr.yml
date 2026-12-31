@@ -1501,6 +1501,7 @@ calls:
     remove_title: "Retirer %{name} de la réunion ?"
     rename: "Modifier le nom d’affichage"
     rename_invalid: "Caractère non valide"
+    rename_learn_more: "En savoir plus"
     rename_label: "Nom d'affichage"
     rename_new: "Nouveau nom"
     rename_note: "Votre nom d’origine apparaîtra toujours ailleurs, comme dans le rapport de présence et les endroits où vos informations de profil sont affichées."

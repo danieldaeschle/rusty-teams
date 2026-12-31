@@ -116,8 +116,7 @@ pub(super) fn speaker_name_chip(
 ) -> Option<Stateful<Div>> {
     let tile = speaker_tile(model)?;
     speaker_video(state, model, tile, now)?;
-    let name = (state.directory).meeting_name(&tile.mri, &tile.name, tile.renamed, usize::MAX);
-    Some(chip("speaker-name", name))
+    Some(chip("speaker-name", tile.name.clone()))
 }
 
 pub(super) fn speaker_layer(state: &AppState, model: &CallModel, now: Instant) -> AnyElement {
@@ -153,14 +152,11 @@ pub(super) fn speaker_layer(state: &AppState, model: &CallModel, now: Instant) -
                 SPEAKER_AVATAR,
             ))
             .child(
-                read_text(
-                    "speaker-name",
-                    (state.directory).meeting_name(&tile.mri, &tile.name, tile.renamed, usize::MAX),
-                )
-                .max_w_full()
-                .truncate()
-                .text_size(theme::text_label())
-                .font_weight(FontWeight::SEMIBOLD),
+                read_text("speaker-name", tile.name.clone())
+                    .max_w_full()
+                    .truncate()
+                    .text_size(theme::text_label())
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .children(
                 model

@@ -1501,6 +1501,7 @@ calls:
     remove_title: "Odstrániť používateľa %{name} zo schôdze?"
     rename: "Upraviť zobrazované meno"
     rename_invalid: "Neplatný znak"
+    rename_learn_more: "Ďalšie informácie"
     rename_label: "Zobrazované meno"
     rename_new: "Nové meno"
     rename_note: "Váš pôvodný názov sa bude naďalej zobrazovať na inom mieste, napríklad v zostave o účasti a na miestach, kde sa zobrazujú informácie o vašom profile."

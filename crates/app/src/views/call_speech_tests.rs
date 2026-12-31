@@ -3,10 +3,13 @@
 use std::time::Instant;
 
 use app_call::views::call_breakout::toggle_breakout_panel;
+use app_call::views::rename_self::EDITED_MARK;
 use app_call_model::caption_style::{CaptionHeight, CaptionSize};
 use app_call_model::demo::{demo_options, demo_rooms};
 use calling::captions::{CaptionEntry, CaptionIdSource, CaptionState};
-use calling::{CallCommand, CallUpdate, MeetingRole, RaisedHand, Replacement, RosterEntry};
+use calling::{
+    CallCommand, CallUpdate, MeetingCapability, MeetingRole, RaisedHand, Replacement, RosterEntry,
+};
 use gpui_kit::{
     AccessibleAction, AppContext as _, Entity, TestAppContext, VisualTestContext, px, size,
 };
@@ -428,4 +431,44 @@ fn each_copy_button_of_the_meeting_info_says_copied(cx: &mut TestAppContext) {
         let times = said.iter().filter(|text| *text == "Copied").count();
         assert_eq!(times, 1, "{button}: {said:?}");
     }
+}
+
+#[gpui_kit::test]
+fn the_own_name_can_be_changed_when_the_meeting_allows_it(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut call = organized_meeting();
+    call.model.view.hide_me = true;
+    let mut window = CallWindow::open(cx, call, 1700.);
+    let more = "More, You";
+    assert!(nodes(&mut window.visual, "Button", more).is_empty());
+    window.apply(CallUpdate::Capability(MeetingCapability {
+        renaming: true,
+        ..Default::default()
+    }));
+
+    window.click(more);
+    window.click("Edit display name");
+    let note = "Your original name will still appear elsewhere";
+    let texts = read_texts(&mut window);
+    assert!(texts.iter().any(|text| text.starts_with(note)), "{texts:?}");
+
+    window.visual.simulate_input("Annie!");
+    collect(&mut window.visual, None);
+    assert_eq!(window.button("Save")["disabled"], true);
+    window.visual.simulate_keystrokes("enter");
+    assert_eq!(window.commands(), Vec::new());
+
+    window.visual.simulate_keystrokes("backspace");
+    collect(&mut window.visual, None);
+    window.click("Save");
+    assert_eq!(window.commands(), [CallCommand::RenameSelf("Annie".into())]);
+    assert!(nodes(&mut window.visual, "Button", "Save").is_empty());
+
+    assert!(window.visual.debug_bounds(EDITED_MARK).is_none());
+    window.apply(CallUpdate::Roster(vec![RosterEntry {
+        renamed: Some("Annie".into()),
+        ..person(ME, "Me")
+    }]));
+    node(&mut window.visual, "Group", "Annie (You) (Edited)");
+    assert!(window.visual.debug_bounds(EDITED_MARK).is_some());
 }

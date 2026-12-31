@@ -1501,6 +1501,7 @@ calls:
     remove_title: "Usunąć osobę %{name} ze spotkania?"
     rename: "Edytuj nazwę wyświetlaną"
     rename_invalid: "Nieprawidłowy znak"
+    rename_learn_more: "Dowiedz się więcej"
     rename_label: "Nazwa wyświetlana"
     rename_new: "Nowa nazwa"
     rename_note: "Twoje oryginalne imię i nazwisko nadal będzie widoczne w innych miejscach, takich jak raport obecności i miejsca, w których wyświetlane są informacje o Twoim profilu."

@@ -328,16 +328,6 @@ impl Directory {
         }
     }
 
-    /// [`Self::tagged_name`], with Teams' "(Edited)" after a name the person chose for the meeting.
-    pub fn meeting_name(&self, mri: &str, name: &str, renamed: bool, limit: usize) -> String {
-        if !renamed {
-            return self.tagged_name(mri, name, limit);
-        }
-        let name = crate::notice::truncated(name, limit);
-        let edited = app_base::ui_locale::tr("calls.people.edited");
-        self.tagged_name(mri, &format!("{name} ({edited})"), usize::MAX)
-    }
-
     pub fn avatar(&self, user_id: &str) -> Option<&AvatarState> {
         self.avatars.get(user_id)
     }

@@ -1501,6 +1501,7 @@ calls:
     remove_title: "Remove %{name} from the meeting?"
     rename: "Edit display name"
     rename_invalid: "Invalid character"
+    rename_learn_more: "Learn more"
     rename_label: "Display name"
     rename_new: "New Name"
     rename_note: "Your original name will still appear elsewhere, like the attendance report and places where your profile info is shown."

@@ -1501,6 +1501,7 @@ calls:
     remove_title: "要将 %{name} 从会议中移除吗？"
     rename: "编辑显示名称"
     rename_invalid: "无效字符"
+    rename_learn_more: "了解详细信息"
     rename_label: "显示名称"
     rename_new: "新建名称"
     rename_note: "原始名称仍将显示在其他位置，如出勤报告和显示个人资料信息的位置。"

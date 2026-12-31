@@ -1222,9 +1222,11 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             .filter_map(|key| participant[*key].as_str())
             .find_map(MeetingRole::parse)
     };
-    // Reduced updates can omit the properties too.
+    // Reduced updates can omit the details, or only the properties in them.
     let details = &participant["details"];
-    let name_override = if !has_endpoints && details.get("propertyBag").is_none() {
+    let omits_name = participant.get("details").is_none()
+        || !has_endpoints && details.get("propertyBag").is_none();
+    let name_override = if omits_name {
         previous.and_then(|member| member.name_override.clone())
     } else {
         NameOverride::parse(details)
@@ -3149,12 +3151,16 @@ mod tests {
         assert_eq!(roster.name_sequence("8:orgid:ana"), 4);
 
         // A reduced update says nothing about the name.
-        roster.apply(&delta(
-            json!({"8:orgid:ana": {"version": 3, "state": ACTIVE}}),
-        ));
-        assert_eq!(roster.entries()[0].renamed.as_deref(), Some("Annie"));
+        let endpoints = json!({"ep": {"call": {"mediaStreams": []}}});
+        for update in [
+            json!({"version": 3, "state": ACTIVE}),
+            json!({"version": 4, "state": ACTIVE, "endpoints": endpoints}),
+        ] {
+            roster.apply(&delta(json!({ "8:orgid:ana": update })));
+            assert_eq!(roster.entries()[0].renamed.as_deref(), Some("Annie"));
+        }
 
-        for (version, bag) in [(4, named("Ana")), (5, named("")), (6, json!({}))] {
+        for (version, bag) in [(5, named("Ana")), (6, named("")), (7, json!({}))] {
             roster.apply(&ana(version, bag));
             assert_eq!(roster.entries()[0].renamed, None);
         }

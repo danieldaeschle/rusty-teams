@@ -1501,6 +1501,7 @@ calls:
     remove_title: "%{name} toplantıdan çıkarılsın mı?"
     rename: "Görünen adı düzenle"
     rename_invalid: "Geçersiz karakter"
+    rename_learn_more: "Daha fazla bilgi edinin"
     rename_label: "Görünen ad"
     rename_new: "Yeni Ad"
     rename_note: "Özgün adınız katılım raporu ve profil bilgilerinizin gösterildiği yerler gibi başka yerlerde de görünmeye devam eder."

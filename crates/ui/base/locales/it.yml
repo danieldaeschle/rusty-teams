@@ -1501,6 +1501,7 @@ calls:
     remove_title: "Rimuovere %{name} dalla riunione?"
     rename: "Modifica nome visualizzato"
     rename_invalid: "Carattere non valido"
+    rename_learn_more: "Altre informazioni"
     rename_label: "Nome visualizzato"
     rename_new: "Nuovo nome"
     rename_note: "Il tuo nome originale continuerà a comparire in altre parti, come nel report presenze e nei luoghi in cui vengono visualizzate le informazioni del tuo profilo."

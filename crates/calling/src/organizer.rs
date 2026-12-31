@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+use crate::meeting_timer::transaction_failed;
 use crate::roster::{AttendeeLimits, MeetingRole};
 use crate::signaling::{Callee, MEETING_MESSAGE_ID, MeetingTarget, Participant};
 use crate::together::{TOGETHER_BOT_MRI, TOGETHER_STATE};
@@ -273,11 +274,7 @@ pub fn rename_refused(answer: &Value) -> bool {
         .as_array()
         .into_iter()
         .flatten()
-        .any(|info| {
-            info["transactionEnd"]["code"]
-                .as_i64()
-                .is_some_and(|code| code != 0)
-        })
+        .any(transaction_failed)
 }
 
 pub fn spotlight_body(from: Value, sequence_number: u32, mri: &str, own_mri: &str) -> Value {
@@ -826,6 +823,7 @@ mod tests {
             }]})
         };
         assert!(!rename_refused(&answer(0)));
+        assert!(!rename_refused(&answer(200)));
         assert!(rename_refused(&answer(403)));
         assert!(!rename_refused(&json!({})));
     }
