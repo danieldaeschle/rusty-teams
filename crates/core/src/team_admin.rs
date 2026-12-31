@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use chatsvc::{
-    ChannelEdit, ChannelPrivacy, CreateTeamOutcome, DeletedChannel, ExistingChannel,
-    JoinCodeRequest, JoinableTeam, LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, TeamChange,
-    TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy, TeamSettingChange,
-    TeamSettings,
+    ChannelEdit, ChannelEmailAnswer, ChannelEmailSenders, ChannelPrivacy, CreateTeamOutcome,
+    DeletedChannel, ExistingChannel, JoinCodeRequest, JoinableTeam, LeaveTeamOutcome, Mailbox,
+    NewChannel, NewTeam, TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome,
+    TeamPrivacy, TeamSettingChange, TeamSettings,
 };
 use chrono::{Duration, Utc};
 
@@ -434,6 +434,31 @@ impl<R: Remote> SyncEngine<R> {
         }
         let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(())
+    }
+
+    pub async fn channel_email(
+        &self,
+        channel_id: &str,
+        may_create: bool,
+    ) -> Result<ChannelEmailAnswer> {
+        self.folder_source()?
+            .channel_email(channel_id, may_create)
+            .await
+    }
+
+    pub async fn set_channel_email_senders(
+        &self,
+        channel_id: &str,
+        senders: ChannelEmailSenders,
+        domains: &[String],
+    ) -> Result<()> {
+        self.folder_source()?
+            .set_channel_email_senders(channel_id, senders, domains)
+            .await
+    }
+
+    pub async fn remove_channel_email(&self, channel_id: &str) -> Result<()> {
+        self.folder_source()?.remove_channel_email(channel_id).await
     }
 
     pub async fn team_settings(&self, team_id: &str) -> Result<TeamSettings> {

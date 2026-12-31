@@ -81,6 +81,10 @@ pub struct TeamAbout {
     pub people: u32,
     pub role: TeamRole,
     pub archived: bool,
+    /// The team has a mailbox, so its channels can have an email address.
+    pub mailbox: bool,
+    /// May say who can send email to the channels.
+    pub change_email: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -435,6 +439,9 @@ fn parse_about(team: &Value) -> TeamAbout {
             _ => TeamRole::Member,
         },
         archived: flag(team, "isArchived") == Some(true),
+        mailbox: text(team, "smtpAddress").is_some_and(|address| !address.is_empty()),
+        change_email: team["memberRole"].as_i64() == Some(OWNER_ROLE)
+            || team["teamSettings"]["updateConnectors"] == true,
     }
 }
 
@@ -915,6 +922,7 @@ mod tests {
     fn a_team_tells_who_is_in_it_and_who_can_join() {
         let about = parse_about(&json!({
             "description": "Rides",
+            "smtpAddress": "rides@contoso.com",
             "accessType": 3,
             "memberRole": 2,
             "membershipSummary": {
@@ -927,12 +935,17 @@ mod tests {
             people: 10,
             role: TeamRole::Owner,
             archived: false,
+            mailbox: true,
+            change_email: true,
         };
         assert_eq!(about, expected);
         let private = parse_about(&json!({"accessType": 1, "memberRole": 3, "isArchived": true}));
         assert_eq!(private.private, Some(true));
         assert_eq!(private.role, TeamRole::Guest);
         assert!(private.archived);
+        assert!(!private.mailbox && !private.change_email);
+        let member = json!({"memberRole": 1, "teamSettings": {"updateConnectors": true}});
+        assert!(parse_about(&member).change_email);
         assert_eq!(parse_about(&json!({})), TeamAbout::default());
     }
 

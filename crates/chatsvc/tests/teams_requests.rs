@@ -791,6 +791,34 @@ async fn a_deleted_channel_is_restored_as_teams_does() {
 }
 
 #[tokio::test]
+async fn the_email_address_of_a_channel_is_written_as_teams_does() {
+    use chatsvc::ChannelEmailSenders;
+
+    let recorder = Recorder::answering(json!({"errorCode": "NotFound"}));
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let _ = admin.channel_email(CHANNEL, true).await;
+    check("give a channel an email address", &recorder.write());
+    recorder.requests.lock().unwrap().clear();
+    let domains = ["contoso.com".to_owned()];
+    for (fixture, senders) in [
+        (
+            "anyone can send email to a channel",
+            ChannelEmailSenders::Anyone,
+        ),
+        (
+            "some domains can send email to a channel",
+            ChannelEmailSenders::Domains,
+        ),
+    ] {
+        let written = admin.set_channel_email_senders(CHANNEL, senders, &domains);
+        written.await.unwrap();
+        check(fixture, &recorder.only());
+    }
+    admin.remove_channel_email(CHANNEL).await.unwrap();
+    check("remove the email address of a channel", &recorder.only());
+}
+
+#[tokio::test]
 async fn the_settings_of_a_team_are_written_as_teams_does() {
     use chatsvc::{GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange};
 

@@ -7,6 +7,7 @@ use super::app_hooks::pop_out_conversation;
 use super::channel_admin_dialogs::{
     confirm_delete_channel, confirm_leave_channel, open_edit_channel_dialog,
 };
+use super::channel_email_dialog::open_channel_email;
 use super::notifications_dialog::CHANNEL_LEVELS;
 use super::widgets::menu_icon;
 use super::workflows_dialog::open_workflows;
@@ -36,6 +37,10 @@ pub fn channel_menu(
             }
             MenuEntry::Item(ChannelMenuItem::MoveTo) => {
                 popup = move_to_submenu(popup, window, cx, &state, channel_id);
+                continue;
+            }
+            MenuEntry::Item(ChannelMenuItem::CopyLinkAndEmail) => {
+                popup = copy_submenu(popup, window, cx, &state, channel_id);
                 continue;
             }
             MenuEntry::Item(item) => item,
@@ -78,10 +83,11 @@ pub fn channel_menu(
                         ChannelMenuItem::ManageChannel => {
                             state.manage_channel_in_browser(&action_id, cx)
                         }
-                        ChannelMenuItem::CopyLink => state.copy_channel_link(&action_id, cx),
                         ChannelMenuItem::PopOut
                         | ChannelMenuItem::Notifications
                         | ChannelMenuItem::MoveTo
+                        | ChannelMenuItem::CopyLinkAndEmail
+                        | ChannelMenuItem::CopyLink
                         | ChannelMenuItem::EditChannel
                         | ChannelMenuItem::Workflows
                         | ChannelMenuItem::LeaveChannel
@@ -122,6 +128,42 @@ fn move_to_submenu(
     )
 }
 
+fn copy_submenu(
+    popup: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    state: &Entity<AppState>,
+    channel_id: &str,
+) -> PopupMenu {
+    let has_email = state.read(cx).channel_has_email(channel_id);
+    let (state, channel_id) = (state.clone(), channel_id.to_owned());
+    popup.submenu_with_icon(
+        Some(menu_icon(channel_menu_icon(
+            ChannelMenuItem::CopyLinkAndEmail,
+        ))),
+        ChannelMenuItem::CopyLinkAndEmail.label(),
+        window,
+        cx,
+        move |submenu, _, _| {
+            let (link_state, link_id) = (state.clone(), channel_id.clone());
+            let submenu = submenu.item(
+                PopupMenuItem::new(ChannelMenuItem::CopyLink.label()).on_click(move |_, _, cx| {
+                    link_state.update(cx, |state, cx| state.copy_channel_link(&link_id, cx));
+                }),
+            );
+            if !has_email {
+                return submenu;
+            }
+            let (state, channel_id) = (state.clone(), channel_id.clone());
+            submenu.item(PopupMenuItem::new(tr("channel_email.get")).on_click(
+                move |_, window, cx| {
+                    open_channel_email(&state, &channel_id, window, cx);
+                },
+            ))
+        },
+    )
+}
+
 fn channel_menu_icon(item: ChannelMenuItem) -> IconName {
     match item {
         ChannelMenuItem::PopOut => IconName::ExternalLink,
@@ -134,7 +176,7 @@ fn channel_menu_icon(item: ChannelMenuItem) -> IconName {
         ChannelMenuItem::Hide => IconName::EyeOff,
         ChannelMenuItem::EditChannel => IconName::Pencil,
         ChannelMenuItem::ManageChannel => IconName::Settings,
-        ChannelMenuItem::CopyLink => IconName::Link,
+        ChannelMenuItem::CopyLinkAndEmail | ChannelMenuItem::CopyLink => IconName::Link,
         ChannelMenuItem::Workflows => IconName::Zap,
         ChannelMenuItem::LeaveChannel => IconName::LogOut,
         ChannelMenuItem::DeleteChannel => IconName::Trash,

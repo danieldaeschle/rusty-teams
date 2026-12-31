@@ -20,6 +20,8 @@ pub enum ChannelMenuItem {
     Hide,
     EditChannel,
     ManageChannel,
+    /// A submenu with the link and, where the channel can have one, the email address.
+    CopyLinkAndEmail,
     CopyLink,
     Workflows,
     LeaveChannel,
@@ -64,6 +66,9 @@ impl ChannelMenuItem {
             ChannelMenuItem::Hide => app_base::ui_locale::tr("state.channel.hide"),
             ChannelMenuItem::EditChannel => app_base::ui_locale::tr("state.channel.edit"),
             ChannelMenuItem::ManageChannel => app_base::ui_locale::tr("state.channel.manage"),
+            ChannelMenuItem::CopyLinkAndEmail => {
+                app_base::ui_locale::tr("channel_email.copy_link_and_email")
+            }
             ChannelMenuItem::CopyLink => app_base::ui_locale::tr("common.copy_link"),
             ChannelMenuItem::Workflows => app_base::ui_locale::tr("workflows_dialog.title"),
             ChannelMenuItem::LeaveChannel => app_base::ui_locale::tr("state.channel.leave"),
@@ -159,7 +164,7 @@ pub fn channel_menu_entries(state: ChannelMenuState) -> Vec<MenuEntry<ChannelMen
     }
     entries.extend([
         MenuEntry::Item(ChannelMenuItem::ManageChannel),
-        MenuEntry::Item(ChannelMenuItem::CopyLink),
+        MenuEntry::Item(ChannelMenuItem::CopyLinkAndEmail),
     ]);
     if state.workflows {
         entries.push(MenuEntry::Item(ChannelMenuItem::Workflows));
@@ -636,7 +641,7 @@ mod tests {
                 "Hide",
                 "-",
                 "Manage channel",
-                "Copy link"
+                "Copy link and email"
             ]
         );
         let hidden_pinned = channel_menu_entries(ChannelMenuState {
@@ -652,7 +657,7 @@ mod tests {
                 "Show",
                 "-",
                 "Manage channel",
-                "Copy link"
+                "Copy link and email"
             ]
         );
     }
@@ -665,7 +670,7 @@ mod tests {
         });
         assert_eq!(
             channel_labels(&entries).split_off(4),
-            ["Manage channel", "Copy link", "Workflows"]
+            ["Manage channel", "Copy link and email", "Workflows"]
         );
     }
 
@@ -756,7 +761,7 @@ mod tests {
                 "-",
                 "Edit channel",
                 "Manage channel",
-                "Copy link",
+                "Copy link and email",
                 "-",
                 "Leave channel",
                 "Delete channel"

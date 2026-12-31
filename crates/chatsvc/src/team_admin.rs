@@ -711,6 +711,13 @@ impl<T: CsaTransport> TeamAdmin<T> {
         )
     }
 
+    pub(crate) fn channels_url(&self, path: &str) -> String {
+        format!(
+            "https://teams.cloud.microsoft/api/mt/{}/beta/channels/{path}",
+            self.region
+        )
+    }
+
     /// Adds them as members. The answer counts the people Teams did not take.
     pub async fn add_team_members(
         &self,

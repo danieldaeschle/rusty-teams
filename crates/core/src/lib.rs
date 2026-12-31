@@ -190,10 +190,10 @@ pub use chatsvc::{
     StatusNote, WindowDirection, WorkLocation, WorkLocationKind, WorkLocationSource, note_parts,
 };
 pub use chatsvc::{
-    ChannelPrivacy, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinRefusal, JoinableTeam,
-    JoinedByCode, LeaveTeamOutcome, MessagingPolicy, RecordingPolicy, SafeLinksPolicy,
-    StorylinePolicy, TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy,
-    link_needs_check,
+    ChannelEmail, ChannelEmailAnswer, ChannelEmailProblem, ChannelEmailSenders, ChannelPrivacy,
+    ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinRefusal, JoinableTeam, JoinedByCode,
+    LeaveTeamOutcome, MessagingPolicy, RecordingPolicy, SafeLinksPolicy, StorylinePolicy,
+    TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
 };
 pub use chatsvc::{
     DialogLength, MANAGE_WORKFLOWS_URL, WORKFLOWS_APPS, WorkflowPlace, WorkflowTemplate,
