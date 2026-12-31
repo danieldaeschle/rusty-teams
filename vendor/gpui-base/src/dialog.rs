@@ -6,7 +6,7 @@ use std::{
 
 use gpui::{
     AnyElement, App, ClickEvent, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    MouseButton, ParentElement, Pixels, RenderOnce, Role, SharedString,
+    MouseButton, NoAction, ParentElement, Pixels, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled, Window, anchored, deferred, div,
     point, prelude::FluentBuilder as _, px,
 };
@@ -106,6 +106,8 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
         KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
+        // Enter on a focused button presses that button instead.
+        KeyBinding::new("enter", NoAction {}, Some("Dialog > Button")),
     ]);
 }
 

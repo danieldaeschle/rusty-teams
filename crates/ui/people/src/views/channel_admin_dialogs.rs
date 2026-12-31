@@ -269,6 +269,8 @@ impl EditChannelForm {
             .bg(theme::surface_raised())
             .when(enabled, |card| {
                 card.cursor_pointer()
+                    // Enter chooses the card, not "Save".
+                    .key_context("Button")
                     .focusable()
                     .tab_stop(true)
                     .focus_visible(|card| card.border_color(theme::text()))

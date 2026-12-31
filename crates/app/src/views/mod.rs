@@ -42,6 +42,8 @@ mod contacts_tests;
 #[cfg(test)]
 mod create_channel_dialog_tests;
 #[cfg(test)]
+mod dialog_enter_tests;
+#[cfg(test)]
 mod dialog_speech_tests;
 #[cfg(test)]
 mod downloads_speech_tests;
