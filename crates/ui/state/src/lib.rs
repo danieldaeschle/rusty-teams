@@ -38,6 +38,7 @@ pub mod demo_profiles;
 pub mod directory_stills;
 pub mod documents;
 pub mod download_actions;
+pub mod download_news;
 pub mod draft_sync;
 pub mod emoji;
 pub mod external_browser;
