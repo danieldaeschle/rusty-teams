@@ -1644,6 +1644,8 @@ calendar:
     previous_day: Vai al giorno precedente
     previous_week: Vai alla settimana precedente
     previous_month: Vai al mese precedente
+    collapse_all_day: "Comprimi la sezione di tutti gli eventi del giorno"
+    expand_all_day: "Espandi la sezione di tutti gli eventi del giorno"
     next_day: Vai al giorno successivo
     next_week: Vai alla settimana successiva
     next_month: Vai al mese successivo

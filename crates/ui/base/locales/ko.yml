@@ -1644,6 +1644,8 @@ calendar:
     previous_day: "이전 일로 이동"
     previous_week: "이전 주로 이동"
     previous_month: "이전 달로 이동"
+    collapse_all_day: "모든 하루 이벤트 섹션 축소"
+    expand_all_day: "모든 하루 이벤트 섹션 확장"
     next_day: "다음 일로 이동"
     next_week: "다음 주로 이동"
     next_month: "다음 달로 이동"

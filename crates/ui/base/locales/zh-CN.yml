@@ -1644,6 +1644,8 @@ calendar:
     previous_day: 转到前一天
     previous_week: 转到上一周
     previous_month: 转到上个月
+    collapse_all_day: "折叠全天事件部分"
+    expand_all_day: "展开全天事件部分"
     next_day: 转到后一天
     next_week: 转到下一周
     next_month: 转到下个月

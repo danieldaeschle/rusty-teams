@@ -1457,6 +1457,8 @@ calendar:
     previous_day: 前の日に移動
     previous_week: 前の週に移動
     previous_month: 前の月に移動
+    collapse_all_day: "全日イベントのセクションを折り畳む"
+    expand_all_day: "全日イベントのセクションを展開する"
     next_day: 次の日に移動
     next_week: 次の週に移動
     next_month: 次の月に移動

@@ -1644,6 +1644,8 @@ calendar:
     previous_day: Önceki güne git
     previous_week: Önceki haftaya git
     previous_month: Önceki aya git
+    collapse_all_day: "Tüm gün etkinlikleri bölümünü daralt"
+    expand_all_day: "Tüm gün etkinlikleri bölümünü genişlet"
     next_day: Sonraki güne git
     next_week: Sonraki haftaya git
     next_month: Sonraki aya git

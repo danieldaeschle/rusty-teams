@@ -1644,6 +1644,8 @@ calendar:
     previous_day: Go to previous day
     previous_week: Go to previous week
     previous_month: Go to previous month
+    collapse_all_day: "Collapse all day events section"
+    expand_all_day: "Expand all day events section"
     next_day: Go to next day
     next_week: Go to next week
     next_month: Go to next month

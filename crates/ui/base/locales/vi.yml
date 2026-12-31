@@ -1644,6 +1644,8 @@ calendar:
     previous_day: "Đến ngày trước"
     previous_week: "Đến tuần trước"
     previous_month: "Đến tháng trước"
+    collapse_all_day: "Thu gọn phần sự kiện cả ngày"
+    expand_all_day: "Bung rộng phần sự kiện cả ngày"
     next_day: "Đến ngày sau"
     next_week: "Đến tuần sau"
     next_month: "Đến tháng sau"

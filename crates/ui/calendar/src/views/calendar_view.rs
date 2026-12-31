@@ -69,6 +69,9 @@ const UNIT_GUTTER_WIDTH: f32 = 60.;
 const HEADER_HEIGHT: f32 = 52.;
 const DAY_HEADER_HEIGHT: f32 = 56.;
 const ALL_DAY_HEIGHT: f32 = 26.;
+/// As in Teams: with more lines the row shows four and a half and scrolls, until it is opened.
+const ALL_DAY_LINES: usize = 4;
+const ALL_DAY_SHOWN: f32 = 4.5;
 const BLOCK_GAP: f32 = 2.;
 /// Right of the meetings of a day, so that another one can start at the same time, as in Teams.
 const FREE_STRIP: f32 = 14.;
@@ -300,6 +303,7 @@ pub struct CalendarView {
     event_drag: Option<EventDrag>,
     /// A held left press on a bar of the all-day row.
     all_day_drag: Option<AllDayDrag>,
+    all_day_open: bool,
     /// The release that ends a drag must not also open the meeting.
     dragged: bool,
     /// Where the last frame put the user's own day columns.
@@ -359,6 +363,7 @@ impl CalendarView {
             focus_handle: cx.focus_handle(),
             event_drag: None,
             all_day_drag: None,
+            all_day_open: false,
             dragged: false,
             day_columns: Rc::default(),
             grid_focus: cx.focus_handle(),
@@ -1379,6 +1384,24 @@ impl CalendarView {
         -f32::from(scroll_offset(&self.panel_scroll).x)
     }
 
+    fn all_day_toggle(&self, cx: &Context<Self>) -> Button {
+        let (icon, label) = match self.all_day_open {
+            true => (IconName::ChevronUp, "calendar.view.collapse_all_day"),
+            false => (IconName::ChevronDown, "calendar.view.expand_all_day"),
+        };
+        Button::new("calendar-all-day-toggle")
+            .debug_selector(|| "calendar-all-day-toggle".into())
+            .xsmall()
+            .ghost()
+            .icon(icon)
+            .tooltip(tr(label))
+            .accessibility_label(tr(label))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.all_day_open = !this.all_day_open;
+                cx.notify();
+            }))
+    }
+
     fn all_day_row(
         &self,
         panels: &[Panel],
@@ -1420,6 +1443,10 @@ impl CalendarView {
         let chip_height = ALL_DAY_HEIGHT - 2. * BLOCK_GAP;
         let pitch = chip_height + BLOCK_GAP;
         let height = BLOCK_GAP + lanes as f32 * pitch;
+        let shown = match lanes > ALL_DAY_LINES && !self.all_day_open {
+            true => BLOCK_GAP + ALL_DAY_SHOWN * pitch,
+            false => height,
+        };
         let row_view = cx.entity().downgrade();
         h_flex()
             .id("calendar-all-day-row")
@@ -1428,7 +1455,16 @@ impl CalendarView {
             .border_b_1()
             .border_color(theme::border())
             .child(div().w(px(gutter)).flex_none())
-            .children(
+            .child(
+                div()
+                    .id("calendar-all-day-lines")
+                    .debug_selector(|| "calendar-all-day-lines".into())
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(shown))
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .child(h_flex().w_full().children(
                 panels
                     .iter()
                     .zip(&bars)
@@ -1637,8 +1673,16 @@ impl CalendarView {
                                 .children(preview),
                         )
                     }),
+            )))
+            .child(
+                self.pinned_gutter(gutter)
+                    .flex()
+                    .justify_center()
+                    .pt(px(BLOCK_GAP))
+                    .when(lanes > ALL_DAY_LINES, |gutter| {
+                        gutter.child(self.all_day_toggle(cx))
+                    }),
             )
-            .child(self.pinned_gutter(gutter))
             .on_mouse_up(MouseButton::Left, {
                 let view = row_view.clone();
                 move |event: &MouseUpEvent, window, cx| {
@@ -3670,6 +3714,44 @@ mod tests {
                 asks
             );
         }
+    }
+
+    #[gpui_kit::test]
+    fn many_all_day_events_are_folded_until_the_row_is_opened(cx: &mut TestAppContext) {
+        let (window, view) = open_calendar(cx);
+        let calendar = view.read_with(cx, |view, _| view.calendar.clone());
+        calendar.update(cx, |state, cx| state.open_calendar(cx));
+        cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(window, cx);
+        let height = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let row = cx.debug_bounds("calendar-all-day-lines").unwrap();
+            f32::from(row.size.height)
+        };
+        height(&mut visual);
+        assert!(visual.debug_bounds("calendar-all-day-toggle").is_none());
+        calendar.update(&mut visual, |state, cx| {
+            let events = &mut state.calendar_week.events;
+            let away = events
+                .iter()
+                .find(|event| event.subject == "Lena Brandt away");
+            let away = away.unwrap().clone();
+            events.extend((0..9).map(|index| CalendarEvent {
+                object_id: format!("away-{index}"),
+                ..away.clone()
+            }));
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let folded = height(&mut visual);
+        let toggle = visual.debug_bounds("calendar-all-day-toggle").unwrap();
+        visual.simulate_click(toggle.center(), Modifiers::default());
+        let open = height(&mut visual);
+        assert!(folded < 5. * super::ALL_DAY_HEIGHT, "{folded}");
+        assert!(open > 9. * (super::ALL_DAY_HEIGHT - 4.), "{open}");
+        let toggle = visual.debug_bounds("calendar-all-day-toggle").unwrap();
+        visual.simulate_click(toggle.center(), Modifiers::default());
+        assert_eq!(height(&mut visual), folded);
     }
 
     #[gpui_kit::test]

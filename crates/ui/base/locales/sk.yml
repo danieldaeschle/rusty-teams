@@ -1644,6 +1644,8 @@ calendar:
     previous_day: Prejsť na predchádzajúci deň
     previous_week: Prejsť na predchádzajúci týždeň
     previous_month: Prejsť na predchádzajúci mesiac
+    collapse_all_day: "Zbaliť časť všetkých udalostí počas dňa"
+    expand_all_day: "Rozbaliť časť všetkých udalostí počas dňa"
     next_day: Prejsť na nasledujúci deň
     next_week: Prejsť na nasledujúci týždeň
     next_month: Prejsť na nasledujúci mesiac
