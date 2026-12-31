@@ -2186,6 +2186,7 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::ParticipantPropertiesStatus(body)) => {
+            s.rename_request = None;
             if rename_refused(&body) {
                 timeline.record("rename refused", "");
                 control.send(CallUpdate::Notice(RENAME_FAILED_NOTICE.into()));

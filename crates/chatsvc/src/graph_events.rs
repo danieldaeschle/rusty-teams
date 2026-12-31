@@ -13,7 +13,9 @@ const CHAT_RENAMED_TYPE: &str = "#microsoft.graph.chatRenamedEventMessageDetail"
 const APP_REMOVED_TYPE: &str = "#microsoft.graph.teamsAppRemovedEventMessageDetail";
 const MESSAGE_PINNED_TYPE: &str = "#microsoft.graph.messagePinnedEventMessageDetail";
 const MESSAGE_UNPINNED_TYPE: &str = "#microsoft.graph.messageUnpinnedEventMessageDetail";
-/// Graph has no type for these three.
+const NAMES_CHANGED_TYPE: &str = "membersChangedTheirNames";
+const NAMES_RESTORED_TYPE: &str = "originalNamesRestored";
+/// Graph has no type for these five.
 const PICTURE_CHANGED_TYPE: &str = "chatPictureChanged";
 const RETENTION_DELETED_TYPE: &str = "retentionDeleted";
 const EARLIER_HIDDEN_TYPE: &str = "earlierMessagesHidden";
@@ -48,6 +50,10 @@ pub fn event_detail(
         "ThreadActivity/RetentionDeleted" => Some(json!({"@odata.type": RETENTION_DELETED_TYPE})),
         "ThreadActivity/PartialHistoryShared" => Some(json!({"@odata.type": EARLIER_HIDDEN_TYPE})),
         "ThreadActivity/MemberLeft" => left_detail(content),
+        "ThreadActivity/MemberRenamed" => names_changed_detail(content),
+        "ThreadActivity/OriginalDisplayNamesRestored" => {
+            Some(json!({"@odata.type": NAMES_RESTORED_TYPE}))
+        }
         "ThreadActivity/TopicUpdate" if !conversation_id.starts_with(MEETING_CHAT_PREFIX) => {
             Some(json!({
                 "@odata.type": CHAT_RENAMED_TYPE,
@@ -239,6 +245,32 @@ fn left_detail(content: &str) -> Option<Value> {
             "members": members,
             "initiator": user(detail["initiator"].as_str()),
         })
+    })
+}
+
+/// Who took another name for a meeting. A member goes by the name from before, when that was not
+/// the own one either.
+fn names_changed_detail(content: &str) -> Option<Value> {
+    let detail: Value = serde_json::from_str(content).ok()?;
+    let named = |member: &Value, key: &str| {
+        let name = member[key].as_str()?.trim();
+        (!name.is_empty()).then(|| name.to_owned())
+    };
+    let changed = detail["members"].as_array()?;
+    let members: Vec<Value> = changed
+        .iter()
+        .filter_map(|member| {
+            let id = user_id(member["id"].as_str()?);
+            Some(json!({"id": id, "displayName": named(member, "priorDisplayNameOverride")}))
+        })
+        .collect();
+    let new_name = match changed.as_slice() {
+        [] => return None,
+        [only] => Some(named(only, "displayNameOverride")?),
+        _ => None,
+    };
+    (members.len() == changed.len()).then(|| {
+        json!({"@odata.type": NAMES_CHANGED_TYPE, "members": members, "newDisplayName": new_name})
     })
 }
 
