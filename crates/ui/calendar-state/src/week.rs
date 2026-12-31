@@ -859,10 +859,7 @@ impl CalendarState {
                 }
                 state.calendar_week.loading = false;
                 let (mut fresh, failures, failed_google, home) = loaded;
-                let mut previous_sources = std::mem::take(&mut state.calendar_week.source_events);
-                previous_sources.append(&mut state.calendar_week.restored_events);
-                let accounts = state.calendar_accounts();
-                previous_sources.retain(|event| !is_unticked(&accounts, event));
+                let previous_sources = state.take_previous_events();
                 retain_peek_details(&previous_sources, &mut fresh);
                 let restored =
                     failed_source_events(&previous_sources, &fresh, &failures, &failed_google);
@@ -951,6 +948,16 @@ pub(crate) fn cached_events(
 }
 
 impl CalendarState {
+    /// The events of the last load, without those of a calendar that was turned off since. Own
+    /// calendars that are only hidden keep theirs.
+    fn take_previous_events(&mut self) -> Vec<CalendarEvent> {
+        let mut events = std::mem::take(&mut self.calendar_week.source_events);
+        events.append(&mut self.calendar_week.restored_events);
+        let accounts = store::load_calendar_accounts(&self.store);
+        events.retain(|event| !is_unticked(&accounts, event));
+        events
+    }
+
     pub(crate) fn save_calendar_cache(&self) {
         let Some((from, to)) = self.calendar_week.range else {
             return;
@@ -2238,6 +2245,41 @@ mod tests {
         assert!(!unticked("account", "new", CalendarSource::CalDav));
         assert!(!unticked("other", "off", CalendarSource::CalDav));
         assert!(!unticked("account", "off", CalendarSource::Outlook));
+    }
+
+    #[gpui_kit::test]
+    fn hidden_own_calendars_keep_their_events_for_a_failed_load(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let calendar = |id: &str, selected| store::GoogleCalendarInfo {
+            id: id.into(),
+            summary: id.into(),
+            selected,
+            primary: false,
+        };
+        let mut accounts = store::load_calendar_accounts(&store);
+        accounts.google_accounts = vec![store::GoogleAccount {
+            id: "account".into(),
+            email: String::new(),
+            calendars: vec![calendar("on", true), calendar("off", false)],
+            tokens: Default::default(),
+        }];
+        store::save_calendar_accounts(&store, &accounts).unwrap();
+        let (_app, state) = calendar_with(store, Mode::default(), cx);
+        let in_calendar = |calendar: &str| CalendarEvent {
+            account_id: Some("account".into()),
+            calendar_id: Some(calendar.into()),
+            ..event(calendar, CalendarSource::Google, 9)
+        };
+        let kept = state.update(cx, |state, cx| {
+            state.calendar_week.source_events = vec![in_calendar("on")];
+            state.calendar_week.restored_events = vec![in_calendar("off")];
+            state.hide_own_calendars(cx);
+            assert!(!state.own_calendars_shown());
+            state.take_previous_events()
+        });
+        let kept: Vec<_> = kept.iter().map(|event| event.object_id.as_str()).collect();
+        assert_eq!(kept, ["on"]);
     }
 
     #[test]
