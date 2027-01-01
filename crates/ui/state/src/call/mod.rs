@@ -23,6 +23,7 @@ pub(crate) mod meeting_switch;
 pub mod merge;
 pub mod outlook_reminders;
 pub mod people_actions;
+pub mod planned_rooms;
 pub mod prejoin;
 pub mod record_load;
 pub mod reminder;
@@ -81,6 +82,7 @@ pub use model::{
 };
 pub use options_dialog::OptionsDialog;
 pub use people::{PeopleSections, PersonRow, is_meeting_name, people_count, people_sections};
+pub use planned_rooms::{InvitedPeople, planned_rooms_target};
 pub use prejoin::{AudioChoice, JoinOptions, PendingJoin, load_join_options};
 pub use preview::CameraPreview;
 pub use record_rights::{RecordBlock, RecordFeature};
