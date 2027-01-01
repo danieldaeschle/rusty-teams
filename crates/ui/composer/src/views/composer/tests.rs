@@ -806,6 +806,28 @@ mod keys {
     }
 
     #[gpui_kit::test]
+    fn a_general_channel_tells_how_many_people_read_it_when_its_team_asks_for_that(
+        cx: &mut TestAppContext,
+    ) {
+        const GENERAL: &str = "demo-channel-2-1";
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.app.update(cx, |state, _| {
+                    state.warning_channels = [(GENERAL.to_owned(), 11)].into();
+                });
+                composer.set_conversation("demo-channel-2-2", window, cx);
+                assert_eq!(composer.announced_audience(cx), None);
+                composer.set_conversation(GENERAL, window, cx);
+                assert_eq!(composer.announced_audience(cx), Some(11));
+                composer.set_conversation_thread(GENERAL, Some("1"), window, cx);
+                assert_eq!(composer.announced_audience(cx), Some(11), "in a reply");
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn a_rewritten_text_keeps_the_mentions_it_still_names(cx: &mut TestAppContext) {
         let mut typist = typist(cx);
         let draft = app_widgets::views::proposal_parts::sample_entry(

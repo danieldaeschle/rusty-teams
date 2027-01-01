@@ -16,6 +16,7 @@ const OWNER_ROLE: i64 = 2;
 const GUEST_ROLE: i64 = 3;
 const PUBLIC_TEAM: i64 = 3;
 const PRIVATE_CHANNEL: i64 = 1;
+const ANYONE_WITH_WARNING: i64 = 1;
 const OWNERS_POST: i64 = 2;
 const MODERATORS_POST: i64 = 1;
 const ALL_BUT_GUESTS_POST: i64 = 2;
@@ -89,6 +90,8 @@ pub struct TeamAbout {
     pub owned_shared_channels: Vec<String>,
     /// The channels where the user answers posts whose replies are limited.
     pub moderated_channels: Vec<String>,
+    /// The General channel, when the team tells how many people a post there reaches.
+    pub warning_channel: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -525,6 +528,9 @@ fn parse_about(team: &Value) -> TeamAbout {
             .filter(|channel| moderates(team, channel))
             .filter_map(|channel| text(channel, "id"))
             .collect(),
+        warning_channel: (team["teamSettings"]["generalChannelPosting"] == ANYONE_WITH_WARNING)
+            .then(|| text(team, "id"))
+            .flatten(),
     }
 }
 
@@ -568,7 +574,7 @@ fn parse_channel_settings_snapshot(
                     None | Some(Value::Null) => crate::GeneralChannelPosting::AnyonePost,
                     Some(value) => match value.as_i64()? {
                         0 => crate::GeneralChannelPosting::AnyonePost,
-                        1 => crate::GeneralChannelPosting::AnyoneWithWarning,
+                        ANYONE_WITH_WARNING => crate::GeneralChannelPosting::AnyoneWithWarning,
                         OWNERS_POST => crate::GeneralChannelPosting::OwnersPost,
                         _ => return None,
                     },
@@ -1138,6 +1144,8 @@ mod tests {
     #[test]
     fn a_team_tells_who_is_in_it_and_who_can_join() {
         let about = parse_about(&json!({
+            "id": "19:general",
+            "teamSettings": {"generalChannelPosting": 1},
             "description": "Rides",
             "smtpAddress": "rides@contoso.com",
             "accessType": 3,
@@ -1161,6 +1169,7 @@ mod tests {
             change_email: true,
             owned_shared_channels: vec!["19:mine".into()],
             moderated_channels: vec!["19:general".into(), "19:mine".into()],
+            warning_channel: Some("19:general".into()),
         };
         assert_eq!(about, expected);
         let private = parse_about(&json!({"accessType": 1, "memberRole": 3, "isArchived": true}));
@@ -1171,6 +1180,11 @@ mod tests {
         let member = json!({"memberRole": 1, "teamSettings": {"updateConnectors": true}});
         assert!(parse_about(&member).change_email);
         assert_eq!(parse_about(&json!({})), TeamAbout::default());
+        for posting in [0, 2] {
+            let settings = json!({"generalChannelPosting": posting});
+            let team = json!({"id": "19:general", "teamSettings": settings});
+            assert_eq!(parse_about(&team).warning_channel, None);
+        }
     }
 
     #[test]
