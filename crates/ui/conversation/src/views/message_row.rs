@@ -340,12 +340,26 @@ pub(super) fn day_separator(label: &str) -> Div {
     separator_pill(label, theme::row_hover(), theme::text_muted())
 }
 
+/// The "New" line: a line of the accent color across the conversation with the label in the
+/// middle, as Teams draws its "Last read" line above the first message that was not read.
 pub(super) fn new_marker() -> Div {
-    separator_pill(
-        &tr("message_row.new"),
-        theme::mention_background(false),
-        theme::accent_text(),
-    )
+    let line = || div().flex_1().h(px(1.)).bg(theme::accent());
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(12.))
+        .mt(px(12.))
+        .mb(px(6.))
+        .child(line())
+        .child(
+            div()
+                .flex_none()
+                .text_size(theme::text_caption())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::accent_text())
+                .child(tr("message_row.new")),
+        )
+        .child(line())
 }
 
 /// What stands in place of a message that is gone.
