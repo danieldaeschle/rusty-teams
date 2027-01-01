@@ -2353,6 +2353,8 @@ video_viewer:
   replay: "Replay (Space)"
   mute: "Mute (M)"
   unmute: "Unmute (M)"
+  speed: "Playback speed (Alt+Z slower, Alt+X faster)"
+  speed_now: "Playback speed: %{speed}"
   failed: "Could not play the video: %{detail}"
 group_picture:
   change_picture: Change picture

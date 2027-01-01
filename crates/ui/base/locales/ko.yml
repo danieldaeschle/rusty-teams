@@ -2353,6 +2353,8 @@ video_viewer:
   replay: "다시 재생(스페이스바)"
   mute: "음소거(M)"
   unmute: "음소거 해제(M)"
+  speed: "재생 속도(Alt+Z 느리게, Alt+X 빠르게)"
+  speed_now: "재생 속도: %{speed}"
   failed: "동영상을 재생하지 못했습니다: %{detail}"
 group_picture:
   change_picture: "사진 변경"

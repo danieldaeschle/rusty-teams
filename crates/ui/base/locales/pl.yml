@@ -2353,6 +2353,8 @@ video_viewer:
   replay: "Odtwórz ponownie (Spacja)"
   mute: "Wycisz (M)"
   unmute: "Wyłącz wyciszenie (M)"
+  speed: "Szybkość odtwarzania (Alt+Z wolniej, Alt+X szybciej)"
+  speed_now: "Szybkość odtwarzania: %{speed}"
   failed: "Nie udało się odtworzyć wideo: %{detail}"
 group_picture:
   change_picture: Zmień obraz

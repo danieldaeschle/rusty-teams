@@ -2054,6 +2054,8 @@ video_viewer:
   replay: "もう一度再生 (Space)"
   mute: "ミュート (M)"
   unmute: "ミュート解除 (M)"
+  speed: "再生速度 (Alt+Z で遅く、Alt+X で速く)"
+  speed_now: "再生速度: %{speed}"
   failed: "ビデオを再生できませんでした: %{detail}"
 group_picture:
   change_picture: 画像を変更

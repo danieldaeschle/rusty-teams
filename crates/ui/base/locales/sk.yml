@@ -2353,6 +2353,8 @@ video_viewer:
   replay: "Prehrať znova (medzerník)"
   mute: "Stlmiť (M)"
   unmute: "Zapnúť zvuk (M)"
+  speed: "Rýchlosť prehrávania (Alt+Z pomalšie, Alt+X rýchlejšie)"
+  speed_now: "Rýchlosť prehrávania: %{speed}"
   failed: "Video sa nepodarilo prehrať: %{detail}"
 group_picture:
   change_picture: Zmeniť obrázok
