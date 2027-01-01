@@ -156,6 +156,23 @@ fn lanes(session: &Session) -> Lanes {
     std::array::from_fn(|_| PersonalCookieTransport::new(&session.with_independent_page_queue()))
 }
 
+/// What runs beside the passes, each on its own connection for as long as the session lasts. A new
+/// connection counts as a use of the page, and one every 30 seconds would keep the page from ever
+/// getting light ([`session::ParkClock`]).
+struct Beside {
+    activity: Session,
+    names: Session,
+}
+
+impl Beside {
+    fn new(session: &Session) -> Self {
+        Beside {
+            activity: session.with_independent_page_queue(),
+            names: session.with_independent_page_queue(),
+        }
+    }
+}
+
 /// Runs `fetch` for every chat, [`LANES`] at a time, started in the order of `chat_ids`. Each takes
 /// a lane that is free, so a slow request holds up only its own.
 fn on_lanes<'a, L: Sync, T, F>(
@@ -366,6 +383,7 @@ pub(crate) async fn supervise_personal(
         let _ = events.send(BackendEvent::PersonalSession(session.clone()));
         let mut live_user_notified = meta_text(&store, PERSONAL_CACHE_USER_LIVE).is_some();
         let lanes = lanes(&session);
+        let beside = Beside::new(&session);
         let connected_at = Instant::now();
         let mut first_pass = true;
         let mut cold_start_attempts: u32 = 0;
@@ -437,7 +455,7 @@ pub(crate) async fn supervise_personal(
                     break;
                 }
             }
-            match sync_once(&session, &lanes, &store, &events, &mut cache).await {
+            match sync_once(&session, &beside, &lanes, &store, &events, &mut cache).await {
                 Ok(()) => {
                     if std::mem::take(&mut first_pass) {
                         events.record(format!(
@@ -558,6 +576,7 @@ pub(crate) async fn check_personal_session(
 
 async fn sync_once(
     session: &Session,
+    beside: &Beside,
     lanes: &Lanes,
     store: &Arc<Store>,
     events: &EventSender,
@@ -805,13 +824,14 @@ async fn sync_once(
     if retitled || previews_changed || changed {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
     }
-    spawn_profile_name_resolution(session, store, cache.profile_cache.clone());
-    spawn_personal_activity_sync(session, store, events, cache.activity_sync.clone());
+    spawn_profile_name_resolution(&beside.names, store, cache.profile_cache.clone());
+    spawn_personal_activity_sync(&beside.activity, store, events, cache.activity_sync.clone());
     Ok(())
 }
 
 /// Fetches the consumer `48:notifications` feed on `teams.live.com` off the chat sync path
-/// (at most one fetch in flight, throttled to `ACTIVITY_SYNC_INTERVAL`).
+/// (at most one fetch in flight, throttled to `ACTIVITY_SYNC_INTERVAL`). `session` has a page
+/// queue of its own, see [`Beside`].
 fn spawn_personal_activity_sync(
     session: &Session,
     store: &Arc<Store>,
@@ -827,7 +847,7 @@ fn spawn_personal_activity_sync(
         state.in_flight = true;
         state.last_sync = Some(now);
     }
-    let transport = PersonalCookieTransport::new(&session.with_independent_page_queue());
+    let transport = PersonalCookieTransport::new(session);
     let marks = session.extension::<ActivityMarks>();
     let store = store.clone();
     let events = events.clone();
@@ -2528,6 +2548,7 @@ fn unresolved_member_ids(
 /// Runs profile lookups off the `sync_once` critical path (at most one batch in flight).
 /// Stores only resolved names into `profile_cache` and marks `dirty`; `sync_once` owns all
 /// `upsert_chats` writes so background lookups can never overwrite newer chat state.
+/// `session` has a page queue of its own, see [`Beside`].
 fn spawn_profile_name_resolution(
     session: &Session,
     store: &Arc<Store>,
@@ -2551,7 +2572,7 @@ fn spawn_profile_name_resolution(
         cache.in_flight = true;
         missing
     };
-    let profile_session = session.with_independent_page_queue();
+    let profile_session = session.clone();
     tokio::spawn(async move {
         let _guard = InFlightGuard(profile_cache.clone());
         for user_id in missing {
@@ -4199,6 +4220,77 @@ mod tests {
 
         let result = unresolved_member_ids(&store, &cached, &retry_after, now, 1);
         assert_eq!(result, vec!["pending-1".to_owned()]);
+    }
+
+    /// Each new connection keeps the page from getting light for another minute.
+    #[tokio::test]
+    async fn what_runs_beside_the_passes_opens_the_page_once_each() {
+        use session::{App, BoxFuture, Diagnosis, OpenedTab, TabChannel};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountedTab(Arc<AtomicUsize>);
+
+        impl Transport for CountedTab {
+            fn check(&self) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn open(
+                &self,
+                _: App,
+                events: bool,
+            ) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                let mut tab = TabChannel::new(events);
+                Box::pin(async move {
+                    tokio::spawn(async move {
+                        while let Some(call) = tab.commands.recv().await {
+                            let answer = json!({"status": 200, "body": {}});
+                            call.respond(Ok(json!({"result": {"value": answer}})));
+                        }
+                    });
+                    Ok(Some((tab.control, tab.events)))
+                })
+            }
+
+            fn wake(&self, _: App) -> BoxFuture<'_, session::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+
+            fn diagnose(&self, _: &'static [App]) -> BoxFuture<'_, session::Result<Diagnosis>> {
+                Box::pin(async { Ok(Diagnosis::default()) })
+            }
+        }
+
+        let opened = Arc::new(AtomicUsize::new(0));
+        let tab = Arc::new(CountedTab(opened.clone()));
+        let session = Session::with_transport(tab, SessionConfig::for_personal())
+            .await
+            .unwrap();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (events, _receiver) = EventSender::test_channel();
+        let beside = Beside::new(&session);
+        opened.store(0, Ordering::SeqCst);
+        for pass in 0..3 {
+            let chat = ChatRecord {
+                id: format!("19:{pass}"),
+                members: vec![MemberRecord {
+                    user_id: Some(format!("live:person{pass}")),
+                    ..MemberRecord::default()
+                }],
+                ..ChatRecord::default()
+            };
+            store.upsert_chats(&[chat]).unwrap();
+            let activity = Arc::new(Mutex::new(ActivitySyncState::default()));
+            let names = Arc::new(Mutex::new(ProfileNameCache::default()));
+            spawn_personal_activity_sync(&beside.activity, &store, &events, activity.clone());
+            spawn_profile_name_resolution(&beside.names, &store, names.clone());
+            assert!(names.lock().unwrap().in_flight, "a name to look up");
+            while activity.lock().unwrap().in_flight || names.lock().unwrap().in_flight {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+        assert_eq!(opened.load(Ordering::SeqCst), 2);
     }
 
     #[test]

@@ -778,7 +778,8 @@ fn show_login(shared: &Rc<Shared>, force: bool) {
         wake_views(shared, Some(app));
     } else {
         let url = current_url(shared, app);
-        if app.is_park_url(&url)
+        // A personal account passes a page of no site on its way to the light page.
+        if (app.is_park_url(&url) || url.starts_with("data:"))
             && let Some(webview) = webview_of(shared, app)
             && unsafe { webview.Navigate(&HSTRING::from(app.start_url_like(&url))) }.is_ok()
         {
