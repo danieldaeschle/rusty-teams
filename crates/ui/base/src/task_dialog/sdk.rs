@@ -15,6 +15,8 @@ const CLIENT_TYPE: &str = "web";
 pub const HOST_NAME: &str = "TeamsModern";
 const LOCALE: &str = "en-us";
 const NOT_SUPPORTED: &str = "not supported";
+/// `ErrorCode.NOT_SUPPORTED_ON_PLATFORM` of the Teams SDK.
+const NOT_SUPPORTED_ON_PLATFORM: u32 = 100;
 const NO_CONTENT_URL: &str = "contentUrl is not an https address";
 const NO_SSO_RESOURCE: &str = "resourceDisabled";
 /// Microsoft's own tabs that sign in to a Microsoft service, and the one service each may ask for.
@@ -428,6 +430,10 @@ fn call(request: &Request, context: &HostContext) -> Handled {
         // The OneDrive app stays empty without a list. Storage of others is not offered here.
         "files.getExternalProviders" => answer(request.reply(vec![Value::Null, json!([])])),
         name if is_notification(name) => Handled::default(),
+        name if answers_with_an_error_first(name) => answer(request.reply(vec![
+            json!({"errorCode": NOT_SUPPORTED_ON_PLATFORM, "message": NOT_SUPPORTED}),
+            Value::Null,
+        ])),
         _ => answer(request.reply(vec![json!(false), json!(NOT_SUPPORTED)])),
     }
 }
@@ -443,6 +449,13 @@ fn answer(directive: Value) -> Handled {
 fn asks_for_services(request: &Request) -> bool {
     let resources = request.args.first().and_then(Value::as_array);
     resources.is_some_and(|resources| !resources.is_empty())
+}
+
+/// These take `(error, result)`. The usual `(false, reason)` would read as a result to them.
+fn answers_with_an_error_first(name: &str) -> bool {
+    name.starts_with("meeting.")
+        || name == "getIncomingClientAudioState"
+        || name == "toggleIncomingClientAudio"
 }
 
 fn is_notification(name: &str) -> bool {
@@ -981,6 +994,15 @@ mod tests {
     fn the_onedrive_app_gets_a_list_of_storage() {
         let asked = call("files.getExternalProviders", json!([false]));
         assert_eq!(reply_args(&handle(&asked, &context())), json!([null, []]));
+    }
+
+    #[test]
+    fn a_refused_meeting_call_reads_as_an_error_and_not_as_a_result() {
+        for func in ["meeting.getMeetingDetails", "getIncomingClientAudioState"] {
+            let args = reply_args(&handle(&call(func, json!([])), &context()));
+            assert_eq!(args[0]["errorCode"], 100);
+            assert_eq!(args[1], Value::Null);
+        }
     }
 
     #[test]
