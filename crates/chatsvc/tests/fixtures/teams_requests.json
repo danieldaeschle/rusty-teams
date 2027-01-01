@@ -1448,7 +1448,6 @@
         "pinbarOperation": "remove"
       }
     },
-<<<<<<< HEAD
     "change my pronouns": {
       "source": "Microsoft's profile card script in Teams (livepersonacard, postExtendeduserinfopronouns), static trace, 2027-01-01",
       "service": "profile card",
