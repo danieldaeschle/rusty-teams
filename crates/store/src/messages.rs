@@ -308,6 +308,7 @@ impl Store {
                         .get::<_, Option<i64>>(4)?
                         .and_then(|seconds| u64::try_from(seconds).ok()),
                     began_at: row.get::<_, Option<i64>>(5)?.map(from_millis),
+                    organizer_id: row.get(6)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1187,7 +1188,8 @@ fn saved_recordings_sql(filter: &str) -> String {
                    AND json_valid(began.call_event_json)
                    AND json_extract(began.call_event_json, '$.phase') = 'RecordingStarted'
                    AND json_extract(began.call_event_json, '$.call_id')
-                       = json_extract(ready.call_event_json, '$.call_id'))
+                       = json_extract(ready.call_event_json, '$.call_id')),
+                json_extract(call_event_json, '$.recording.organizer_id')
          FROM messages ready
          WHERE conversation_id = ?1 AND deleted = 0 AND {filter}
            AND call_event_json IS NOT NULL AND json_valid(call_event_json)

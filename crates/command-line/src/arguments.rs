@@ -1664,6 +1664,10 @@ mod tests {
         assert!(parses("teams message translate 19:x 1 --language fr"));
         assert!(!parses("teams message translate 19:x 1 --no-wait"));
         assert!(parses("teams recording list 19:meeting_x --limit 3"));
+        assert!(parses("teams recording get 19:meeting_x 1 --to ./"));
+        assert!(!parses("teams recording get 19:meeting_x 1"));
+        assert!(parses("teams recording delete 19:meeting_x 1 --no-wait"));
+        assert!(!parses("teams recording delete 19:meeting_x"));
         assert!(parses("teams attendance get 19:meeting_x"));
         assert!(parses("teams call list --missed"));
         assert!(parses("teams call set --mic off"));

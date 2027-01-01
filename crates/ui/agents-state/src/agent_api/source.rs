@@ -772,6 +772,17 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn recording_file(&self, recording: SavedRecording) -> SourceFuture<'_, SavedFile> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            let folder = self
+                .files_folder
+                .get()
+                .ok_or_else(|| SourceError::Failed("there is no folder for files".to_owned()))?;
+            super::files::download_recording(engine, &recording, folder).await
+        })
+    }
+
     fn message_link<'a>(
         &'a self,
         conversation_id: &'a str,
@@ -1092,6 +1103,27 @@ impl TeamsSource for AppSource {
                     engine
                         .undo_soft_delete_message(&conversation_id, &message_id)
                         .await
+                }
+                ReviewedChange::DeleteRecording {
+                    conversation_id,
+                    message_id,
+                    url,
+                    ..
+                } => {
+                    let recording = (self.store)
+                        .saved_recording(&conversation_id, &message_id)
+                        .map_err(|error| SourceError::Failed(error.to_string()))?
+                        .filter(|recording| recording.url == url)
+                        .ok_or_else(recording_gone)?;
+                    let recap = chatsvc::Recap::new(engine.remote().session());
+                    let deleted = async {
+                        let file = recap.details(&occurrence_of(recording)).await?;
+                        recap.delete_recording(&file).await
+                    };
+                    return deleted.await.map_err(|error| match error {
+                        chatsvc::TranscriptError::NoRecording => recording_gone(),
+                        error => SourceError::Failed(error.to_string()),
+                    });
                 }
                 ReviewedChange::NewChat { people, title } => {
                     let ids: Vec<String> =
@@ -1631,6 +1663,23 @@ async fn add_files(
             .await?;
     }
     Ok(())
+}
+
+fn recording_gone() -> SourceError {
+    SourceError::Failed("the recording is not there any more".to_owned())
+}
+
+fn occurrence_of(recording: SavedRecording) -> chatsvc::Occurrence {
+    chatsvc::Occurrence {
+        message_id: recording.message_id,
+        started_at: recording.began_at,
+        recording_url: recording.url,
+        recording_name: recording.name,
+        duration_seconds: recording.duration_seconds,
+        organizer_id: recording.organizer_id,
+        audio_only: false,
+        file: None,
+    }
 }
 
 fn translation_of(

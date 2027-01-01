@@ -39,6 +39,7 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::PinMessage { pinned: true, .. } => "message_menu.pin",
         ReviewedChange::PinMessage { pinned: false, .. } => "message_menu.unpin",
         ReviewedChange::RestoreMessage { .. } => "team_page.restore",
+        ReviewedChange::DeleteRecording { .. } => "common.delete",
         ReviewedChange::NewChat { .. } => "sidebar.new_chat",
         ReviewedChange::SetStatus(_) => "state.label.status",
         ReviewedChange::ResetStatus => "status_menu.reset_status",
@@ -263,6 +264,21 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
                 channel.clone().unwrap_or_default(),
                 moment_label(*sent_at),
                 tr("sidebar.chat_message_deleted"),
+            ];
+            let lines = lines.into_iter().filter(|line| !line.is_empty());
+            Some(lines.collect::<Vec<_>>().join("\n"))
+        }
+        ReviewedChange::DeleteRecording {
+            name,
+            start,
+            channel,
+            ..
+        } => {
+            let lines = [
+                name.clone().unwrap_or_default(),
+                channel.clone().unwrap_or_default(),
+                moment_label(*start),
+                tr("base.recap.delete_question"),
             ];
             let lines = lines.into_iter().filter(|line| !line.is_empty());
             Some(lines.collect::<Vec<_>>().join("\n"))
@@ -1077,6 +1093,25 @@ mod tests {
         assert_eq!(in_chat.lines().count(), 2);
         let in_channel = detail(&restore(Some("General"))).unwrap();
         assert!(in_channel.starts_with("General\n"), "{in_channel}");
+    }
+
+    #[test]
+    fn the_card_of_a_deleted_recording_names_it_and_says_for_whom() {
+        let change = ReviewedChange::DeleteRecording {
+            conversation_id: "19:a".to_owned(),
+            message_id: "1".to_owned(),
+            url: "https://example.sharepoint.com/a".to_owned(),
+            name: Some("Sprint review.mp4".to_owned()),
+            start: chrono::Utc::now(),
+            channel: None,
+        };
+        assert_eq!(action_label(&change), "Delete");
+        let text = detail(&change).unwrap();
+        assert!(text.starts_with("Sprint review.mp4\n"), "{text}");
+        assert!(
+            text.ends_with("\nDelete this recording for everyone?"),
+            "{text}"
+        );
     }
 
     #[test]

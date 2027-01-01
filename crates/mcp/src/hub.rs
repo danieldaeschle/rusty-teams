@@ -545,6 +545,18 @@ pub enum ReviewedChange {
         /// personal ones.
         channel: Option<String>,
     },
+    /// Of a meeting the user organized. It is gone for everybody.
+    DeleteRecording {
+        conversation_id: String,
+        /// The message that says the recording is ready.
+        message_id: String,
+        /// The file the user was asked about.
+        url: String,
+        name: Option<String>,
+        start: DateTime<Utc>,
+        /// As for [`Self::RestoreMessage`].
+        channel: Option<String>,
+    },
     /// A chat with one person, or a group.
     NewChat {
         people: Vec<ProposalMention>,
@@ -651,6 +663,7 @@ impl ReviewedChange {
                 | Self::ClearHistory
                 | Self::PinMessage { .. }
                 | Self::RestoreMessage { channel: None, .. }
+                | Self::DeleteRecording { channel: None, .. }
                 | Self::Call { .. }
         )
     }
