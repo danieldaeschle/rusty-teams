@@ -10,7 +10,7 @@ use teams_core::EmoticonTag;
 
 pub use picture::{Still, StillSource, picture, reaction_label, set_still_source};
 pub use presentation::{emoji_presentation, jumbo_presentation, shows_as_emoji};
-pub use strip::{StripImages, StripLoader, StripSource, split_strip};
+pub use strip::{Strip, StripLoader, StripSource, split_strip};
 
 const CATALOG: &str = include_str!("../../../../app/assets/emoticons.tsv");
 const ASSET_BASE: &str = chatsvc::teams_cdn::EMOTICON_BASE_URL;
