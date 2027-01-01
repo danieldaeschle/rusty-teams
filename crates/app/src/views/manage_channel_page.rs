@@ -9,7 +9,10 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use state::manage_channel::ChannelSettingsLoad;
-use teams_core::{ChannelModerationChoice, ChannelModerationSettings, ChannelPostPermission};
+use teams_core::{
+    ChannelManageSettings, ChannelModerationChoice, ChannelModerationSettings,
+    ChannelPostPermission, GeneralChannelPosting,
+};
 
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -185,7 +188,7 @@ impl Render for ManageChannelPage {
 impl ManageChannelPage {
     fn render_settings(
         &self,
-        settings: &ChannelModerationSettings,
+        settings: &ChannelManageSettings,
         can_moderate: bool,
         saving: bool,
         error: Option<&str>,
@@ -222,6 +225,89 @@ impl ManageChannelPage {
             );
         }
 
+        let card = match settings {
+            ChannelManageSettings::General(posting) => self.render_general_card(*posting, editable),
+            ChannelManageSettings::Standard(standard) => {
+                self.render_standard_card(standard, editable)
+            }
+        };
+
+        root.child(card).into_any_element()
+    }
+
+    fn render_general_card(&self, posting: GeneralChannelPosting, editable: bool) -> Div {
+        v_flex()
+            .w_full()
+            .gap(px(4.))
+            .p(px(8.))
+            .rounded_md()
+            .bg(theme::surface())
+            .child(caption(tr("channel_page.general_channel")))
+            .child(self.general_radio(
+                "general-anyone-post",
+                tr("channel_page.general_anyone_post"),
+                GeneralChannelPosting::AnyonePost,
+                posting,
+                editable,
+            ))
+            .child(self.general_radio(
+                "general-anyone-warning",
+                tr("channel_page.general_anyone_with_warning"),
+                GeneralChannelPosting::AnyoneWithWarning,
+                posting,
+                editable,
+            ))
+            .child(self.general_radio(
+                "general-owners-post",
+                tr("channel_page.general_owners_post"),
+                GeneralChannelPosting::OwnersPost,
+                posting,
+                editable,
+            ))
+    }
+
+    fn general_radio(
+        &self,
+        id: &'static str,
+        label: String,
+        value: GeneralChannelPosting,
+        current: GeneralChannelPosting,
+        editable: bool,
+    ) -> Stateful<Div> {
+        let selected = current == value;
+        let app = self.app.clone();
+        let row = h_flex()
+            .id(id)
+            .w_full()
+            .px(px(ROW_INSET))
+            .py(px(10.))
+            .gap(px(10.))
+            .items_center()
+            .rounded(px(8.))
+            .aria_label(label.clone())
+            .aria_toggled(selected.into())
+            .child(radio(selected))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(theme::text_body())
+                    .text_color(theme::text())
+                    .child(label),
+            );
+        if !editable {
+            return row.aria_disabled(true);
+        }
+        row.cursor_pointer()
+            .hover(|row| row.bg(theme::popup_hover()))
+            .on_click(move |_, _, cx| {
+                app.update(cx, |state, cx| {
+                    state.update_channel_moderation(ChannelManageSettings::General(value), cx);
+                });
+            })
+    }
+
+    fn render_standard_card(&self, settings: &ChannelModerationSettings, editable: bool) -> Div {
         let is_moderated = settings.post_permissions == ChannelPostPermission::Moderators;
         let current_post_label = if is_moderated {
             tr("channel_page.post_moderators")
@@ -323,7 +409,7 @@ impl ManageChannelPage {
                 ));
         }
 
-        root.child(card).into_any_element()
+        card
     }
 
     fn post_choice(
@@ -337,7 +423,7 @@ impl ManageChannelPage {
         next.post_permissions = value;
         let app = self.app.clone();
         Choice::new(label, checked, move |cx| {
-            let next = next.clone();
+            let next = ChannelManageSettings::Standard(next.clone());
             app.update(cx, |state, cx| {
                 state.update_channel_moderation(next, cx);
             });
@@ -379,7 +465,7 @@ impl ManageChannelPage {
         row.cursor_pointer()
             .hover(|row| row.bg(theme::popup_hover()))
             .on_click(move |_, _, cx| {
-                let next = next.clone();
+                let next = ChannelManageSettings::Standard(next.clone());
                 app.update(cx, |state, cx| {
                     state.update_channel_moderation(next, cx);
                 });
@@ -399,7 +485,7 @@ impl ManageChannelPage {
         }
         let app = self.app.clone();
         toggle_row(id, title, "", theme::text_muted(), on).on_click(move |_, _, cx| {
-            let next = next.clone();
+            let next = ChannelManageSettings::Standard(next.clone());
             app.update(cx, |state, cx| {
                 state.update_channel_moderation(next, cx);
             });

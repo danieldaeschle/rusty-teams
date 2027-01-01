@@ -118,6 +118,23 @@ impl<R: Remote> SyncEngine<R> {
         Ok(())
     }
 
+    pub async fn update_general_channel_posting(
+        &self,
+        channel_id: &str,
+        posting: chatsvc::GeneralChannelPosting,
+    ) -> Result<()> {
+        let address = self.existing_channel(channel_id)?;
+        self.folder_source()?
+            .change_team_setting(
+                &address.team_thread_id,
+                TeamSettingChange::GeneralChannelPosting(posting),
+            )
+            .await?;
+        let _ = self.refresh_team_layout(self.folder_source()?, true).await;
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
     /// Repair missing directory or layout data before opening the editor.
     /// No server writes until the user explicitly saves.
     pub async fn refresh_channel_layout(&self, id: &str) -> Result<()> {

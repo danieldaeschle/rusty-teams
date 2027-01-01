@@ -205,19 +205,20 @@ pub use chatsvc::{
 };
 pub use chatsvc::{
     ChannelArchiving, ChannelEmail, ChannelEmailAnswer, ChannelEmailProblem, ChannelEmailSenders,
-    ChannelModerationChoice, ChannelModerationSettings, ChannelPostPermission, ChannelPrivacy,
-    ChannelSettingsSnapshot, ChannelShare, ChatSection, ChatSectionSettings, CreateTeamOutcome,
-    JoinRefusal, JoinableTeam, JoinedByCode, LeaveTeamOutcome, MessagingPolicy, RecordingPolicy,
-    SafeLinksPolicy, ShareProblem, ShareRefusal, StorylinePolicy, TeamChange, TeamCreation,
-    TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
+    ChannelManageSettings, ChannelModerationChoice, ChannelModerationSettings,
+    ChannelPostPermission, ChannelPrivacy, ChannelSettingsSnapshot, ChannelShare, ChatSection,
+    ChatSectionSettings, CreateTeamOutcome, JoinRefusal, JoinableTeam, JoinedByCode,
+    LeaveTeamOutcome, MessagingPolicy, RecordingPolicy, SafeLinksPolicy, ShareProblem,
+    ShareRefusal, StorylinePolicy, TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome,
+    TeamPrivacy, link_needs_check,
 };
 pub use chatsvc::{
     DialogLength, MANAGE_WORKFLOWS_URL, WORKFLOWS_APPS, WorkflowPlace, WorkflowTemplate,
     WorkflowTemplates, workflow_web_link,
 };
 pub use chatsvc::{
-    GiphyRating, JoinCodeRequest, TeamAbout, TeamPermission, TeamRole, TeamSettingChange,
-    TeamSettings,
+    GeneralChannelPosting, GiphyRating, JoinCodeRequest, TeamAbout, TeamPermission, TeamRole,
+    TeamSettingChange, TeamSettings,
 };
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,

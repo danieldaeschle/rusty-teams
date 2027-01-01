@@ -715,6 +715,15 @@
         }
       }
     },
+    "choose who posts in the General channel": {
+      "source": "web chunk channel-dashboard, `useSetGeneralChannelPosting` with the key `GeneralChannelPosting`; web worker inner~4 `updateTeamSettings`, body in inner~2 module 494434; `OwnersPost` is 2",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/teams/19:team@thread.tacv2/teamSettings",
+      "body": {
+        "spaceAdminSettings": "{\"userSettings\":{\"generalChannelSetting\":2}}"
+      }
+    },
     "make a team code": {
       "source": "web worker inner~4 `resetTeamJoinCode`",
       "service": "middle tier",

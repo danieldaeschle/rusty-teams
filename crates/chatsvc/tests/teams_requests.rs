@@ -1190,7 +1190,9 @@ async fn the_email_address_of_a_channel_is_written_as_teams_does() {
 
 #[tokio::test]
 async fn the_settings_of_a_team_are_written_as_teams_does() {
-    use chatsvc::{GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange};
+    use chatsvc::{
+        GeneralChannelPosting, GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange,
+    };
 
     let recorder = Recorder::default();
     let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
@@ -1206,6 +1208,10 @@ async fn the_settings_of_a_team_are_written_as_teams_does() {
         (
             "choose the GIFs of a team",
             TeamSettingChange::GiphyRating(GiphyRating::Strict),
+        ),
+        (
+            "choose who posts in the General channel",
+            TeamSettingChange::GeneralChannelPosting(GeneralChannelPosting::OwnersPost),
         ),
     ] {
         admin
