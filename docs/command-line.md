@@ -58,6 +58,15 @@ teams message list "19:abc@thread.v2" --pinned -o json
 
 `--saved` shows what you saved in Teams, of all allowed conversations or of one, the last saved first. Each has a `snippet`; `teams message get` gives the whole message. `teams message set CONVERSATION MESSAGE --saved on` saves one, `off` takes it off the list again, and `--followed on` tells you of new replies to a post in a channel; that needs **Organize my chat list** in Settings. `--pinned` needs a conversation. A pinned message that Teams no longer gives out is left out.
 
+## Translate a message
+
+```bash
+teams message translate "19:abc@thread.v2" 1700000000000
+teams message translate "19:abc@thread.v2" 1700000000000 --language fr -o json | jq -r '.text'
+```
+
+Teams translates it, as with "Translate" in the app. Only you see the result, so it needs no more than the right to read the conversation. Without `--language` it is the language from Settings. `translated` is `false` when there was nothing to translate, and `text` is then the message as it is.
+
 ## Scheduled messages
 
 ```bash
@@ -150,6 +159,8 @@ Turn on **Write messages and reactions** in Settings first. With **Review before
 Exit code 0 means that you accepted it. For a message the command then waits up to 20 seconds for Teams, and `message_id` in the output is the id of the sent message. It is missing when Teams took longer or named none, and the message still goes out. If Teams refuses it, `state` is `not_sent` with exit code 6. `--at` lets Teams send the message later, at most 7 days ahead and only with text; exit code 0 then means that Teams keeps it. `message forward` needs write access to the chat it goes to, and the review shows there. Channels cannot be the target.
 
 `message edit`, `message delete` and `reaction remove` work the same way and only on what is yours.
+
+`message restore` brings back a message of yours that you deleted in this app in the last 24 hours. The others see it again, so it always waits on a card, also when the review of messages is off: in that chat, or above the chat list for a channel. Urgent messages and posts in several channels cannot be restored, as in Teams.
 
 `@Full Name` mentions a member of the conversation. Names that did not match are listed in `not_mentioned`. A text that starts with a dash goes after `--`.
 
