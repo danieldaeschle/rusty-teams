@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use crate::message_report::ReportRights;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StorylinePolicy {
     pub yammer_enabled: bool,
@@ -41,6 +43,7 @@ pub struct MessagingPolicy {
     /// Adding an emoji for everyone in the organization.
     pub create_custom_emoji: bool,
     pub delete_custom_emoji: bool,
+    pub reports: ReportRights,
 }
 
 /// Without an answer Teams web allows urgent messages, no video clips and no email into channels.
@@ -77,6 +80,15 @@ pub fn parse_messaging_policy(body: &Value) -> MessagingPolicy {
         delete_custom_emoji: custom_emoji
             && (flag("deleteCustomEmojis").unwrap_or(true)
                 || told("userResourcesSettings", "isTenantAdmin").is_some_and(is_on)),
+        reports: ReportRights {
+            inappropriate: flag("allowCommunicationComplianceEndUserReporting").unwrap_or(false),
+            security_risk: flag("allowSecurityEndUserReporting").unwrap_or(false),
+            wrong_warning: told(
+                "teamsMessagingConfiguration",
+                "reportIncorrectSecurityDetections",
+            )
+            .is_some_and(is_on),
+        },
     }
 }
 
@@ -163,6 +175,22 @@ mod tests {
         assert!(silent.allow_immersive_reader);
         assert!(!policy(json!({"allowImmersiveReader": false})).allow_immersive_reader);
         assert!(!silent.allow_channel_email && !silent.student);
+    }
+
+    #[test]
+    fn reports_need_the_yes_of_the_organization() {
+        assert_eq!(
+            parse_messaging_policy(&json!({})).reports,
+            ReportRights::default()
+        );
+        let policy = parse_messaging_policy(&json!({
+            "messagingPolicy": {"value": {
+                "allowCommunicationComplianceEndUserReporting": true,
+                "allowSecurityEndUserReporting": true,
+            }},
+            "teamsMessagingConfiguration": {"value": {"reportIncorrectSecurityDetections": true}},
+        }));
+        assert_eq!(policy.reports, ReportRights::all());
     }
 
     #[test]

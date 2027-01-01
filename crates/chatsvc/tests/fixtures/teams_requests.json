@@ -209,6 +209,18 @@
         "deletetime": "<null>"
       }
     },
+    "report a message": {
+      "source": "chat-app `onSubmitReportV2` (the dialog), services-chat `reportOffensiveMessage`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=userReportedData",
+      "body": {"userReportedData": {"key": "<string>", "value": {"timestamp": "<string>", "messageVersion": "<string>"}}}
+    },
+    "report a wrong warning about a link": {
+      "source": "chat-app `onSubmitReportV2` (the dialog), services-chat `reportOffensiveMessage`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=userReportedData",
+      "body": {"userReportedData": {"key": "<string>", "value": {"timestamp": "<string>", "messageVersion": "<string>", "category": ["<string>"], "comments": "<string>"}}}
+    },
     "react": {
       "source": "chunk 129368 `eh`, body in services-chat `emotions`",
       "method": "PUT",
