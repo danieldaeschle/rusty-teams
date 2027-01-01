@@ -68,6 +68,7 @@ pub use models::{
     SavedRecording, SearchHit, Sidebar, SidebarTeam, SyncState, TeamLayoutRecord, TeamRecord,
     TeamRights, UNKNOWN_USER_NAME, UNRESOLVED_NAME_PREFIX, is_bot_id, resolved_name,
 };
+pub use restorable_deletes::RESTORABLE_FOR;
 pub use search::{HIGHLIGHT_END, HIGHLIGHT_START, MessageScope, is_cjk};
 pub use sidebar::{NameSortKey, folded_name, name_sort_key};
 pub use store::{DATA_DIR_NAME, Store, default_database_path, report_slow_locks_to};

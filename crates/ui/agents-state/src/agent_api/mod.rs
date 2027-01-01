@@ -1874,6 +1874,66 @@ mod tests {
         );
     }
 
+    #[gpui_kit::test]
+    async fn a_restore_card_does_nothing_once_the_message_cannot_come_back(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let chat = "demo-chat-mara";
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let message = |id: &str, deleted| store::MessageRecord {
+            conversation_id: chat.to_owned(),
+            message_id: id.to_owned(),
+            deleted,
+            attachments_json: "[]".to_owned(),
+            ..store::MessageRecord::default()
+        };
+        store
+            .upsert_messages(&[
+                message("gone", true),
+                message("back", false),
+                message("late", true),
+            ])
+            .unwrap();
+        start_demo(store.clone(), cx);
+        let (app, hub) = cx.update(|cx| {
+            let mode = Mode {
+                demo: true,
+                ..Mode::default()
+            };
+            let app = cx.new(|_| AppState::new(store.clone(), mode));
+            watch(&app, cx);
+            (app, first(cx).unwrap().read(cx).hub.clone())
+        });
+        app.update(cx, |state, _| {
+            for id in ["gone", "back"] {
+                let now = chrono::Utc::now();
+                (state.restorable_deletes).remember(&state.store, chat, id, now);
+            }
+        });
+        for (id, expected) in [
+            ("gone", mcp::ChangeOutcome::Done),
+            ("back", mcp::ChangeOutcome::Stale),
+            ("late", mcp::ChangeOutcome::Stale),
+        ] {
+            let change = mcp::ReviewedChange::RestoreMessage {
+                conversation_id: chat.to_owned(),
+                message_id: id.to_owned(),
+                sent_at: chrono::Utc::now(),
+                channel: None,
+            };
+            let proposal = hub.propose_change(chat.to_owned(), change, None).unwrap();
+            let since = hub.last_seq();
+            cx.update(|cx| super::changes::accept(&store, &proposal.id, cx));
+            let (events, _) = hub.wait_events(Some(since), Duration::ZERO).await;
+            let outcome = events.iter().find_map(|event| match &event.kind {
+                mcp::EventKind::ChangeResolved { outcome, .. } => Some(*outcome),
+                _ => None,
+            });
+            assert_eq!(outcome, Some(expected), "{id}");
+        }
+    }
+
     fn propose_file(cx: &mut TestAppContext) -> Proposal {
         start_demo(Arc::new(Store::open_in_memory().unwrap()), cx);
         let draft = cx.update(|cx| {

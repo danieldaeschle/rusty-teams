@@ -169,6 +169,7 @@ impl Failure {
     fn from_source(error: SourceError) -> Self {
         match error {
             SourceError::Unsupported(_) => Self::internal(error),
+            SourceError::Argument(reason) => Self::argument(reason),
             SourceError::NotConnected | SourceError::Failed(_) => {
                 Self::new("unavailable", error.to_string())
             }
@@ -385,6 +386,11 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
         },
         ("message", "delete") => match parse(&body) {
             Ok(asked) => commands.delete(asked).await,
+            Err(error) => Err(error),
+        },
+        ("message", "restore") => parse(&body).and_then(|asked| commands.restore(asked)),
+        ("message", "translate") => match parse(&body) {
+            Ok(asked) => commands.translate(asked).await,
             Err(error) => Err(error),
         },
         ("reaction", "add") => match parse(&body) {
@@ -924,6 +930,13 @@ struct MessagesAsked {
 struct MessageAsked {
     conversation: String,
     message: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TranslateAsked {
+    conversation: String,
+    message: String,
+    language: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2946,6 +2959,90 @@ impl Commands {
             .delete_message_as(params, Some(AGENT.to_owned()))
             .await;
         self.started(since, result)
+    }
+
+    /// The others see the message again, so it waits for the user like a pin.
+    fn restore(&self, asked: MessageAsked) -> Answer {
+        let store = self.store()?;
+        let kind = self.readable(&store, &asked.conversation)?;
+        if !self.policy().can_write(kind, &asked.conversation) {
+            return Err(Failure::new("access_off", WRITE_DISABLED));
+        }
+        let message = store
+            .messages_by_id(&asked.conversation, std::slice::from_ref(&asked.message))
+            .map_err(Failure::internal)?
+            .remove(&asked.message)
+            .ok_or_else(|| Failure::not_found(format!("no message {}", asked.message)))?;
+        if !message.deleted {
+            return Err(Failure::argument("this message is not deleted"));
+        }
+        let deletes = store
+            .restorable_deletes(Utc::now() - store::RESTORABLE_FOR)
+            .map_err(Failure::internal)?;
+        let restorable = message.sender_id.is_some_and(|id| self.is_me(&id))
+            && (deletes.iter())
+                .any(|(chat, id, _)| *chat == asked.conversation && *id == asked.message);
+        if !restorable {
+            return Err(Failure::argument(
+                "only your own messages that you deleted in this app in the last 24 hours can be restored",
+            ));
+        }
+        let channel = (kind == ConversationKind::Channel)
+            .then(|| store.channel(&asked.conversation))
+            .transpose()
+            .map_err(Failure::internal)?
+            .map(|channel| channel.map(|channel| channel.name).unwrap_or_default());
+        let waits_in = match channel {
+            Some(_) => String::new(),
+            None => asked.conversation.clone(),
+        };
+        let change = ReviewedChange::RestoreMessage {
+            conversation_id: asked.conversation,
+            message_id: asked.message,
+            sent_at: message.created_at,
+            channel,
+        };
+        self.propose(waits_in, change)
+    }
+
+    async fn translate(&self, asked: TranslateAsked) -> Answer {
+        let readable = || {
+            let store = self.store()?;
+            self.readable(&store, &asked.conversation)?;
+            store
+                .messages_by_id(&asked.conversation, std::slice::from_ref(&asked.message))
+                .map_err(Failure::internal)?
+                .remove(&asked.message)
+                .filter(|message| !message.deleted)
+                .ok_or_else(|| Failure::not_found(format!("no message {}", asked.message)))
+        };
+        readable()?;
+        let found = self
+            .source
+            .translate_message(
+                &asked.conversation,
+                &asked.message,
+                asked.language.as_deref(),
+            )
+            .await
+            .map_err(Failure::from_source)?;
+        // Asked again: the access and the message can change while Teams answers.
+        let message = readable()?;
+        let translated = found.html.is_some();
+        let shown = store::MessageRecord {
+            body_html: found.html.unwrap_or_else(|| message.body_html.clone()),
+            subject: found.subject.or_else(|| message.subject.clone()),
+            ..message
+        };
+        let me = self.source.me_id();
+        Ok(json!({
+            "id": asked.message,
+            "conversation_id": asked.conversation,
+            "language": found.language,
+            "translated": translated,
+            "subject": shown.subject,
+            "text": self.source.message_extras(&shown, me.as_deref()).text,
+        }))
     }
 
     async fn react(&self, asked: ReactionAsked, add: bool) -> Answer {

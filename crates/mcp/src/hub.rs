@@ -536,6 +536,15 @@ pub enum ReviewedChange {
         preview: String,
         pinned: bool,
     },
+    /// An own message that was deleted in the last 24 hours. Everybody sees it again.
+    RestoreMessage {
+        conversation_id: String,
+        message_id: String,
+        sent_at: DateTime<Utc>,
+        /// The name of the channel it is in. A channel shows no card, so this is then among the
+        /// personal ones.
+        channel: Option<String>,
+    },
     /// A chat with one person, or a group.
     NewChat {
         people: Vec<ProposalMention>,
@@ -641,6 +650,7 @@ impl ReviewedChange {
                 | Self::Leave
                 | Self::ClearHistory
                 | Self::PinMessage { .. }
+                | Self::RestoreMessage { channel: None, .. }
                 | Self::Call { .. }
         )
     }

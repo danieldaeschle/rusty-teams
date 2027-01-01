@@ -14,13 +14,16 @@ use mcp::{
     AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CalendarInfo, CallInfo, ConversationKind,
     CreatedMeeting, DirectoryPerson, DraftInfo, EncodedImage, FolderEdit, Invitation, ListChange,
     Meeting, MeetingAnswer, MeetingAttendee, MeetingDraft, MeetingEdit, MessageExtras,
-    PersonAvailability, PersonDetails, PresenceInfo, ProposalMention, ReadReceiptInfo,
-    ReceiptReaderInfo, ReviewedChange, SavedFile, SavedInfo, ScheduledInfo, SourceError,
-    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    MessageTranslation, PersonAvailability, PersonDetails, PresenceInfo, ProposalMention,
+    ReadReceiptInfo, ReceiptReaderInfo, ReviewedChange, SavedFile, SavedInfo, ScheduledInfo,
+    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
-use teams_core::{CallDirection, CallOutcome, CoreEvent, FolderChange, MentionInput};
+use teams_core::{
+    CallDirection, CallOutcome, CoreEvent, FolderChange, MentionInput, Translation,
+    TranslationStatus, TranslationTrigger,
+};
 
 use super::image_scale::downscale;
 use super::meeting_options;
@@ -30,6 +33,7 @@ use mcp::extras::{attached_files, image_kind, message_extras_with_names};
 use state::call::schedule::options_target;
 use state::draft_sync::{draft_text, text_draft};
 use state::scheduled::{conversation_of, pending_drafts, thread_root_of};
+use state::translation::TranslationState;
 
 /// Meeting details asked for at the same time: a busy two months can hold hundreds.
 const DETAIL_REQUESTS: usize = 6;
@@ -735,6 +739,39 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn translate_message<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        message_id: &'a str,
+        language: Option<&'a str>,
+    ) -> SourceFuture<'a, MessageTranslation> {
+        Box::pin(async move {
+            let failed = |error: String| SourceError::Failed(error);
+            let engine = self.engine()?;
+            let mut settings = TranslationState::default();
+            settings.load(&self.store);
+            let target = match language {
+                Some(asked) => settings.target_for(asked).ok_or_else(|| {
+                    SourceError::Argument(format!("Teams does not translate into {asked}"))
+                })?,
+                None => settings.target(),
+            };
+            let ids = [message_id.to_owned()];
+            let found = engine
+                .translate_messages(
+                    conversation_id,
+                    &ids,
+                    &target,
+                    &TranslationTrigger::OnDemand,
+                )
+                .await
+                .map_err(|error| failed(error.to_string()))?
+                .into_iter()
+                .find(|translation| translation.message_id == message_id);
+            translation_of(found, target)
+        })
+    }
+
     fn message_link<'a>(
         &'a self,
         conversation_id: &'a str,
@@ -1047,6 +1084,15 @@ impl TeamsSource for AppSource {
                 ReviewedChange::PinMessage { message_id, .. } => {
                     unpin(engine.as_ref(), conversation_id, &message_id).await
                 }
+                ReviewedChange::RestoreMessage {
+                    conversation_id,
+                    message_id,
+                    ..
+                } => {
+                    engine
+                        .undo_soft_delete_message(&conversation_id, &message_id)
+                        .await
+                }
                 ReviewedChange::NewChat { people, title } => {
                     let ids: Vec<String> =
                         (people.into_iter()).map(|person| person.user_id).collect();
@@ -1270,7 +1316,31 @@ mod tests {
     use mcp::TeamsSource;
     use store::Store;
 
-    use super::{AppSource, CalendarEvent, apply_event_details, meeting_from_event, new_event};
+    use super::{
+        AppSource, CalendarEvent, Translation, TranslationStatus, apply_event_details,
+        meeting_from_event, new_event, translation_of,
+    };
+
+    #[test]
+    fn only_a_finished_translation_or_nothing_to_translate_is_an_answer() {
+        let answer = |status, html: Option<&str>| {
+            let found = Translation {
+                message_id: "1".to_owned(),
+                version: None,
+                status,
+                content_html: html.map(str::to_owned),
+                subject: None,
+                title: None,
+            };
+            translation_of(Some(found), "fr".to_owned()).map(|found| found.html)
+        };
+        let done = answer(TranslationStatus::Done, Some("<p>oui</p>"));
+        assert_eq!(done.unwrap().as_deref(), Some("<p>oui</p>"));
+        assert_eq!(answer(TranslationStatus::NotNeeded, None).unwrap(), None);
+        assert!(answer(TranslationStatus::Done, None).is_err());
+        assert!(answer(TranslationStatus::Failed, None).is_err());
+        assert!(translation_of(None, "fr".to_owned()).is_err());
+    }
 
     #[test]
     fn a_changed_meeting_writes_only_what_changes_and_keeps_its_people() {
@@ -1561,6 +1631,32 @@ async fn add_files(
             .await?;
     }
     Ok(())
+}
+
+fn translation_of(
+    found: Option<Translation>,
+    language: String,
+) -> Result<MessageTranslation, SourceError> {
+    match found {
+        Some(found) if found.status == TranslationStatus::NotNeeded => Ok(MessageTranslation {
+            language,
+            html: None,
+            subject: None,
+        }),
+        Some(Translation {
+            status: TranslationStatus::Done,
+            content_html: Some(html),
+            subject,
+            ..
+        }) => Ok(MessageTranslation {
+            language,
+            html: Some(html),
+            subject,
+        }),
+        _ => Err(SourceError::Failed(
+            "Teams did not translate this message".to_owned(),
+        )),
+    }
 }
 
 /// The pin itself has to be named too, and only Teams knows it.

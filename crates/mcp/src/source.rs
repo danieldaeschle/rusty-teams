@@ -22,6 +22,17 @@ pub enum SourceError {
     Unsupported(&'static str),
     #[error("{0}")]
     Failed(String),
+    /// What was asked for does not exist, so asking again does not help.
+    #[error("{0}")]
+    Argument(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageTranslation {
+    pub language: String,
+    /// None when there is nothing to translate, such as a message in that language already.
+    pub html: Option<String>,
+    pub subject: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -613,6 +624,16 @@ pub trait TeamsSource: Send + Sync + 'static {
         _followed: bool,
     ) -> SourceFuture<'a, ()> {
         Box::pin(async { Err(SourceError::Unsupported("following posts")) })
+    }
+
+    /// `language`: a code, or None for the one the user set.
+    fn translate_message<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _message_id: &'a str,
+        _language: Option<&'a str>,
+    ) -> SourceFuture<'a, MessageTranslation> {
+        Box::pin(async { Err(SourceError::Unsupported("translating messages")) })
     }
 
     /// The link that opens this message in Teams.

@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use store::MessageRecord;
 use teams_core::{
     FALLBACK_TARGET, Language, LanguageSettings, LanguageStamp, TranslationBehavior,
-    default_target, language_name, offered_language,
+    default_target, language_code, language_name, offered_language,
 };
 
 pub type MessageKey = (String, String);
@@ -138,6 +138,23 @@ impl TranslationState {
             ),
             None => FALLBACK_TARGET.to_owned(),
         }
+    }
+
+    /// The code Teams translates into for what somebody typed. None when Teams does not offer it.
+    pub fn target_for(&self, asked: &str) -> Option<String> {
+        let asked = asked.trim().replace('_', "-");
+        let code = language_code(&asked);
+        if self.languages.is_empty() {
+            return (!code.is_empty()).then_some(code);
+        }
+        let listed = |matches: &dyn Fn(&str) -> bool| {
+            (self.languages.iter())
+                .map(|language| &language.code)
+                .find(|code| matches(code))
+                .cloned()
+        };
+        listed(&|known| known.eq_ignore_ascii_case(&asked))
+            .or_else(|| listed(&|known| known.eq_ignore_ascii_case(&code)))
     }
 
     pub fn behavior(&self) -> TranslationBehavior {
@@ -303,6 +320,29 @@ mod tests {
             conversation_id: "chat".to_owned(),
             body_html: "<p>Bonjour</p>".to_owned(),
             ..MessageRecord::default()
+        }
+    }
+
+    #[test]
+    fn a_typed_language_becomes_a_code_that_teams_offers() {
+        let mut state = TranslationState::default();
+        assert_eq!(state.target_for("pt-BR").as_deref(), Some("pt"));
+        assert_eq!(state.target_for(" "), None);
+        state.languages = ["fr", "zh-chs", "zh-cht", "pt-pt"]
+            .map(|code| Language {
+                code: code.to_owned(),
+                name: code.to_owned(),
+            })
+            .to_vec();
+        for (asked, code) in [
+            ("FR", Some("fr")),
+            ("fr-CA", Some("fr")),
+            ("zh-TW", Some("zh-cht")),
+            ("zh-cht", Some("zh-cht")),
+            ("pt_PT", Some("pt-pt")),
+            ("xx", None),
+        ] {
+            assert_eq!(state.target_for(asked).as_deref(), code, "{asked}");
         }
     }
 
