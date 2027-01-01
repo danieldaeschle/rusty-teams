@@ -902,6 +902,10 @@ impl CalendarView {
         .size_full()
     }
 
+    fn creates_meetings(&self, cx: &App) -> bool {
+        self.state.read(cx).mode.capabilities().changes_calendar()
+    }
+
     /// Invisible layer under a day's meetings that takes presses on empty slots.
     fn slot_layer(&self, date: NaiveDate, cx: &Context<Self>) -> impl IntoElement {
         let (menu_view, menu_state) = (cx.entity().downgrade(), self.state.clone());
@@ -1022,6 +1026,7 @@ impl CalendarView {
             span.title(start, layout)
         };
         let pane_shown = !self.calendar.read(cx).calendar_prefs.pane_hidden;
+        let creates = self.creates_meetings(cx);
         h_flex()
             .debug_selector(|| CALENDAR_HEADER_TAG.into())
             .h(px(HEADER_HEIGHT))
@@ -1175,7 +1180,7 @@ impl CalendarView {
                         open_join_with_id(join_state.clone(), window, cx)
                     }),
             )
-            .child(
+            .children(creates.then(|| {
                 Button::new("calendar-meet-now")
                     .small()
                     .outline()
@@ -1186,9 +1191,9 @@ impl CalendarView {
                     .tooltip(tr("calendar.view.meet_now"))
                     .on_click(move |_, _, cx| {
                         meet_state.update(cx, |state, cx| state.start_meet_now(cx))
-                    }),
-            )
-            .child(
+                    })
+            }))
+            .children(creates.then(|| {
                 Button::new("calendar-new-meeting")
                     .debug_selector(|| CALENDAR_NEW_MEETING_TAG.into())
                     .small()
@@ -1200,8 +1205,8 @@ impl CalendarView {
                     .tooltip(tr("calendar.view.new_meeting"))
                     .on_click(move |_, window, cx| {
                         new_meeting_from_grid(&grid, new_state.clone(), window, cx)
-                    }),
-            )
+                    })
+            }))
     }
 
     fn pick_filter(&mut self, choice: Option<CalendarFilter>, cx: &mut Context<Self>) {
@@ -1525,6 +1530,7 @@ impl CalendarView {
                         } = panel;
                         let columns = days.len() as f32;
                         let own = panel.person.is_none();
+                        let creates = self.creates_meetings(cx);
                         let preview = dragging
                             .zip(dropped[index])
                             .map(|(drag, (first_col, last_col, lane))| {
@@ -1576,7 +1582,7 @@ impl CalendarView {
                                             format!("calendar-all-day-slot/{index}/{date}")
                                         })
                                         // New meetings go into the user's own calendar.
-                                        .when(own, |slot| {
+                                        .when(own && creates, |slot| {
                                             slot.on_mouse_down(
                                                 MouseButton::Left,
                                                 move |event, window, cx| {
@@ -2025,6 +2031,7 @@ impl CalendarView {
                     .child(div().w(px(gutter)).flex_none())
                     .children(panels.iter().enumerate().map(|(index, panel)| {
                         let own = panel.person.is_none();
+                        let creates = self.creates_meetings(cx);
                         panel_box(index)
                             .h_full()
                             .children(panel.days.iter().map(|day| {
@@ -2066,7 +2073,7 @@ impl CalendarView {
                                     .border_l_1()
                                     .border_color(theme::border())
                                     // New meetings go into the user's own calendar.
-                                    .when(own, |column| {
+                                    .when(own && creates, |column| {
                                         column
                                             .child(record_column(&self.day_columns, day.date))
                                             .child(self.slot_layer(day.date, cx))
@@ -3079,7 +3086,11 @@ pub(crate) fn source_label(event: &CalendarEvent) -> String {
     }
     sources.sort_by_key(|source| source.label());
     sources.dedup();
-    if sources.len() == 1 && sources[0] == chatsvc::CalendarSource::Outlook {
+    let own = [
+        chatsvc::CalendarSource::Outlook,
+        chatsvc::CalendarSource::Personal,
+    ];
+    if sources.len() == 1 && own.contains(&sources[0]) {
         return String::new();
     }
     if sources.len() == 1 && sources[0] == chatsvc::CalendarSource::OutlookOther {
@@ -3334,6 +3345,9 @@ impl Render for CalendarView {
                 });
             }))
             .on_action(cx.listener(|view, _: &CalendarNewEvent, window, cx| {
+                if !view.creates_meetings(cx) {
+                    return;
+                }
                 view.run_shortcut(window, cx, |view, window, cx| {
                     let picked = view.take_slot_selection(cx);
                     open_new_meeting_with_selection(picked, view.state.clone(), window, cx);

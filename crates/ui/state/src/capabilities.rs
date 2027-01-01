@@ -11,7 +11,6 @@ pub struct Capabilities {
     pub org_chart: bool,
     pub work_presence: bool,
     pub personal_chat: bool,
-    pub personal_calendar_graph: bool,
     pub personal_onedrive_graph: bool,
     pub personal_calling: bool,
     pub mcp_agents: bool,
@@ -27,13 +26,12 @@ impl Capabilities {
                 org_chart: true,
                 work_presence: true,
                 personal_chat: false,
-                personal_calendar_graph: false,
                 personal_onedrive_graph: false,
                 personal_calling: false,
                 mcp_agents: true,
             },
             // Personal product path: work-only chrome stays off. Chat list/read/send are
-            // capture-proven, so agents get the chats too. Calendar and calling stay gated.
+            // capture-proven, so agents get the chats too. Calling stays gated.
             TeamsContext::Personal => Self {
                 context,
                 teams_and_channels: false,
@@ -41,7 +39,6 @@ impl Capabilities {
                 org_chart: false,
                 work_presence: false,
                 personal_chat: true,
-                personal_calendar_graph: false,
                 personal_onedrive_graph: false,
                 personal_calling: false,
                 mcp_agents: true,
@@ -57,8 +54,10 @@ impl Capabilities {
         Self::for_context(TeamsContext::Personal)
     }
 
-    pub fn calendar(self) -> bool {
-        self.context == TeamsContext::Work || self.personal_calendar_graph
+    /// The calendar of Teams Free is shown and its meetings can be joined. Creating, answering
+    /// and changing them comes once the requests are known.
+    pub fn changes_calendar(self) -> bool {
+        self.context == TeamsContext::Work
     }
 
     pub fn calls(self) -> bool {
@@ -82,7 +81,7 @@ mod tests {
         assert!(!caps.guest_orgs);
         assert!(caps.mcp_agents);
         assert!(caps.personal_chat);
-        assert!(!caps.calendar());
+        assert!(!caps.changes_calendar());
         assert!(!caps.calls());
         assert!(caps.meet_page());
     }
@@ -92,7 +91,7 @@ mod tests {
         let caps = Capabilities::work();
         assert!(caps.teams_and_channels);
         assert!(caps.mcp_agents);
-        assert!(caps.calendar());
+        assert!(caps.changes_calendar());
         assert!(caps.calls());
         assert!(!caps.meet_page());
     }

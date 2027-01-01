@@ -38,6 +38,10 @@ pub fn csa_updates_url(token: Option<&str>) -> String {
 /// Middle-tier people lookup (New chat). Needs the page MSAL `mtsvc` bearer plus SkypeToken.
 pub const PEOPLE_SEARCH_USERS: &str = "https://teams.live.com/api/mt/beta/users/searchUsers";
 
+/// The events between two times.
+pub const CALENDAR_VIEW: &str =
+    "https://teams.live.com/api/mt/v2.0/me/calendars/default/calendarView";
+
 /// Notes chat id used by the personal client (self notes).
 pub const NOTES_CONVERSATION_ID: &str = "48:notes";
 

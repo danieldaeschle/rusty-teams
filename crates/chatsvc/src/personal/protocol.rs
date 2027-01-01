@@ -61,6 +61,7 @@ impl PersonalOperation {
                 | Self::RealtimeConnect
                 | Self::UploadChatMedia
                 | Self::UploadDocument
+                | Self::CalendarView
         )
     }
 }
@@ -136,6 +137,7 @@ mod tests {
             PersonalOperation::Presence,
             PersonalOperation::RealtimeConnect,
             PersonalOperation::UploadChatMedia,
+            PersonalOperation::CalendarView,
         ] {
             assert!(protocol.ensure_researched(operation).is_ok());
         }

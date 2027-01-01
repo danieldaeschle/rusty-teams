@@ -315,7 +315,7 @@ impl CalendarState {
                         save_written_account(&store, &before, &accounts, &account);
                         result
                     }
-                    chatsvc::CalendarSource::Ics => {
+                    chatsvc::CalendarSource::Ics | chatsvc::CalendarSource::Personal => {
                         Err(app_base::ui_locale::tr("calls.meeting.err_ics_delete").into())
                     }
                     chatsvc::CalendarSource::OutlookOther => Err(app_base::ui_locale::tr(
@@ -876,7 +876,7 @@ impl CalendarState {
                         save_written_account(&store, &before, &accounts, &account);
                         result
                     }
-                    chatsvc::CalendarSource::Ics => {
+                    chatsvc::CalendarSource::Ics | chatsvc::CalendarSource::Personal => {
                         Err(app_base::ui_locale::tr("calls.meeting.err_ics_rsvp").into())
                     }
                     chatsvc::CalendarSource::OutlookOther => {

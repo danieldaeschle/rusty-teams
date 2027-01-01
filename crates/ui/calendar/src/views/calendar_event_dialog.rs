@@ -1577,7 +1577,7 @@ fn subject_label(event: &CalendarEvent) -> String {
 pub(super) fn marked_if_cancelled(event: &CalendarEvent, subject: String) -> String {
     let from_exchange = matches!(
         event.source,
-        CalendarSource::Outlook | CalendarSource::OutlookOther
+        CalendarSource::Outlook | CalendarSource::OutlookOther | CalendarSource::Personal
     );
     if !event.cancelled || from_exchange {
         return subject;
