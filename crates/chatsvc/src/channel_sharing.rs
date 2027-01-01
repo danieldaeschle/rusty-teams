@@ -170,7 +170,7 @@ impl<T: CsaTransport> TeamAdmin<T> {
         Ok(answer.body)
     }
 
-    fn provisioning_url(&self, path: &str) -> String {
+    pub(crate) fn provisioning_url(&self, path: &str) -> String {
         format!(
             "https://teams.cloud.microsoft/fabric/{}/templates/api/{path}",
             self.region

@@ -682,6 +682,25 @@
       "path": "channels/OID:shared@tenant/linkedTeams?forceSync=false&allowAllTeams=true",
       "body": {"teamPrefixedId": "OID:own@tenant", "teamThreadId": "19:own@thread.tacv2"}
     },
+    "accept an invite to a shared channel": {
+      "source": "web worker inner~4 `acceptInvitationByInvitee`, `users/me/invitations/${id}/accept`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "users/me/invitations/invite/accept",
+      "body": {"targetTeamThreadMri": "19:own@thread.tacv2"}
+    },
+    "decline an invite to a shared channel": {
+      "source": "web worker inner~4 `declineInvitationByInvitee`, `users/me/invitations/${id}/decline`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "users/me/invitations/invite/decline"
+    },
+    "remove an invite to a shared channel": {
+      "source": "web worker inner~4 `deleteInvitationByInvitee`, `users/me/invitations/${id}`",
+      "service": "provisioning",
+      "method": "DELETE",
+      "path": "users/me/invitations/invite"
+    },
     "restore a channel": {
       "source": "web worker inner~2 `RestoreChannelJob`, inner~4 `restoreChannel`",
       "service": "middle tier",

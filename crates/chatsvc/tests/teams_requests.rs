@@ -1010,6 +1010,68 @@ async fn sharing_a_channel_is_written_as_teams_does() {
 }
 
 #[tokio::test]
+async fn invites_to_shared_channels_are_answered_as_teams_does() {
+    let recorder = Recorder::default();
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let team = "19:own@thread.tacv2";
+    (admin.accept_channel_invitation("invite", team).await).unwrap();
+    check("accept an invite to a shared channel", &recorder.only());
+    admin.decline_channel_invitation("invite").await.unwrap();
+    check("decline an invite to a shared channel", &recorder.only());
+    admin.remove_channel_invitation("invite").await.unwrap();
+    check("remove an invite to a shared channel", &recorder.only());
+}
+
+/// Only read, but page by page.
+#[tokio::test]
+async fn the_activity_of_all_teams_is_read_to_the_last_page() {
+    let page = |name: &str, next: &str| {
+        json!({
+            "startDate": "2026-10-01",
+            "endDate": "2026-10-07",
+            "teams": [{"id": name, "displayName": name}],
+            "paging": {"nextCursor": next},
+        })
+    };
+    let recorder = Recorder::default();
+    (recorder.answers.lock().unwrap()).extend([page("first", "a%2Bb"), page("second", "")]);
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let range = chatsvc::ActivityRange::Month;
+    let activity = admin.teams_activity(range).await.unwrap();
+    assert_eq!(activity.cut_off, None);
+    let names: Vec<_> = (activity.teams.iter()).map(|team| &team.name).collect();
+    assert_eq!(names, ["first", "second"]);
+    let sent = recorder.requests.lock().unwrap();
+    let urls: Vec<_> = sent.iter().map(|request| &request.url).collect();
+    let url = "https://teams.cloud.microsoft/api/mt/emea/beta/analytics/me/teams/summary-timeseries\
+               ?metric=all&timeperiod=last-thirty-days&includeTimeseries=activeUsers&pagesize=40";
+    assert_eq!(
+        urls,
+        [
+            &format!("{url}&nextCursor="),
+            &format!("{url}&nextCursor=a%2Bb")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_teams_read_so_far_stay_when_a_later_page_fails() {
+    let recorder = Recorder::default();
+    (recorder.answers.lock().unwrap()).extend([
+        json!({"teams": [{"id": "first"}], "paging": {"nextCursor": "next"}}),
+        json!({"errorCode": 1}),
+    ]);
+    let admin = TeamAdmin::with_transports(&recorder, &recorder, "emea");
+    let range = chatsvc::ActivityRange::Week;
+    let activity = admin.teams_activity(range).await.unwrap();
+    assert_eq!(activity.teams.len(), 1);
+    assert!(activity.cut_off.is_some());
+    let broken = Recorder::answering(json!({"errorCode": 1}));
+    let admin = TeamAdmin::with_transports(&broken, &broken, "emea");
+    assert!(admin.teams_activity(range).await.is_err());
+}
+
+#[tokio::test]
 async fn archiving_a_channel_is_written_as_teams_does() {
     use chatsvc::ChannelArchiving;
 

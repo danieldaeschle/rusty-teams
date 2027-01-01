@@ -20,6 +20,7 @@ mod card_people;
 mod card_table;
 mod card_widgets;
 mod card_width;
+mod channel_invitations;
 mod channel_mentions;
 mod channel_sync;
 mod channel_visibility;
@@ -166,6 +167,7 @@ pub use card_widgets::{
     LabelPosition, RingSize,
 };
 pub use card_width::{TargetWidth, WidthClass};
+pub use channel_invitations::ReceivedInvitation;
 pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::DeletedChannel;
@@ -188,6 +190,7 @@ pub use chatsvc::{
     UpArrowBehavior,
 };
 pub use chatsvc::{ActivityHorizons, ActivityItem, ActivitySnapshot};
+pub use chatsvc::{ActivityRange, InvitationState, TeamActivity, TeamKind, TeamsActivity};
 pub use chatsvc::{
     AppTab, CallDirection, CallLogEntry, CallOutcome, ChatApp, ComposeDraft, DraftList,
     ForcedAvailability, ForcedKind, ForwardResult, Gif, MessageReminder, PinnedMessage,

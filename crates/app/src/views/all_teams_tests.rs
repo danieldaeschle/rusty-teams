@@ -3,6 +3,7 @@ use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use crate::app_state::AppState;
 use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::{collect, mount};
+use state::all_teams_tabs::InviteGroup;
 use state::manage_team_tags::TeamPageTab;
 
 const PAGE: &str = "shell/islands/main/all-teams";
@@ -84,5 +85,57 @@ fn a_team_opens_its_channels_and_back_returns_to_the_list(cx: &mut TestAppContex
     assert!(visual.debug_bounds(PAGE).is_none());
     app.read_with(&visual, |state, _| {
         assert!(state.all_teams.is_none() && state.manage_team.is_none())
+    });
+}
+
+#[gpui_kit::test]
+fn an_invite_to_a_shared_channel_is_accepted_for_an_own_team(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = teams_page(cx);
+    click(&mut visual, "all-teams/tab/invites");
+    assert!(shown(&mut visual).is_empty());
+    click(&mut visual, "accept/Launch planning");
+    click(&mut visual, "share-channel-team-0");
+    click(&mut visual, "share-channel-confirm");
+    assert!(visual.debug_bounds("accept/Launch planning").is_none());
+    app.read_with(&visual, |state, _| {
+        let open = state.all_teams.as_ref().expect("the page");
+        let waiting = open.invites_in(InviteGroup::OwnerApproval);
+        let names: Vec<_> = waiting.iter().map(|invite| &invite.channel_name).collect();
+        assert_eq!(names[0], "Launch planning");
+        assert_eq!(waiting[0].team_name.as_deref(), Some("Platform"));
+    });
+
+    click(&mut visual, "decline/Design reviews");
+    let row = visual.debug_bounds("all-teams-invite/Design reviews");
+    assert!(row.is_some(), "it says that it was declined");
+    assert!(visual.debug_bounds("accept/Design reviews").is_none());
+    click(&mut visual, "remove/Brand assets");
+    let row = visual.debug_bounds("all-teams-invite/Brand assets");
+    assert!(row.is_none());
+}
+
+#[gpui_kit::test]
+fn the_analytics_change_with_the_days_and_open_a_team(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = teams_page(cx);
+    click(&mut visual, "all-teams/tab/analytics");
+    let days = |visual: &VisualTestContext| {
+        app.read_with(visual, |state, _| {
+            let activity = state
+                .all_teams
+                .as_ref()
+                .and_then(|open| open.activity.loaded());
+            activity.expect("the numbers").teams[0].daily_users.len()
+        })
+    };
+    assert_eq!(days(&visual), 7);
+    click(&mut visual, "all-teams-range");
+    visual.simulate_keystrokes("down down enter");
+    collect(&mut visual, None);
+    assert_eq!(days(&visual), 30);
+    click(&mut visual, "all-teams-activity/Product");
+    app.read_with(&visual, |state, _| {
+        assert_eq!(state.manage_team.as_ref().unwrap().team_name, "Product")
     });
 }

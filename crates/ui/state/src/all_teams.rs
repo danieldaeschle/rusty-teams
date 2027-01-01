@@ -1,15 +1,53 @@
 //! The page with all teams of the user.
 
-use gpui_kit::Context;
-use teams_core::TeamsAbout;
+use std::collections::HashSet;
+
+use gpui_kit::{Context, Task};
+use teams_core::{ActivityRange, ReceivedInvitation, TeamsAbout, TeamsActivity};
 
 use crate::account_context::TeamsContext;
 use crate::app_state::{AppEvent, AppState};
 use crate::manage_team_tags::TeamPageTab;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AllTeamsTab {
+    #[default]
+    Teams,
+    Invites,
+    Analytics,
+}
+
+#[derive(Debug, Default)]
+pub enum TabLoad<T> {
+    #[default]
+    Loading,
+    Loaded(T),
+    Failed,
+}
+
+impl<T> TabLoad<T> {
+    pub fn loaded(&self) -> Option<&T> {
+        match self {
+            TabLoad::Loaded(loaded) => Some(loaded),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct AllTeams {
     pub about: TeamsAbout,
+    pub tab: AllTeamsTab,
+    pub invites: TabLoad<Vec<ReceivedInvitation>>,
+    /// Invites the user declined. They stay in the list and say so.
+    pub declined: HashSet<String>,
+    /// The invite whose teams to pick from are being read.
+    pub accepting: Option<String>,
+    pub(crate) removed: HashSet<String>,
+    pub(crate) invites_read: Option<Task<()>>,
+    pub range: ActivityRange,
+    pub activity: TabLoad<TeamsActivity>,
+    pub(crate) activity_read: Option<Task<()>>,
 }
 
 impl AppState {
@@ -26,6 +64,7 @@ impl AppState {
         self.close_pages();
         self.all_teams = Some(AllTeams {
             about: teams_core::teams_about(&self.store),
+            ..Default::default()
         });
         cx.emit(AppEvent::Sidebar);
         cx.notify();

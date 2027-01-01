@@ -1928,7 +1928,7 @@ impl Remote for Graph {
 
     async fn people_profiles(&self, user_ids: &[String]) -> Result<Vec<chatsvc::UserProfile>> {
         Ok(chatsvc::UserProfiles::new(self.session())
-            .fetch(user_ids)
+            .fetch_with_external(user_ids)
             .await?)
     }
 

@@ -1,5 +1,6 @@
 //! The page with all teams, laid out like Teams' "Your teams and channels".
 
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl as _, announcement, joined, read_heading, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -8,6 +9,7 @@ use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMen
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use state::all_teams::AllTeamsTab;
 use teams_core::{TeamRole, team_avatar_key};
 
 use super::avatar::team_avatar;
@@ -21,9 +23,9 @@ use crate::theme;
 
 pub const ALL_TEAMS_TAG: &str = "shell/islands/main/all-teams";
 const HEADER_HEIGHT: f32 = 48.;
-const PAGE_PADDING: f32 = 24.;
+pub(super) const PAGE_PADDING: f32 = 24.;
 /// Rows reach into the page's padding, so that their text lines up with the title.
-const ROW_INSET: f32 = 10.;
+pub(super) const ROW_INSET: f32 = 10.;
 const ROW_HEIGHT: f32 = 60.;
 const AVATAR_SIZE: f32 = 36.;
 const AVATAR_RADIUS: f32 = 8.;
@@ -52,13 +54,17 @@ fn sort_label(sort: TeamSort) -> String {
 }
 
 pub struct AllTeamsView {
-    app: Entity<AppState>,
+    pub(super) app: Entity<AppState>,
     search: Entity<InputState>,
     filter: TeamFilter,
     sort: TeamSort,
     listed: Vec<ListedTeam>,
     was_open: bool,
     scroll: UniformListScrollHandle,
+    pub(super) activity_scroll: UniformListScrollHandle,
+    /// Of the analytics, which are wider than a narrow window.
+    pub(super) sideways_scroll: ScrollHandle,
+    pub(super) invites_scroll: ScrollHandle,
     focus_handle: FocusHandle,
     _subscriptions: [Subscription; 3],
 }
@@ -91,6 +97,9 @@ impl AllTeamsView {
             listed: Vec::new(),
             was_open: false,
             scroll: UniformListScrollHandle::new(),
+            activity_scroll: UniformListScrollHandle::new(),
+            sideways_scroll: ScrollHandle::new(),
+            invites_scroll: ScrollHandle::new(),
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -113,6 +122,9 @@ impl AllTeamsView {
             self.search
                 .update(cx, |input, cx| input.set_value("", window, cx));
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            (self.activity_scroll).scroll_to_item(0, ScrollStrategy::Top);
+            self.sideways_scroll.set_offset(Point::default());
+            self.invites_scroll.set_offset(Point::default());
         }
         if open {
             self.list_again(cx);
@@ -151,21 +163,83 @@ impl AllTeamsView {
         self.start_over(cx);
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> Div {
+    fn tabs(&self, shown: AllTeamsTab, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let with_invites = self.app.read(cx).shows_channel_invites();
+        let tabs = [
+            ("all-teams/tab/teams", "rail.teams", AllTeamsTab::Teams),
+            (
+                "all-teams/tab/invites",
+                "all_teams.invites",
+                AllTeamsTab::Invites,
+            ),
+            (
+                "all-teams/tab/analytics",
+                "all_teams.analytics",
+                AllTeamsTab::Analytics,
+            ),
+        ];
+        let tabs = (tabs.into_iter())
+            .filter(|(_, _, tab)| with_invites || *tab != AllTeamsTab::Invites)
+            .map(|(id, label, tab)| {
+                let current = shown == tab;
+                div()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .role(Role::Tab)
+                    .aria_label(tr(label))
+                    .aria_selected(current)
+                    .h_full()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .relative()
+                    .border_color(transparent_black())
+                    .tab_stop_with_ring()
+                    .when(current, |tab| {
+                        let line = div().absolute().left_0().right_0().bottom_0();
+                        tab.child(line.h(px(2.)).bg(theme::accent()))
+                    })
+                    .cursor_pointer()
+                    .text_size(theme::text_body())
+                    .when(current, |tab| tab.font_weight(FontWeight::SEMIBOLD))
+                    .text_color(match current {
+                        true => theme::text(),
+                        false => theme::text_soft(),
+                    })
+                    .child(tr(label))
+                    .on_press(cx.listener(move |this, _, _, cx| {
+                        (this.app).update(cx, |state, cx| state.show_all_teams_tab(tab, cx));
+                    }))
+            })
+            .collect::<Vec<_>>();
+        h_flex()
+            .id("all-teams-tabs")
+            .role(Role::TabList)
+            .ml(px(12.))
+            .h_full()
+            .min_w_0()
+            .overflow_x_scroll()
+            .gap(px(20.))
+            .children(tabs)
+    }
+
+    fn header(&self, shown: AllTeamsTab, cx: &mut Context<Self>) -> Div {
+        let mut title = read_heading("all-teams-title", tr("all_teams.title"))
+            .min_w_0()
+            .truncate()
+            .text_size(px(16.))
+            .font_weight(FontWeight::SEMIBOLD);
+        // The title gives way before the tabs do.
+        title.style().flex_shrink = Some(1000.);
         h_flex()
             .h(px(HEADER_HEIGHT))
             .flex_none()
             .px(px(PAGE_PADDING))
             .gap(px(8.))
             .items_center()
-            .child(
-                read_heading("all-teams-title", tr("all_teams.title"))
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD),
-            )
+            .child(title)
+            .child(self.tabs(shown, cx))
+            .child(div().flex_1())
             .child(
                 div()
                     .id("all-teams-close")
@@ -345,6 +419,8 @@ impl AllTeamsView {
 
 impl Render for AllTeamsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = self.app.read(cx).all_teams.as_ref();
+        let shown = open.map(|open| open.tab).unwrap_or_default();
         let count = self.listed.len().to_string();
         let news = match self.listed.is_empty() {
             true => tr("all_teams.no_results"),
@@ -360,11 +436,16 @@ impl Render for AllTeamsView {
             .overflow_hidden()
             .bg(theme::surface())
             .text_color(theme::text())
-            .child(announcement("all-teams-news", news))
-            .child(self.header(cx))
+            .child(self.header(shown, cx))
             .child(div().w_full().h(px(1.)).flex_none().bg(theme::border()))
-            .child(self.toolbar(cx))
-            .child(self.body(cx))
+            .map(|page| match shown {
+                AllTeamsTab::Teams => page
+                    .child(announcement("all-teams-news", news))
+                    .child(self.toolbar(cx))
+                    .child(self.body(cx)),
+                AllTeamsTab::Invites => page.child(self.invites(cx)),
+                AllTeamsTab::Analytics => page.child(self.activity(cx)),
+            })
     }
 }
 
