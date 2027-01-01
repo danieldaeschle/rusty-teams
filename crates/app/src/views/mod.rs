@@ -90,6 +90,8 @@ mod profile_hint_tests;
 #[cfg(test)]
 mod quick_views_speech_tests;
 #[cfg(test)]
+mod rail_key_tests;
+#[cfg(test)]
 mod search_speech_tests;
 #[cfg(test)]
 mod settings_speech_tests;

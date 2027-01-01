@@ -394,6 +394,12 @@ pub trait TabStop: StatefulInteractiveElement + Styled + ElementExt {
         let place = Rc::new(Cell::new(Bounds::default()));
         let shown_at = place.clone();
         self.on_prepaint(move |bounds, _, _| shown_at.set(bounds))
+            // Enter in the menu gives the keyboard back, and would press the control if it is held.
+            .capture_key_down(|_, window, _| {
+                if window.key_is_held() {
+                    window.prevent_default();
+                }
+            })
             .on_key_down(move |event, window, cx| {
                 if opens_a_menu(&event.keystroke) {
                     cx.stop_propagation();

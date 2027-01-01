@@ -38,7 +38,7 @@ use super::organization_view::OrganizationView;
 use super::page_news::PageNewsView;
 use super::profile_card::{ProfileCard, ProfileCardEvent};
 use super::quick_view_pane::{QuickViewEvent, QuickViewPane};
-use super::rail::RailView;
+use super::rail::{EntryPicked, RailView};
 use super::search_page::SearchPageView;
 use super::shortcuts::{
     ClearChatFilters, CollapseAllSections, DeclineCall, FilterMeetingChats, FilterMutedChats,
@@ -368,6 +368,9 @@ pub struct AppShell {
     rail: Entity<RailView>,
     /// The rail opened from the menu button while a narrow window has folded it away.
     rail_flyout: bool,
+    rail_flyout_focus: FocusHandle,
+    /// Gets the keyboard back when the flyout closes.
+    focus_before_rail: Option<FocusHandle>,
     /// Whether the flyout was open when the menu button was pressed, so the click closes it
     /// rather than opening it again after the press outside the flyout has closed it.
     rail_flyout_at_press: bool,
@@ -731,7 +734,7 @@ impl AppShell {
                     .update(cx, |conversation, cx| conversation.take_focus(window, cx)),
                 SidebarEvent::TabChanged => {
                     this.note_activity_entry(cx);
-                    this.close_rail_flyout(cx);
+                    this.close_rail_flyout(window, cx);
                     this.save_view_soon(cx);
                     this.note_place_soon(cx);
                     this.restored_tab_unseen = false;
@@ -760,6 +763,16 @@ impl AppShell {
         )
         .detach();
         let rail = cx.new(|cx| RailView::new(state.clone(), activity.clone(), sidebar.clone(), cx));
+        cx.subscribe_in(&rail, window, |this, _, _: &EntryPicked, window, cx| {
+            this.close_rail_flyout(window, cx)
+        })
+        .detach();
+        let rail_flyout_focus = cx.focus_handle();
+        cx.on_focus_out(&rail_flyout_focus, window, |_, _, window, cx| {
+            // After the frame that is being drawn, which would ignore the change.
+            cx.defer_in(window, Self::close_rail_flyout_without_keyboard)
+        })
+        .detach();
         let conversation = cx.new(|cx| ConversationView::new(state.clone(), window, cx));
         let subscription =
             cx.subscribe_in(&state, window, |this, _, event: &AppEvent, window, cx| {
@@ -849,10 +862,11 @@ impl AppShell {
                 // The page takes Escape itself while it has the keyboard; this covers the frame.
                 this.state
                     .update(cx, |state, cx| state.close_url_dialog(cx));
-                this.close_rail_flyout(cx);
+                let covered_by_apps = this.rail_flyout;
+                this.close_rail_flyout(window, cx);
                 this.state
                     .update(cx, |state, cx| state.escape_call_fullscreen(cx));
-                if !this.covers_calendar(window, cx) {
+                if !covered_by_apps && !this.covers_calendar(window, cx) {
                     this.state.update(cx, |state, cx| {
                         state.close_organization(cx);
                         state.close_contacts(cx);
@@ -898,6 +912,8 @@ impl AppShell {
             state,
             rail,
             rail_flyout: false,
+            rail_flyout_focus,
+            focus_before_rail: None,
             rail_flyout_at_press: false,
             sidebar,
             calendar,
