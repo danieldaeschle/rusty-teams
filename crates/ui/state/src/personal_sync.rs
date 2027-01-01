@@ -3156,6 +3156,7 @@ mod tests {
         let member = NativeMember {
             user_id: "old.skype.ana".into(),
             owner: true,
+            guest: false,
             name: Some("Ana".into()),
         };
         let thread = json!({"topic": "Trip", "creator": "8:live:ana"});
@@ -3722,11 +3723,13 @@ mod tests {
             NativeMember {
                 user_id: "legacy_handle".into(),
                 owner: false,
+                guest: false,
                 name: Some("Legacy Me".into()),
             },
             NativeMember {
                 user_id: ".cid.peer".into(),
                 owner: false,
+                guest: false,
                 name: None,
             },
         ];
