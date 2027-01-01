@@ -1047,7 +1047,7 @@ calls:
   presenter_mode:
     title: "Tryb prezentera"
     content_only: "Tylko zawartość"
-    standout: "Wyróżnienie"
+    standout: "Zawartość w tle"
     side_by_side: "Obok siebie"
     reporter: "Reporter"
   chrome:

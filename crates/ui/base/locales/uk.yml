@@ -1047,7 +1047,7 @@ calls:
   presenter_mode:
     title: "Режим доповідача"
     content_only: "Лише вміст"
-    standout: "Виділення"
+    standout: "Фоновий вміст"
     side_by_side: "Поруч"
     reporter: "Репортер"
   chrome:

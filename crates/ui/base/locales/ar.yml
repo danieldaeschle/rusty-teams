@@ -1045,9 +1045,9 @@ calls:
     tool: "الغرف"
     unassigned: "غير معين"
   presenter_mode:
-    title: "وضع مقدم العرض"
+    title: "وضع المُقدِّم"
     content_only: "المحتوى فقط"
-    standout: "متميز"
+    standout: "البروز"
     side_by_side: "جنبًا إلى جنب"
     reporter: "مراسل"
   chrome:

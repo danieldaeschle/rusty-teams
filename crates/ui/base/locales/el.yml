@@ -1047,9 +1047,9 @@ calls:
   presenter_mode:
     title: "Λειτουργία παρουσιαστή"
     content_only: "Μόνο περιεχόμενο"
-    standout: "Ξεχωριστή"
-    side_by_side: "Σε παράθεση"
-    reporter: "Ρεπόρτερ"
+    standout: "Διάκριση"
+    side_by_side: "Παράθεση"
+    reporter: "Ανταποκριτής"
   chrome:
     group_too_big: "Οι κλήσεις δεν είναι διαθέσιμες σε συνομιλίες με περισσότερα από %{count} άτομα"
     ring_group_question: "Σίγουρα θέλετε να καλέσετε όλα τα άτομα στην ομάδα;"

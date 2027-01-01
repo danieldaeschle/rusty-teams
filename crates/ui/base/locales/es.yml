@@ -575,10 +575,10 @@ calls:
     speed_dial_add: "Agregar a marcación rápida"
     pick_one: Elige una persona a la que llamar
   presenter_mode:
-    title: "Modo moderador"
+    title: "Modo de moderador"
     content_only: "Solo contenido"
-    standout: "Destacado"
-    side_by_side: "En paralelo"
+    standout: "Fondo de contenido compartido"
+    side_by_side: "Lado a lado"
     reporter: "Reportero"
   chrome:
     video_call: Videollamada

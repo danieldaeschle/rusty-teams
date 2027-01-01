@@ -1045,9 +1045,9 @@ calls:
     tool: "Odalar"
     unassigned: "Atanmamış"
   presenter_mode:
-    title: "Sunucu modu"
-    content_only: "Yalnızca içerik"
-    standout: "Öne çıkan"
+    title: "Sunum modu"
+    content_only: "Sadece içerik"
+    standout: "Arka Plan İçeriği"
     side_by_side: "Yan yana"
     reporter: "Muhabir"
   chrome:

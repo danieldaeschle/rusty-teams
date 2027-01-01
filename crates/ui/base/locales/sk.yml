@@ -1046,8 +1046,8 @@ calls:
     unassigned: "Nepriradené"
   presenter_mode:
     title: "Režim prezentujúceho"
-    content_only: "Len obsah"
-    standout: "Zvýraznenie"
+    content_only: "Iba obsah"
+    standout: "Zdieľaný obsah na pozadí"
     side_by_side: "Vedľa seba"
     reporter: "Reportér"
   chrome:

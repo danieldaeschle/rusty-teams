@@ -1045,11 +1045,11 @@ calls:
     tool: "Phòng"
     unassigned: "Chưa được gán"
   presenter_mode:
-    title: "Chế độ diễn giả"
+    title: "Chế độ người thuyết trình"
     content_only: "Chỉ nội dung"
     standout: "Nổi bật"
     side_by_side: "Cạnh nhau"
-    reporter: "Phóng viên"
+    reporter: "Trình tường thuật"
   chrome:
     group_too_big: "Cuộc gọi không khả dụng trong các cuộc trò chuyện với nhiều hơn %{count} người"
     ring_group_question: "Bạn có chắc chắn muốn gọi điện cho mọi người trong nhóm không?"

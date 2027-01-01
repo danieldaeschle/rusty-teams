@@ -1047,8 +1047,8 @@ calls:
   presenter_mode:
     title: "Modalità relatore"
     content_only: "Solo contenuto"
-    standout: "In evidenza"
-    side_by_side: "Affiancata"
+    standout: "Contenuto condiviso sullo sfondo"
+    side_by_side: "Affiancato"
     reporter: "Reporter"
   chrome:
     group_too_big: "Le chiamate non sono disponibili nelle chat con più di %{count} persone"

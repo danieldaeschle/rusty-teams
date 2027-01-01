@@ -1046,7 +1046,7 @@ calls:
     unassigned: "Não atribuído"
   presenter_mode:
     title: "Modo de apresentador"
-    content_only: "Somente conteúdo"
+    content_only: "Apenas conteúdo"
     standout: "Destaque"
     side_by_side: "Lado a lado"
     reporter: "Repórter"

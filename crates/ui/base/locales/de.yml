@@ -1045,9 +1045,9 @@ calls:
     tool: "Räume"
     unassigned: "Nicht zugeordnet"
   presenter_mode:
-    title: "Referentenmodus"
+    title: "Moderatormodus"
     content_only: "Nur Inhalt"
-    standout: "Herausragend"
+    standout: "Inhalt im Hintergrund"
     side_by_side: "Nebeneinander"
     reporter: "Reporter"
   chrome:

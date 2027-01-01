@@ -1047,9 +1047,9 @@ calls:
   presenter_mode:
     title: "발표자 모드"
     content_only: "콘텐츠만"
-    standout: "돋보이기"
+    standout: "스탠드아웃"
     side_by_side: "나란히"
-    reporter: "기자"
+    reporter: "보고자"
   chrome:
     group_too_big: "통화는 %{count} 명 이상의 사용자와의 채팅에서 사용할 수 없음"
     ring_group_question: "그룹의 모든 사용자를 호출하시겠습니까?"

@@ -1047,7 +1047,7 @@ calls:
   presenter_mode:
     title: "Mode Présentateur"
     content_only: "Contenu uniquement"
-    standout: "En avant-plan"
+    standout: "Contenu partagé en arrière-plan"
     side_by_side: "Côte à côte"
     reporter: "Reporter"
   chrome:

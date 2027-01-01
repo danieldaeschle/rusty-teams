@@ -1046,10 +1046,10 @@ calls:
     unassigned: "Не назначен"
   presenter_mode:
     title: "Режим выступающего"
-    content_only: "Только содержимое"
-    standout: "Выделение"
-    side_by_side: "Рядом"
-    reporter: "Репортер"
+    content_only: "Только контент"
+    standout: "На переднем плане"
+    side_by_side: "Параллельно"
+    reporter: "Телерепортер"
   chrome:
     group_too_big: "Звонки недоступны в чатах с количеством участников более %{count}"
     ring_group_question: "Действительно позвонить всем в группе?"

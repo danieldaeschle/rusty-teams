@@ -564,11 +564,11 @@ calls:
     speed_dial_add: "Toevoegen aan snelkeuze"
     pick_one: Kies één persoon om te bellen
   presenter_mode:
-    title: "Modus voor presentator"
+    title: "Presentatormodus"
     content_only: "Alleen inhoud"
-    standout: "Uitgelicht"
+    standout: "Inhoud delen op achtergrond"
     side_by_side: "Naast elkaar"
-    reporter: "Verslaggever"
+    reporter: "Reporter"
   chrome:
     video_call: Videogesprek
     audio_call: Audiogesprek

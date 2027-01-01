@@ -915,9 +915,9 @@ calls:
   presenter_mode:
     title: "発表者モード"
     content_only: "コンテンツのみ"
-    standout: "目立つ"
-    side_by_side: "横並び"
-    reporter: "レポーター"
+    standout: "スタンドアウト"
+    side_by_side: "左右に並べて表示"
+    reporter: "Reporter"
   chrome:
     group_too_big: "通話は、%{count} 人を超えるユーザーとのチャットでは使用できません"
     ring_group_question: "グループ内のすべてのユーザーに通話しますか?"
