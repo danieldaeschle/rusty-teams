@@ -1,7 +1,8 @@
 //! The keyboard in the app bar.
 
 use gpui_kit::{
-    AccessibleAction, Entity, MouseButton, TestAppContext, VisualTestContext, px, size,
+    AccessibleAction, Entity, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, TestAppContext,
+    VisualTestContext, px, size,
 };
 
 use super::calls_page_key_tests::{focused_name, press_key, press_mouse, tab_to_name};
@@ -123,6 +124,33 @@ fn the_menu_key_moves_an_entry(cx: &mut TestAppContext) {
     let down = names_of_key(&mut visual, "down");
     assert_eq!(entries(&down)[..2], ["Chat", "Activity"]);
     assert_eq!(down.len(), 6);
+}
+
+/// The keys that come while Enter is held, and its release.
+fn hold_enter(visual: &mut VisualTestContext) {
+    let keystroke = Keystroke::parse("enter").unwrap();
+    visual.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    visual.simulate_event(KeyUpEvent { keystroke });
+    visual.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_held_enter_in_the_menu_does_not_open_the_entry(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut visual = app_bar(cx);
+    visual.simulate_keystrokes("down down");
+    let calendar = name_of(&mut visual, "Calendar");
+    menu_of_key(&mut visual, "menu");
+    pick(&mut visual, "Move up");
+    hold_enter(&mut visual);
+    assert_eq!(focused_name(&mut visual), calendar);
+    assert_eq!(node(&mut visual, "Tab", &calendar)["selected"], false);
+    press_key(&mut visual, "enter");
+    assert_eq!(node(&mut visual, "Tab", &calendar)["selected"], true);
 }
 
 fn is_open(visual: &mut VisualTestContext) -> bool {
