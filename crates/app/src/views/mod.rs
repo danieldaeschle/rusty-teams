@@ -80,6 +80,8 @@ pub mod notice_toast;
 mod notifications_dialog_tests;
 #[cfg(test)]
 mod org_emoji_tests;
+#[cfg(test)]
+mod overlay_focus_tests;
 mod page_news;
 #[cfg(test)]
 mod people_speech_tests;

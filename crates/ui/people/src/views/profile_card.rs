@@ -170,6 +170,10 @@ pub fn previews_profile(
 }
 
 impl ProfileCard {
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
     pub fn new(
         app: Entity<AppState>,
         user_id: String,
@@ -1180,6 +1184,7 @@ fn action_button(id: &'static str, label: String, glyph: IconName, filled: bool)
     };
     h_flex()
         .id(id)
+        .debug_selector(move || id.into())
         .h(px(ACTION_HEIGHT))
         .px(px(10.))
         .gap(px(6.))
