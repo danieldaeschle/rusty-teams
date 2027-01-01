@@ -53,7 +53,7 @@ impl Render for Host {
             send: Rc::new(move |_, _| sent.set(sent.get() + 1)),
             edit: nothing.clone(),
             discard: nothing.clone(),
-            allow: Rc::new(|_, _, _| {}),
+            allow: Some(Rc::new(|_, _, _| {})),
             request_changes: nothing.clone(),
         };
         let field = self.feedback.clone().map(|input| FeedbackField {

@@ -18,7 +18,9 @@ use crate::outbox::new_outbox_id;
 use crate::rows::reaction_glyph;
 use crate::views::attachment_tray::Destination;
 use crate::views::composer::{ComposerEvent, ReplyPreview};
-use crate::views::proposal_card::{self, CardActions, FeedbackField, needs_upload, outgoing_for};
+use crate::views::proposal_card::{
+    self, AllowAction, CardActions, FeedbackField, needs_upload, outgoing_for,
+};
 use crate::views::proposal_parts::{CardAction, mentions, picture_files};
 
 const QUOTE_CHARS: usize = 80;
@@ -100,14 +102,16 @@ impl ConversationView {
             send: action(Self::send_proposal),
             edit: action(Self::edit_proposal),
             discard: action(Self::discard_proposal),
-            allow: Rc::new(move |minutes, window, cx| {
-                allow_view.update(cx, |this, cx| {
-                    if this
-                        .pending_proposal(cx)
-                        .is_some_and(|(_, entry)| entry.proposal.id == allow_id)
-                    {
-                        this.send_and_allow(minutes, window, cx);
-                    }
+            allow: self.offers_free_writing(cx).then(|| -> AllowAction {
+                Rc::new(move |minutes, window, cx| {
+                    allow_view.update(cx, |this, cx| {
+                        if this
+                            .pending_proposal(cx)
+                            .is_some_and(|(_, entry)| entry.proposal.id == allow_id)
+                        {
+                            this.send_and_allow(minutes, window, cx);
+                        }
+                    })
                 })
             }),
             request_changes: action(Self::open_feedback),
@@ -281,6 +285,11 @@ impl ConversationView {
         Some(proposal_card::free_writing_bar(agent, grant.until, stop).into_any_element())
     }
 
+    /// What an agent writes on its own goes through the engine, which a personal account lacks.
+    fn offers_free_writing(&self, cx: &App) -> bool {
+        self.app.read(cx).personal_session.is_none()
+    }
+
     fn send_and_allow(&mut self, minutes: u32, window: &mut Window, cx: &mut Context<Self>) {
         let Some((conversation_id, entry)) = self.pending_proposal(cx) else {
             return;
@@ -341,7 +350,9 @@ impl ConversationView {
         let destination = Destination::of(Some(&conversation_id), &state.store);
         let refusal = if state.mode.read_only || state.mode.demo {
             Some(tr("proposal.read_only"))
-        } else if state.engine.is_none() {
+        } else if state.engine.is_none()
+            && (state.personal_session.is_none() || !sends_as_typed(&entry.proposal))
+        {
             Some(tr("proposal.not_connected"))
         } else {
             None
@@ -367,7 +378,7 @@ impl ConversationView {
             self.fail_draft(&entry, reason, cx);
             return false;
         }
-        if !entry.proposal.files.is_empty() || entry.proposal.goes_as_it_is() {
+        if !sends_as_typed(&entry.proposal) {
             self.say_next_failure(&entry);
             return crate::agent_direct::send_message(&self.app, entry, cx);
         }
@@ -790,6 +801,11 @@ impl ConversationView {
     }
 }
 
+/// A draft that goes out the way a typed message does, which a personal account can do too.
+fn sends_as_typed(proposal: &mcp::Proposal) -> bool {
+    proposal.files.is_empty() && !proposal.goes_as_it_is()
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -900,6 +916,74 @@ mod tests {
                 assert!(view.pending_proposal(cx).is_none(), "an empty post");
                 assert_eq!(view.subject.read(cx).value().as_ref(), "Release 43");
                 assert!(!composer.read(cx).is_empty(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_personal_account_sends_a_text_draft_and_keeps_a_scheduled_one(cx: &mut TestAppContext) {
+        const CHAT: &str = "19:family@thread.v2";
+        cx.update(gpui_kit::init);
+        // The agent server and the send run on the network thread.
+        cx.executor().allow_parking();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let chat = ChatRecord {
+            id: CHAT.into(),
+            kind: "group".into(),
+            ..Default::default()
+        };
+        store.upsert_chats(std::slice::from_ref(&chat)).unwrap();
+        let (sender, _ui) = tokio::sync::mpsc::unbounded_channel();
+        let hub = AgentHub::new(store.clone(), Default::default(), sender);
+        hub.add_proposal(NewProposal {
+            conversation_id: CHAT.into(),
+            text: "See you at eight".into(),
+            send_at: Some(chrono::Utc::now() + chrono::Duration::days(1)),
+            ..Default::default()
+        })
+        .unwrap();
+        cx.update(|cx| agent_api::init(store.clone(), true, cx));
+        let session = crate::app_state::test_engine(store.clone())
+            .remote()
+            .session()
+            .clone();
+        let app = cx.new(|_| {
+            let mut state = AppState::new(store.clone(), Mode::default());
+            state.personal_session = Some(session);
+            state.sidebar.chats = vec![chat];
+            state.selection = Some(Selection::Chat(CHAT.into()));
+            state
+        });
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::new(app, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(!view.try_send_proposal(window, cx));
+                assert!(view.pending_proposal(cx).is_some(), "the scheduled draft");
+            });
+            agent_api::hub(cx)
+                .unwrap()
+                .add_proposal(NewProposal {
+                    conversation_id: CHAT.into(),
+                    text: "See you at eight".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(!view.offers_free_writing(cx));
+                assert!(view.try_send_proposal(window, cx));
+                assert!(view.pending_proposal(cx).is_none());
+                assert_eq!(view.pending.len(), 1);
             });
         })
         .unwrap();

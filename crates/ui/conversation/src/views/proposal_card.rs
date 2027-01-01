@@ -79,7 +79,8 @@ pub struct CardActions {
     pub send: CardAction,
     pub edit: CardAction,
     pub discard: CardAction,
-    pub allow: AllowAction,
+    /// `None` where the agent could not write on its own.
+    pub allow: Option<AllowAction>,
     pub request_changes: CardAction,
 }
 
@@ -119,9 +120,10 @@ struct FreeWritingOffer {
 
 fn free_writing_offer(
     entry: &ProposalEntry,
-    allow: AllowAction,
+    allow: Option<AllowAction>,
     cx: &App,
 ) -> Option<FreeWritingOffer> {
+    let allow = allow?;
     let ask = entry.proposal.free_writing_ask.as_ref();
     if ask.is_none() && crate::agent_api::grant_holder(&entry.proposal, cx).is_none() {
         return None;

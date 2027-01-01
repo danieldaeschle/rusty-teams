@@ -747,7 +747,7 @@ fn apply_call_participants(
     match action {
         CallParticipantAction::Add { people } => {
             // Each person added to a call of two would open a group of its own.
-            if !model.can_invite()
+            if !state.can_invite_to(model)
                 || people.is_empty()
                 || people.len() > 1 && model.kind == CallKind::Direct
             {

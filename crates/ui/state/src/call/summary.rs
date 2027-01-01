@@ -258,7 +258,7 @@ impl AppState {
         Some(CallParticipantsSnapshot {
             call_id: call.id,
             title: model.title.clone(),
-            can_invite: model.can_invite(),
+            can_invite: self.can_invite_to(model),
             direct: call.model.kind == super::model::CallKind::Direct,
             can_manage: model.can_manage(),
             can_lower_hands: model.can_lower_hands(),

@@ -229,7 +229,7 @@ fn has_people_menu(model: &CallModel) -> bool {
     model.organizes_meeting()
 }
 
-fn panel_header(app: &Entity<AppState>, model: &CallModel, count: usize) -> Div {
+fn panel_header(app: &Entity<AppState>, state: &AppState, model: &CallModel, count: usize) -> Div {
     let (invite_app, menu_app, close_app) = (app.clone(), app.clone(), app.clone());
     let title = tr_with(
         "calls.people.people_count",
@@ -254,7 +254,7 @@ fn panel_header(app: &Entity<AppState>, model: &CallModel, count: usize) -> Div 
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title),
         )
-        .when(model.can_invite(), |header| {
+        .when(state.can_invite_to(model), |header| {
             header.child(
                 Button::new("call-people-invite")
                     .label(tr("common.invite"))
@@ -680,7 +680,7 @@ pub fn people_panel(
     let model = &call.model;
     let query = search.map_or("", |search| search.query.trim());
     let sections = people_sections(model).found(query);
-    let others = if query.is_empty() || !model.can_invite() {
+    let others = if query.is_empty() || !state.can_invite_to(model) {
         Vec::new()
     } else {
         let candidates: Vec<(String, TransferCandidate)> = state
@@ -784,7 +784,7 @@ pub fn people_panel(
             .rounded(px(10.))
             .overflow_hidden()
             .bg(theme::surface())
-            .child(panel_header(app, model, sections.count))
+            .child(panel_header(app, state, model, sections.count))
             .children(search.map(|search| search_field(&search.input)))
             .child(with_top_edge(
                 body,
