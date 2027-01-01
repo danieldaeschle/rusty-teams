@@ -258,8 +258,9 @@ impl ConversationView {
     }
 
     /// "New" on the footer of a thread of a Threads channel: somebody else replied after what was
-    /// read of the thread, or after its unread mark. Teams has no such chip there, it is the look
-    /// of a thread of a chat. A thread that is open, or was open since, is not new.
+    /// read of the thread, or after its unread mark. Teams web shows nothing on the thread there;
+    /// the chip is kept on purpose, in the look of a thread of a chat. A thread that is open, or
+    /// was open since, is not new.
     pub(super) fn mark_new_thread_posts(
         &self,
         rows: &mut [Row],

@@ -1000,7 +1000,9 @@ impl ConversationView {
     }
     /// The first reply of a thread of a Threads channel that somebody else wrote after what was
     /// read of the thread (its unread mark, else the newest reply seen, else the channel's read
-    /// time): the same rule as the "New" chip of its footer.
+    /// time). The same point as the "New" chip of its footer, but not the same rule: the chip
+    /// also lets a reply of mine that came later count as having read the ones before it, and
+    /// leaves out a reply that went to the channel as well, and the line does neither.
     fn first_unread_reply(
         &self,
         channel_id: &str,

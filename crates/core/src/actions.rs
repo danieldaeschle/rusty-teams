@@ -203,10 +203,15 @@ impl<R: Remote> SyncEngine<R> {
             }
         };
         // Only a reply in a thread of a channel that went through Graph gets here: the other
-        // sends returned above. Graph has no client message id to give `rclch`. The markers are
+        // sends returned above. Only a Threads channel was seen writing these markers. Graph has
+        // no client message id to give `rclch`. The markers are
         // written before the stored copy shows: the row of the reply that is still sending goes
         // when this returns, and a copy that is in the store by then would show twice.
         if let Some(root_id) = thread_root_id
+            && self
+                .store
+                .channel_is_threaded(conversation_id)
+                .unwrap_or(false)
             && let Some(record) = message_record(conversation_id, &sent)
         {
             self.mark_sent_reply_read(conversation_id, root_id, &record, None, false)

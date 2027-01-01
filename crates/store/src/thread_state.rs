@@ -145,6 +145,19 @@ impl Store {
         Ok(())
     }
 
+    /// Whether the channel is laid out as Threads, as the sidebar refresh stored it.
+    pub fn channel_is_threaded(&self, channel_id: &str) -> Result<bool> {
+        let connection = self.read()?;
+        Ok(connection
+            .query_row(
+                "SELECT threaded FROM channel_layout WHERE channel_id = ?1",
+                params![channel_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
     pub fn thread_state(
         &self,
         conversation_id: &str,
@@ -204,6 +217,22 @@ mod tests {
             seen_reply_id: Some(50),
             unread_after,
         }
+    }
+
+    #[test]
+    fn a_channel_is_threaded_when_its_layout_says_so() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO channel_layout (channel_id, threaded) VALUES ('a', 1), ('b', 0)",
+                [],
+            )
+            .unwrap();
+        assert!(store.channel_is_threaded("a").unwrap());
+        assert!(!store.channel_is_threaded("b").unwrap());
+        assert!(!store.channel_is_threaded("unknown").unwrap());
     }
 
     #[test]

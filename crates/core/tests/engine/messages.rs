@@ -2923,14 +2923,11 @@ async fn opening_a_thread_writes_what_teams_web_writes_and_stores_it() {
         .upsert_thread_states(CHANNEL, &states)
         .unwrap();
 
-    // Marked unread and a newer reply: `{chb: 0}` alone, then `{ch}`; no `rclch`.
+    // Marked unread and a newer reply: `{chb: 0}` alone, no `{ch}` and no `rclch`.
     engine.mark_thread_read(CHANNEL, "1", 50).await.unwrap();
     assert_eq!(
         thread_calls(&fake),
-        [
-            format!("thread read {CHANNEL} 1 chb 0"),
-            format!("thread read {CHANNEL} 1 ch 50")
-        ]
+        [format!("thread read {CHANNEL} 1 chb 0")]
     );
     let kept = engine.store().thread_state(CHANNEL, "1").unwrap().unwrap();
     assert_eq!(
@@ -2940,9 +2937,9 @@ async fn opening_a_thread_writes_what_teams_web_writes_and_stores_it() {
 
     // Marked unread and nothing newer: `{chb: 0}` alone.
     engine.mark_thread_read(CHANNEL, "2", 50).await.unwrap();
-    assert_eq!(thread_calls(&fake).len(), 3);
+    assert_eq!(thread_calls(&fake).len(), 2);
     assert_eq!(
-        thread_calls(&fake)[2],
+        thread_calls(&fake)[1],
         format!("thread read {CHANNEL} 2 chb 0")
     );
     assert_eq!(
@@ -2957,18 +2954,46 @@ async fn opening_a_thread_writes_what_teams_web_writes_and_stores_it() {
 
     // Read already: Teams web sends nothing.
     engine.mark_thread_read(CHANNEL, "3", 50).await.unwrap();
-    assert_eq!(thread_calls(&fake).len(), 3);
+    assert_eq!(thread_calls(&fake).len(), 2);
 
-    // A newer reply and no mark: `{ch}` alone.
+    // A newer reply and no mark: nothing is captured for it, so nothing is written, and the
+    // store still follows so the thread does not show as new here.
     engine.mark_thread_read(CHANNEL, "4", 60).await.unwrap();
+    assert_eq!(thread_calls(&fake).len(), 2);
     assert_eq!(
-        thread_calls(&fake)[3],
-        format!("thread read {CHANNEL} 4 ch 60")
+        engine
+            .store()
+            .thread_state(CHANNEL, "4")
+            .unwrap()
+            .unwrap()
+            .seen_reply_id,
+        Some(60)
     );
-    assert!(
-        thread_calls(&fake)
-            .iter()
-            .all(|call| !call.starts_with("rclch "))
+}
+
+#[tokio::test]
+async fn a_read_that_comes_while_one_is_being_written_is_repeated_for_the_newer_reply() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine
+        .store()
+        .upsert_thread_states(CHANNEL, &[thread_state("1", Some(9), Some(40))])
+        .unwrap();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *fake.thread_read_gate.lock().unwrap() = Some(gate.clone());
+
+    let first = engine.mark_thread_read(CHANNEL, "1", 50);
+    let second = async {
+        engine.mark_thread_read(CHANNEL, "1", 70).await.unwrap();
+        gate.notify_one();
+    };
+    let (first, ()) = tokio::join!(first, second);
+    first.unwrap();
+
+    let stored = engine.store().thread_state(CHANNEL, "1").unwrap().unwrap();
+    assert_eq!(
+        (stored.seen_reply_id, stored.unread_after),
+        (Some(70), None)
     );
 }
 
@@ -3000,7 +3025,10 @@ async fn a_failed_thread_read_write_stores_nothing_and_the_next_open_tries_again
 async fn a_reply_sent_to_a_thread_of_a_channel_moves_its_markers_like_teams_web() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
+    make_threaded(&engine);
     engine.fetch_newer(CHANNEL).await.unwrap();
+    *fake.store_probe.lock().unwrap() = Some(engine.store().clone());
+    let stored_before = engine.store().message_count(CHANNEL).unwrap();
 
     // For the thread and the channel: through chatsvc, `rclch` ends with the id it was sent with.
     let shared = MessageExtras {
@@ -3027,6 +3055,31 @@ async fn a_reply_sent_to_a_thread_of_a_channel_moves_its_markers_like_teams_web(
         sent.message_id.parse::<i64>().ok().or(stored.seen_reply_id),
         stored.seen_reply_id
     );
+    // The markers went out before the reply was stored, so it is never shown twice.
+    assert_eq!(
+        fake.stored_at_reply_chain_write.lock().unwrap().first(),
+        Some(&stored_before)
+    );
+    // The reply is a post of the channel too: its horizon moves past it, as Teams web does.
+    let channel_horizon = fake
+        .calls()
+        .into_iter()
+        .find(|call| call.starts_with(&format!("read horizon {CHANNEL} ")))
+        .expect("the channel horizon is written");
+    let parts: Vec<&str> = channel_horizon
+        .rsplit(' ')
+        .next()
+        .unwrap()
+        .split(';')
+        .collect();
+    assert_eq!(parts[2], sent_with);
+    let reply_at = engine
+        .store()
+        .messages_by_id(CHANNEL, std::slice::from_ref(&sent.message_id))
+        .unwrap()[&sent.message_id]
+        .created_at
+        .timestamp_millis();
+    assert_eq!(parts[0], (reply_at + 1).to_string());
 
     // A caller's own client message id is the one Teams gets.
     let own = MessageExtras {
@@ -3053,12 +3106,21 @@ async fn a_reply_sent_to_a_thread_of_a_channel_moves_its_markers_like_teams_web(
         .unwrap();
     assert!(fake.calls().contains(&"reply to m0030".to_owned()));
     assert!(thread_calls(&fake).last().unwrap().ends_with(";0"));
+    assert_eq!(
+        fake.calls()
+            .iter()
+            .filter(|call| call.starts_with("read horizon "))
+            .count(),
+        2,
+        "the two replies that went to the channel; the Graph one writes none"
+    );
 }
 
 #[tokio::test]
 async fn a_failed_marker_write_after_a_reply_keeps_the_send_successful() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
+    make_threaded(&engine);
     engine.fetch_newer(CHANNEL).await.unwrap();
     *fake.next_thread_read_error.lock().unwrap() = Some(Error::Unsupported("refused"));
     let sent = engine

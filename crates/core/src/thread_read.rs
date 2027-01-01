@@ -14,11 +14,12 @@ use crate::remote::Remote;
 const MARKER_WRITES_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl<R: Remote> SyncEngine<R> {
-    /// The thread is shown and its replies up to `newest_reply_id` were seen. Teams gets what it
-    /// gets from its own client: `{chb: 0}` alone when the thread was marked unread, `{ch}` when a
-    /// reply is newer than the one seen, nothing when neither. The store follows only after Teams
-    /// accepted the writes, so a failed write leaves the thread as it was and the next open tries
-    /// again.
+    /// The thread is shown and its replies up to `newest_reply_id` were seen. Teams gets what its
+    /// own client writes when a thread is opened: `{chb: 0}` alone when the thread was marked
+    /// unread, nothing otherwise (`{ch}` is written after a reply is sent). The store follows only
+    /// after Teams accepted the write, so a failed write leaves the thread as it was and the next
+    /// open tries again. A second read that comes while one is being written is not lost: the
+    /// first one repeats for the newer reply when it is done.
     pub async fn mark_thread_read(
         &self,
         channel_id: &str,
@@ -27,8 +28,36 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         let key = format!("{channel_id}\n{root_id}");
         let Some(_writing) = ReadingChannel::start(&self.thread_reads_in_flight, &key) else {
+            if let Ok(mut wanted) = self.thread_reads_wanted.lock() {
+                let newest = wanted.entry(key).or_insert(newest_reply_id);
+                *newest = (*newest).max(newest_reply_id);
+            }
             return Ok(());
         };
+        let mut newest_reply_id = newest_reply_id;
+        loop {
+            let written = self
+                .write_thread_read(channel_id, root_id, newest_reply_id)
+                .await;
+            let wanted = self
+                .thread_reads_wanted
+                .lock()
+                .ok()
+                .and_then(|mut wanted| wanted.remove(&key));
+            written?;
+            match wanted {
+                Some(newer) if newer > newest_reply_id => newest_reply_id = newer,
+                _ => return Ok(()),
+            }
+        }
+    }
+
+    async fn write_thread_read(
+        &self,
+        channel_id: &str,
+        root_id: &str,
+        newest_reply_id: i64,
+    ) -> Result<()> {
         let stored = self.store.thread_state(channel_id, root_id)?;
         let unread = stored
             .as_ref()
@@ -42,11 +71,6 @@ impl<R: Remote> SyncEngine<R> {
         if unread {
             self.remote
                 .set_thread_read(channel_id, root_id, ThreadReadMark::ClearUnread)
-                .await?;
-        }
-        if behind {
-            self.remote
-                .set_thread_read(channel_id, root_id, ThreadReadMark::Newest(newest_reply_id))
                 .await?;
         }
         self.store

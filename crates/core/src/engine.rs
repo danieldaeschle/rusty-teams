@@ -177,6 +177,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// Threads whose read marker is being written (`channel`, a newline, `root`): a second open of
     /// one does not write it twice.
     pub(crate) thread_reads_in_flight: Mutex<HashSet<String>>,
+    /// The newest reply a second read asked for while the first was being written.
+    pub(crate) thread_reads_wanted: Mutex<std::collections::HashMap<String, i64>>,
     /// Group pictures this app just set, by chat id: a chat listing fetched before the change landed
     /// would otherwise put the old picture back.
     pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
@@ -277,6 +279,7 @@ impl<R: Remote> SyncEngine<R> {
             rc_read_at: Mutex::new(HashMap::new()),
             rc_in_flight: Mutex::new(HashSet::new()),
             thread_reads_in_flight: Mutex::new(HashSet::new()),
+            thread_reads_wanted: Mutex::new(std::collections::HashMap::new()),
             set_privacy: Mutex::new(HashMap::new()),
             set_pictures: Mutex::new(HashMap::new()),
             chat_changes: Mutex::default(),

@@ -26,14 +26,18 @@ pub fn thread_read_needed(stored: Option<&store::ThreadStateRecord>, newest_repl
 }
 
 impl AppState {
-    /// The id of the newest reply of a thread that the store has, without the root post. `None`
-    /// for a thread nobody answered.
+    /// The id of the newest reply of a thread that the store has, without the root post, a deleted
+    /// reply and a call event: the ones the thread shows. `None` for a thread nobody answered.
     pub fn newest_thread_reply_id(&self, channel_id: &str, root_id: &str) -> Option<i64> {
         let messages = self.store.thread_messages(channel_id, root_id).ok()?;
         messages
             .iter()
             .rev()
-            .find(|message| message.message_id != root_id)
+            .find(|message| {
+                message.message_id != root_id
+                    && !message.deleted
+                    && message.call_event_json.is_none()
+            })
             .map(reply_id)
     }
 

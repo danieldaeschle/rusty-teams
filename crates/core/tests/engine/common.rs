@@ -151,6 +151,11 @@ pub(crate) struct Fake {
     /// When set, `channel_delta_at` fails with this HTTP status (e.g., 503/429/410/0).
     pub(crate) delta_error_status: Mutex<Option<u16>>,
     pub(crate) channel_delta_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// Holds the next thread read write until it is notified.
+    pub(crate) thread_read_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// The store the reply chain write looks into: how many messages `CHANNEL` had then.
+    pub(crate) store_probe: Mutex<Option<Arc<Store>>>,
+    pub(crate) stored_at_reply_chain_write: Mutex<Vec<usize>>,
     /// While set, a delta read from a link links on to this page and never completes.
     pub(crate) delta_next: Mutex<Option<String>>,
     /// When a chat message or channel post was sent, instead of the fixed time.
@@ -1586,6 +1591,10 @@ impl Remote for Handle {
         if let Some(error) = self.next_thread_read_error.lock().unwrap().take() {
             return Err(error);
         }
+        let gate = self.thread_read_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
         let mark = match mark {
             chatsvc::ThreadReadMark::Newest(ch) => format!("ch {ch}"),
             chatsvc::ThreadReadMark::ClearUnread => "chb 0".to_owned(),
@@ -1595,6 +1604,14 @@ impl Remote for Handle {
     }
 
     async fn set_reply_chain_horizon(&self, channel_id: &str, horizon: &str) -> Result<()> {
+        let store = self.store_probe.lock().unwrap().clone();
+        if let Some(store) = store {
+            let stored = store.message_count(channel_id).unwrap_or(0);
+            self.stored_at_reply_chain_write
+                .lock()
+                .unwrap()
+                .push(stored);
+        }
         self.record(format!("rclch {channel_id} {horizon}"));
         Ok(())
     }
@@ -2108,5 +2125,45 @@ pub(crate) fn store_alpha_team(engine: &SyncEngine<Handle>) {
             channel("19:general@thread.tacv2", "General", Some("standard")),
             channel("19:secret@thread.tacv2", "Secret", Some("private")),
         ])
+        .unwrap();
+}
+
+/// The team's General channel, which is not the channel under test: the feed takes the team's
+/// thread id and the channel id, and the two must not be mixed up.
+pub(crate) const GENERAL: &str = "19:general@thread.tacv2";
+
+/// The channel is laid out as Threads in the store, as the sidebar refresh stores it from Teams.
+pub(crate) fn make_threaded(engine: &SyncEngine<Handle>) {
+    engine
+        .store()
+        .upsert_channels(&[store::ChannelRecord {
+            id: GENERAL.into(),
+            team_id: "team-1".into(),
+            name: "General".into(),
+            membership_type: Some("standard".into()),
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+    let layout = |channel_id: &str, general, threaded| store::ChannelLayoutRecord {
+        channel_id: channel_id.into(),
+        general,
+        hidden: false,
+        tabs: Vec::new(),
+        notifications: store::ChannelNotifications::default(),
+        substrate_group_id: None,
+        threaded,
+        external_members: false,
+        access: Default::default(),
+    };
+    engine
+        .store()
+        .replace_team_layout(&[store::TeamLayoutRecord {
+            team_id: "team-1".into(),
+            copy_blocked: false,
+            hidden: false,
+            rights: store::TeamRights::default(),
+            channels: vec![layout(GENERAL, true, false), layout(CHANNEL, false, true)],
+        }])
         .unwrap();
 }
