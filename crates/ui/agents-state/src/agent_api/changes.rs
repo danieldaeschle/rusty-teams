@@ -15,6 +15,7 @@ use mcp::{
 };
 use state::call::features::TransferCandidate;
 use state::call::model::{CallKind, TileState};
+use state::call::summary::TurnOn;
 use state::out_of_office::{OutOfOfficeSettings, summary_label};
 use state::own_status::{choice_label, end_of_day, until_label};
 use store::Store;
@@ -72,7 +73,37 @@ pub fn action_label(change: &ReviewedChange) -> String {
         },
         ReviewedChange::CallTransfer { .. } => "calls.chrome.transfer",
         ReviewedChange::CallReact { .. } => "calls.chrome.reactions",
+        ReviewedChange::CallSet { .. } => match turned_on(change)[..] {
+            [only] => only,
+            _ => "common.save",
+        },
     })
+}
+
+/// What the card turns on, in words the app has for it.
+fn turned_on(change: &ReviewedChange) -> Vec<&'static str> {
+    let ReviewedChange::CallSet {
+        mic,
+        camera,
+        hand,
+        hold,
+        ..
+    } = change
+    else {
+        return Vec::new();
+    };
+    [
+        mic.then_some("calls.notice.unmute"),
+        camera.then_some("calls.people.camera_on"),
+        hand.then_some("calls.chrome.raise_hand"),
+        hold.map(|hold| match hold {
+            true => "calls.organizer.hold",
+            false => "common.resume",
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 pub fn button_label(change: &ReviewedChange) -> String {
@@ -365,6 +396,14 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
             let lines: Vec<&str> = title.into_iter().chain([reaction.as_str()]).collect();
             Some(lines.join("\n"))
         }
+        ReviewedChange::CallSet { call_title, .. } => {
+            let lines = [call_title.clone()].into_iter().filter(|it| !it.is_empty());
+            let lines = lines.chain(turned_on(change).into_iter().map(|key| match key {
+                "calls.notice.unmute" => format!("{}: {}", tr("calls.prejoin.microphone"), tr(key)),
+                _ => tr(key),
+            }));
+            Some(lines.collect::<Vec<_>>().join("\n"))
+        }
     }
 }
 
@@ -595,6 +634,32 @@ pub fn accept(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
                 ChangeOutcome::Stale,
                 Some("the call ended or changed".to_owned()),
             )
+        };
+        hub.resolve_change(&id, outcome, feedback);
+        return;
+    }
+    if let ReviewedChange::CallSet {
+        call_id,
+        mic,
+        camera,
+        hand,
+        hold,
+        ..
+    } = change
+    {
+        let asked = TurnOn {
+            mic,
+            camera,
+            hand,
+            hold,
+        };
+        let done = app.update(cx, |state, cx| state.turn_on_in_call(call_id, asked, cx));
+        let (outcome, feedback) = if done {
+            (ChangeOutcome::Done, None)
+        } else {
+            super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
+            let feedback = "the call ended or cannot do this any more";
+            (ChangeOutcome::Stale, Some(feedback.to_owned()))
         };
         hub.resolve_change(&id, outcome, feedback);
         return;
@@ -1327,6 +1392,21 @@ mod tests {
         })
         .unwrap();
         assert_eq!(react_detail, "Standup\nLike");
+
+        let set = |camera| ReviewedChange::CallSet {
+            call_id: 41,
+            call_title: "Standup".to_owned(),
+            mic: true,
+            camera,
+            hand: false,
+            hold: None,
+        };
+        assert_eq!(action_label(&set(false)), "Unmute");
+        assert_eq!(action_label(&set(true)), "Save");
+        assert_eq!(
+            detail(&set(true)).unwrap(),
+            "Standup\nMicrophone: Unmute\nCamera on"
+        );
 
         // Wrong call_id must not transfer or react.
         let wrong_transfer = app.update(cx, |state, cx| {

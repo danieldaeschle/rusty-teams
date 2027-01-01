@@ -1671,7 +1671,9 @@ mod tests {
         assert!(parses("teams attendance get 19:meeting_x"));
         assert!(parses("teams call list --missed"));
         assert!(parses("teams call set --mic off"));
-        assert!(!parses("teams call set --mic on"));
+        assert!(parses("teams call set --mic on --hand off --no-wait"));
+        assert!(parses("teams call set --hold on --timeout 1m"));
+        assert!(!parses("teams call set --hold off --mic on"));
         assert!(!parses("teams call set"));
         assert!(parses("teams call leave"));
         assert!(parses("teams call start 19:x --video --timeout 1m"));

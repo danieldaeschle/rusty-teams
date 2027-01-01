@@ -3905,7 +3905,7 @@ async fn agent_runs_need_their_own_right() {
 }
 
 #[tokio::test]
-async fn calls_need_their_own_right_and_nothing_is_turned_on() {
+async fn calls_need_their_own_right() {
     let harness = Harness::start(true).await;
     for path in ["call/list", "call/get", "call/leave"] {
         let (status, _) = command(&harness, path, json!({})).await;
@@ -3935,8 +3935,8 @@ async fn calls_need_their_own_right_and_nothing_is_turned_on() {
     assert!(!harness.hub.policy().can_change(&call, HIDDEN_CHAT));
     for asked in [
         json!({}),
-        json!({"mic": true}),
-        json!({"mic": false, "camera": true}),
+        json!({"hold": true, "mic": false}),
+        json!({"mic": "on"}),
     ] {
         let (status, _) = command(&harness, "call/set", asked.clone()).await;
         assert_eq!(status, 400, "{asked}");
@@ -3950,6 +3950,104 @@ async fn calls_need_their_own_right_and_nothing_is_turned_on() {
         let (status, _) = command(&harness, "participant/set", asked.clone()).await;
         assert_eq!(status, 400, "{asked}");
     }
+}
+
+/// Plays the app in a call: answers with `switches` and keeps what it was asked to do at once.
+fn in_a_call(harness: &Harness, switches: Value) -> Arc<std::sync::Mutex<Vec<mcp::AppRequest>>> {
+    let done = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (hub, asked) = (harness.hub.clone(), done.clone());
+    let mut ui = std::mem::replace(
+        &mut *harness.ui.lock().unwrap(),
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    tokio::spawn(async move {
+        while let Some(event) = ui.recv().await {
+            let UiEvent::AppAsked { id, request } = event else {
+                continue;
+            };
+            let answer = match request {
+                mcp::AppRequest::CallSwitches => switches.clone(),
+                request => {
+                    asked.lock().unwrap().push(request);
+                    json!({"title": "Standup"})
+                }
+            };
+            hub.app_answered(id, Ok(answer));
+        }
+    });
+    done
+}
+
+#[tokio::test]
+async fn a_card_asks_for_what_others_notice_in_a_call() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        review: false,
+        ..policy.clone()
+    });
+    let switch = |on: bool, can_turn_on: bool| json!({"on": on, "can_turn_on": can_turn_on});
+    let done = in_a_call(
+        &harness,
+        json!({
+            "call_id": 7,
+            "title": "Standup",
+            "mic": switch(false, true),
+            "camera": switch(true, true),
+            "hand": switch(false, false),
+            "captions": switch(false, true),
+            "hold": switch(true, false),
+        }),
+    );
+
+    // The hand cannot go up here, so the camera stays as it is too.
+    let asked = json!({"hand": true, "camera": false});
+    let (status, answer) = command(&harness, "call/set", asked).await;
+    assert_eq!(status, 400, "{answer}");
+    assert!(done.lock().unwrap().is_empty());
+
+    // Only the user sees captions, and the camera is on already.
+    let asked = json!({"captions": true, "camera": true});
+    let (status, answer) = command(&harness, "call/set", asked).await;
+    assert_eq!((status, &answer["title"]), (200, &json!("Standup")));
+    assert!(harness.hub.pending_changes().is_empty());
+    let quiet = |camera_off, captions| mcp::AppRequest::QuietCall {
+        mute: false,
+        camera_off,
+        lower_hand: false,
+        captions,
+    };
+    assert_eq!(*done.lock().unwrap(), [quiet(false, Some(true))]);
+
+    // The camera goes off at once, the microphone waits, also when the review is off.
+    let asked = json!({"mic": true, "camera": false});
+    let (status, answer) = command(&harness, "call/set", asked).await;
+    assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+    assert_eq!(done.lock().unwrap()[1], quiet(true, None));
+    let set = |mic, hold| mcp::ReviewedChange::CallSet {
+        call_id: 7,
+        call_title: "Standup".to_owned(),
+        mic,
+        camera: false,
+        hand: false,
+        hold,
+    };
+    let (status, _) = command(&harness, "call/set", json!({"hold": false})).await;
+    assert_eq!(status, 200);
+    let pending = harness.hub.pending_changes();
+    let changes: Vec<_> = pending.iter().map(|waiting| &waiting.change).collect();
+    assert_eq!(changes, [&set(true, None), &set(false, Some(false))]);
+    assert!(pending[0].change.is_personal());
+
+    assert!(harness.hub.policy().can_change(&pending[0].change, ""));
+    harness.hub.set_policy(AgentPolicy {
+        calls: false,
+        ..policy
+    });
+    assert!(!harness.hub.policy().can_change(&pending[0].change, ""));
+    harness.hub.expire_stale_call_changes(Some(8));
+    assert!(harness.hub.pending_changes().is_empty());
 }
 
 #[tokio::test]

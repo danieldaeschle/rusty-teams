@@ -390,9 +390,14 @@ pub enum AppRequest {
     /// Audio and video devices on this computer.
     Devices,
     Leave,
-    TurnOff {
-        microphone: bool,
-        camera: bool,
+    /// What the user can turn on in the running call, or null.
+    CallSwitches,
+    /// Captions are shown to the user only.
+    QuietCall {
+        mute: bool,
+        camera_off: bool,
+        lower_hand: bool,
+        captions: Option<bool>,
     },
     /// Refuses the call that rings.
     Decline,
@@ -449,6 +454,8 @@ pub struct CallNow {
     pub sharing: bool,
     pub on_hold: bool,
     pub recording: bool,
+    pub hand_raised: bool,
+    pub captions: bool,
 }
 
 pub type AppAnswer = Result<serde_json::Value, String>;
@@ -609,6 +616,16 @@ pub enum ReviewedChange {
         call_id: u64,
         call_title: String,
         target: ProposalMention,
+    },
+    /// Turns these on in the active call; outdated if the call ends or cannot do it any more.
+    CallSet {
+        call_id: u64,
+        call_title: String,
+        mic: bool,
+        camera: bool,
+        hand: bool,
+        /// False goes on with a held call.
+        hold: Option<bool>,
     },
     /// Sends a reaction in the active call; outdated if the call ends or changes.
     CallReact {
@@ -3067,6 +3084,7 @@ impl AgentHub {
                         | ReviewedChange::CallShare { call_id, .. }
                         | ReviewedChange::CallTransfer { call_id, .. }
                         | ReviewedChange::CallReact { call_id, .. }
+                        | ReviewedChange::CallSet { call_id, .. }
                         if Some(*call_id) != active_call_id
                 );
                 if stale {

@@ -606,7 +606,7 @@ settings:
     status: "Ustawianie mojego statusu"
     status_detail: "Polecenie „teams” może ustawiać status, komunikat o statusie i miejsce pracy. Każdą zmianę potwierdzasz na karcie nad listą czatów"
     calls: "Połączenia"
-    calls_detail: "Polecenie „teams” może odczytywać listę połączeń i trwające połączenie, rozłączać się oraz wyłączać mikrofon i kamerę. Nie może ich włączyć. Dzwoni do czatu tylko po Twoim potwierdzeniu"
+    calls_detail: "Polecenie „teams” może odczytywać listę połączeń i trwające połączenie, rozłączać się oraz wyłączać mikrofon i kamerę. Włącza je lub dzwoni do czatu tylko po Twoim potwierdzeniu"
     runs: "Uruchomienia agentów"
     runs_detail: "Polecenie „teams” może wyświetlać agentów i ich uruchomienia w dozwolonych czatach, odczytywać odpowiedź uruchomienia i je zatrzymywać. Nie może żadnego rozpocząć"
     app_settings: "Ustawienia aplikacji"

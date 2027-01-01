@@ -799,6 +799,9 @@ fn call_reaction(asked: &str) -> Option<&'static str> {
 struct SetCallAsked {
     mic: Option<bool>,
     camera: Option<bool>,
+    hand: Option<bool>,
+    captions: Option<bool>,
+    hold: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3311,18 +3314,65 @@ impl Commands {
         self.propose(asked.conversation, change)
     }
 
-    /// Turning them on would let others hear or see the user, so that stays in the app.
+    /// What others notice waits on a card, the rest is done at once.
     async fn set_call(&self, asked: SetCallAsked) -> Answer {
-        if asked.mic == Some(true) || asked.camera == Some(true) {
-            return Err(Failure::argument(
-                "turn the microphone and the camera on in the app",
-            ));
-        }
-        let (microphone, camera) = (asked.mic.is_some(), asked.camera.is_some());
-        if !microphone && !camera {
+        self.may_use_calls()?;
+        let others = [asked.mic, asked.camera, asked.hand, asked.captions];
+        if asked.hold.is_none() && others.iter().all(Option::is_none) {
             return Err(Failure::argument("nothing to change"));
         }
-        self.call(AppRequest::TurnOff { microphone, camera }).await
+        if asked.hold.is_some() && others.iter().any(Option::is_some) {
+            return Err(Failure::argument(
+                "hold the call or go on with it in a command of its own",
+            ));
+        }
+        let now = self.ask_app(AppRequest::CallSwitches).await?;
+        if now.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        // Whether it has to be turned on. All are checked before anything changes.
+        let turns_on = |asked: Option<bool>, switch: &str, name: &str| {
+            if asked != Some(true) || now[switch]["on"] == true {
+                return Ok(false);
+            }
+            match now[switch]["can_turn_on"] == true {
+                true => Ok(true),
+                false => Err(Failure::argument(format!(
+                    "{name} cannot be turned on in this call now"
+                ))),
+            }
+        };
+        let mic = turns_on(asked.mic, "mic", "the microphone")?;
+        let camera = turns_on(asked.camera, "camera", "the camera")?;
+        let hand = turns_on(asked.hand, "hand", "the raised hand")?;
+        turns_on(asked.captions, "captions", "captions")?;
+        let hold = match asked.hold {
+            Some(true) => turns_on(asked.hold, "hold", "the hold")?.then_some(true),
+            Some(false) => (now["hold"]["on"] == true).then_some(false),
+            None => None,
+        };
+        let quiet = AppRequest::QuietCall {
+            mute: asked.mic == Some(false),
+            camera_off: asked.camera == Some(false),
+            lower_hand: asked.hand == Some(false),
+            captions: asked.captions,
+        };
+        let call = self.call(quiet).await?;
+        if !(mic || camera || hand || hold.is_some()) {
+            return Ok(call);
+        }
+        let (call_id, call_title) = call_snapshot_meta(&now)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallSet {
+                call_id,
+                call_title,
+                mic,
+                camera,
+                hand,
+                hold,
+            },
+        )
     }
 
     async fn transfer_call(&self, asked: TransferCallAsked) -> Answer {

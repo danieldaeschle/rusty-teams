@@ -50,7 +50,8 @@ pub struct AgentPolicy {
     /// Set the user's own status. Always with a review.
     pub status: bool,
     /// See the call list and the running call, hang up, turn the microphone and camera off, open
-    /// the screen before a meeting. Starting a call always has a review.
+    /// the screen before a meeting. Starting a call, and what others notice in one, such as the
+    /// microphone or the camera on, always has a review.
     pub calls: bool,
     /// See the agents, their runs and what they answered, and stop a run.
     pub runs: bool,
@@ -213,6 +214,7 @@ impl AgentPolicy {
             ReviewedChange::CallShare { .. }
             | ReviewedChange::CallParticipants { .. }
             | ReviewedChange::CallTransfer { .. }
+            | ReviewedChange::CallSet { .. }
             | ReviewedChange::CallReact { .. } => self.enabled && self.calls,
             ReviewedChange::AddFiles { channel_id, .. } => {
                 self.can_write(ConversationKind::Channel, channel_id)

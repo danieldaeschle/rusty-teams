@@ -230,13 +230,16 @@ The app keeps the last 1000 events, and only while it runs. When some after your
 teams call list --missed
 teams call get
 teams call set --mic off --camera off
+teams call set --captions on --hand on
 teams call leave
 teams call decline
 teams call join "https://teams.microsoft.com/meet/123?p=abc"
 teams call start "19:abc@thread.v2"
 ```
 
-Turn on **Calls** in Settings first. `list` to `decline` run at once, because they only make you less visible. `join` opens the screen before the meeting in the app, by its link or its chat, and you join there. `start` waits on a card in the chat and then calls with your microphone off, with `--video` your camera is on. Turning the microphone or the camera on later is only possible in the app. `call get` answers with exit code 4 when there is no call.
+Turn on **Calls** in Settings first. `list`, `get`, `leave` and `decline` run at once, because they only make you less visible. `join` opens the screen before the meeting in the app, by its link or its chat, and you join there. `start` waits on a card in the chat and then calls with your microphone off, with `--video` your camera is on. `call get` answers with exit code 4 when there is no call.
+
+`call set` turns these on or off for you: `--mic`, `--camera`, `--hand` (your raised hand), `--captions` and `--hold`. What others notice waits on a card above the chat list: the microphone or the camera on, your hand up, and holding a call or going on with it. The rest runs at once, and captions are shown to you only. When one command asks for both, the card has only what others notice. `--hold` works in a call of two and in a command of its own. What the call cannot do now is an error before anything changes, and a card is `stale` when the call has ended or cannot do it any more.
 
 ```bash
 teams participant list
