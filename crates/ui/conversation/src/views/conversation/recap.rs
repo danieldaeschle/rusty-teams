@@ -168,13 +168,18 @@ enum SaveEvent {
     Finished(Result<PathBuf, String>),
 }
 
-/// The meeting by the id of its message, and its file.
-type RecapFileKey = (String, RecapDownload);
+/// The meeting by its chat and the id of its message, and its file.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct RecapFileKey {
+    conversation_id: String,
+    message_id: String,
+    download: RecapDownload,
+}
 
 /// What the user asked to save. The file dialog can stay open while the tab moves on to another
 /// meeting, so nothing is read from the tab after it.
 struct RecapFile {
-    download: RecapDownload,
+    key: RecapFileKey,
     occurrence: Occurrence,
     /// `None` when they were not loaded at the click.
     details: Option<RecordingDetails>,
@@ -182,13 +187,9 @@ struct RecapFile {
 }
 
 impl RecapFile {
-    fn key(&self) -> RecapFileKey {
-        (self.occurrence.message_id.clone(), self.download)
-    }
-
     fn name(&self) -> String {
         let named = |extension| save_name(&self.occurrence, extension);
-        match self.download {
+        match self.key.download {
             RecapDownload::Recording => named(RECORDING_EXTENSION),
             RecapDownload::Transcript(format) => named(format.query()),
             RecapDownload::Attendance => {
@@ -1071,9 +1072,16 @@ impl ConversationView {
         }
     }
 
+    fn shown_file(&self, download: RecapDownload) -> Option<RecapFileKey> {
+        Some(RecapFileKey {
+            conversation_id: self.conversation_id()?,
+            message_id: self.shown_occurrence()?.message_id.clone(),
+            download,
+        })
+    }
+
     fn download_state(&self, download: RecapDownload) -> Option<&DownloadState> {
-        let key = (self.shown_occurrence()?.message_id.clone(), download);
-        self.recap.downloads.get(&key)
+        self.recap.downloads.get(&self.shown_file(download)?)
     }
 
     fn recap_file(&self, download: RecapDownload) -> Option<RecapFile> {
@@ -1082,7 +1090,7 @@ impl ConversationView {
             _ => None,
         };
         Some(RecapFile {
-            download,
+            key: self.shown_file(download)?,
             occurrence: self.selected_occurrence()?,
             details: self.recap.details.ready().cloned(),
             report,
@@ -1123,15 +1131,15 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let state = finished_state(outcome);
-        if self.shows_meeting(&key.0) {
+        if self.shown_file(key.download).as_ref() == Some(&key) {
             let result = download_label(Some(&state)).unwrap_or_default();
-            self.say(counted(&download_name(key.1), result), cx);
+            self.say(counted(&download_name(key.download), result), cx);
         }
         self.show_download(key, state, cx);
     }
 
     fn save_to(&mut self, file: RecapFile, target: PathBuf, cx: &mut Context<Self>) {
-        let key = file.key();
+        let key = file.key.clone();
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         if let Some(report) = &file.report {
@@ -1204,7 +1212,7 @@ async fn save_download(
     events: &tokio::sync::mpsc::UnboundedSender<SaveEvent>,
 ) -> Result<PathBuf, String> {
     let occurrence = file.occurrence;
-    match file.download {
+    match file.key.download {
         // Written from what the tab shows, without a request.
         RecapDownload::Attendance => {
             return Err(crate::i18n::tr("conversation.notice.not_connected"));
