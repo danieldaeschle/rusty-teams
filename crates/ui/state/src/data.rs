@@ -1152,7 +1152,7 @@ pub fn me(store: &Store) -> Option<Person> {
     })
 }
 
-fn folder_kind(kind: &str) -> FolderKind {
+pub fn folder_kind(kind: &str) -> FolderKind {
     let lowered = kind.to_ascii_lowercase();
     if lowered.contains(FAVORITES_KIND_MARKER) {
         FolderKind::Favorites

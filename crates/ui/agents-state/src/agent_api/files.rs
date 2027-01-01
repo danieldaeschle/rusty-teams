@@ -4,6 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use agent_source::image_scale::downscale;
 use app_base::downloads::{PartFile, free_name};
 use mcp::{FilePicture, SavedFile, SourceError};
 use store::SavedRecording;
@@ -11,7 +12,6 @@ use store::account::Account;
 use teams_core::{FileCard, FileKind};
 use tempfile::TempDir;
 
-use super::image_scale::downscale;
 use crate::backend::Engine;
 use crate::runtime;
 

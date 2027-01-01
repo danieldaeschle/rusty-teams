@@ -141,7 +141,10 @@ pub use conversations::{
 };
 pub use copy_restriction::copy_blocked;
 pub use deleted_channels::DeletedChannel;
-pub use drafts::{ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts};
+pub use drafts::{
+    ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts, conversation_of, pending_drafts,
+    thread_root_of,
+};
 pub use emotions::{EmotionReaction, MessageEmotions, parse_message_emotions, user_id_from_mri};
 pub use error::{Error, Result};
 pub use forward::{ForwardResult, MAX_FORWARD_MESSAGES};

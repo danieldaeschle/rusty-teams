@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agent_source::AppSource;
 use app_base::ui_locale::{tr, tr_with};
 use calling::{CallState, MeetingRole};
 use chrono::{DateTime, Utc};
@@ -21,7 +22,6 @@ use state::own_status::{choice_label, end_of_day, until_label};
 use store::Store;
 use teams_core::{ForcedAvailability, ForcedKind, StatusNote, WorkLocationKind};
 
-use super::source::AppSource;
 use super::{app_of, of};
 use crate::app_state::{AppEvent, AppState, Selection};
 use crate::backend::Engine;
