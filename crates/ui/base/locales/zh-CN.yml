@@ -4073,16 +4073,10 @@ channel_page:
   post_everyone: "所有人"
   post_no_guests: "除来宾外的所有人"
   post_moderators: "仅限版主"
-  who_can_reply: "谁可以回复频道帖子"
-  reply_everyone: "所有人"
-  reply_author_moderators: "发帖人和版主"
-  apps_and_bots: "应用和机器人"
   allow_replies: "允许成员回复频道消息"
   allow_pin_posts: "允许成员置顶频道消息"
   allow_bots: "允许机器人提交频道消息"
   allow_connectors: "允许连接器提交频道消息"
-  enabled: "已允许"
-  disabled: "已阻止"
 
 team_page:
   add_member: "添加成员"

@@ -1282,16 +1282,10 @@ channel_page:
   post_everyone: "Iedereen"
   post_no_guests: "Iedereen behalve gasten"
   post_moderators: "Alleen moderators"
-  who_can_reply: "Wie kan reageren op kanaalberichten"
-  reply_everyone: "Iedereen"
-  reply_author_moderators: "Auteur van bericht en moderators"
-  apps_and_bots: "Apps en bots"
   allow_replies: "Leden toestaan te reageren op kanaalberichten"
   allow_pin_posts: "Leden toestaan kanaalberichten vast te maken"
   allow_bots: "Bots toestaan kanaalberichten te verzenden"
   allow_connectors: "Connectors toestaan kanaalberichten te verzenden"
-  enabled: "Toegestaan"
-  disabled: "Geblokkeerd"
 
 team_page:
   tags: "Tags"

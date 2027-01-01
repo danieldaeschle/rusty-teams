@@ -4073,16 +4073,10 @@ channel_page:
   post_everyone: "الجميع"
   post_no_guests: "الجميع باستثناء الضيوف"
   post_moderators: "المشرفون فقط"
-  who_can_reply: "من يمكنه الرد على منشورات القناة"
-  reply_everyone: "الجميع"
-  reply_author_moderators: "كاتب المنشور والمشرفون"
-  apps_and_bots: "التطبيقات والروبوتات"
   allow_replies: "السماح للأعضاء بالرد على رسائل القناة"
   allow_pin_posts: "السماح للأعضاء بتثبيت رسائل القناة"
   allow_bots: "السماح للروبوتات بإرسال رسائل القناة"
   allow_connectors: "السماح للموصلات بإرسال رسائل القناة"
-  enabled: "مسموح"
-  disabled: "محظور"
 
 team_page:
   add_member: "إضافة عضو"

@@ -209,7 +209,9 @@ impl AppState {
         let Some(open) = self.manage_channel.as_mut() else {
             return;
         };
-        if !open.can_moderate || open.saving || self.manage_channel_saving.contains(&open.channel_id)
+        if !open.can_moderate
+            || open.saving
+            || self.manage_channel_saving.contains(&open.channel_id)
         {
             return;
         }
@@ -259,10 +261,9 @@ impl AppState {
                     }
                     return;
                 }
-                let reopened_same_channel = state
-                    .manage_channel
-                    .as_ref()
-                    .is_some_and(|open| open.channel_id == channel_id && open.generation != generation);
+                let reopened_same_channel = state.manage_channel.as_ref().is_some_and(|open| {
+                    open.channel_id == channel_id && open.generation != generation
+                });
                 if reopened_same_channel {
                     state.open_manage_channel(&channel_id, cx);
                     return;

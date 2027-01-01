@@ -4073,16 +4073,10 @@ channel_page:
   post_everyone: "Все"
   post_no_guests: "Все, кроме гостей"
   post_moderators: "Только модераторы"
-  who_can_reply: "Кто может отвечать на публикации в канале"
-  reply_everyone: "Все"
-  reply_author_moderators: "Автор публикации и модераторы"
-  apps_and_bots: "Приложения и боты"
   allow_replies: "Разрешить участникам отвечать на сообщения канала"
   allow_pin_posts: "Разрешить участникам закреплять сообщения канала"
   allow_bots: "Разрешить ботам отправлять сообщения в канал"
   allow_connectors: "Разрешить соединителям отправлять сообщения в канал"
-  enabled: "Разрешено"
-  disabled: "Заблокировано"
 
 team_page:
   add_member: "Добавить участника"

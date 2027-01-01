@@ -4073,16 +4073,10 @@ channel_page:
   post_everyone: "Jeder"
   post_no_guests: "Jeder ausser Gästen"
   post_moderators: "Nur Moderatoren"
-  who_can_reply: "Wer auf Kanalbeiträge antworten darf"
-  reply_everyone: "Jeder"
-  reply_author_moderators: "Beitragsautor und Moderatoren"
-  apps_and_bots: "Apps und Bots"
   allow_replies: "Mitgliedern erlauben, auf Kanalnachrichten zu antworten"
   allow_pin_posts: "Mitgliedern erlauben, Kanalnachrichten anzuheften"
   allow_bots: "Bots das Senden von Kanalnachrichten erlauben"
   allow_connectors: "Connectors das Senden von Kanalnachrichten erlauben"
-  enabled: "Erlaubt"
-  disabled: "Blockiert"
 
 team_page:
   add_member: "Mitglied hinzufügen"

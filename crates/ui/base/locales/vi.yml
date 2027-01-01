@@ -4073,16 +4073,10 @@ channel_page:
   post_everyone: "Mọi người"
   post_no_guests: "Mọi người trừ khách"
   post_moderators: "Chỉ người kiểm duyệt"
-  who_can_reply: "Ai có thể trả lời bài đăng trong kênh"
-  reply_everyone: "Mọi người"
-  reply_author_moderators: "Tác giả bài đăng và người kiểm duyệt"
-  apps_and_bots: "Ứng dụng và bot"
   allow_replies: "Cho phép thành viên trả lời tin nhắn kênh"
   allow_pin_posts: "Cho phép thành viên ghim tin nhắn kênh"
   allow_bots: "Cho phép bot gửi tin nhắn vào kênh"
   allow_connectors: "Cho phép trình kết nối gửi tin nhắn vào kênh"
-  enabled: "Được phép"
-  disabled: "Đã chặn"
 
 team_page:
   add_member: "Thêm thành viên"

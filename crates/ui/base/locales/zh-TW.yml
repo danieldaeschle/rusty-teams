@@ -4073,16 +4073,10 @@ channel_page:
   post_everyone: "所有人"
   post_no_guests: "來賓以外的所有人"
   post_moderators: "僅限版主"
-  who_can_reply: "誰可以回覆頻道貼文"
-  reply_everyone: "所有人"
-  reply_author_moderators: "貼文作者和版主"
-  apps_and_bots: "應用程式與機器人"
   allow_replies: "允許成員回覆頻道訊息"
   allow_pin_posts: "允許成員釘選頻道訊息"
   allow_bots: "允許機器人提交頻道訊息"
   allow_connectors: "允許連接器提交頻道訊息"
-  enabled: "已允許"
-  disabled: "已封鎖"
 
 team_page:
   add_member: "新增成員"

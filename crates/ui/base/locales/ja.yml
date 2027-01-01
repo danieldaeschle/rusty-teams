@@ -3601,16 +3601,10 @@ channel_page:
   post_everyone: "全員"
   post_no_guests: "ゲスト以外の全員"
   post_moderators: "モデレーターのみ"
-  who_can_reply: "チャネルの投稿に返信できるユーザー"
-  reply_everyone: "全員"
-  reply_author_moderators: "投稿の作成者とモデレーター"
-  apps_and_bots: "アプリとボット"
   allow_replies: "メンバーがチャネルメッセージに返信できるようにする"
   allow_pin_posts: "メンバーがチャネルメッセージをピン留めできるようにする"
   allow_bots: "ボットがチャネル メッセージを送信することを許可する"
   allow_connectors: "コネクタがチャネル メッセージを送信することを許可する"
-  enabled: "許可"
-  disabled: "ブロック"
 
 team_page:
   loading: "メンバーを読み込んでいます..."

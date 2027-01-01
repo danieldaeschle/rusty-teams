@@ -16,10 +16,7 @@ mod target;
 mod urls;
 mod writes;
 
-pub use client::{
-    BATCH_SIZE, ChannelDetails, ChannelModerationSettings, Graph, MESSAGE_PAGE_SIZE,
-    ReplyRestriction, UserNewMessageRestriction,
-};
+pub use client::{BATCH_SIZE, Graph, MESSAGE_PAGE_SIZE};
 pub use cloud_files::{CloudFile, QuickSite};
 pub use error::{Error, Result};
 pub use files::{

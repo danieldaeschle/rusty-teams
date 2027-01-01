@@ -4073,16 +4073,10 @@ channel_page:
   post_everyone: "Tout le monde"
   post_no_guests: "Tout le monde sauf les invités"
   post_moderators: "Modérateurs uniquement"
-  who_can_reply: "Qui peut répondre aux publications du canal"
-  reply_everyone: "Tout le monde"
-  reply_author_moderators: "Auteur de la publication et modérateurs"
-  apps_and_bots: "Applications et bots"
   allow_replies: "Autoriser les membres à répondre aux messages du canal"
   allow_pin_posts: "Autoriser les membres à épingler les messages du canal"
   allow_bots: "Autoriser les bots à envoyer des messages dans le canal"
   allow_connectors: "Autoriser les connecteurs à envoyer des messages dans le canal"
-  enabled: "Autorisé"
-  disabled: "Bloqué"
 
 team_page:
   add_member: "Ajouter un membre"

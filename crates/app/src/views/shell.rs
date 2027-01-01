@@ -761,9 +761,13 @@ impl AppShell {
                     }
                     cx.notify();
                 }
-                SidebarEvent::NewChannelPost => this.conversation.update(cx, |conversation, cx| {
-                    conversation.start_channel_post(window, cx)
-                }),
+                SidebarEvent::NewChannelPost => {
+                    this.state
+                        .update(cx, |state, cx| state.close_manage_channel(cx));
+                    this.conversation.update(cx, |conversation, cx| {
+                        conversation.start_channel_post(window, cx)
+                    })
+                }
             },
         );
         let calendar = cx.new(|cx| CalendarView::new(state.clone(), cx));

@@ -1,7 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use session::{ApiResponse, GRAPH, Method, Request, Scope, Session};
 
 use crate::error::{Error, Result};
@@ -116,33 +115,6 @@ impl Graph {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned())
-    }
-
-    pub async fn channel_details(&self, team_id: &str, channel_id: &str) -> Result<ChannelDetails> {
-        let body = self
-            .get(
-                &urls::channel(team_id, channel_id),
-                &Scope::graph("ChannelSettings.Read.All"),
-            )
-            .await?;
-        Ok(serde_json::from_value(body)?)
-    }
-
-    pub async fn update_channel_moderation(
-        &self,
-        team_id: &str,
-        channel_id: &str,
-        settings: &ChannelModerationSettings,
-    ) -> Result<()> {
-        let url = urls::channel(team_id, channel_id);
-        let body = json!({ "moderationSettings": settings });
-        self.session
-            .send(
-                Request::with_body(Method::Patch, url, body),
-                &Scope::graph("ChannelSettings.ReadWrite.All"),
-            )
-            .await?;
-        Ok(())
     }
 
     pub async fn channels_for_teams(
@@ -363,54 +335,6 @@ pub(crate) fn ensure_graph_url(url: &str) -> Result<()> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum UserNewMessageRestriction {
-    #[default]
-    Everyone,
-    EveryoneExceptGuests,
-    Moderators,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ReplyRestriction {
-    #[default]
-    Everyone,
-    AuthorAndModerators,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelModerationSettings {
-    #[serde(default)]
-    pub user_new_message_restriction: UserNewMessageRestriction,
-    #[serde(default)]
-    pub reply_restriction: ReplyRestriction,
-    #[serde(default = "default_true")]
-    pub allow_new_message_from_bots: bool,
-    #[serde(default = "default_true")]
-    pub allow_new_message_from_connectors: bool,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChannelDetails {
-    pub id: String,
-    #[serde(default)]
-    pub display_name: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub membership_type: Option<String>,
-    #[serde(default)]
-    pub moderation_settings: Option<ChannelModerationSettings>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,34 +344,5 @@ mod tests {
         assert!(ensure_graph_url("https://graph.microsoft.com/v1.0/me/chats?$skiptoken=x").is_ok());
         assert!(ensure_graph_url("https://graph.microsoft.com.evil.example/v1.0/me").is_err());
         assert!(ensure_graph_url("https://example.com/v1.0/me").is_err());
-    }
-
-    #[test]
-    fn channel_details_and_moderation_round_trip() {
-        let raw = json!({
-            "id": "19:abc@thread.tacv2",
-            "displayName": "Design",
-            "description": "Design reviews",
-            "membershipType": "standard",
-            "moderationSettings": {
-                "userNewMessageRestriction": "moderators",
-                "replyRestriction": "authorAndModerators",
-                "allowNewMessageFromBots": false,
-                "allowNewMessageFromConnectors": true
-            }
-        });
-        let details: ChannelDetails = serde_json::from_value(raw).unwrap();
-        assert_eq!(details.display_name, "Design");
-        let moderation = details.moderation_settings.unwrap();
-        assert_eq!(
-            moderation.user_new_message_restriction,
-            UserNewMessageRestriction::Moderators
-        );
-        assert_eq!(
-            moderation.reply_restriction,
-            ReplyRestriction::AuthorAndModerators
-        );
-        assert!(!moderation.allow_new_message_from_bots);
-        assert!(moderation.allow_new_message_from_connectors);
     }
 }

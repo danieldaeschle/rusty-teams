@@ -4073,16 +4073,10 @@ channel_page:
   post_everyone: "모든 사용자"
   post_no_guests: "게스트를 제외한 모든 사용자"
   post_moderators: "중재자만"
-  who_can_reply: "채널 게시물에 회신할 수 있는 사용자"
-  reply_everyone: "모든 사용자"
-  reply_author_moderators: "게시물 작성자 및 중재자"
-  apps_and_bots: "앱 및 봇"
   allow_replies: "구성원이 채널 메시지에 회신할 수 있도록 허용"
   allow_pin_posts: "구성원이 채널 메시지를 고정할 수 있도록 허용"
   allow_bots: "봇이 채널 메시지를 제출하도록 허용"
   allow_connectors: "커넥터가 채널 메시지를 제출하도록 허용"
-  enabled: "허용됨"
-  disabled: "차단됨"
 
 team_page:
   add_member: "구성원 추가"

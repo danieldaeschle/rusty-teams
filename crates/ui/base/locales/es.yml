@@ -1297,16 +1297,10 @@ channel_page:
   post_everyone: "Todos"
   post_no_guests: "Todos excepto invitados"
   post_moderators: "Solo moderadores"
-  who_can_reply: "Quién puede responder a las publicaciones del canal"
-  reply_everyone: "Todos"
-  reply_author_moderators: "Autor de la publicación y moderadores"
-  apps_and_bots: "Aplicaciones y bots"
   allow_replies: "Permitir que los miembros respondan a los mensajes del canal"
   allow_pin_posts: "Permitir que los miembros fijen mensajes del canal"
   allow_bots: "Permitir que los bots envíen mensajes al canal"
   allow_connectors: "Permitir que los conectores envíen mensajes al canal"
-  enabled: "Permitido"
-  disabled: "Bloqueado"
 
 team_page:
   tags: "Etiquetas"
