@@ -900,6 +900,7 @@ calls:
     transferring: "Μεταφορά σε %{detail}..."
     whiteboards_meetings_only: Οι λευκοί πίνακες είναι διαθέσιμοι μόνο σε συσκέψεις
     whiteboard_open_failed: Δεν ήταν δυνατό το άνοιγμα του λευκού πίνακα
+    app_share_failed: "Δεν ήταν δυνατή η κοινή χρήση περιεχομένου από αυτήν την εφαρμογή"
     reaction_failed: Δεν ήταν δυνατή η αποστολή της αντίδρασης
     recording_not_started: Η εγγραφή δεν ξεκίνησε
     recording_start_failed: Δεν ήταν δυνατή η έναρξη εγγραφής
@@ -1093,6 +1094,8 @@ calls:
     on_hold: Σε αναμονή
     you_on_hold: "Βρίσκεστε σε αναμονή"
     open_in_browser: Άνοιγμα στο πρόγραμμα περιήγησης
+    shares_app: "Θα κοινοποιήσετε περιεχόμενο από το %{app}"
+    start_sharing: "Έναρξη κοινής χρήσης"
     recording_notice: Αυτή η σύσκεψη καταγράφεται
     recording_accept_hint: Το μικρόφωνο και η κάμερά σας παραμένουν απενεργοποιημένα μέχρι να αποδεχτείτε.
     transfer: Μεταβίβαση
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "Κοινή χρήση από %{name}"
     is_sharing_whiteboard: "Κοινή χρήση λευκού πίνακα από %{name}"
     is_sharing_document: "Κοινή χρήση εγγράφου από %{name}"
+    is_sharing_content: "Κοινή χρήση περιεχομένου από %{name}"
     ringing: "Κουδουνίζει"
     calling: "Κλήση σε εξέλιξη…"
     left: "Αποχώρησε"

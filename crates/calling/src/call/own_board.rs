@@ -11,7 +11,7 @@ use crate::signaling::{
     share_content_body,
 };
 use crate::trouter_events::find_key;
-use crate::whiteboard::{self, BoardAddress, ContentShare};
+use crate::whiteboard::{self, BoardAddress, ContentShare, StageApp};
 
 /// `addModalityTimeoutSec` in the web client.
 const START_TIMEOUT: Duration = Duration::from_secs(40);
@@ -31,8 +31,34 @@ enum Message {
     Stop,
 }
 
-/// The board that we share. It ends when this goes away or when Teams ends it.
+/// What everybody in the meeting gets on the stage.
+pub(super) enum OnStage {
+    Board { title: String },
+    App(StageApp),
+}
+
+impl OnStage {
+    fn failed_notice(&self) -> &'static str {
+        match self {
+            OnStage::Board { .. } => WHITEBOARD_OPEN_FAILED_NOTICE,
+            OnStage::App(_) => APP_SHARE_FAILED_NOTICE,
+        }
+    }
+
+    fn meetings_only_notice(&self) -> &'static str {
+        match self {
+            OnStage::Board { .. } => WHITEBOARDS_MEETINGS_ONLY_NOTICE,
+            OnStage::App(_) => APP_SHARE_FAILED_NOTICE,
+        }
+    }
+}
+
+/// The board or app that we share. It ends when this goes away or when Teams ends it.
 pub(super) struct OwnBoard {
+    /// `None` is a whiteboard.
+    app: Option<StageApp>,
+    /// What this one replaces. It still needs Teams' answers to end itself.
+    before: Option<Box<OwnBoard>>,
     messages: UnboundedSender<Message>,
     correlation_id: String,
     listed: bool,
@@ -41,6 +67,13 @@ pub(super) struct OwnBoard {
 impl OwnBoard {
     fn tell(&self, message: Message) -> bool {
         self.messages.send(message).is_ok()
+    }
+
+    fn answer(&self, message: fn(Value) -> Message, body: &Value) {
+        self.tell(message(body.clone()));
+        if let Some(before) = &self.before {
+            before.answer(message, body);
+        }
     }
 
     /// Somebody else who presents can end our session, and then only the roster may say so.
@@ -59,19 +92,27 @@ pub(super) fn is_shared(s: &DriveState) -> bool {
 pub(super) fn start(
     s: &mut DriveState,
     session: Session,
-    title: String,
+    what: OnStage,
     control: &mut CallControl,
 ) {
     let Some(target) = s.meeting_target.clone() else {
-        control.send(CallUpdate::Notice(WHITEBOARDS_MEETINGS_ONLY_NOTICE.into()));
+        control.send(CallUpdate::Notice(what.meetings_only_notice().into()));
         return;
     };
+    let app = match &what {
+        OnStage::App(app) => Some(app.clone()),
+        OnStage::Board { .. } => None,
+    };
+    let before = s.own_board.take_if(|board| board.app != app);
     if is_shared(s) {
         return;
     }
     let (messages, inbox) = unbounded_channel();
     let correlation_id = uuid::Uuid::new_v4().to_string();
+    let replaced = before.as_ref().map(|board| board.messages.clone());
     s.own_board = Some(OwnBoard {
+        app,
+        before: before.map(Box::new),
         messages,
         correlation_id: correlation_id.clone(),
         listed: false,
@@ -86,7 +127,14 @@ pub(super) fn start(
         links: Value::Null,
         sequence: 0,
     };
-    tokio::spawn(share.run(title, inbox));
+    tokio::spawn(async move {
+        if let Some(replaced) = replaced {
+            let _ = replaced.send(Message::Stop);
+            // Its end would otherwise clear what we share next.
+            replaced.closed().await;
+        }
+        share.run(what, inbox).await;
+    });
 }
 
 pub(super) fn stop(s: &mut DriveState) {
@@ -107,20 +155,26 @@ pub(super) fn change_address(s: &DriveState, address: BoardAddress) {
 }
 
 pub(super) fn on_started(s: &DriveState, body: Value) {
-    tell(s, Message::Started(body));
+    answer(s, Message::Started, &body);
 }
 
 pub(super) fn on_refused(s: &DriveState, body: Value) {
-    tell(s, Message::Refused(body));
+    answer(s, Message::Refused, &body);
 }
 
 pub(super) fn on_ended(s: &DriveState, body: &Value) {
-    tell(s, Message::Ended(body.clone()));
+    answer(s, Message::Ended, body);
 }
 
 /// Our callback address may have changed.
 pub(super) fn move_to(s: &DriveState, links: CallbackLinks) {
     tell(s, Message::MovedTo(links));
+}
+
+fn answer(s: &DriveState, message: fn(Value) -> Message, body: &Value) {
+    if let Some(board) = &s.own_board {
+        board.answer(message, body);
+    }
 }
 
 fn tell(s: &DriveState, message: Message) {
@@ -142,8 +196,12 @@ struct Share {
 }
 
 impl Share {
-    async fn run(mut self, title: String, mut inbox: UnboundedReceiver<Message>) {
-        if !self.start(&title, &mut inbox).await {
+    async fn run(mut self, what: OnStage, mut inbox: UnboundedReceiver<Message>) {
+        let Some(shared) = self.content(&what).await else {
+            self.failed(&what);
+            return;
+        };
+        if !self.start(shared, &what, &mut inbox).await {
             return;
         }
         while let Some(message) = inbox.recv().await {
@@ -167,23 +225,54 @@ impl Share {
         self.end().await;
     }
 
-    /// Whether the board is shared now.
-    async fn start(&mut self, title: &str, inbox: &mut UnboundedReceiver<Message>) -> bool {
-        let Ok(board) = whiteboard::fetch_board(&self.session, &self.target, title).await else {
-            return self.failed();
+    /// What is on the stage, with the words that tell Teams about it.
+    async fn content(&self, what: &OnStage) -> Option<(ContentShare, String)> {
+        let mut share = ContentShare {
+            session_id: String::new(),
+            presenter: Some(self.remote.participant.mri.clone()),
+            subject: String::new(),
+            url: None,
+            whiteboard: false,
+            app_id: None,
+            pass_through: None,
         };
-        let me = &self.remote.participant.mri;
-        let user_id = me.rsplit(':').next().unwrap_or(me);
-        let Ok(address) = whiteboard::started_address(&board.url, &self.target, user_id) else {
-            return self.failed();
+        let identifier = match what {
+            OnStage::Board { title } => {
+                let board = whiteboard::fetch_board(&self.session, &self.target, title);
+                let board = board.await.ok()?;
+                let me = &self.remote.participant.mri;
+                let user_id = me.rsplit(':').next().unwrap_or(me);
+                let address =
+                    whiteboard::started_address(&board.url, &self.target, user_id).ok()?;
+                let identifier =
+                    whiteboard::sharing_identifier(&address, &board.share_url, &self.target);
+                share.url = Some(address);
+                share.whiteboard = true;
+                identifier
+            }
+            OnStage::App(app) => {
+                share.subject = app.name.clone();
+                share.url = Some(app.url.clone());
+                share.app_id = Some(app.app_id.clone());
+                whiteboard::app_identifier(app, &self.target)
+            }
         };
-        let identifier = whiteboard::sharing_identifier(&address, &board.share_url, &self.target);
+        Some((share, identifier))
+    }
+
+    /// Whether it is shared now.
+    async fn start(
+        &mut self,
+        (mut share, identifier): (ContentShare, String),
+        what: &OnStage,
+        inbox: &mut UnboundedReceiver<Message>,
+    ) -> bool {
         let body = share_content_body(&self.remote.participant, &identifier, &self.callbacks);
         let asked = (self.remote.signaling)
             .share_content(&self.remote.conversation, &self.correlation_id, body)
             .await;
         if asked.is_err() {
-            return self.failed();
+            return self.failed(what);
         }
         let mut stopped = false;
         let answer = tokio::time::timeout(START_TIMEOUT, async {
@@ -198,7 +287,7 @@ impl Share {
             }
         });
         let Some(body) = answer.await.ok().flatten() else {
-            return !stopped && self.failed();
+            return !stopped && self.failed(what);
         };
         self.links = find_key(&body, "contentSharing")
             .map(|started| started["links"].clone())
@@ -208,21 +297,16 @@ impl Share {
             return false;
         }
         let session_id = find_key(&body, "sessionId").and_then(Value::as_str);
-        self.tell_shared(Some(ContentShare {
-            session_id: session_id.unwrap_or(&self.correlation_id).to_owned(),
-            presenter: Some(self.remote.participant.mri.clone()),
-            subject: String::new(),
-            url: Some(address),
-            whiteboard: true,
-            pass_through: None,
-        }));
+        session_id
+            .unwrap_or(&self.correlation_id)
+            .clone_into(&mut share.session_id);
+        self.tell_shared(Some(share));
         true
     }
 
-    fn failed(&self) -> bool {
-        let _ = self
-            .updates
-            .send(CallUpdate::Notice(WHITEBOARD_OPEN_FAILED_NOTICE.into()));
+    fn failed(&self, what: &OnStage) -> bool {
+        let notice = what.failed_notice().into();
+        let _ = self.updates.send(CallUpdate::Notice(notice));
         false
     }
 
@@ -276,6 +360,8 @@ mod tests {
     fn a_board_ends_when_the_roster_drops_it_but_not_before_it_was_listed() {
         let (messages, mut inbox) = unbounded_channel();
         let mut board = OwnBoard {
+            app: None,
+            before: None,
             messages,
             correlation_id: "ours".into(),
             listed: false,
@@ -288,5 +374,27 @@ mod tests {
         assert!(matches!(inbox.try_recv(), Ok(Message::Unlisted)));
         board.follow(false);
         assert!(inbox.try_recv().is_err(), "it is told once");
+    }
+
+    #[test]
+    fn a_share_that_is_replaced_while_it_starts_still_gets_its_answer() {
+        let board = |before| {
+            let (messages, inbox) = unbounded_channel();
+            let board = OwnBoard {
+                app: None,
+                before,
+                messages,
+                correlation_id: String::new(),
+                listed: false,
+            };
+            (board, inbox)
+        };
+        let (first, mut first_inbox) = board(None);
+        let (second, mut second_inbox) = board(Some(Box::new(first)));
+        second.answer(Message::Started, &Value::Null);
+        second.tell(Message::Stop);
+        assert!(matches!(first_inbox.try_recv(), Ok(Message::Started(_))));
+        assert!(first_inbox.try_recv().is_err());
+        assert!(matches!(second_inbox.try_recv(), Ok(Message::Started(_))));
     }
 }

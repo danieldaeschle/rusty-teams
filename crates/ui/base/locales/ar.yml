@@ -900,6 +900,7 @@ calls:
     transferring: "تحويل إلى %{detail}..."
     whiteboards_meetings_only: الألواح البيضاء مخصصة للاجتماعات
     whiteboard_open_failed: تعذّر فتح اللوحة البيضاء
+    app_share_failed: "تعذر مشاركة المحتوى من هذا التطبيق"
     reaction_failed: تعذّر إرسال التفاعل
     recording_not_started: لم يبدأ التسجيل
     recording_start_failed: تعذّر بدء التسجيل
@@ -1093,6 +1094,8 @@ calls:
     on_hold: في وضع الانتظار
     you_on_hold: "أنت في وضع الانتظار"
     open_in_browser: "فتح في المستعرض"
+    shares_app: "سوف تقوم بمشاركة المحتوى من %{app}"
+    start_sharing: "بدء المشاركة"
     recording_notice: يتم تسجيل هذا الاجتماع
     recording_accept_hint: يبقى ميكروفونك وكاميرتك معطلين حتى تقبل.
     transfer: تحويل
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "%{name} يشارك"
     is_sharing_whiteboard: "%{name} يشارك لوحة بيضاء"
     is_sharing_document: "%{name} يشارك مستندًا"
+    is_sharing_content: "%{name} يشارك محتوى"
     ringing: "رنين"
     calling: "جارٍ الاتصال..."
     left: "غادر"

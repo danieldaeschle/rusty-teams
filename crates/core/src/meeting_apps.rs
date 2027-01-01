@@ -16,6 +16,8 @@ pub struct MeetingApp {
     pub name: String,
     pub app: ChatApp,
     pub page: AppTab,
+    /// The page may be shown to everybody in the meeting.
+    pub goes_on_stage: bool,
     /// The app is only allowed in the chat: [`SyncEngine::add_app_to_chat`] comes before the page.
     pub to_add: Option<Value>,
 }
@@ -46,6 +48,7 @@ fn meeting_apps(apps: Vec<PanelApp>, tabs: Vec<AppTabPage>) -> AppsInMeeting {
             id: tab.id,
             name: tab.name,
             app: found.app.clone(),
+            goes_on_stage: found.added_tabs_on_stage,
             to_add: found.to_add.clone(),
             page: AppTab {
                 entity_id: tab.entity_id,
@@ -66,6 +69,7 @@ fn meeting_apps(apps: Vec<PanelApp>, tabs: Vec<AppTabPage>) -> AppsInMeeting {
                     name: app.name.clone(),
                     app: app.clone(),
                     page: page.clone(),
+                    goes_on_stage: found_app.own_pages_on_stage.contains(&page.entity_id),
                     to_add: found_app.to_add.clone(),
                 });
             }
@@ -111,6 +115,18 @@ impl<R: Remote> SyncEngine<R> {
             self.remote.app_tabs(chat_id)
         )?;
         Ok(meeting_apps(apps, tabs))
+    }
+
+    /// An app that somebody shows to everybody in the meeting of this chat.
+    pub async fn app_on_stage(&self, chat_id: &str, app_id: &str) -> Result<Option<ChatApp>> {
+        let apps = self.remote.panel_apps(chat_id).await?;
+        let in_chat = apps.into_iter().map(|found| found.app);
+        let wanted = |app: &ChatApp| app.app_id.eq_ignore_ascii_case(app_id);
+        if let Some(app) = in_chat.into_iter().find(wanted) {
+            return Ok(Some(app));
+        }
+        let mine = self.user_apps().await?;
+        Ok(mine.iter().find(|app| wanted(app)).cloned())
     }
 
     /// The apps that can become a tab of the chat.

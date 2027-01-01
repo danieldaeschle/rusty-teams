@@ -255,6 +255,8 @@ pub(crate) enum Place<'a> {
     Alone,
     /// Beside the call, with the chat of the meeting.
     Meeting(&'a str),
+    /// In front of everybody in the meeting of this chat.
+    Stage(&'a str),
     /// The page asks what a new tab of this chat shows.
     TabSetup(&'a str),
 }
@@ -263,7 +265,9 @@ impl<'a> Place<'a> {
     fn chat_id(self) -> Option<&'a str> {
         match self {
             Place::Alone => None,
-            Place::Meeting(chat_id) | Place::TabSetup(chat_id) => Some(chat_id),
+            Place::Meeting(chat_id) | Place::Stage(chat_id) | Place::TabSetup(chat_id) => {
+                Some(chat_id)
+            }
         }
     }
 
@@ -271,6 +275,7 @@ impl<'a> Place<'a> {
         match self {
             Place::Alone => "",
             Place::Meeting(_) => "sidePanel",
+            Place::Stage(_) => "meetingStage",
             Place::TabSetup(_) => "settings",
         }
     }
@@ -353,7 +358,8 @@ pub(crate) async fn page_of(
                 .and_then(|page| page.host_str().map(str::to_owned)),
             tab: Some(tab.entity_id.clone()),
             sub_entity_id: opened.sub_entity_id.map(str::to_owned),
-            in_meeting: matches!(opened.place, Place::Meeting(_)),
+            in_meeting: matches!(opened.place, Place::Meeting(_) | Place::Stage(_)),
+            on_stage: matches!(opened.place, Place::Stage(_)),
             sets_up_tab: matches!(opened.place, Place::TabSetup(_)),
         },
     })

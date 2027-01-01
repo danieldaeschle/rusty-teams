@@ -17,6 +17,7 @@ const SCHEDULED_MEETING: &str = "0";
 const CHANNEL_MEETING: &str = "2";
 const GROUP_CALL: &str = "4";
 const MEETING_THREAD: &str = "19:meeting_";
+const APP: &str = "extensible_app";
 const PROOF_TOKEN: &str = "proofToken";
 const ANNOTATION: &str = "annotation";
 const SHARE_URL_KEYS: [&str; 6] = [
@@ -36,6 +37,8 @@ pub struct ContentShare {
     pub subject: String,
     pub url: Option<String>,
     pub whiteboard: bool,
+    /// The app whose page this is. `url` is its page then.
+    pub app_id: Option<String>,
     /// What the page of a board gets with its address, as JSON.
     pub pass_through: Option<String>,
 }
@@ -105,6 +108,22 @@ fn shared_content(identifier: &str) -> Option<Value> {
     content["type"].is_string().then_some(content)
 }
 
+/// The page of an app for everybody in the meeting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StageApp {
+    pub app_id: String,
+    pub name: String,
+    pub url: String,
+}
+
+/// Teams names the app behind the thread: `<thread>|<app>`.
+fn shared_app(content: &Value) -> Option<String> {
+    let named = content["conversationId"].as_str();
+    let named = named.and_then(|id| Some(id.rsplit_once('|')?.1));
+    let id = named.or_else(|| content["id"].as_str())?;
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
 /// The session state is JSON, mostly as text.
 fn session_state(body: &Value) -> Value {
     match find_key(body, "sessionState") {
@@ -160,8 +179,11 @@ pub fn content_share(body: &Value) -> Option<ContentShare> {
     };
     // The state of a deck links the embedded viewer, which does not open on its own. The state
     // of a whiteboard has a newer link than its description.
+    let app = content.as_ref().filter(|_| kind == Some(APP));
     let url = if kind == Some(POWERPOINT) {
         content_url()
+    } else if let Some(app) = app {
+        first_web_url(app, &["url"])
     } else {
         first_web_url(state, &SHARE_URL_KEYS)
             .or_else(content_url)
@@ -178,7 +200,10 @@ pub fn content_share(body: &Value) -> Option<ContentShare> {
         || is_whiteboard(&identifier, &explicit_subject, url.as_deref()),
         |kind| kind == WHITEBOARD,
     );
-    let subject = if explicit_subject.is_empty() {
+    let app_name = app.and_then(|app| first_non_empty(app, &["loaderLabel"]));
+    let subject = if let Some(name) = app_name {
+        name
+    } else if explicit_subject.is_empty() {
         first_non_empty(state, &SHARE_SUBJECT_KEYS)
             .or_else(|| first_non_empty(content.as_ref()?, &["name"]))
             .unwrap_or_default()
@@ -191,6 +216,7 @@ pub fn content_share(body: &Value) -> Option<ContentShare> {
         subject,
         url,
         whiteboard,
+        app_id: app.and_then(shared_app),
         pass_through: pass_through(state),
     })
 }
@@ -213,7 +239,8 @@ pub(crate) fn update_content_share(share: &mut ContentShare, deck: bool, body: &
         share.subject = subject;
     }
     let state = session_state(body);
-    if !deck && let Some(url) = first_web_url(&state, &SHARE_URL_KEYS) {
+    let moves = !deck && share.app_id.is_none();
+    if moves && let Some(url) = first_web_url(&state, &SHARE_URL_KEYS) {
         share.url = Some(url);
         share.pass_through = None;
     }
@@ -412,6 +439,18 @@ pub fn sharing_identifier(address: &str, share_url: &str, target: &MeetingTarget
         "url": address,
         "shareUrl": share_url,
         "loaderLabel": "",
+        "messageId": target.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID),
+    });
+    base64::engine::general_purpose::STANDARD.encode(content.to_string())
+}
+
+pub fn app_identifier(app: &StageApp, target: &MeetingTarget) -> String {
+    let content = serde_json::json!({
+        "type": APP,
+        "conversationId": format!("{}|{}", target.thread_id, app.app_id),
+        "id": app.app_id,
+        "url": app.url,
+        "loaderLabel": app.name,
         "messageId": target.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID),
     });
     base64::engine::general_purpose::STANDARD.encode(content.to_string())
@@ -842,6 +881,36 @@ mod tests {
         let share = content_share(&body).expect("document share");
         assert!(!share.whiteboard);
         assert_eq!(share.subject, "Whiteboard training.pptx");
+    }
+
+    #[test]
+    fn the_page_of_an_app_is_told_like_teams_does_and_read_back() {
+        let app = StageApp {
+            app_id: "app-1".into(),
+            name: "Polls".into(),
+            url: "https://app.example/?t={theme}".into(),
+        };
+        let identifier = app_identifier(&app, &meeting());
+        let mut told = shared_content(&identifier).unwrap();
+        assert_eq!(told["conversationId"], "19:meeting_abc@thread.v2|app-1");
+        assert_eq!(told["messageId"], "0");
+        let body = |identifier: String| json!({"contentSharing": {"identifier": identifier}});
+        let mut share = content_share(&body(identifier)).unwrap();
+        assert_eq!(share.app_id.as_deref(), Some("app-1"));
+        assert_eq!(share.url.as_deref(), Some(app.url.as_str()));
+        assert_eq!(share.subject, "Polls");
+        assert!(!share.whiteboard && share.is_supported());
+
+        // Only who shares it says where the page is.
+        let state = json!({"sessionState": r#"{"url": "https://other.example/"}"#});
+        update_content_share(&mut share, false, &state);
+        assert_eq!(share.url.as_deref(), Some(app.url.as_str()));
+
+        told["conversationId"] = json!("19:meeting_abc@thread.v2");
+        told["id"] = json!("app-2");
+        let named = base64::engine::general_purpose::STANDARD.encode(told.to_string());
+        let share = content_share(&body(named)).unwrap();
+        assert_eq!(share.app_id.as_deref(), Some("app-2"));
     }
 
     #[test]

@@ -523,6 +523,7 @@ mod tests {
             subject: "Whiteboard".into(),
             url: None,
             whiteboard: true,
+            app_id: None,
             pass_through: None,
         };
         let mut takeover = ShareTakeover::default();
@@ -927,6 +928,7 @@ mod tests {
             subject: "Whiteboard".into(),
             url: None,
             whiteboard: true,
+            app_id: None,
             pass_through: None,
         };
         let url_delta = ContentShare {
@@ -935,6 +937,7 @@ mod tests {
             subject: String::new(),
             url: Some("https://app.whiteboard.microsoft.com/me/whiteboards/1".into()),
             whiteboard: true,
+            app_id: None,
             pass_through: None,
         };
         assert!(!takeover.on_content_share_update(Some(&started), ME, true, true));
@@ -1046,6 +1049,7 @@ mod tests {
             subject: "Deck".into(),
             url: Some("https://contoso.sharepoint.com/deck".into()),
             whiteboard: false,
+            app_id: None,
             pass_through: None,
         };
 
@@ -1085,6 +1089,7 @@ mod tests {
             subject: "Whiteboard".into(),
             url: None,
             whiteboard: true,
+            app_id: None,
             pass_through: None,
         };
         let empty_remote = ContentShare {
@@ -1093,6 +1098,7 @@ mod tests {
             subject: "Whiteboard".into(),
             url: None,
             whiteboard: true,
+            app_id: None,
             pass_through: None,
         };
         assert!(!takeover.on_content_share_update(Some(&empty_own), ME, true, false));

@@ -146,6 +146,8 @@ pub struct SavedRecording {
     pub duration_seconds: Option<u64>,
     /// When it began, from the cached start event of the same call.
     pub began_at: Option<DateTime<Utc>>,
+    /// Who organized the meeting. Only they can delete it.
+    pub organizer_id: Option<String>,
 }
 
 impl SavedRecording {

@@ -1604,6 +1604,8 @@ impl CallModel {
             );
         let key = if share.whiteboard {
             "calls.model.is_sharing_whiteboard"
+        } else if share.app_id.is_some() {
+            "calls.model.is_sharing_content"
         } else {
             "calls.model.is_sharing_document"
         };
@@ -1643,10 +1645,10 @@ impl CallModel {
             .filter(|url| is_web_share_url(url))
     }
 
-    /// The board for the stage. What somebody else shares goes before the own one.
+    /// The board or app for the stage. What somebody else shares goes before the own one.
     pub fn shared_board(&self) -> Option<&ContentShare> {
         let share = self.whiteboard.as_ref().or(self.own_board.as_ref())?;
-        share.whiteboard.then_some(share)
+        (share.whiteboard || share.app_id.is_some()).then_some(share)
     }
 
     pub fn shows_own_board(&self) -> bool {
@@ -1667,6 +1669,11 @@ impl CallModel {
 
     pub fn can_transfer(&self) -> bool {
         self.is_one_to_one() && self.is_live() && self.hold == HoldState::Active
+    }
+
+    /// As in Teams, attendees cannot.
+    pub fn can_share_app(&self) -> bool {
+        self.can_open_whiteboard() && self.own_role != Some(MeetingRole::Attendee)
     }
 
     pub fn can_open_whiteboard(&self) -> bool {
@@ -3694,6 +3701,7 @@ mod tests {
             subject: "Whiteboard".into(),
             url: url.map(str::to_owned),
             whiteboard: true,
+            app_id: None,
             pass_through: None,
         };
         model.apply(CallUpdate::Whiteboard(Some(share(
@@ -3757,6 +3765,7 @@ mod tests {
                 subject: "Whiteboard".into(),
                 url: None,
                 whiteboard: true,
+                app_id: None,
                 pass_through: None,
             }))
         };
@@ -3787,6 +3796,7 @@ mod tests {
             subject: "Quarterly slides.pptx".into(),
             url: Some("https://contoso.sharepoint.com/sites/team/slides.pptx".into()),
             whiteboard: false,
+            app_id: None,
             pass_through: None,
         })));
         assert!(model.has_content());
@@ -3802,12 +3812,20 @@ mod tests {
         );
         assert_eq!(model.whiteboard_url(), None);
 
+        let shared = model.whiteboard.as_mut().unwrap();
+        shared.app_id = Some("app".into());
+        assert_eq!(
+            model.whiteboard_label().as_deref(),
+            Some("Ana is sharing content")
+        );
+
         model.apply(CallUpdate::Whiteboard(Some(calling::ContentShare {
             session_id: "s-bad".into(),
             presenter: None,
             subject: "   ".into(),
             url: Some("javascript:alert(1)".into()),
             whiteboard: false,
+            app_id: None,
             pass_through: None,
         })));
         assert_eq!(
@@ -3831,6 +3849,7 @@ mod tests {
                 subject: "Whiteboard".into(),
                 url: Some(non_web.into()),
                 whiteboard: true,
+                app_id: None,
                 pass_through: None,
             })));
             assert_eq!(model.content_share_url(), None, "{non_web}");

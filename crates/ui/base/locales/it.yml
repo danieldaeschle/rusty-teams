@@ -900,6 +900,7 @@ calls:
     transferring: "Trasferimento a %{detail}..."
     whiteboards_meetings_only: Le lavagne sono disponibili solo nelle riunioni
     whiteboard_open_failed: Impossibile aprire la lavagna
+    app_share_failed: "Non è stato possibile condividere il contenuto di questa app"
     reaction_failed: Impossibile inviare la reazione
     recording_not_started: La registrazione non è stata avviata
     recording_start_failed: Impossibile avviare la registrazione
@@ -1093,6 +1094,8 @@ calls:
     on_hold: In attesa
     you_on_hold: Sei in attesa
     open_in_browser: Apri nel browser
+    shares_app: "Condividerai contenuti da %{app}"
+    start_sharing: "Avvia condivisione"
     recording_notice: Questa riunione viene registrata
     recording_accept_hint: Microfono e fotocamera restano disattivati finché non accetti.
     transfer: Trasferisci
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "%{name} sta condividendo"
     is_sharing_whiteboard: "%{name} sta condividendo una lavagna"
     is_sharing_document: "%{name} sta condividendo un documento"
+    is_sharing_content: "%{name} sta condividendo contenuti"
     ringing: Sta squillando
     calling: Chiamata in corso...
     left: Ha abbandonato

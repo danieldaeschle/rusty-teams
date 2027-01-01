@@ -526,6 +526,7 @@ calls:
     transferring: "Overdragen naar %{detail}..."
     whiteboards_meetings_only: Whiteboards horen bij vergaderingen
     whiteboard_open_failed: Het whiteboard kon niet worden geopend
+    app_share_failed: "Inhoud van deze app kan niet worden gedeeld"
     reaction_failed: De reactie kon niet worden verzonden
     recording_not_started: De opname is niet gestart
     recording_start_failed: De opname kon niet worden gestart
@@ -615,6 +616,8 @@ calls:
     on_hold: In de wacht
     you_on_hold: Je staat in de wacht
     open_in_browser: Openen in browser
+    shares_app: "U deelt inhoud van %{app}"
+    start_sharing: "Starten met delen"
     recording_notice: Deze vergadering wordt opgenomen
     recording_accept_hint: Je microfoon en camera blijven uit tot je accepteert.
     transfer: Doorverbinden

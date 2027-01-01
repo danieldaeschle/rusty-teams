@@ -900,6 +900,7 @@ calls:
     transferring: "Transfer do: %{detail}..."
     whiteboards_meetings_only: Tablice należą do spotkań
     whiteboard_open_failed: Nie udało się otworzyć tablicy
+    app_share_failed: "Nie można udostępnić zawartości z tej aplikacji"
     reaction_failed: Nie udało się wysłać reakcji
     recording_not_started: Nagrywanie się nie rozpoczęło
     recording_start_failed: Nie udało się rozpocząć nagrywania
@@ -1093,6 +1094,8 @@ calls:
     on_hold: Zawieszone
     you_on_hold: "Twoje połączenie jest zawieszone"
     open_in_browser: Otwórz w przeglądarce
+    shares_app: "Będziesz udostępniać zawartość z %{app}"
+    start_sharing: "Rozpocznij udostępnianie"
     recording_notice: To spotkanie jest nagrywane
     recording_accept_hint: Mikrofon i kamera pozostają wyłączone, dopóki nie zaakceptujesz.
     transfer: Przekaż
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "%{name} udostępnia"
     is_sharing_whiteboard: "%{name} udostępnia tablicę"
     is_sharing_document: "%{name} udostępnia dokument"
+    is_sharing_content: "%{name} udostępnia zawartość"
     ringing: "Dzwonienie"
     calling: "Dzwonienie..."
     left: "Opuszczono"

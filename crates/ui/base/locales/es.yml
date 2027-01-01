@@ -537,6 +537,7 @@ calls:
     transferring: "Transfiriendo a %{detail}..."
     whiteboards_meetings_only: Las pizarras pertenecen a las reuniones
     whiteboard_open_failed: No se ha podido abrir la pizarra
+    app_share_failed: "No se pudo compartir el contenido de la aplicación"
     reaction_failed: No se ha podido enviar la reacción
     recording_not_started: La grabación no ha empezado
     recording_start_failed: No se ha podido iniciar la grabación
@@ -626,6 +627,8 @@ calls:
     on_hold: En espera
     you_on_hold: Estás en espera
     open_in_browser: Abrir en el navegador
+    shares_app: "Compartirá contenido de %{app}"
+    start_sharing: "Comenzar a compartir"
     recording_notice: Esta reunión se está grabando
     recording_accept_hint: El micrófono y la cámara siguen apagados hasta que aceptes.
     transfer: Transferir

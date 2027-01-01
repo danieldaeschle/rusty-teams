@@ -8,12 +8,12 @@ use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_text};
 use app_viewers::views::web_board::{WebBoard, WebBoardEvent};
 use app_widgets::views::app_picture::app_picture;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::*;
 use state::app_page::HostedPage;
@@ -29,7 +29,7 @@ use super::call_toolbar::{tool_face, tool_trigger};
 use super::call_view::side_panel;
 use super::widgets::icon;
 use crate::app_state::AppState;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::theme;
 use state::personal_apps::{APP_STORE_LINK, PersonalApps};
 
@@ -409,11 +409,30 @@ pub fn app_panel(app: &Entity<AppState>, state: &AppState) -> Option<AnyElement>
         id: open.id,
         page,
     });
+    let is_shown = page.is_some();
     let body = div().relative().flex_1().min_h_0().w_full();
     let body = match page {
         Some(page) => body.child(page),
         None => (body.flex().items_center().justify_center()).child(spinner(28.)),
     };
+    let share = state.app_for_stage().filter(|_| is_shown).map(|shared| {
+        let shares = app.clone();
+        let hint = tr_with("calls.chrome.shares_app", &[("app", &shared.name)]);
+        Button::new("call-app-share")
+            .debug_selector(|| "call-app-share".into())
+            .primary()
+            .w_full()
+            .label(tr("calls.chrome.start_sharing"))
+            .tooltip(hint)
+            .disabled(state.is_on_stage(&shared))
+            .on_click(move |_, _, cx| shares.update(cx, |state, cx| state.share_meeting_app(cx)))
+    });
+    let body = v_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(body)
+        .children(share.map(|share| div().flex_none().p(px(PADDING)).child(share)));
     let panel = side_panel(
         "call-app-panel",
         open.app.name.clone(),

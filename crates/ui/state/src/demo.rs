@@ -2592,6 +2592,7 @@ pub fn meeting_apps() -> Vec<teams_core::MeetingApp> {
             content_url: "https://example.com/".to_owned(),
             scopes: Vec::new(),
         },
+        goes_on_stage: id == "demo-app-polls",
         to_add: None,
     };
     vec![

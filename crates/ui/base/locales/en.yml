@@ -900,6 +900,7 @@ calls:
     transferring: "Transferring to %{detail}..."
     whiteboards_meetings_only: Whiteboards belong to meetings
     whiteboard_open_failed: The whiteboard could not be opened
+    app_share_failed: "Couldn't share content from this app"
     reaction_failed: Could not send the reaction
     recording_not_started: The recording did not start
     recording_start_failed: The recording could not start
@@ -1093,6 +1094,8 @@ calls:
     on_hold: On hold
     you_on_hold: "You're on hold"
     open_in_browser: Open in browser
+    shares_app: "You will be sharing content from %{app}"
+    start_sharing: "Start sharing"
     recording_notice: This meeting is being recorded
     recording_accept_hint: Your microphone and camera stay off until you accept.
     transfer: Transfer
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "%{name} is sharing"
     is_sharing_whiteboard: "%{name} is sharing a whiteboard"
     is_sharing_document: "%{name} is sharing a document"
+    is_sharing_content: "%{name} is sharing content"
     ringing: "Ringing"
     calling: "Calling..."
     left: "Left"

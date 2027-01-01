@@ -39,10 +39,26 @@ pub fn resolve_names(state: &AppState, user_ids: &[String]) -> HashMap<String, S
     if user_ids.is_empty() {
         return HashMap::new();
     }
-    let wanted: HashSet<&str> = user_ids.iter().map(String::as_str).collect();
+    let mut names = local_names_of(state, user_ids);
+    let missing: Vec<String> = user_ids
+        .iter()
+        .filter(|user_id| !names.contains_key(*user_id))
+        .cloned()
+        .collect();
+    names.extend(stored_names(&state.store, &missing));
+    names
+}
+
+/// The names of these people in [`local_names`], without a copy of all the others.
+pub fn local_names_of<'a>(
+    state: &AppState,
+    user_ids: impl IntoIterator<Item = &'a String>,
+) -> HashMap<String, String> {
+    let wanted: HashSet<&str> = user_ids.into_iter().map(String::as_str).collect();
     let mut names: HashMap<String, String> = HashMap::with_capacity(wanted.len());
     if let Some(me) = state.directory.me.as_ref()
         && wanted.contains(me.user_id.as_str())
+        && !is_placeholder(&me.display_name)
     {
         names.insert(me.user_id.clone(), me.display_name.clone());
     }
@@ -63,19 +79,11 @@ pub fn resolve_names(state: &AppState, user_ids: &[String]) -> HashMap<String, S
             }
         }
     }
-    if names.len() < wanted.len() {
-        let missing: Vec<String> = wanted
-            .into_iter()
-            .filter(|user_id| !names.contains_key(*user_id))
-            .map(str::to_owned)
-            .collect();
-        names.extend(stored_names(&state.store, &missing));
-    }
     names
 }
 
 /// Names the cache knows from chat members and sent messages, for people outside the sidebar.
-pub fn stored_names(store: &Store, user_ids: &[String]) -> HashMap<String, String> {
+fn stored_names(store: &Store, user_ids: &[String]) -> HashMap<String, String> {
     if user_ids.is_empty() {
         return HashMap::new();
     }

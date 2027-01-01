@@ -900,6 +900,7 @@ calls:
     transferring: "Перенаправлення користувачу %{detail}..."
     whiteboards_meetings_only: Дошки доступні лише в нарадах
     whiteboard_open_failed: Не вдалося відкрити дошку
+    app_share_failed: "Не вдалося надати спільний доступ до вмісту з цієї програми"
     reaction_failed: Не вдалося надіслати реакцію
     recording_not_started: Запис не розпочався
     recording_start_failed: Не вдалося розпочати запис
@@ -1093,6 +1094,8 @@ calls:
     on_hold: На утриманні
     you_on_hold: "Вас поставлено на утримання"
     open_in_browser: Відкрити в браузері
+    shares_app: "Ви надаватимете спільний доступ до вмісту з %{app}"
+    start_sharing: "Почати спільний доступ"
     recording_notice: Ця нарада записується
     recording_accept_hint: Мікрофон і камера залишаться вимкненими, доки ви не приймете.
     transfer: Переадресувати
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "%{name} демонструє екран"
     is_sharing_whiteboard: "%{name} демонструє дошку"
     is_sharing_document: "%{name} демонструє документ"
+    is_sharing_content: "%{name} демонструє вміст"
     ringing: "Дзвонить"
     calling: "Виклик..."
     left: "Не у виклику"

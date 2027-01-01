@@ -900,6 +900,7 @@ calls:
     transferring: "正在转接到 %{detail}..."
     whiteboards_meetings_only: 白板仅可在会议中使用
     whiteboard_open_failed: 无法打开白板
+    app_share_failed: "无法通过此应用共享内容"
     reaction_failed: 无法发送表情回应
     recording_not_started: 录制未开始
     recording_start_failed: 无法开始录制
@@ -1093,6 +1094,8 @@ calls:
     on_hold: 通话保持中
     you_on_hold: "你处于保持状态"
     open_in_browser: 在浏览器中打开
+    shares_app: "你将共享来自 %{app} 的内容"
+    start_sharing: "开始共享"
     recording_notice: "正在录制此会议"
     recording_accept_hint: 在你接受之前，麦克风和摄像头将保持关闭。
     transfer: 转接
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "%{name} 正在共享"
     is_sharing_whiteboard: "%{name} 正在共享白板"
     is_sharing_document: "%{name} 正在共享文档"
+    is_sharing_content: "%{name} 正在共享内容"
     ringing: "正在响铃"
     calling: "正在呼叫…"
     left: "已离开"

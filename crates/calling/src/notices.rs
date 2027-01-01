@@ -32,6 +32,7 @@ pub const TRANSFER_NOT_ALLOWED_NOTICE: &str = "calls.notice.transfer_not_allowed
 pub const TRANSFER_CALL_FAILED_NOTICE: &str = "calls.notice.transfer_call_failed";
 pub const TRANSFERRING_NOTICE: &str = "calls.notice.transferring";
 pub const WHITEBOARDS_MEETINGS_ONLY_NOTICE: &str = "calls.notice.whiteboards_meetings_only";
+pub const APP_SHARE_FAILED_NOTICE: &str = "calls.notice.app_share_failed";
 pub const WHITEBOARD_OPEN_FAILED_NOTICE: &str = "calls.notice.whiteboard_open_failed";
 pub const REACTION_FAILED_NOTICE: &str = "calls.notice.reaction_failed";
 pub const RECORDING_NOT_STARTED_NOTICE: &str = "calls.notice.recording_not_started";

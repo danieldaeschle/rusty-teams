@@ -13,6 +13,7 @@ pub struct BoardView {
     app: Entity<AppState>,
     session_id: String,
     is_own: bool,
+    is_app: bool,
     /// The address that the page has, with what belongs to it.
     told: (String, Option<String>),
     takes_changes: bool,
@@ -31,7 +32,7 @@ impl BoardView {
     ) -> Self {
         let engine = app.read(cx).engine.clone();
         let session_id = board.session_id.clone();
-        let is_own = board.is_own;
+        let (is_own, is_app) = (board.is_own, board.is_app());
         let told = (board.url.clone(), board.pass_through.clone());
         let page = async move { shared_board_page(engine?, &board).await };
         let page = cx.new(|cx| WebBoard::new(app.clone(), page, window, cx));
@@ -40,6 +41,7 @@ impl BoardView {
             app,
             session_id,
             is_own,
+            is_app,
             told,
             takes_changes: false,
             failed: false,
@@ -67,7 +69,7 @@ impl BoardView {
                 self.follow(cx);
             }
             WebBoardEvent::Address { url, pass_through } => {
-                if self.is_own {
+                if self.is_own && !self.is_app {
                     let (url, data) = (url.clone(), pass_through.clone());
                     (self.app).update(cx, |state, _| state.change_board_address(url, data));
                 }

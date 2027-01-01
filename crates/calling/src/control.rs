@@ -31,7 +31,7 @@ use crate::transfer::Replacement;
 use crate::urgent::{Hold, Queued, Urgent};
 use crate::video_frame::{VideoHub, VideoKey, VideoPicture};
 use crate::video_layout::VideoWant;
-use crate::whiteboard::{BoardAddress, ContentShare};
+use crate::whiteboard::{BoardAddress, ContentShare, StageApp};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallCommand {
@@ -159,6 +159,8 @@ pub enum CallCommand {
     ShareBoard {
         title: String,
     },
+    /// Shows the page of an app to everybody, with the same session as a board.
+    ShareApp(StageApp),
     /// The page of our shared board has a new address.
     BoardAddress(BoardAddress),
     StopBoard,
@@ -260,7 +262,7 @@ pub enum CallUpdate {
     HeldForSwitch,
     Whiteboard(Option<ContentShare>),
     WhiteboardUrl(String),
-    /// The board that we share.
+    /// The board or app that we share.
     OwnBoard(Option<ContentShare>),
     BreakoutMove(BreakoutMove),
     BreakoutRoom {
