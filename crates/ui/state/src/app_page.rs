@@ -320,6 +320,8 @@ pub(crate) async fn page_of(
         }
         Some(_) => MeetingAccess::Denied,
     };
+    let in_meeting = matches!(opened.place, Place::Meeting(_) | Place::Stage(_));
+    let live_share = in_meeting && engine.app_may_live_share(chat_id, &app.app_id).await;
     let my_site = if needs_sharepoint(app, &tab.content_url) {
         engine.my_site_host().await.ok()
     } else {
@@ -372,10 +374,11 @@ pub(crate) async fn page_of(
                 .and_then(|page| page.host_str().map(str::to_owned)),
             tab: Some(tab.entity_id.clone()),
             sub_entity_id: opened.sub_entity_id.map(str::to_owned),
-            in_meeting: matches!(opened.place, Place::Meeting(_) | Place::Stage(_)),
+            in_meeting,
             on_stage: matches!(opened.place, Place::Stage(_)),
             sets_up_tab: matches!(opened.place, Place::TabSetup(_)),
             meeting,
+            live_share,
         },
     })
 }

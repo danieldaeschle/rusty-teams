@@ -12,6 +12,7 @@ use chatsvc::contact_book::{Contact, ContactBook, ContactCategory};
 use chatsvc::cross_posts::{CrossPosts, NewCrossPost};
 use chatsvc::custom_emojis::{CustomEmojis, EmojiCreation};
 use chatsvc::followed_people::FollowedPeople;
+use chatsvc::live_share::{LiveShare, LiveSharePlace, LiveShareRequest};
 use chatsvc::message_extensions::{CommandCaller, CommandPlace};
 use chatsvc::messages::{ConversationRef, EditChanges, MessageTransport, Messages};
 use chatsvc::pins::{CsaTransport, NewTab, Pins, TabTarget};
@@ -40,6 +41,7 @@ const SERVICE: &str = "https://teams.cloud.microsoft/api/chatsvc/emea/";
 const PRESENCE_SERVICE: &str = "https://presence.teams.microsoft.com/";
 const LOCATION_SERVICE: &str = "https://teams.cloud.microsoft/loc/emea/";
 const MIDDLE_TIER: &str = "https://teams.cloud.microsoft/api/mt/emea/";
+const LIVE_SHARE: &str = "https://teams.microsoft.com/api/platform/livesync/v1/";
 const PERSONAL_PRESENCE_SERVICE: &str = "https://teams.live.com/ups/global/";
 const PERSONAL_SERVICE: &str = "https://teams.live.com/api/chatsvc/consumer/";
 
@@ -128,6 +130,7 @@ fn check(name: &str, request: &Request) {
         Some("personal") => PERSONAL_SERVICE,
         Some("personal presence") => PERSONAL_PRESENCE_SERVICE,
         Some("middle tier") => MIDDLE_TIER,
+        Some("live share") => LIVE_SHARE,
         Some("chat list service") => "https://teams.cloud.microsoft/api/csa/emea/api/v1/",
         Some("location") => LOCATION_SERVICE,
         Some("sharepoint") => "https://contoso-my.sharepoint.com/_api/v2.1/",
@@ -166,6 +169,51 @@ async fn activities_are_marked_and_removed_as_teams_does() {
     check("mark an activity unread", &recorder.only());
     feed.remove("42").await.unwrap();
     check("remove an activity", &recorder.only());
+}
+
+#[tokio::test]
+async fn live_share_is_asked_as_teams_does() {
+    let place = LiveSharePlace {
+        app_id: "app".into(),
+        origin: "https://video.example".into(),
+        chat_id: CHAT.into(),
+        join_url: Some("https://teams.example/join".into()),
+        own_mri: format!("8:orgid:{PERSON}"),
+    };
+    let servers = json!({"broadcaster": {"frsTenantInfo": {"tenantId": "t"}}});
+    let container = json!({"containerState": "Added"});
+    let token = LiveShareRequest::Token {
+        container_id: Some("container".into()),
+        user_name: "Ada".into(),
+    };
+    let keep = LiveShareRequest::KeepContainer("container".into());
+    let register = LiveShareRequest::Register("client".into());
+    let user = LiveShareRequest::UserOf("client".into());
+    for (name, asked, answer) in [
+        ("servers", LiveShareRequest::Servers, servers),
+        ("container", LiveShareRequest::Container, container.clone()),
+        ("keep the container", keep, container),
+        ("token", token, json!("secret")),
+        ("register a client", register, Value::Null),
+        ("user of a client", user, json!({"userId": "user"})),
+    ] {
+        let recorder = Recorder::answering(answer);
+        let service = LiveShare::with_transport(&recorder);
+        service.ask(&place, &asked).await.unwrap();
+        check(&format!("live share: {name}"), &recorder.only());
+    }
+    let recorder = Recorder::answering(json!({"containerState": "NotFound"}));
+    let without_link = LiveSharePlace {
+        join_url: None,
+        ..place
+    };
+    let service = LiveShare::with_transport(&recorder);
+    let asked = service.ask(&without_link, &LiveShareRequest::Container);
+    asked.await.unwrap();
+    check(
+        "live share: container without a join link",
+        &recorder.only(),
+    );
 }
 
 #[tokio::test]

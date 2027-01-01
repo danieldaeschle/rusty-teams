@@ -129,6 +129,7 @@ mod tests {
             in_meeting: false,
             on_stage: false,
             meeting: Default::default(),
+            live_share: false,
             sets_up_tab: false,
         }
     }

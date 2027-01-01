@@ -47,6 +47,7 @@ pub mod channel_sharing;
 pub mod deleted_channels;
 pub mod language_settings;
 pub mod links;
+pub mod live_share;
 mod mask;
 pub mod members;
 pub mod message_extensions;

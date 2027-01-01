@@ -6,6 +6,7 @@ use chatsvc::cards::{PanelApp, TabApp};
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
 use chatsvc::cross_posts::{CrossPost, CrossPosts, FailedChannels, NewCrossPost};
+use chatsvc::live_share::{LiveShare, LiveSharePlace, LiveShareRequest};
 use chatsvc::message_extensions::ExtensionAnswer;
 use chatsvc::pins::{
     AppTabPage, TagChange, TagMember, TagOutcome, TagPolicy, TeamTagSettings, TeamTags,
@@ -976,6 +977,14 @@ pub trait Remote {
     /// Whether the chat gave the app this permission.
     async fn app_has_permission(&self, _chat_id: &str, _app_id: &str, _name: &str) -> Result<bool> {
         Err(Error::Unsupported("permissions of an app"))
+    }
+
+    async fn live_share(
+        &self,
+        _place: &LiveSharePlace,
+        _request: &LiveShareRequest,
+    ) -> Result<serde_json::Value> {
+        Err(Error::Unsupported("Live Share"))
     }
 
     async fn remove_app(&self, _chat_id: &str, _app_id: &str) -> Result<()> {
@@ -2716,6 +2725,14 @@ impl Remote for Graph {
         Ok(CardActions::new(self.session())
             .has_permission(chat_id, app_id, name)
             .await?)
+    }
+
+    async fn live_share(
+        &self,
+        place: &LiveSharePlace,
+        request: &LiveShareRequest,
+    ) -> Result<serde_json::Value> {
+        Ok(LiveShare::new(self.session()).ask(place, request).await?)
     }
 
     async fn remove_app(&self, chat_id: &str, app_id: &str) -> Result<()> {

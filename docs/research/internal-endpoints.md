@@ -23,6 +23,20 @@ Columns: R = read, W = write. "Graph?" = could Graph replace it.
 
 Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.office.com`, `presence.teams.microsoft.com`, `outlook.office.com`, `api.spaces.skype.com`; `crates/chatsvc/src/channel_notifications.rs` - `uis.teams.microsoft.com`; chatsvcagg for CSA.
 
+## Live Share (`teams.microsoft.com/api/platform/livesync/v1`)
+
+Keeps the page of an app the same for everybody in a meeting, such as a video that plays for all at once. Only for an app with the permission `LiveShareSession.ReadWrite.Chat` in the chat of the meeting. Token for `https://tabs.teams.microsoft.com`; the page of the app never gets it. Source: Teams web.
+
+| Path | Method | Module | Used for | R/W | Graph? |
+|---|---|---|---|---|---|
+| `/fluid/tenantInfo/get` | POST | `crates/chatsvc/src/live_share.rs` | servers that keep what the pages share | R | no |
+| `/fluid/container/get` | POST | `crates/chatsvc/src/live_share.rs` | id of the shared container | R | no |
+| `/fluid/container/set` | POST | `crates/chatsvc/src/live_share.rs` | keep the id of a new container | W | no |
+| `/fluid/token/get` | POST | `crates/chatsvc/src/live_share.rs` | token of the page for the container | R | no |
+| `/getNTPTime` | GET | `crates/chatsvc/src/live_share.rs` | common time | R | no |
+| `/client/register` | POST | `crates/chatsvc/src/live_share.rs` | which client belongs to the user | W | no |
+| `/user/get` | POST | `crates/chatsvc/src/live_share.rs` | user of a client | R | no |
+
 ## chatsvc (`teams.cloud.microsoft/api/chatsvc/{region}/v1`)
 
 | Path | Method | Module | Used for | R/W | Graph? |

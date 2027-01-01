@@ -5,7 +5,9 @@ use std::cell::Cell;
 use std::future::Future;
 
 use app_base::open_link::open_url;
-use app_base::task_dialog::sdk::{self, BoardMessage, Effect, SetupMessage};
+use app_base::task_dialog::sdk::{
+    self, BoardMessage, Effect, HostContext, LiveShareCall, SetupMessage,
+};
 use app_ui_kit::spinner::spinner;
 use gpui_kit::*;
 use state::call::board::BoardPage;
@@ -92,6 +94,7 @@ impl WebBoard {
                         Some(Effect::OpenLink(link)) => open_url(cx, &link),
                         Some(Effect::Board(message)) => this.on_message(message, cx),
                         Some(Effect::Setup(message)) => cx.emit(WebBoardEvent::Setup(message)),
+                        Some(Effect::LiveShare(call)) => this.live_share(&context, call, cx),
                         Some(Effect::Failed) => this.fail(cx),
                         _ => {}
                     }
@@ -107,6 +110,20 @@ impl WebBoard {
             bounds: Cell::default(),
             _messages: task,
         });
+    }
+
+    fn live_share(&mut self, context: &HostContext, call: LiveShareCall, cx: &mut Context<Self>) {
+        let asking = (self.app).update(cx, |state, cx| state.answer_live_share(context, call, cx));
+        cx.spawn(async move |this, cx| {
+            let answer = asking.await;
+            this.update(cx, |this, _| {
+                if let Some(shown) = &this.shown {
+                    shown.native.post(answer.to_string());
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn on_message(&mut self, message: BoardMessage, cx: &mut Context<Self>) {

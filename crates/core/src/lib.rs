@@ -63,6 +63,7 @@ mod library_selected_archive;
 mod line_fill;
 mod link_sync;
 mod links;
+mod live_share;
 mod loop_component;
 mod mapping;
 mod markdown;
@@ -172,6 +173,7 @@ pub use channel_invitations::ReceivedInvitation;
 pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::cards::TabApp;
+pub use chatsvc::live_share::{LiveSharePlace, LiveShareRequest};
 pub use meeting_apps::{AppsInMeeting, MeetingApp, OfferedApp};
 
 pub use chatsvc::DeletedChannel;

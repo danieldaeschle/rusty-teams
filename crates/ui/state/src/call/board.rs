@@ -231,6 +231,7 @@ pub async fn shared_board_page(
             in_meeting: false,
             on_stage: false,
             meeting: Default::default(),
+            live_share: false,
             sets_up_tab: false,
         },
     })

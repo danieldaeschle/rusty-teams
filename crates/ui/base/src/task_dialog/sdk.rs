@@ -1,7 +1,10 @@
 use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
+mod live_share;
 mod nested_auth;
+
+pub use live_share::{LiveShareCall, LiveShareWish};
 
 pub const HOST_ORIGIN: &str = "https://teams.cloud.microsoft";
 pub const HOST_PAGE_PATH: &str = "/__rusty/dialog";
@@ -74,6 +77,8 @@ pub struct HostContext {
     /// The page asks what a new tab of the app shows.
     pub sets_up_tab: bool,
     pub meeting: MeetingAccess,
+    /// The chat gave the app the permission for Live Share.
+    pub live_share: bool,
 }
 
 /// What `meeting.getMeetingDetails` tells the page.
@@ -113,6 +118,7 @@ pub enum Effect {
     OpenLink(String),
     Board(BoardMessage),
     Setup(SetupMessage),
+    LiveShare(LiveShareCall),
     /// The page cannot work here, such as one that needs a sign-in this host does not give.
     Failed,
 }
@@ -180,6 +186,7 @@ pub struct Handled {
     pub effect: Option<Effect>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
 struct Request {
     id: Value,
     uuid: Value,
@@ -453,13 +460,22 @@ fn call(request: &Request, context: &HostContext) -> Handled {
                 ],
             }))
         }
+        name if name.starts_with(live_share::CALLS) => {
+            let in_meeting = context.in_meeting.then_some(context);
+            (in_meeting.and_then(|context| live_share::respond(request, context)))
+                .unwrap_or_else(|| not_supported(request))
+        }
         name if is_notification(name) => Handled::default(),
-        name if answers_with_an_error_first(name) => answer(request.reply(vec![
-            json!({"errorCode": NOT_SUPPORTED_ON_PLATFORM, "message": NOT_SUPPORTED}),
-            Value::Null,
-        ])),
+        name if answers_with_an_error_first(name) => not_supported(request),
         _ => answer(request.reply(vec![json!(false), json!(NOT_SUPPORTED)])),
     }
+}
+
+fn not_supported(request: &Request) -> Handled {
+    answer(request.reply(vec![
+        json!({"errorCode": NOT_SUPPORTED_ON_PLATFORM, "message": NOT_SUPPORTED}),
+        Value::Null,
+    ]))
 }
 
 fn answer(directive: Value) -> Handled {
@@ -556,6 +572,9 @@ pub fn runtime_config(context: &HostContext) -> Value {
     if context.sets_up_tab {
         config["supports"]["pages"] = json!({"config": {}});
     }
+    if context.in_meeting {
+        config["supports"]["interactive"] = json!({});
+    }
     config
 }
 
@@ -622,7 +641,7 @@ impl HostPage<'_> {
 mod tests {
     use super::*;
 
-    fn context() -> HostContext {
+    pub(super) fn context() -> HostContext {
         HostContext {
             user_id: "user-1".into(),
             user_display_name: "Ada".into(),
@@ -638,6 +657,7 @@ mod tests {
             in_meeting: false,
             on_stage: false,
             meeting: MeetingAccess::None,
+            live_share: false,
             sets_up_tab: false,
         }
     }
