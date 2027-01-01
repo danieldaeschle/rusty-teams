@@ -635,9 +635,10 @@ pub fn links_in(links: &Value, html: &str) -> Value {
     let Some(mut listed) = listed else {
         return links.clone();
     };
+    let text = crate::graph_events::unescape(html);
     listed.retain(|link| {
         let url = link["url"].as_str().or(link["itemid"].as_str());
-        url.is_none_or(|url| html.contains(url) || html.contains(&url.replace('&', "&amp;")))
+        url.is_none_or(|url| html.contains(url) || text.contains(url))
     });
     match links {
         Value::String(_) => json!(Value::Array(listed).to_string()),
