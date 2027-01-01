@@ -238,7 +238,7 @@ impl ConversationView {
             emoticons::without_tone(pending) != emoticons::without_tone(&wanted)
         });
         entries.push((wanted.clone(), added));
-        self.rebuild(false, cx);
+        self.refresh_rows(cx);
         let (message_id, glyph) = (message_id.to_owned(), glyph.to_owned());
         let reaction_type = api_reaction(&wanted);
         let receiver = runtime::spawn({
@@ -349,7 +349,7 @@ impl ConversationView {
                 self.pending_reactions.remove(message_id);
             }
         }
-        self.rebuild(false, cx);
+        self.refresh_rows(cx);
         if let Err(error) = outcome {
             self.show_notice(
                 &crate::i18n::tr_with(

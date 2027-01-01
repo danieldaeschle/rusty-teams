@@ -7,11 +7,12 @@ use crate::app_state::{NewChatStart, Selection, selection_title};
 use crate::chat_settings_actions::shown_receipt;
 use crate::data::{existing_group, existing_one_on_one, is_one_on_one, others};
 use crate::notice::short_error;
-use crate::people::{local_names, stored_names};
+use crate::people::{local_names_of, resolve_names};
 use crate::read_state::{ReadTrigger, late_divider, plan_read, shown_unread};
 use crate::rows::{
     Delivery, MessageRow, Receipt, Row, RowContext, StartInfo, assign_series, changed_indices,
-    diff_keys, forward_sender_ids, last_sent_at, latest_day, open_day, place_local_rows,
+    diff_keys, event_people, forward_sender_ids, last_sent_at, latest_day, open_day,
+    place_local_rows,
 };
 use crate::runtime;
 use crate::scheduled_rows::SCHEDULED_KEY_PREFIX;
@@ -1001,10 +1002,10 @@ impl ConversationView {
             .map(|me| me.user_id.clone())
             .or_else(|| app.store.meta(META_USER_ID).ok().flatten())
     }
+    /// Without the names, which [`Self::complete_context`] looks up for the messages it gets.
     pub(super) fn row_context(&self, cx: &App) -> RowContext {
         let now = Local::now();
         let app = self.app.read(cx);
-        let names = local_names(app);
         let card_overrides = self
             .current
             .as_ref()
@@ -1021,13 +1022,8 @@ impl ConversationView {
         RowContext {
             offset: app_base::format::Zone::Local,
             today: now.date_naive(),
-            my_user_id: app
-                .directory
-                .me
-                .as_ref()
-                .map(|me| me.user_id.clone())
-                .or_else(|| app.store.meta(META_USER_ID).ok().flatten()),
-            names,
+            my_user_id: self.my_user_id(cx),
+            names: HashMap::new(),
             pending_reactions: self.pending_reactions.clone(),
             card_overrides,
             translation,
@@ -1255,21 +1251,17 @@ impl ConversationView {
     }
     pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {
         let mut context = self.row_context(cx);
-        let unnamed_ids: HashSet<String> = records
+        let named_ids: Vec<String> = records
             .iter()
             .flat_map(teams_core::reactions)
             .filter(|reaction| reaction.user_name.is_none())
             .filter_map(|reaction| reaction.user_id)
             .chain(forward_sender_ids(records))
-            .filter(|user_id| !context.names.contains_key(user_id))
             .collect();
-        if !unnamed_ids.is_empty() {
-            let unnamed_ids: Vec<String> = unnamed_ids.into_iter().collect();
-            // `context.names` already holds every name the sidebar knows, so only the cache is left.
-            for (user_id, name) in stored_names(&self.app.read(cx).store, &unnamed_ids) {
-                context.names.entry(user_id).or_insert(name);
-            }
-        }
+        let app = self.app.read(cx);
+        context.names = resolve_names(app, &named_ids);
+        let event_people = event_people(records);
+        context.names.extend(local_names_of(app, &event_people));
         for record in records {
             if let (Some(user_id), Some(name)) = (&record.sender_id, &record.sender_name) {
                 context
