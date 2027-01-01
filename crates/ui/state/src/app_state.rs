@@ -467,6 +467,8 @@ pub struct AppState {
     pub followed_changes: Vec<(String, String)>,
     /// Chats marked as unread that stay so while they are open, here or in a window of their own.
     pub(crate) keep_unread: HashSet<String>,
+    /// The chats with a request to mark them as unread on its way.
+    pub(crate) unread_marks: HashMap<String, crate::chat_actions::UnreadMark>,
     /// The main window shows a page such as the calendar in place of the selected conversation.
     pub conversation_covered: bool,
     pub restorable_deletes: crate::restorable_deletes::RestorableDeletes,
@@ -1085,6 +1087,7 @@ impl AppState {
             dismissed_absence_notices: Default::default(),
             followed_changes: Vec::new(),
             keep_unread: HashSet::new(),
+            unread_marks: HashMap::new(),
             conversation_covered: false,
             restorable_deletes,
             typing: TypingState::default(),
@@ -4993,7 +4996,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use chatsvc::TypingEvent;
-    use chrono::{Duration, Utc};
+    use chrono::{DateTime, Duration, TimeZone as _, Utc};
     use gpui_kit::{AppContext as _, TestAppContext};
     use store::{
         ChannelRecord, ChatRecord, MemberRecord, MessageRecord, SidebarTeam, Store, TeamRecord,
@@ -6316,6 +6319,122 @@ mod tests {
             cx.run_until_parked();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_mark_as_unread_puts_back_what_the_chat_was(cx: &mut TestAppContext) {
+        // The engine answers from the network thread.
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let at = |minute| Utc.with_ymd_and_hms(2026, 3, 2, 9, minute, 0).unwrap();
+        let listed = |id: &str, unread, read_at| ChatRecord {
+            last_message_at: Some(at(30)),
+            last_read_at: read_at,
+            ..chat(id, id, unread)
+        };
+        store
+            .upsert_chats(&[
+                listed("read", false, Some(at(30))),
+                listed("unread", true, Some(at(20))),
+                listed("kept", true, Some(at(20))),
+                listed("never-read", true, None),
+                listed("read-meanwhile", true, Some(at(20))),
+                listed("read-on-its-way", true, Some(at(20))),
+                listed("new-message", false, Some(at(30))),
+            ])
+            .unwrap();
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        app.update(cx, |state, _| state.follow_unread_mark("kept".into(), true));
+        let mut mark_unread = |id: &str, meanwhile: &dyn Fn()| {
+            app.update(cx, |state, cx| {
+                state.engine = Some(super::test_engine_in(Arc::new(NoTokens), store.clone()));
+                state.reload_sidebar(cx);
+                if id == "read-on-its-way" {
+                    let chats = &mut state.sidebar.chats;
+                    let shown = chats.iter_mut().find(|chat| chat.id == id).unwrap();
+                    shown.unread = false;
+                }
+                state.notice = None;
+                state.mark_chat_unread_from(id, Some(at(10)), cx);
+                assert!(state.keeps_unread(id));
+                meanwhile();
+            });
+            let deadline = Instant::now() + std::time::Duration::from_secs(10);
+            while app.read_with(cx, |state, _| state.notice.is_none()) {
+                assert!(Instant::now() < deadline, "no answer for {id}");
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let chat = store.chat(id).unwrap().unwrap();
+            let kept = app.read_with(cx, |state, _| state.keeps_unread(id));
+            (chat.unread, chat.last_read_at, kept)
+        };
+
+        let nothing = || {};
+        let unread_as_before = (true, Some(at(20)), false);
+        assert_eq!(mark_unread("read", &nothing), (false, Some(at(30)), false));
+        assert_eq!(mark_unread("unread", &nothing), unread_as_before);
+        assert!(mark_unread("never-read", &nothing).0);
+        assert_eq!(mark_unread("kept", &nothing), (true, Some(at(20)), true));
+        assert_eq!(mark_unread("read-on-its-way", &nothing), unread_as_before);
+        // Read on another device.
+        let read = || store.mark_chat_read("read-meanwhile", at(30)).unwrap();
+        assert_eq!(
+            mark_unread("read-meanwhile", &read),
+            (false, Some(at(30)), false)
+        );
+        let arrives = || {
+            let newer = ChatRecord {
+                last_message_at: Some(at(40)),
+                ..listed("new-message", true, Some(at(5)))
+            };
+            store.upsert_chats(&[newer]).unwrap();
+        };
+        assert_eq!(
+            mark_unread("new-message", &arrives),
+            (true, Some(at(30)), false)
+        );
+
+        // Two messages in a row. The requests fail, unless `sent` says that one arrived.
+        let (first, second) = (at(10), at(5));
+        let mut mark_two = |sent: Option<DateTime<Utc>>, read_meanwhile: bool| {
+            app.update(cx, |state, cx| {
+                state.keep_unread.remove("read");
+                store.mark_chat_read("read", at(30)).unwrap();
+                state.reload_sidebar(cx);
+                state.mark_chat_unread_from("read", Some(first), cx);
+                state.mark_chat_unread_from("read", Some(second), cx);
+                if let Some(sent) = sent {
+                    let marked_at = sent - Duration::milliseconds(1);
+                    store.mark_chat_unread("read", marked_at).unwrap();
+                    state.unread_mark_sent("read", marked_at);
+                }
+                if read_meanwhile {
+                    store.mark_chat_read("read", at(30)).unwrap();
+                }
+            });
+            let deadline = Instant::now() + std::time::Duration::from_secs(10);
+            while app.read_with(cx, |state, _| !state.unread_marks.is_empty()) {
+                assert!(Instant::now() < deadline, "no answer for the two marks");
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let chat = store.chat("read").unwrap().unwrap();
+            let kept = app.read_with(cx, |state, _| state.keeps_unread("read"));
+            (chat.unread, chat.last_read_at, kept)
+        };
+        let just_before = |message| Some(message - Duration::milliseconds(1));
+        assert_eq!(mark_two(None, false), (false, Some(at(30)), false));
+        assert_eq!(
+            mark_two(Some(first), false),
+            (true, just_before(first), true)
+        );
+        assert_eq!(
+            mark_two(Some(second), false),
+            (true, just_before(second), true)
+        );
+        assert_eq!(mark_two(Some(first), true), (false, Some(at(30)), false));
     }
 
     #[gpui_kit::test]
