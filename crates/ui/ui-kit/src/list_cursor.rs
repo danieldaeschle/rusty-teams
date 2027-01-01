@@ -5,14 +5,14 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::component::ElementExt as _;
+use gpui_kit::component::ElementExt;
 use gpui_kit::*;
 
 use crate::long_press::right_click_at;
 use crate::theme;
 
 const RING_INSET: f32 = 6.;
-const RING_WIDTH: f32 = 2.;
+pub const RING_WIDTH: f32 = 2.;
 const RING_RADIUS: f32 = 8.;
 
 /// Where a row lies in its list.
@@ -369,14 +369,38 @@ pub fn with_mouse_press(
         .into_any_element()
 }
 
-/// For a control that Tab stops at. A click leaves the keyboard where it is.
-pub trait TabStop: StatefulInteractiveElement + Styled + Sized {
-    /// The ring takes its room from the padding.
+/// For a control that Tab stops at.
+pub trait TabStop: StatefulInteractiveElement + Styled + ElementExt {
+    /// A click leaves the keyboard where it is. The ring takes its room from the padding.
     fn tab_stop_with_ring(self) -> Self {
+        self.tab_stop_that_takes_clicks()
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+    }
+
+    /// For a control that can replace the field with the keyboard: a click gives it the keyboard.
+    fn tab_stop_that_takes_clicks(self) -> Self {
         self.tab_index(0)
             .border(px(RING_WIDTH))
             .focus_visible(|control| control.border_color(theme::text()))
-            .on_any_mouse_down(|_, window, _| window.prevent_default())
+    }
+
+    /// The ring of a chosen control, which is filled with the accent colour.
+    fn ring_on_accent(self) -> Self {
+        self.focus_visible(|control| control.border_color(theme::on_accent()))
+    }
+
+    /// For a control with a menu of its own.
+    fn menu_key_as_right_click(self) -> Self {
+        let place = Rc::new(Cell::new(Bounds::default()));
+        let shown_at = place.clone();
+        self.on_prepaint(move |bounds, _, _| shown_at.set(bounds))
+            .on_key_down(move |event, window, cx| {
+                if opens_a_menu(&event.keystroke) {
+                    cx.stop_propagation();
+                    let place = place.get();
+                    window.defer(cx, move |window, cx| open_menu_in(place, window, cx));
+                }
+            })
     }
 }
 

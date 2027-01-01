@@ -8,6 +8,8 @@ const WIDGETS_FILE: &str = "widgets.rs";
 const SCAN_ALLOWLIST: &[(&str, &str)] = &[
     ("views/toolbar_placement.rs", ".top(px(-SLOT_HEIGHT))"),
     ("views/conversation.rs", ".bottom(px(-1.))"),
+    // The line under a tab lies over the border that is its ring.
+    ("channel_tabs.rs", ".bottom(px(-RING_WIDTH))"),
 ];
 
 fn source_roots() -> Vec<PathBuf> {

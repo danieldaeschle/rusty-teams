@@ -104,6 +104,8 @@ pub mod splash;
 mod status_mention_tests;
 mod tag_dialog;
 #[cfg(test)]
+mod tab_stop_tests;
+#[cfg(test)]
 mod team_page_speech_tests;
 #[cfg(test)]
 mod toast_speech_tests;

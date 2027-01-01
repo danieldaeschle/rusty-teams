@@ -11,6 +11,7 @@ use gpui_kit::*;
 use store::ChannelTabRecord;
 use teams_core::channel_tab_link;
 
+use crate::list_cursor::{RING_WIDTH, TabStop as _};
 use crate::spoken::{SpokenControl as _, counted};
 use crate::theme;
 use crate::widgets::{icon, menu_icon};
@@ -148,7 +149,9 @@ pub fn tab_label(
         .flex_none()
         .items_center()
         .gap(px(5.))
-        .px(px(TAB_PADDING))
+        .px(px(TAB_PADDING - RING_WIDTH))
+        .tab_stop_that_takes_clicks()
+        .rounded(px(8.))
         .cursor_pointer()
         .text_size(px(TAB_TEXT_SIZE))
         .font_weight(if active {
@@ -173,9 +176,9 @@ pub fn tab_label(
 fn indicator() -> Div {
     div()
         .absolute()
-        .bottom_0()
-        .left(px(TAB_PADDING))
-        .right(px(TAB_PADDING))
+        .bottom(px(-RING_WIDTH))
+        .left(px(TAB_PADDING - RING_WIDTH))
+        .right(px(TAB_PADDING - RING_WIDTH))
         .h(px(INDICATOR_HEIGHT))
         .rounded_full()
         .bg(theme::accent())
@@ -250,6 +253,7 @@ fn added_tabs(
             label
                 .debug_selector(move || added_tab_selector(index))
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .menu_key_as_right_click()
                 .context_menu(move |popup, window, cx| menu(popup, index, window, cx))
                 .into_any_element()
         })

@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use app_ui_kit::list_cursor::TabStop as _;
+use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
@@ -164,6 +166,7 @@ impl SidebarView {
                         .role(Role::Button)
                         .aria_label(filter_clear_text())
                         .size(px(PILL_HEIGHT))
+                        .tab_stop_with_ring()
                         .flex_none()
                         .flex()
                         .items_center()
@@ -219,7 +222,10 @@ impl SidebarView {
             .aria_toggled(Toggled::from(selected))
             .aria_disabled(disabled)
             .h(px(PILL_HEIGHT))
-            .px(px(12.))
+            .map(|chip| match disabled {
+                true => chip.px(px(12.)),
+                false => chip.px(px(10.)).tab_stop_with_ring(),
+            })
             .flex()
             .flex_none()
             .items_center()
@@ -227,7 +233,9 @@ impl SidebarView {
             .contrast_outline()
             .text_size(theme::text_small())
             .when(selected, |chip| {
-                chip.bg(theme::accent()).text_color(theme::on_accent())
+                chip.bg(theme::accent())
+                    .text_color(theme::on_accent())
+                    .ring_on_accent()
             })
             .when(!selected && disabled, |chip| {
                 chip.bg(theme::surface_raised())
@@ -241,7 +249,13 @@ impl SidebarView {
             })
             .child(pill.label())
             .when(!disabled, |chip| {
-                chip.on_click(cx.listener(move |this, _, _, cx| this.toggle_pill(pill, cx)))
+                chip.on_press(cx.listener(move |this, press: &ClickEvent, window, cx| {
+                    this.toggle_pill(pill, cx);
+                    let hides = pill.hides_when_off() && !this.chat_filter.has(pill);
+                    if hides && press.is_keyboard() {
+                        this.focus_list(window, cx);
+                    }
+                }))
             })
     }
 
@@ -265,8 +279,9 @@ impl SidebarView {
                     .id("chat-filter-clear-all")
                     .role(Role::Button)
                     .aria_label(filter_clear_all())
-                    .px(px(8.))
+                    .px(px(6.))
                     .h(px(PILL_HEIGHT))
+                    .tab_stop_with_ring()
                     .flex()
                     .items_center()
                     .rounded(px(6.))
@@ -275,7 +290,13 @@ impl SidebarView {
                     .text_color(theme::accent_text())
                     .hover(|button| button.bg(theme::surface_raised()))
                     .child(filter_clear_all())
-                    .on_click(cx.listener(|this, _, window, cx| this.clear_filters(window, cx))),
+                    .on_press(cx.listener(|this, press: &ClickEvent, window, cx| {
+                        this.clear_filters(window, cx);
+                        // The button goes with the filters.
+                        if press.is_keyboard() {
+                            this.focus_list(window, cx);
+                        }
+                    })),
             )
     }
 }
