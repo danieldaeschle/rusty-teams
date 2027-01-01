@@ -296,7 +296,9 @@ fn history_filters(page: &WeakEntity<CallsPage>, current: HistoryFilter) -> AnyE
             .cursor_pointer()
             .text_size(theme::text_small())
             .when(selected, |pill| {
-                pill.bg(theme::accent()).text_color(theme::on_accent())
+                pill.bg(theme::accent())
+                    .text_color(theme::on_accent())
+                    .ring_on_accent()
             })
             .when(!selected, |pill| {
                 pill.bg(theme::surface_raised())
