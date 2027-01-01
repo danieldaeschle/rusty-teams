@@ -28,6 +28,8 @@ mod channel_archive_tests;
 #[cfg(test)]
 mod channel_email_tests;
 #[cfg(test)]
+mod channel_moderators_tests;
+#[cfg(test)]
 mod channel_share_tests;
 #[cfg(test)]
 mod chat_apps_tests;

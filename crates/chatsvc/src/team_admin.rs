@@ -624,6 +624,45 @@ impl<T: CsaTransport> TeamAdmin<T> {
             .await
     }
 
+    /// Updates moderators on a shared or private channel via the provisioning service.
+    pub async fn set_channel_moderators(
+        &self,
+        channel_id: &str,
+        updates: &[crate::ModeratorUpdate],
+    ) -> Result<()> {
+        let users: Vec<Value> = updates
+            .iter()
+            .map(|update| {
+                let id = update
+                    .user_id
+                    .strip_prefix("8:orgid:")
+                    .unwrap_or(&update.user_id);
+                json!({
+                    "id": id,
+                    "isModerator": update.is_moderator,
+                })
+            })
+            .collect();
+        let url = format!(
+            "https://teams.cloud.microsoft/fabric/{}/templates/api/channels/{}/members",
+            self.region,
+            encode(channel_id)
+        );
+        let request = Request::with_body(Method::Put, url, json!({ "users": users }));
+        let answer = self.provisioning.send(with_headers(request)).await?;
+        ensure_success(&answer)?;
+        if answer.body["results"].as_array().is_some_and(|results| {
+            results
+                .iter()
+                .any(|r| r["status"].as_str() == Some("Failed"))
+        }) {
+            return Err(Error::UnexpectedAnswer(
+                "channel moderator update failed".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn linked_folders(&self, channel_id: &str) -> Result<Vec<LinkedFolder>> {
         let answer = self
             .middle_tier

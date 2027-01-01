@@ -192,6 +192,7 @@ impl<'a> NativeChats<'a> {
             .map(|user_id| NativeMember {
                 user_id: user_id.clone(),
                 owner: kind != "oneOnOne",
+                guest: false,
                 name: None,
             })
             .collect();
@@ -287,6 +288,7 @@ impl<'a> NativeChats<'a> {
                 .map(|user_id| NativeMember {
                     user_id,
                     owner: false,
+                    guest: false,
                     name: None,
                 })
                 .collect();
@@ -508,6 +510,7 @@ impl NativeCache {
         let member = |user_id: &&str| NativeMember {
             user_id: (*user_id).into(),
             owner: false,
+            guest: false,
             name: None,
         };
         self.0.rosters.lock().unwrap().insert(
@@ -1257,6 +1260,7 @@ mod tests {
                 vec![super::NativeMember {
                     user_id: "cache-test-user".into(),
                     owner: true,
+                    guest: false,
                     name: Some("Ada".into()),
                 }],
             ),

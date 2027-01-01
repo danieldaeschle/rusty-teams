@@ -144,6 +144,14 @@ impl<T: MessageTransport> ChatListing<T> {
         ))
     }
 
+    pub async fn channel_moderator_ids(
+        &self,
+        channel_id: &str,
+    ) -> Result<std::collections::HashSet<String>> {
+        let rows = self.channel_members(channel_id).await?;
+        Ok(parse_channel_moderator_ids(&rows))
+    }
+
     /// The newest page of the plain message list, as the Teams web client reads a chat's history.
     pub async fn messages(&self, conversation_id: &str, page_size: usize) -> Result<MessagePage> {
         let url = format!(
@@ -713,4 +721,33 @@ mod tests {
             Err(Error::UnexpectedAnswer(_))
         ));
     }
+
+    #[test]
+    fn parses_channel_moderator_ids_from_direct_and_member_properties() {
+        let rows = [
+            json!({"id": "8:orgid:u1", "isModerator": true}),
+            json!({"id": "8:orgid:u2", "memberProperties": {"isModerator": true}}),
+            json!({"id": "8:orgid:u3", "isModerator": false}),
+            json!({"id": "8:orgid:u4"}),
+        ];
+        let ids = super::parse_channel_moderator_ids(&rows);
+        assert_eq!(ids, ["u1".to_owned(), "u2".to_owned()].into());
+    }
+}
+
+pub fn parse_channel_moderator_ids(rows: &[Value]) -> std::collections::HashSet<String> {
+    rows.iter()
+        .filter(|row| {
+            let direct = row.get("isModerator").and_then(Value::as_bool) == Some(true);
+            let nested = row
+                .pointer("/memberProperties/isModerator")
+                .and_then(Value::as_bool)
+                == Some(true);
+            direct || nested
+        })
+        .filter_map(|row| {
+            let id = row.get("id").and_then(Value::as_str)?;
+            Some(id.strip_prefix("8:orgid:").unwrap_or(id).to_owned())
+        })
+        .collect()
 }

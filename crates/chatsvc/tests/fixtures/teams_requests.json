@@ -1641,6 +1641,48 @@
       "body": {
         "channelSettings": "{\"allowBotsPost\":1,\"allowConnectorsPost\":0,\"allowPinPosts\":0,\"allowReplies\":1,\"postPermissions\":1}"
       }
+    },
+    "add standard channel moderators": {
+      "source": "Teams web (`channel-dashboard.js` ~137900, worker `inner~4` ~1003800)",
+      "method": "PUT",
+      "path": "v1/threads/{channel}/members",
+      "body": {
+        "members": [
+          {
+            "id": "<string>",
+            "isModerator": true,
+            "expiration": 0
+          }
+        ]
+      }
+    },
+    "remove standard channel moderators": {
+      "source": "Teams web (`channel-dashboard.js` ~137900, worker `inner~4` ~1003800)",
+      "method": "PUT",
+      "path": "v1/threads/{channel}/members",
+      "body": {
+        "members": [
+          {
+            "id": "<string>",
+            "isModerator": false
+          }
+        ]
+      }
+    },
+    "update shared or private channel moderators": {
+      "source": "Teams web (`channel-dashboard.js` ~137900, worker `inner~4` ~2510449)",
+      "service": "provisioning",
+      "method": "PUT",
+      "path": "channels/{channel}/members",
+      "body": {
+        "users": [
+          {
+            "id": "<string>",
+            "isModerator": "<boolean>",
+            "tenantId?": "<string>"
+          }
+        ]
+      }
     }
   }
 }

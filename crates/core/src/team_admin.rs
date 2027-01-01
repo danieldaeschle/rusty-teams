@@ -19,6 +19,15 @@ use crate::remote::Remote;
 pub const MAX_CHANNEL_NAME_LENGTH: usize = 50;
 pub const MAX_CHANNEL_DESCRIPTION_LENGTH: usize = 1024;
 pub const MAX_TEAM_NAME_LENGTH: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelModerator {
+    pub user_id: String,
+    pub name: String,
+    pub owner: bool,
+    pub moderator: bool,
+    pub guest: bool,
+}
 const META_DELETED_CHANNELS: &str = "deleted_channels";
 const SET_PRIVACY_GRACE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 const DELETED_CHANNEL_GRACE_MINUTES: i64 = 60;
@@ -113,6 +122,74 @@ impl<R: Remote> SyncEngine<R> {
         self.remote
             .update_channel_settings(channel_id, settings)
             .await?;
+        let _ = self.refresh_team_layout(self.folder_source()?, true).await;
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
+    pub async fn channel_moderators(&self, channel_id: &str) -> Result<Vec<ChannelModerator>> {
+        let address = self.existing_channel(channel_id)?;
+        let channel = self
+            .store
+            .channel(channel_id)?
+            .ok_or_else(|| Error::UnknownConversation(channel_id.to_owned()))?;
+        let standard = channel
+            .membership_type
+            .as_deref()
+            .is_none_or(|kind| kind.eq_ignore_ascii_case("standard"));
+        let moderator_ids = self.remote.channel_moderator_ids(channel_id).await?;
+        let roster_target = if standard {
+            address.team_thread_id.as_str()
+        } else {
+            channel_id
+        };
+        let members = self.remote.channel_roster(roster_target).await?;
+        let mut out: Vec<ChannelModerator> = members
+            .into_iter()
+            .filter_map(|member| {
+                let owner = member.is_owner();
+                let guest = member.is_guest();
+                let name = member.name().to_owned();
+                let user_id = member.user_id?;
+                let moderator = moderator_ids.contains(&user_id);
+                Some(ChannelModerator {
+                    user_id,
+                    name,
+                    owner,
+                    moderator,
+                    guest,
+                })
+            })
+            .collect();
+        out.sort_by_cached_key(|person| store::name_sort_key(&person.name));
+        Ok(out)
+    }
+
+    pub async fn update_channel_moderators(
+        &self,
+        channel_id: &str,
+        updates: &[chatsvc::ModeratorUpdate],
+    ) -> Result<()> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let channel = self
+            .store
+            .channel(channel_id)?
+            .ok_or_else(|| Error::UnknownConversation(channel_id.to_owned()))?;
+        let standard = channel
+            .membership_type
+            .as_deref()
+            .is_none_or(|kind| kind.eq_ignore_ascii_case("standard"));
+        if standard {
+            self.remote
+                .set_standard_channel_moderators(channel_id, updates)
+                .await?;
+        } else {
+            self.folder_source()?
+                .set_channel_moderators(channel_id, updates)
+                .await?;
+        }
         let _ = self.refresh_team_layout(self.folder_source()?, true).await;
         let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(())

@@ -1453,3 +1453,87 @@ async fn channel_settings_write_uses_thread_property_json() {
         .unwrap();
     check("update channel settings", &recorder.only());
 }
+
+#[tokio::test]
+async fn channel_moderator_change_uses_thread_members_put() {
+    let recorder = Recorder::answering(json!({}));
+    let members = ThreadMembers::with_transport(&recorder, "emea");
+    members
+        .set_channel_moderators(
+            CHANNEL,
+            &[chatsvc::ModeratorUpdate {
+                user_id: PERSON.to_owned(),
+                is_moderator: true,
+            }],
+        )
+        .await
+        .unwrap();
+    check("add standard channel moderators", &recorder.only());
+
+    let recorder = Recorder::answering(json!({}));
+    let members = ThreadMembers::with_transport(&recorder, "emea");
+    members
+        .set_channel_moderators(
+            CHANNEL,
+            &[chatsvc::ModeratorUpdate {
+                user_id: PERSON.to_owned(),
+                is_moderator: false,
+            }],
+        )
+        .await
+        .unwrap();
+    check("remove standard channel moderators", &recorder.only());
+}
+
+#[tokio::test]
+async fn shared_or_private_channel_moderator_change_uses_provisioning() {
+    let middle_tier = Recorder::answering(json!({}));
+    let provisioning = Recorder::answering(json!({"results": [{"status": "Success"}]}));
+    let admin = chatsvc::TeamAdmin::with_transports(&middle_tier, &provisioning, "emea");
+    admin
+        .set_channel_moderators(
+            CHANNEL,
+            &[chatsvc::ModeratorUpdate {
+                user_id: PERSON.to_owned(),
+                is_moderator: true,
+            }],
+        )
+        .await
+        .unwrap();
+    check(
+        "update shared or private channel moderators",
+        &provisioning.only(),
+    );
+
+    let provisioning = Recorder::answering(json!({"results": [{"status": "Success"}]}));
+    let admin = chatsvc::TeamAdmin::with_transports(&middle_tier, &provisioning, "emea");
+    admin
+        .set_channel_moderators(
+            CHANNEL,
+            &[chatsvc::ModeratorUpdate {
+                user_id: PERSON.to_owned(),
+                is_moderator: false,
+            }],
+        )
+        .await
+        .unwrap();
+    check(
+        "update shared or private channel moderators",
+        &provisioning.only(),
+    );
+
+    let failing = Recorder::answering(json!({"results": [{"status": "Failed"}]}));
+    let admin = chatsvc::TeamAdmin::with_transports(&middle_tier, &failing, "emea");
+    assert!(
+        admin
+            .set_channel_moderators(
+                CHANNEL,
+                &[chatsvc::ModeratorUpdate {
+                    user_id: PERSON.to_owned(),
+                    is_moderator: true,
+                }],
+            )
+            .await
+            .is_err()
+    );
+}

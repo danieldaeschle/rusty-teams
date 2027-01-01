@@ -370,6 +370,21 @@ pub trait Remote {
         Err(Error::Unsupported("updating channel settings"))
     }
 
+    async fn channel_moderator_ids(
+        &self,
+        _channel_id: &str,
+    ) -> Result<std::collections::HashSet<String>> {
+        Err(Error::Unsupported("channel moderators"))
+    }
+
+    async fn set_standard_channel_moderators(
+        &self,
+        _channel_id: &str,
+        _updates: &[chatsvc::ModeratorUpdate],
+    ) -> Result<()> {
+        Err(Error::Unsupported("updating channel moderators"))
+    }
+
     async fn channel_files_folder(&self, _team_id: &str, _channel_id: &str) -> Result<DriveFolder> {
         Err(Error::Unsupported("a channel files folder"))
     }
@@ -1997,6 +2012,25 @@ impl Remote for Graph {
     ) -> Result<()> {
         Ok(ThreadMembers::new(self.session())
             .set_channel_settings(channel_id, settings)
+            .await?)
+    }
+
+    async fn channel_moderator_ids(
+        &self,
+        channel_id: &str,
+    ) -> Result<std::collections::HashSet<String>> {
+        Ok(chatsvc::ChatListing::new(self.session())
+            .channel_moderator_ids(channel_id)
+            .await?)
+    }
+
+    async fn set_standard_channel_moderators(
+        &self,
+        channel_id: &str,
+        updates: &[chatsvc::ModeratorUpdate],
+    ) -> Result<()> {
+        Ok(ThreadMembers::new(self.session())
+            .set_channel_moderators(channel_id, updates)
             .await?)
     }
 
