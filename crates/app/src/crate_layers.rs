@@ -18,6 +18,7 @@ const SHARED: &[&str] = &[
 
 /// `app-base` is what every app crate builds on, so it knows nothing of Teams or of agents.
 const NOT_IN_BASE: &[&str] = &[
+    "agent-source",
     "agents",
     "browser",
     "calling",
