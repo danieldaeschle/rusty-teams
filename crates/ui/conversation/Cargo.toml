@@ -37,6 +37,7 @@ app-widgets.workspace = true
 agents.workspace = true
 chatsvc.workspace = true
 chrono.workspace = true
+futures-util = { workspace = true, features = ["io"] }
 gpui-kit.workspace = true
 graph.workspace = true
 log = "0.4"
@@ -49,4 +50,4 @@ tokio.workspace = true
 url.workspace = true
 uuid.workspace = true
 unicode-normalization = "=0.1.26"
-zip = { version = "=9.9.0", default-features = false }
+zip = { version = "=9.10.1", default-features = false }
