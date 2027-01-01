@@ -225,6 +225,31 @@ async fn an_edit_sends_again_what_the_message_has() {
 }
 
 #[tokio::test]
+async fn an_edit_keeps_the_preview_of_an_address_with_an_apostrophe() {
+    let url = "https://a.example/o'neill?x=1&y=2";
+    let links = serde_json::json!([{"url": url, "previewenabled": true}]).to_string();
+    for href in [
+        "https://a.example/o&#x27;neill?x=1&amp;y=2",
+        "https://a.example/o&#39;neill?x=1&amp;y=2",
+        "https://a.example/o'neill?x=1&amp;y=2",
+        "https://a.example/o'neill?x=1&y=2",
+    ] {
+        let mut mock = Mock::new(&[200, 200]);
+        mock.message = serde_json::json!({"properties": {"links": links}});
+        messages(&mock)
+            .edit_message(
+                &ConversationRef::chat("19:a"),
+                "m1",
+                &format!("<a href=\"{href}\">link</a>"),
+            )
+            .await
+            .unwrap();
+        let sent = mock.requests()[1].body.clone().unwrap();
+        assert_eq!(sent["properties"]["links"], links, "{href}");
+    }
+}
+
+#[tokio::test]
 async fn an_edit_of_a_forward_sends_the_forwarded_messages_again() {
     let quote = |text: &str| {
         format!("<blockquote itemtype=\"http://schema.skype.com/Forward\">{text}</blockquote>")
