@@ -91,16 +91,30 @@ fn occurrence_starts(
                     && over.recurrence_id.is_some_and(|id| slot.is_targeted_by(id))
             })
     };
+    // A series keeps an occurrence that began before the window and still runs in it, as an event
+    // without a rule does. All-day dates are midnights in UTC: west of it, the first day of a
+    // window has begun before the window.
+    let duration = master.end - master.start;
+    let in_window = |start: DateTime<Utc>| {
+        start < window_end
+            && (start >= window_start
+                || start
+                    .checked_add_signed(duration)
+                    .is_some_and(|end| end > window_start))
+    };
+    let first_start = window_start
+        .checked_sub_signed(duration)
+        .unwrap_or(window_start);
 
     let mut starts = if let Some(rrule) = &master.rrule {
         let slots = match master.start_zone {
-            Some(zone) => zoned_rule_starts(master, zone, rrule, window_start, window_end, budget),
+            Some(zone) => zoned_rule_starts(master, zone, rrule, first_start, window_end, budget),
             None => {
                 let normalized = master.all_day.then(|| normalize_all_day_until(rrule));
                 utc_rule_starts(
                     master.start,
                     normalized.as_deref().unwrap_or(rrule),
-                    window_start,
+                    first_start,
                     window_end,
                     budget,
                 )
@@ -111,11 +125,16 @@ fn occurrence_starts(
         };
         let mut starts: Vec<_> = slots
             .into_iter()
+            .filter(|slot| in_window(slot.instant))
             .filter(included)
             .map(|slot| slot.instant)
             .collect();
         starts.sort_unstable();
         starts.dedup();
+        // Over the cap, the occurrences from before the window go first.
+        let before_window = starts.partition_point(|start| *start < window_start);
+        let over_cap = starts.len().saturating_sub(usize::from(MAX_OCCURRENCES));
+        starts.drain(..before_window.min(over_cap));
         starts.truncate(usize::from(MAX_OCCURRENCES));
         starts
     } else {
@@ -132,7 +151,7 @@ fn occurrence_starts(
         master
             .rdates
             .iter()
-            .filter(|slot| slot.instant >= window_start && slot.instant < window_end)
+            .filter(|slot| in_window(slot.instant))
             .filter(|slot| included(slot))
             .map(|slot| slot.instant),
     );
@@ -176,7 +195,7 @@ fn utc_rule_starts(
         rrule,
         window_start,
         window_end,
-        MAX_OCCURRENCES,
+        MAX_OCCURRENCES * 4,
         budget,
     )
 }
@@ -259,7 +278,12 @@ fn zoned_rule_starts(
     // offsets in effect from a day before it to its end; that also covers a zone moving across
     // the date line. Only the occurrences whose instant falls inside the window are kept, and
     // only then is the cap applied, so the margin cannot use it up.
+    if budget.is_spent() {
+        return Vec::new();
+    }
+    let began = Instant::now();
     let (earliest, latest) = offset_range(zone, window_start - Duration::days(1), window_end);
+    budget.time_left = budget.time_left.saturating_sub(began.elapsed());
     rule_dates(
         Utc.from_utc_datetime(&local_start),
         &rrule,
@@ -650,14 +674,9 @@ mod tests {
     fn a_series_without_a_zone_stays_inside_the_half_open_window() {
         let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260101T090000Z\nDTEND:20260101T093000Z\nRRULE:FREQ=DAILY\nEND:VEVENT\n";
         let master = &parse_calendar(ics)[0];
-        // The window ends exactly at the 6 January occurrence and starts a second after the
-        // 2 January one, so neither belongs to it.
-        let starts = occurrence_starts(
-            master,
-            &[],
-            utc(2026, 1, 2, 9, 0) + Duration::seconds(1),
-            utc(2026, 1, 6, 9, 0),
-        );
+        // The window ends exactly at the 6 January occurrence and starts when the 2 January one
+        // is over, so neither belongs to it.
+        let starts = occurrence_starts(master, &[], utc(2026, 1, 2, 9, 30), utc(2026, 1, 6, 9, 0));
         assert_eq!(
             starts,
             vec![
@@ -666,6 +685,83 @@ mod tests {
                 utc(2026, 1, 5, 9, 0)
             ]
         );
+    }
+
+    #[test]
+    fn an_occurrence_that_runs_into_the_window_is_kept() {
+        // Sunday 22:00 to Monday 06:00 in Berlin; the window is the week from Monday 00:00 there.
+        let night = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Europe/Berlin:20260104T220000\nDTEND;TZID=Europe/Berlin:20260105T060000\nRRULE:FREQ=WEEKLY\nEND:VEVENT\n";
+        let in_utc = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260104T210000Z\nDTEND:20260105T050000Z\nRRULE:FREQ=WEEKLY\nEND:VEVENT\n";
+        let (from, to) = (utc(2026, 1, 18, 23, 0), utc(2026, 1, 25, 23, 0));
+        for ics in [night, in_utc] {
+            let events = expand_events(parse_calendar(ics), from, to);
+            let times: Vec<_> = events
+                .iter()
+                .map(|event| (event.start, event.end))
+                .collect();
+            assert_eq!(
+                times,
+                vec![
+                    (utc(2026, 1, 18, 21, 0), utc(2026, 1, 19, 5, 0)),
+                    (utc(2026, 1, 25, 21, 0), utc(2026, 1, 26, 5, 0)),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn occurrences_from_before_the_window_do_not_use_up_the_cap() {
+        // Every hour for 30 days: 719 of them still run when the week starts.
+        let long = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260101T000000Z\nDTEND:20260131T000000Z\nRRULE:FREQ=HOURLY\nEND:VEVENT\n";
+        let (from, to) = (utc(2026, 6, 1, 0, 0), utc(2026, 6, 8, 0, 0));
+        let starts = occurrence_starts(&parse_calendar(long)[0], &[], from, to);
+        assert_eq!(starts.len(), 512);
+        assert_eq!(starts.iter().filter(|start| **start >= from).count(), 168);
+
+        let short = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260601T000000Z\nDTEND:20260601T000100Z\nRRULE:FREQ=MINUTELY\nEND:VEVENT\n";
+        let (from, to) = (utc(2026, 6, 10, 12, 0), utc(2026, 6, 11, 0, 0));
+        let starts = occurrence_starts(&parse_calendar(short)[0], &[], from, to);
+        assert_eq!(starts.len(), 512);
+        assert_eq!(starts[0], from);
+    }
+
+    #[test]
+    fn an_extra_date_that_runs_into_the_window_is_kept() {
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260104T210000Z\nDTEND:20260105T050000Z\nRDATE:20260110T210000Z,20260111T210000Z\nEND:VEVENT\n";
+        let events = expand_events(
+            parse_calendar(ics),
+            utc(2026, 1, 12, 0, 0),
+            utc(2026, 1, 13, 0, 0),
+        );
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].start, utc(2026, 1, 11, 21, 0));
+    }
+
+    #[test]
+    fn an_all_day_series_shows_on_its_day_west_of_utc() {
+        // Every Monday; the window is one day in New York, which starts at 05:00 UTC.
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;VALUE=DATE:20260105\nDTEND;VALUE=DATE:20260106\nRRULE:FREQ=WEEKLY\nEND:VEVENT\n";
+        let day = |day| {
+            expand_events(
+                parse_calendar(ics),
+                utc(2026, 1, day, 5, 0),
+                utc(2026, 1, day + 1, 5, 0),
+            )
+        };
+        assert_eq!(day(19).len(), 1);
+        assert_eq!(day(19)[0].start, utc(2026, 1, 19, 0, 0));
+        assert!(day(20).is_empty());
+    }
+
+    #[test]
+    fn a_skipped_occurrence_that_would_run_into_the_window_stays_out() {
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260104T210000Z\nDTEND:20260105T050000Z\nRRULE:FREQ=WEEKLY\nEXDATE:20260118T210000Z\nEND:VEVENT\n";
+        let events = expand_events(
+            parse_calendar(ics),
+            utc(2026, 1, 19, 0, 0),
+            utc(2026, 1, 20, 0, 0),
+        );
+        assert!(events.is_empty());
     }
 
     #[test]
