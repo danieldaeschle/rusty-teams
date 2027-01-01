@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use chatsvc::cards::{CardActions, CardTransport, apps_in_answer};
+use chatsvc::contact_book::{Contact, ContactBook, ContactCategory};
 use chatsvc::cross_posts::{CrossPosts, NewCrossPost};
 use chatsvc::custom_emojis::{CustomEmojis, EmojiCreation};
 use chatsvc::followed_people::FollowedPeople;
@@ -754,6 +755,51 @@ async fn an_agent_is_removed_and_a_status_followed_as_teams_does() {
     let people = FollowedPeople::with_transport(&recorder, "emea");
     people.follow(PERSON, "tenant").await.unwrap();
     check("follow the status of somebody new", &recorder.write());
+}
+
+#[tokio::test]
+async fn contacts_change_in_the_address_book_of_teams() {
+    let ada = Contact {
+        id: "contact".into(),
+        user_id: PERSON.into(),
+        tenant_id: "tenant".into(),
+        first_name: "Ada".into(),
+        job_title: "Engineer".into(),
+        emails: vec!["ada@example.com".into()],
+        mobile_phone: "+1 555 0100".into(),
+        notes: "Met in Zurich".into(),
+        ..Contact::default()
+    };
+    let recorder = Recorder::answering(json!({"id": "contact"}));
+    let book = ContactBook::with_transport(&recorder, "emea");
+    book.create(&ada).await.unwrap();
+    check("add a contact", &recorder.write());
+
+    macro_rules! sent {
+        ($name:expr, |$book:ident| $write:expr) => {{
+            let recorder = Recorder::answering(json!({"value": [{"id": "contact"}]}));
+            let $book = ContactBook::with_transport(&recorder, "emea");
+            // The list answers the change too, only the request counts here.
+            let _ = $write.await;
+            check($name, &recorder.write());
+        }};
+    }
+    let before = Contact::default();
+    let changed = Contact {
+        emails: vec!["ada@example.com".into()],
+        ..Contact::default()
+    };
+    sent!("change a contact", |book| book
+        .update("contact", &before, &changed));
+    sent!("delete a contact", |book| book.delete("contact"));
+    sent!("make a contact a favorite", |book| book
+        .set_favorite("contact", true));
+    let category = ContactCategory {
+        name: "Team".into(),
+        color: Some(15),
+    };
+    sent!("put a contact into a category", |book| book
+        .set_category("contact", &category, true));
 }
 
 #[tokio::test]

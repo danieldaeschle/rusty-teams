@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use chatsvc::outlook_contacts::Contact;
+use chatsvc::contact_book::Contact;
 use gpui_kit::{
     Bounds, Entity, MouseButton, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext,
     VisualTestContext, point, px, size,

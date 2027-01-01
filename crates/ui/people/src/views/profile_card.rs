@@ -671,7 +671,7 @@ impl ProfileCard {
         if !state.supports_contacts() || !state.contacts.loaded {
             return None;
         }
-        let saved = state.contacts.with_email(email).cloned();
+        let saved = state.contacts.saved_as(&profile.user_id, email).cloned();
         let start = (saved.clone())
             .unwrap_or_else(|| contact_of_profile(profile, &self.display_name(Some(profile), cx)));
         let label = tr(match &saved {

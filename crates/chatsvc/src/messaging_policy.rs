@@ -31,6 +31,8 @@ pub struct MessagingPolicy {
     /// Recording a video clip.
     pub allow_video_messages: bool,
     pub allow_immersive_reader: bool,
+    /// Blocking somebody of the own organization.
+    pub may_block_colleagues: bool,
     /// Channels can have an email address.
     pub allow_channel_email: bool,
     pub student: bool,
@@ -61,6 +63,12 @@ pub fn parse_messaging_policy(body: &Value) -> MessagingPolicy {
         allow_priority_messages: flag("allowPriorityMessages").unwrap_or(true),
         allow_video_messages: flag("allowVideoMessages").unwrap_or(false),
         allow_immersive_reader: flag("allowImmersiveReader").unwrap_or(true),
+        may_block_colleagues: told(
+            "teamsMessagingConfiguration",
+            "enableInOrganizationChatControl",
+        )
+        .is_some_and(is_on)
+            && body["messagingPolicy"]["value"]["inOrganizationChatControl"] == "BlockingAllowed",
         allow_channel_email: told("clientSettings", "allowEmailIntoChannel").is_some_and(is_on),
         student: licence == Some("Student"),
         suggests_replies: flag("allowSmartReply").unwrap_or(false)
@@ -111,6 +119,20 @@ mod tests {
     #[test]
     fn the_body_asks_for_the_messaging_policy() {
         assert_eq!(messaging_policy_body(), json!({"messagingPolicy": true}));
+    }
+
+    #[test]
+    fn colleagues_are_blocked_only_where_both_settings_allow_it() {
+        let may_block = |on: Value, control: &str| {
+            let body = json!({
+                "teamsMessagingConfiguration": {"enableInOrganizationChatControl": on},
+                "messagingPolicy": {"value": {"inOrganizationChatControl": control}},
+            });
+            parse_messaging_policy(&body).may_block_colleagues
+        };
+        assert!(may_block(true.into(), "BlockingAllowed"));
+        assert!(!may_block(true.into(), "BlockingDisallowed"));
+        assert!(!may_block(Value::Null, "BlockingAllowed"));
     }
 
     #[test]

@@ -1197,6 +1197,10 @@ impl<R: Remote> SyncEngine<R> {
         self.hide_chat(chat_id).await
     }
 
+    pub async fn block_person(&self, user_id: &str) -> Result<()> {
+        self.remote.set_person_blocked(user_id, true).await
+    }
+
     pub async fn unblock_person(&self, user_id: &str) -> Result<()> {
         self.remote.set_person_blocked(user_id, false).await
     }

@@ -84,8 +84,8 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/beta/me/calendarEvents/privateMeeting/schedulingService/create` | POST | `crates/chatsvc/src/calendar.rs` | Meet now | W | partly - `/me/onlineMeetings`; no ad-hoc chat unhide |
 | `/beta/chats/{id}/apps/chatentitlements` | GET | `crates/chatsvc/src/cards.rs` | apps entitled in a chat | R | partly - `/chats/{id}/installedApps` |
 | `/beta/chats/{id}/apps/entitlements/{app}` | DELETE | `crates/chatsvc/src/cards.rs` | remove an agent's app from a chat, as the members list of Teams web does | W | partly - `DELETE /chats/{id}/installedApps/{id}` needs `TeamsAppInstallation.ReadWriteForChat` |
-| `/beta/contactsv3/?pageSize=1000` | GET | `crates/chatsvc/src/followed_people.rs` | contacts of the user, those tagged `Tagged` are followed for "Notify when available" | R | no - Graph contacts have no such tag |
-| `/beta/contactsv3/{id}?isConcatenatedId=false`, `/beta/contactsv3/` | PATCH, POST | `crates/chatsvc/src/followed_people.rs` | follow or stop following a person, POST makes a contact first | W | no - as above |
+| `/beta/contactsv3/?pageSize=1000` | GET | `crates/chatsvc/src/contact_book.rs` | the contacts with their favorite and category tags; those tagged `Tagged` are followed for "Notify when available" | R | no - Graph contacts have no such tags, and our token has no `Contacts.ReadWrite` (403) |
+| `/beta/contactsv3/{id}?isConcatenatedId=false`, `/beta/contactsv3/`, `/beta/contactsv3/{id}` | PATCH, POST, DELETE | `crates/chatsvc/src/contact_book.rs`, `followed_people.rs` | change, add and delete a contact, its favorite and categories; follow or stop following a person | W | no - as above |
 | `/beta/users/apps/aggregatedEntitlements` (body `[]`) | POST | `crates/chatsvc/src/cards.rs` | apps installed for the user (personal scope, admin pre-installed), to find the app of a card's sender bot when the chat's list lacks it | R | partly - `/users/{id}/teamwork/installedApps` |
 | `/beta/users/apps/aggregatedEntitlements?appbarview=userpinned` (body `[]`) | POST | `crates/chatsvc/src/app_bar.rs` | pinned apps and their `appBarOrder` for the left app bar | R | no - Graph lacks `appBarOrder` |
 | `/beta/users/apps/pinned` (`appBarPinnedApps`) | POST | `crates/chatsvc/src/app_bar.rs` | save pinned app order for the left app bar | W | no - Graph lacks `appBarOrder` |
@@ -227,8 +227,6 @@ The action is in the query, the JSON payload URL-encoded in the header `x-owa-ur
 
 | Path | Method | Code | Use | R/W | Graph instead |
 |---|---|---|---|---|---|
-| `/me/contacts?$top=&$skip=&$select=` | GET | `crates/chatsvc/src/outlook_contacts.rs` | the People page and "Add to contacts" | R | yes, `/me/contacts`, but our token has no `Contacts.ReadWrite` (403) |
-| `/me/contacts`, `/me/contacts/{id}` | POST, PATCH, DELETE | `crates/chatsvc/src/outlook_contacts.rs` | add, change (only the changed fields) and delete a contact of the own mailbox | W | as above |
 
 ## AMS (`de-prod.asyncgw.teams.microsoft.com/v1/objects`, Skype token)
 

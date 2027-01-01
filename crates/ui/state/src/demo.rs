@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use chatsvc::outlook_contacts::Contact;
+use chatsvc::contact_book::{Contact, ContactCategory, ContactMarks};
 use chrono::{DateTime, Duration, Local, TimeZone, Utc};
 use gpui_kit::{App, Entity};
 use store::{
@@ -148,6 +148,7 @@ pub fn contacts() -> Vec<Contact> {
     let colleagues = PEOPLE_DIRECTORY.iter().take(2).map(|person| {
         let (first, last) = person.1.split_once(' ').unwrap_or((person.1, ""));
         Contact {
+            user_id: person.0.into(),
             first_name: first.into(),
             last_name: last.into(),
             company: "Contoso".into(),
@@ -173,6 +174,27 @@ pub fn contacts() -> Vec<Contact> {
         }
     }
     contacts
+}
+
+/// Mara is a favorite, and the people from outside have categories.
+pub fn contact_marks() -> HashMap<String, ContactMarks> {
+    let category = |name: &str, color: u8| ContactCategory {
+        name: name.into(),
+        color: Some(color),
+    };
+    let marks = |contact: Contact| {
+        let categories = match contact.company.as_str() {
+            "Fabrikam" => vec![category("Customers", 7)],
+            "Northwind Traders" => vec![category("Customers", 7), category("Suppliers", 1)],
+            _ => Vec::new(),
+        };
+        let marks = ContactMarks {
+            favorite: contact.user_id == MARA_ID,
+            categories,
+        };
+        (contact.id, marks)
+    };
+    contacts().into_iter().map(marks).collect()
 }
 
 pub struct Palette {

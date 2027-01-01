@@ -1,27 +1,31 @@
 //! The page with the saved contacts, laid out like the list of Teams' People app.
 
+mod folders;
+
 use std::ops::Range;
 
 use app_ui_kit::list_cursor::{
     ListCursor, ListKey, RowSpot, TabStop as _, at_spot, part_in_view, with_mouse_press,
 };
 use app_ui_kit::spoken::{SpokenControl as _, joined, read_heading, read_text};
-use chatsvc::outlook_contacts::Contact;
+use chatsvc::contact_book::Contact;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::contact_categories::{category_icon, open_contact_categories};
 use super::contact_dialog::{confirm_delete_contact, open_contact_form, shown_name};
 use super::new_chat::{Pick, find_people};
 use super::widgets::{icon, menu_icon};
 use crate::active_locale::{ActiveLocale, localized_input};
 use crate::app_state::{AppEvent, AppState};
-use crate::contacts::{ContactSort, listed_contacts};
+use crate::contacts::{ContactFolder, ContactSort, listed_contacts};
 use crate::i18n::tr;
 use crate::profile_model::mailto_url;
 use crate::theme;
@@ -39,11 +43,14 @@ const ROW_HEIGHT: f32 = 52.;
 const VIEWPORT_MARGIN: f32 = 300.;
 const AVATAR_SIZE: f32 = 32.;
 const COLUMN_GAP: f32 = 16.;
-const ACTIONS_WIDTH: f32 = 96.;
+const ACTIONS_WIDTH: f32 = 128.;
 const ACTION_SIZE: f32 = 28.;
+const SHOWN_CATEGORIES: usize = 3;
 const SEARCH_WIDTH: f32 = 220.;
-const OFFICE_MIN_WINDOW_WIDTH: f32 = 1000.;
-const COMPANY_MIN_WINDOW_WIDTH: f32 = 800.;
+/// Of the window without the folders.
+const OFFICE_MIN_WIDTH: f32 = 1040.;
+const COMPANY_MIN_WIDTH: f32 = 800.;
+const FOLDERS_MIN_WINDOW_WIDTH: f32 = 1000.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reach {
@@ -57,6 +64,8 @@ pub struct ContactsView {
     search: Entity<InputState>,
     sort: ContactSort,
     ascending: bool,
+    folder: ContactFolder,
+    categories_open: bool,
     listed: Vec<Contact>,
     spots: Vec<(SharedString, RowSpot)>,
     visits: usize,
@@ -86,6 +95,7 @@ impl ContactsView {
                         let visits = app.read(cx).contacts.visits;
                         if std::mem::replace(&mut this.visits, visits) != visits {
                             this.start_at_the_top();
+                            this.folder = ContactFolder::All;
                             let search = this.search.clone();
                             search.update(cx, |input, cx| input.set_value("", window, cx));
                         }
@@ -102,6 +112,8 @@ impl ContactsView {
             search,
             sort: ContactSort::default(),
             ascending: true,
+            folder: ContactFolder::All,
+            categories_open: true,
             listed: Vec::new(),
             spots: Vec::new(),
             visits: 0,
@@ -140,8 +152,15 @@ impl ContactsView {
 
     fn list_again(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value();
-        let contacts = &self.app.read(cx).contacts.list;
-        self.listed = listed_contacts(contacts, &query, self.sort, self.ascending);
+        let contacts = &self.app.read(cx).contacts;
+        // A category goes with the last contact in it.
+        if let ContactFolder::Category(name) = &self.folder
+            && !(contacts.categories().iter()).any(|category| category.name == *name)
+        {
+            self.folder = ContactFolder::All;
+        }
+        self.listed = listed_contacts(&contacts.list, &query, self.sort, self.ascending);
+        (self.listed).retain(|contact| contacts.is_in(&self.folder, contact));
         self.spots = spots(&self.listed);
         cx.notify();
     }
@@ -207,20 +226,29 @@ impl ContactsView {
             )
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, has_folders: bool, cx: &mut Context<Self>) -> Div {
         let (view, sort, ascending) = (cx.weak_entity(), self.sort, self.ascending);
-        let label = format!("{} ({})", tr("contacts.all"), self.listed.len());
+        let label = format!(
+            "{} ({})",
+            folders::folder_name(&self.folder),
+            self.listed.len()
+        );
+        let heading = match has_folders {
+            true => read_heading("contacts-count", label)
+                .min_w_0()
+                .truncate()
+                .text_size(theme::text_body())
+                .font_weight(FontWeight::SEMIBOLD)
+                .into_any_element(),
+            false => self.folder_menu(label, cx).into_any_element(),
+        };
         h_flex()
             .h(px(TOOLBAR_HEIGHT))
             .flex_none()
             .px(px(PAGE_PADDING))
             .items_center()
             .justify_between()
-            .child(
-                read_heading("contacts-count", label)
-                    .text_size(theme::text_body())
-                    .font_weight(FontWeight::SEMIBOLD),
-            )
+            .child(heading)
             .child(
                 div().debug_selector(|| "contacts-sort".into()).child(
                     Button::new("contacts-sort")
@@ -361,6 +389,19 @@ impl ContactsView {
                 .child(message_title(tr("contacts.empty")))
                 .into_any_element();
         }
+        if self.folder == ContactFolder::Favorites && self.search.read(cx).value().is_empty() {
+            return message
+                .child(message_title(tr("contact_tags.no_favorites")))
+                .child(
+                    Button::new("contacts-go-to-all")
+                        .debug_selector(|| "contacts-go-to-all".into())
+                        .label(tr("contact_tags.go_to_all"))
+                        .on_click(
+                            cx.listener(|view, _, _, cx| view.show_folder(ContactFolder::All, cx)),
+                        ),
+                )
+                .into_any_element();
+        }
         message
             .gap(px(4.))
             .child(message_title(tr("contacts.no_match")))
@@ -386,9 +427,14 @@ impl Render for ContactsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.note_the_focus(window, cx);
         let width = f32::from(window.viewport_size().width);
+        let has_folders = width >= FOLDERS_MIN_WINDOW_WIDTH;
+        let list_width = match has_folders {
+            true => width - folders::WIDTH,
+            false => width,
+        };
         let columns = Columns {
-            company: width >= COMPANY_MIN_WINDOW_WIDTH,
-            office: width >= OFFICE_MIN_WINDOW_WIDTH,
+            company: list_width >= COMPANY_MIN_WIDTH,
+            office: list_width >= OFFICE_MIN_WIDTH,
         };
         v_flex()
             .id("contacts-view")
@@ -401,8 +447,21 @@ impl Render for ContactsView {
             .text_color(theme::text())
             .child(self.header(cx))
             .child(div().w_full().h(px(1.)).flex_none().bg(theme::border()))
-            .child(self.toolbar(cx))
-            .child(self.body(columns, window, cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .when(has_folders, |page| page.child(self.folders(cx)))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.toolbar(has_folders, cx))
+                            .child(self.body(columns, window, cx)),
+                    ),
+            )
     }
 }
 
@@ -500,9 +559,21 @@ fn sort_menu(
         .item(choice(down, !ascending, (sort, false)))
 }
 
-/// The Teams account behind one of the contact's addresses.
-fn person_behind(app: &Entity<AppState>, contact: &Contact, cx: &App) -> Task<Option<Pick>> {
-    let demo = app.read(cx).mode.demo;
+struct Person {
+    user_id: String,
+    name: String,
+}
+
+/// The Teams account behind the contact, or behind one of its addresses.
+fn person_behind(app: &Entity<AppState>, contact: &Contact, cx: &App) -> Task<Option<Person>> {
+    let state = app.read(cx);
+    if !contact.user_id.is_empty() {
+        return Task::ready(Some(Person {
+            user_id: contact.user_id.clone(),
+            name: shown_name(contact),
+        }));
+    }
+    let demo = state.mode.demo;
     let searches: Vec<(String, Task<Vec<Pick>>)> = contact
         .emails
         .iter()
@@ -516,7 +587,8 @@ fn person_behind(app: &Entity<AppState>, contact: &Contact, cx: &App) -> Task<Op
         for (email, found) in searches {
             let mut people = found.await.into_iter();
             if let Some(person) = people.find(|person| has_address(person, &email)) {
-                return Some(person);
+                let (user_id, name) = (person.user_id, person.name);
+                return Some(Person { user_id, name });
             }
         }
         None
@@ -546,7 +618,15 @@ fn has_address(person: &Pick, email: &str) -> bool {
     addresses.any(|address| address.eq_ignore_ascii_case(email))
 }
 
-fn contact_menu(menu: PopupMenu, app: &Entity<AppState>, contact: &Contact) -> PopupMenu {
+fn favorite_label(favorite: bool) -> String {
+    tr(match favorite {
+        true => "contact_tags.remove_favorite",
+        false => "contact_tags.add_favorite",
+    })
+}
+
+fn contact_menu(menu: PopupMenu, app: &Entity<AppState>, contact: &Contact, cx: &App) -> PopupMenu {
+    let contacts = &app.read(cx).contacts;
     let way = |key: &str, glyph: IconName, way: Reach| {
         let (app, contact) = (app.clone(), contact.clone());
         PopupMenuItem::new(tr(key))
@@ -562,32 +642,89 @@ fn contact_menu(menu: PopupMenu, app: &Entity<AppState>, contact: &Contact) -> P
                 open_contact_form(&edit_app, Some(edited.clone()), edited.clone(), window, cx)
             }),
     );
-    let menu = match contact.emails.first().cloned() {
-        Some(email) => menu
-            .item(way(
-                "calls.page.speed_dial_add",
-                IconName::Star,
-                Reach::SpeedDial,
-            ))
-            .separator()
-            .item(way("common.chat", IconName::MessageSquare, Reach::Chat))
-            .item(way("calls.chrome.audio_call", IconName::Phone, Reach::Call))
-            .item(
-                PopupMenuItem::new(tr("profile_card.email"))
-                    .icon(menu_icon(IconName::Mail))
+    let menu = match contacts.marks.get(&contact.id) {
+        Some(marks) => {
+            let (app, id, favorite) = (app.clone(), contact.id.clone(), marks.favorite);
+            let glyph = match favorite {
+                true => IconName::StarFill,
+                false => IconName::Star,
+            };
+            menu.item(
+                PopupMenuItem::new(favorite_label(favorite))
+                    .icon(menu_icon(glyph))
                     .on_click(move |_, _, cx| {
-                        app_base::open_link::open_url(cx, &mailto_url(&email));
+                        app.update(cx, |state, cx| {
+                            state.set_contact_favorite(&id, !favorite, cx)
+                        });
                     }),
-            ),
+            )
+        }
         None => menu,
     };
-    menu.separator().item(
+    let can_reach = can_reach(contact);
+    let menu = menu.when(can_reach, |menu| {
+        menu.item(way(
+            "calls.page.speed_dial_add",
+            IconName::Grip,
+            Reach::SpeedDial,
+        ))
+    });
+    let menu = menu.when(contacts.marks.contains_key(&contact.id), |menu| {
+        let (app, id) = (app.clone(), contact.id.clone());
+        menu.item(
+            PopupMenuItem::new(tr("contact_tags.categorize"))
+                .icon(menu_icon(IconName::Tag))
+                .on_click(move |_, window, cx| open_contact_categories(&app, &id, window, cx)),
+        )
+    });
+    let menu = menu.when(can_reach, |menu| {
+        menu.separator()
+            .item(way("common.chat", IconName::MessageSquare, Reach::Chat))
+            .item(way("calls.chrome.audio_call", IconName::Phone, Reach::Call))
+    });
+    let menu = match contact.emails.first().cloned() {
+        Some(email) => menu.item(
+            PopupMenuItem::new(tr("profile_card.email"))
+                .icon(menu_icon(IconName::Mail))
+                .on_click(move |_, _, cx| {
+                    app_base::open_link::open_url(cx, &mailto_url(&email));
+                }),
+        ),
+        None => menu,
+    };
+    let menu = menu.separator();
+    let blocked = contacts.is_blocked(contact);
+    let can_block = contacts.can_block(contact, app.read(cx).may_block_colleagues);
+    let menu = match blocked || can_block {
+        true => {
+            let (app, user_id) = (app.clone(), contact.user_id.clone());
+            let label = match blocked {
+                true => "contact_tags.unblock",
+                false => "contact_tags.block",
+            };
+            menu.item(
+                PopupMenuItem::new(tr(label))
+                    .icon(menu_icon(IconName::Ban))
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |state, cx| {
+                            state.set_contact_blocked(&user_id, !blocked, cx)
+                        });
+                    }),
+            )
+        }
+        false => menu,
+    };
+    menu.item(
         PopupMenuItem::new(tr("common.delete"))
             .icon(menu_icon(IconName::Delete))
             .on_click(move |_, window, cx| {
                 confirm_delete_contact(&delete_app, &deleted, window, cx)
             }),
     )
+}
+
+fn can_reach(contact: &Contact) -> bool {
+    !contact.emails.is_empty() || !contact.user_id.is_empty()
 }
 
 /// Teams opens the profile card of somebody with an account. Everybody else has the contact.
@@ -628,8 +765,20 @@ fn contact_row(
     let email = contact.emails.first().cloned().unwrap_or_default();
     let phone = contact.phones().next().unwrap_or_default().to_owned();
     let selector = format!("contact/{title}");
+    let contacts = &state.contacts;
+    let (favorite, blocked) = (
+        contacts.is_favorite(&contact.id),
+        contacts.is_blocked(contact),
+    );
+    let categories = contacts.categories_of(&contact.id);
+    let spoken_if = |on: bool, key: &str| on.then(|| tr(key)).unwrap_or_default();
     let words = joined([
         title.clone(),
+        spoken_if(favorite, "contact_tags.favorite"),
+        spoken_if(blocked, "contact_tags.blocked"),
+        (categories.iter().map(|category| category.name.as_str()))
+            .collect::<Vec<_>>()
+            .join(", "),
         contact.job_title.clone(),
         email.clone(),
         phone.clone(),
@@ -651,7 +800,34 @@ fn contact_row(
                 .child(text.to_owned())
         })
     };
-    let can_reach = !email.is_empty();
+    let can_reach = can_reach(contact);
+    let tags = categories.iter().take(SHOWN_CATEGORIES).enumerate();
+    let tags: Vec<_> = tags
+        .map(|(index, category)| {
+            let name = category.name.clone();
+            category_icon(category.color)
+                .id(("contact-category", index))
+                .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+        })
+        .collect();
+    let star = contacts.marks.contains_key(&contact.id).then(|| {
+        let (app, id) = (app.clone(), contact.id.clone());
+        let glyph = match favorite {
+            true => IconName::StarFill,
+            false => IconName::Star,
+        };
+        action_button("contact-favorite", glyph, favorite_label(favorite))
+            .when(!favorite, |star| {
+                star.invisible()
+                    .group_hover(group.clone(), |star| star.visible())
+            })
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                app.update(cx, |state, cx| {
+                    state.set_contact_favorite(&id, !favorite, cx)
+                });
+            })
+    });
     let action = |id: &'static str, glyph: IconName, label: String, way: Reach| {
         let (app, contact) = (app.clone(), contact.clone());
         action_button(id, glyph, label)
@@ -685,14 +861,27 @@ fn contact_row(
                 h_flex()
                     .gap(px(10.))
                     .items_center()
-                    .child(person_avatar(&state.directory, None, &title, AVATAR_SIZE))
+                    .child(person_avatar(
+                        &state.directory,
+                        Some(contact.user_id.as_str()).filter(|id| !id.is_empty()),
+                        &title,
+                        AVATAR_SIZE,
+                    ))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
                             .children(line(&title, false))
                             .children(line(&contact.job_title, true)),
-                    ),
+                    )
+                    .children(blocked.then(|| {
+                        div()
+                            .flex_none()
+                            .text_size(theme::text_small())
+                            .text_color(theme::red_soft())
+                            .child(tr("contact_tags.blocked"))
+                    }))
+                    .children(tags),
             ),
         )
         .child(
@@ -712,6 +901,7 @@ fn contact_row(
                 .flex_none()
                 .gap(px(4.))
                 .justify_end()
+                .children(star)
                 .when(can_reach, |actions| {
                     actions
                         .child(action(
@@ -740,8 +930,8 @@ fn contact_row(
                                 .accessibility_label(tr("sidebar.more_options"))
                                 // The same menu opens on the row with a key.
                                 .tab_stop(false)
-                                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                                    contact_menu(menu, &menu_app, &menu_contact)
+                                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                                    contact_menu(menu, &menu_app, &menu_contact, cx)
                                 }),
                         ),
                 ),
@@ -749,7 +939,7 @@ fn contact_row(
         .on_press(move |event: &ClickEvent, window, cx| {
             open_contact(&open_app, &opened, event.position(), window, cx)
         })
-        .context_menu(move |menu, _, _| contact_menu(menu, &context_app, &context_contact))
+        .context_menu(move |menu, _, cx| contact_menu(menu, &context_app, &context_contact, cx))
         .into_any_element()
 }
 

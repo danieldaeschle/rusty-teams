@@ -6,6 +6,7 @@ pub mod channel_share_dialog;
 pub mod chat_menu;
 pub mod chat_target;
 pub mod citation_card;
+pub mod contact_categories;
 pub mod contact_dialog;
 pub mod contacts_view;
 mod meeting_option_picks;
