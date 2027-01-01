@@ -2751,7 +2751,10 @@ composer:
     suggestions: "Đề xuất"
     tag: "Thẻ"
     team: "Nhóm"
+  preview_message: "Xem trước tin nhắn"
   plus:
+    markdown: "Định dạng bằng Markdown"
+    rich_text: "Định dạng bằng văn bản đa dạng thức"
     schedule_meeting: "Lên lịch cuộc họp"
     schedule_message: "Lên lịch tin nhắn"
     who_can_reply: "Ai có thể trả lời"

@@ -2751,7 +2751,10 @@ composer:
     suggestions: "建议"
     tag: "标记"
     team: "团队"
+  preview_message: "预览消息"
   plus:
+    markdown: "使用 Markdown 设置格式"
+    rich_text: "使用富文本设置格式"
     schedule_meeting: "安排会议"
     schedule_message: "定时发送消息"
     who_can_reply: "谁可以回复"

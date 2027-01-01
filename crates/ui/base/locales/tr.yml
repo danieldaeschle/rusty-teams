@@ -2751,7 +2751,10 @@ composer:
     suggestions: "Öneriler"
     tag: Etiket
     team: Ekip
+  preview_message: "İletiyi önizle"
   plus:
+    markdown: "Markdown ile biçimlendir"
+    rich_text: "Zengin metin ile biçimlendir"
     schedule_meeting: "Toplantı zamanla"
     schedule_message: İleti zamanla
     who_can_reply: "Kim cevaplayabilir:"

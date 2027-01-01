@@ -31,17 +31,21 @@ pub enum PlusAction {
     ScheduleMeeting,
     WhoCanReply,
     SeveralChannels,
+    Markdown,
+    RichText,
     Apps,
 }
 
 impl PlusAction {
-    pub const ALL: [PlusAction; 7] = [
+    pub const ALL: [PlusAction; 9] = [
         PlusAction::RecordClip,
         PlusAction::ScheduleMessage,
         PlusAction::DeliveryOptions,
         PlusAction::ScheduleMeeting,
         PlusAction::WhoCanReply,
         PlusAction::SeveralChannels,
+        PlusAction::Markdown,
+        PlusAction::RichText,
         PlusAction::Apps,
     ];
 
@@ -53,6 +57,8 @@ impl PlusAction {
             PlusAction::ScheduleMeeting => tr("composer.plus.schedule_meeting"),
             PlusAction::WhoCanReply => tr("composer.plus.who_can_reply"),
             PlusAction::SeveralChannels => tr("cross_post.several_channels"),
+            PlusAction::Markdown => tr("composer.plus.markdown"),
+            PlusAction::RichText => tr("composer.plus.rich_text"),
             PlusAction::Apps => tr("composer.apps.title"),
         }
     }
@@ -65,6 +71,8 @@ impl PlusAction {
             PlusAction::ScheduleMeeting => "composer-plus/schedule-meeting",
             PlusAction::WhoCanReply => "composer-plus/who-can-reply",
             PlusAction::SeveralChannels => "composer-plus/several-channels",
+            PlusAction::Markdown => "composer-plus/markdown",
+            PlusAction::RichText => "composer-plus/rich-text",
             PlusAction::Apps => "composer-plus/apps",
         }
     }
@@ -77,6 +85,8 @@ impl PlusAction {
             PlusAction::ScheduleMeeting => "calendar_add_on",
             PlusAction::WhoCanReply => "reply",
             PlusAction::SeveralChannels => "campaign",
+            PlusAction::Markdown => "markdown",
+            PlusAction::RichText => "text_format",
             PlusAction::Apps => "grid_view",
         }
     }
@@ -142,9 +152,15 @@ impl Composer {
         let offers_apps = self.offers_apps(cx);
         let offers_reply_limit = self.offers_reply_limit(cx);
         let offers_cross_post = self.offers_cross_post(cx);
+        let markdown = self.app.read(cx).markdown_mode;
         let rows = PlusAction::ALL
             .into_iter()
-            .filter(|action| !editing || matches!(action, PlusAction::DeliveryOptions))
+            .filter(|action| {
+                use PlusAction::{DeliveryOptions, Markdown, RichText};
+                !editing || matches!(action, DeliveryOptions | Markdown | RichText)
+            })
+            .filter(|action| *action != PlusAction::Markdown || !markdown)
+            .filter(|action| *action != PlusAction::RichText || markdown)
             .filter(|action| *action != PlusAction::RecordClip || offers_clip)
             .filter(|action| *action != PlusAction::Apps || offers_apps)
             .filter(|action| *action != PlusAction::WhoCanReply || offers_reply_limit)
@@ -206,7 +222,12 @@ impl Composer {
             )
     }
 
-    fn run_plus_action(&mut self, action: PlusAction, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_plus_action(
+        &mut self,
+        action: PlusAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.plus_menu = false;
         match action {
             PlusAction::RecordClip => self.open_clip_dialog(window, cx),
@@ -214,6 +235,8 @@ impl Composer {
             PlusAction::DeliveryOptions => self.delivery_menu = true,
             PlusAction::WhoCanReply => self.reply_limit_menu = true,
             PlusAction::SeveralChannels => self.cross_post_menu = true,
+            PlusAction::Markdown => self.set_markdown_mode(true, cx),
+            PlusAction::RichText => self.set_markdown_mode(false, cx),
             PlusAction::Apps => self.open_app_picker(window, cx),
             PlusAction::ScheduleMeeting => {
                 let invitees = self

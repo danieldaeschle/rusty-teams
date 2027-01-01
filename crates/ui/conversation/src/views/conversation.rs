@@ -1378,7 +1378,11 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) -> Self {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
-        let composer = cx.new(|cx| Composer::new(app.clone(), window, cx));
+        let composer = cx.new(|cx| {
+            let mut composer = Composer::new(app.clone(), window, cx);
+            composer.set_message_look(super::message_row::preview_row);
+            composer
+        });
         let subject = subject_input(window, cx);
         let recap_search = recap::search_input(window, cx);
         let recent = cx.new(|cx| emoji::Recent::load(&app.read(cx).store));

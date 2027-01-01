@@ -2751,7 +2751,10 @@ composer:
     suggestions: "建議"
     tag: "標籤"
     team: "團隊"
+  preview_message: "預覽訊息"
   plus:
+    markdown: "使用 Markdown 格式化"
+    rich_text: "使用 RTF 文字格式化"
     schedule_meeting: "排程會議"
     schedule_message: "排程訊息"
     who_can_reply: "誰可以回覆"

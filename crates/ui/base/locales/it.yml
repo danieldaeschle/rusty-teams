@@ -2751,7 +2751,10 @@ composer:
     suggestions: Suggerimenti
     tag: Tag
     team: Team
+  preview_message: "Anteprima messaggio"
   plus:
+    markdown: "Formatta in Markdown"
+    rich_text: "Formatta in rich text"
     schedule_meeting: Pianifica riunione
     schedule_message: Pianifica messaggio
     who_can_reply: "Chi può rispondere"
