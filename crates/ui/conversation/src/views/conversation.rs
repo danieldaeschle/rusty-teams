@@ -1,3 +1,4 @@
+use app_ui_kit::key_stops::with_key_stops;
 use app_ui_kit::list_cursor::ListCursor;
 use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use std::cell::{Cell, RefCell};
@@ -66,6 +67,7 @@ mod copilot_tests;
 mod covering_pane_tests;
 mod header;
 mod header_fit;
+mod inside_message;
 #[cfg(any(test, feature = "test-support"))]
 pub use header::BACK_TO_CHANNEL_TAG;
 #[cfg(any(test, feature = "test-support"))]
@@ -1404,6 +1406,7 @@ impl ConversationView {
             cx.subscribe_in(&subject, window, Self::on_subject_event),
             cx.subscribe_in(&recap_search, window, Self::on_recap_search_event),
             cx.observe_window_activation(window, Self::on_window_activation),
+            cx.on_focus_lost(window, Self::follow_lost_keyboard),
             cx.observe_global_in::<ActiveLocale>(window, Self::on_language_changed),
             cx.on_app_quit(|this, cx| {
                 if !this.covered || this.composer.read(cx).has_unsaved_draft() {
@@ -3047,7 +3050,9 @@ impl Render for ConversationView {
                             actions.under_author = message.replied_in.as_deref().map(|replied| {
                                 let open = env
                                     .open_thread_at(replied.root_id.clone(), message.key.clone());
-                                replied_in(replied, Some(open)).into_any_element()
+                                with_key_stops(actions.keys.is_inside(), || {
+                                    replied_in(replied, Some(open)).into_any_element()
+                                })
                             });
                             if !message.series.has_prev
                                 && message.call.is_none()

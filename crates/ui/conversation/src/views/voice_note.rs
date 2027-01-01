@@ -295,21 +295,24 @@ pub fn voice_note_card(
     };
     let (play_app, play_note) = (app.clone(), note.clone());
     let button = div()
-        // An open tooltip keeps its first text for as long as the id stays the same.
-        .id(ElementId::Name(format!("{id}-{glyph}").into()))
+        .id(ElementId::Name(format!("{id}-play").into()))
         .debug_selector(|| PLAY_TAG.into())
         .role(Role::Button)
         .aria_label(label.clone())
-        .flex()
         .flex_none()
         .size(px(BUTTON))
-        .items_center()
-        .justify_center()
         .rounded_full()
         .bg(theme::accent())
         .when(shown == Shown::Loading, |button| button.opacity(0.5))
-        .child(symbol(glyph, 20., theme::on_accent()))
-        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .child(
+            // An open tooltip keeps its first text for as long as the id stays the same.
+            h_flex()
+                .id(glyph)
+                .size_full()
+                .justify_center()
+                .child(symbol(glyph, 20., theme::on_accent()))
+                .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx)),
+        )
         .when(enabled, |button| {
             button.cursor_pointer().on_press(move |_, _, cx| {
                 cx.stop_propagation();

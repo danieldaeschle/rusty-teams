@@ -1,0 +1,455 @@
+//! Enter goes into a message, to what can be pressed there, and Escape comes back.
+
+use app_conversation::views::conversation::TIMELINE_TAG;
+use gpui_kit::component::Root;
+use gpui_kit::{
+    Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext,
+    point, px, size,
+};
+use teams_core::CoreEvent;
+
+use super::calls_page_key_tests::{focused_name, press_key};
+use super::chat_list_menu_key_tests::{menu, pick};
+use super::chat_list_speech_tests::{change, nodes};
+use super::message_key_tests::{MESSAGES, POSTS, RELEASE, message, messages_of, press, scroll};
+use super::shell::AppShell;
+use crate::app_state::{AppState, Selection};
+use crate::backend::BackendEvent;
+use crate::i18n::locale_test_lock;
+use crate::layout_guard::frames::{collect, mount};
+use crate::views::composer::COMPOSER_INPUT_TAG;
+
+const THREAD_CHAT: &str = "demo-chat-atlas";
+const MEETING: &str = "demo-chat-meeting-standup";
+
+/// What the Tab key goes through in the message, until it is at the first one again.
+fn controls(visual: &mut VisualTestContext) -> Vec<String> {
+    let mut names = vec![focused_name(visual)];
+    loop {
+        press(visual, "tab");
+        let name = focused_name(visual);
+        if name == names[0] || names.len() > 30 {
+            return names;
+        }
+        names.push(name);
+    }
+}
+
+/// The message comes from the server again, with changes.
+fn receive(
+    visual: &mut VisualTestContext,
+    app: &Entity<AppState>,
+    (conversation, message): (&str, &str),
+    change_it: impl FnOnce(&mut store::MessageRecord),
+) {
+    change(visual, app, |state, cx| {
+        let id = message.to_owned();
+        let found = (state.store).messages_by_id(conversation, std::slice::from_ref(&id));
+        let mut record = found.unwrap().remove(&id).unwrap();
+        change_it(&mut record);
+        state.store.upsert_messages(&[record]).unwrap();
+        let conversation_id = conversation.to_owned();
+        let changed = CoreEvent::MessagesChanged { conversation_id };
+        state.apply(BackendEvent::Core(changed), cx);
+    });
+}
+
+/// Goes up to the message with these words, and into it.
+fn enter(visual: &mut VisualTestContext, words: &str) -> String {
+    for _ in 0..40 {
+        let name = message(visual);
+        if name.contains(words) {
+            press(visual, "enter");
+            return name;
+        }
+        press(visual, "up");
+    }
+    panic!("no message {words}");
+}
+
+/// Goes into the message with these words, whose first controls have these names.
+fn enter_controls(visual: &mut VisualTestContext, words: &str, expected: &[&str]) {
+    press(visual, "escape");
+    enter(visual, words);
+    let found = controls(visual);
+    for (name, start) in found.iter().zip(expected) {
+        assert!(name.starts_with(start), "{words}: {found:?}");
+    }
+    assert!(found.len() >= expected.len(), "{words}: {found:?}");
+}
+
+/// The main window takes the keyboard when the control with it goes. A chat's own window doesn't.
+fn take_lost_keyboard_as_the_main_window(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| {
+        let root = window.root::<Root>().flatten().expect("a mounted window");
+        let shell = root.read(cx).view().clone().downcast::<AppShell>().unwrap();
+        shell.update(cx, |_, cx| {
+            cx.on_focus_lost(window, |shell, window, cx| shell.restore_focus(window, cx))
+                .detach();
+        });
+    });
+}
+
+fn release_chat(cx: &mut TestAppContext, height: f32) -> VisualTestContext {
+    messages_of(cx, Selection::Chat(RELEASE.into()), height).0
+}
+
+#[gpui_kit::test]
+fn enter_goes_into_a_message_and_escape_comes_back(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut visual = release_chat(cx, 700.);
+    let messages = [
+        ("Got it", vec!["Replying to Jonas Ortega"]),
+        ("Bonjour", vec!["Translate", "Never translate French"]),
+        ("Party", vec!["Party"]),
+        (
+            "Notes are in",
+            vec!["https://example.com/notes", "Release notes 0.2"],
+        ),
+        ("Build 42", vec!["pipeline", "👍: 5", "❤: 2", "🎉: 1"]),
+        ("Measure twice", vec!["Copy code"]),
+        (
+            "Checklist and rollout plan",
+            vec![
+                "Release-Checklist-Q4.xlsx",
+                "Download",
+                "Rollout-Plan.pdf",
+                "Download",
+            ],
+        ),
+        ("Staging dashboard", vec!["Image"]),
+    ];
+    for (words, expected) in messages {
+        let name = enter(&mut visual, words);
+        let found = controls(&mut visual);
+        let fits = found
+            .iter()
+            .zip(&expected)
+            .all(|(name, start)| name.starts_with(start));
+        assert!(fits && found.len() == expected.len(), "{words}: {found:?}");
+        press(&mut visual, "shift-tab");
+        assert_eq!(Some(&focused_name(&mut visual)), found.last(), "{words}");
+        press(&mut visual, "escape");
+        assert_eq!(focused_name(&mut visual), MESSAGES);
+        assert_eq!(message(&mut visual), name);
+    }
+}
+
+#[gpui_kit::test]
+fn enter_goes_into_a_reply_of_a_post(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = messages_of(cx, Selection::Channel(POSTS.into()), 700.);
+    while !message(&mut visual).contains("approve the merge") {
+        press(&mut visual, "down");
+    }
+    press(&mut visual, "enter");
+    assert_eq!(controls(&mut visual), ["@Dana"]);
+    press(&mut visual, "escape");
+    press(&mut visual, "up");
+    assert!(message(&mut visual).contains("All green from QA"));
+}
+
+#[gpui_kit::test]
+fn a_message_without_anything_to_press_keeps_the_keyboard(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut visual = release_chat(cx, 700.);
+    let name = enter(&mut visual, "Tagging now");
+    assert_eq!(focused_name(&mut visual), MESSAGES);
+    assert_eq!(message(&mut visual), name);
+    press(&mut visual, "down");
+    assert_ne!(message(&mut visual), name);
+}
+
+/// The controls of the messages are no stops, or the way to the message box gets long.
+#[gpui_kit::test]
+fn the_tab_key_goes_past_what_the_messages_hold(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    for (selection, words) in [
+        (Selection::Chat(RELEASE.into()), "Notes are in"),
+        (Selection::Channel(POSTS.into()), "Release build 42"),
+    ] {
+        let (mut visual, _) = messages_of(cx, selection, 700.);
+        enter(&mut visual, words);
+        press(&mut visual, "escape");
+        let messages = visual.debug_bounds(TIMELINE_TAG).unwrap();
+        for _ in 0..12 {
+            press(&mut visual, "tab");
+            let name = focused_name(&mut visual);
+            let stop = visual.update(|window, _| window.focused_bounds());
+            let is_in_messages = stop.is_some_and(|stop| messages.contains(&stop.center()));
+            let is_own_stop = [MESSAGES, "Jump to newest"].contains(&name.as_str());
+            assert!(is_own_stop || !is_in_messages, "{name}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_control_below_the_fold_is_scrolled_to(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut visual = release_chat(cx, 400.);
+    enter(&mut visual, "Checklist and rollout plan");
+    for name in controls(&mut visual) {
+        let view = visual.debug_bounds(TIMELINE_TAG).unwrap();
+        let control = visual.update(|window, _| window.focused_bounds()).unwrap();
+        assert!(
+            control.top() >= view.top() && control.bottom() <= view.bottom(),
+            "{name}: {control:?} in {view:?}"
+        );
+        press(&mut visual, "tab");
+    }
+}
+
+#[gpui_kit::test]
+fn the_keyboard_comes_back_when_the_control_goes(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    for is_main_window in [false, true] {
+        let mut visual = release_chat(cx, 700.);
+        if is_main_window {
+            take_lost_keyboard_as_the_main_window(&mut visual);
+        }
+        let name = enter(&mut visual, "Bonjour");
+        press(&mut visual, "tab");
+        assert_eq!(focused_name(&mut visual), "Never translate French");
+        press_key(&mut visual, "enter");
+        assert_eq!(focused_name(&mut visual), MESSAGES, "{is_main_window}");
+        assert_eq!(message(&mut visual), name, "{is_main_window}");
+    }
+}
+
+/// The list draws only the messages on the screen. Home takes the keyboard along, the wheel doesn't.
+#[gpui_kit::test]
+fn the_keyboard_stays_in_the_messages_when_the_open_one_is_scrolled_away(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    for key in ["", "home"] {
+        let mut visual = release_chat(cx, 400.);
+        take_lost_keyboard_as_the_main_window(&mut visual);
+        let name = enter(&mut visual, "Bonjour");
+        match key {
+            "" => scroll(&mut visual, 600.),
+            key => press(&mut visual, key),
+        }
+        collect(&mut visual, None);
+        assert_eq!(focused_name(&mut visual), MESSAGES, "{key}");
+        press(&mut visual, "down");
+        let chosen = message(&mut visual);
+        assert!(!chosen.is_empty() && chosen != name, "{key}: {chosen}");
+    }
+}
+
+/// Enter is still down when the first control gets the keyboard.
+#[gpui_kit::test]
+fn a_held_enter_presses_nothing(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let standup = Selection::Chat(MEETING.into());
+    let release = Selection::Chat(RELEASE.into());
+    for (chat, words) in [
+        (&release, "Build 42"),
+        (&release, "Bonjour"),
+        (&release, "Checklist and rollout plan"),
+        (&standup, "Meeting ended"),
+    ] {
+        let (mut visual, _) = messages_of(cx, chat.clone(), 700.);
+        enter(&mut visual, words);
+        let before = controls(&mut visual);
+        press(&mut visual, "tab");
+        press(&mut visual, "escape");
+        let keystroke = Keystroke::parse("enter").unwrap();
+        press(&mut visual, "enter");
+        for _ in 0..3 {
+            visual.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: true,
+                prefer_character_input: false,
+            });
+        }
+        visual.simulate_event(KeyUpEvent { keystroke });
+        assert_eq!(visual.opened_url(), None, "{words}");
+        assert_eq!(menu(&mut visual), Vec::<String>::new(), "{words}");
+        assert_eq!(controls(&mut visual), before, "{words}");
+    }
+}
+
+/// A link that is cut off can't be seen, so "See more" comes first.
+#[gpui_kit::test]
+fn a_long_post_is_opened_before_its_files_are_reached(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = messages_of(cx, Selection::Channel(POSTS.into()), 900.);
+    while !message(&mut visual).contains("Code freeze starts") {
+        press(&mut visual, "down");
+    }
+    press(&mut visual, "enter");
+    assert_eq!(controls(&mut visual), ["See more"]);
+    press_key(&mut visual, "enter");
+    let found = controls(&mut visual);
+    assert_eq!(found[0], "See less");
+    assert!(found.len() > 3, "{found:?}");
+    assert!(found[1].starts_with("parser.rs"), "{found:?}");
+}
+
+#[gpui_kit::test]
+fn the_keyboard_reaches_a_voice_message_and_a_recap(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let meeting = Selection::Chat(MEETING.into());
+    let (mut visual, _) = messages_of(cx, meeting, 700.);
+    enter_controls(&mut visual, "Audio message", &["Play voice message"]);
+    enter_controls(&mut visual, "Meeting ended", &["Share Recap", "View recap"]);
+}
+
+/// The messages go with the control, and the shortcuts need the keyboard on the page.
+#[gpui_kit::test]
+fn another_tab_leaves_the_keyboard_on_the_page(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    for opens_recap in [true, false] {
+        let meeting = Selection::Chat(MEETING.into());
+        let (mut visual, _) = messages_of(cx, meeting, 700.);
+        take_lost_keyboard_as_the_main_window(&mut visual);
+        enter(&mut visual, "Meeting ended");
+        press(&mut visual, "tab");
+        assert_eq!(focused_name(&mut visual), "View recap");
+        match opens_recap {
+            true => press_key(&mut visual, "enter"),
+            false => press(&mut visual, "alt-2"),
+        }
+        assert!(nodes(&mut visual, "ListItem", "Wednesday").is_empty());
+        press(&mut visual, "alt-1");
+        assert!(!nodes(&mut visual, "ListItem", "Wednesday").is_empty());
+    }
+}
+
+/// The pane with the thread lies in the page of the chat.
+#[gpui_kit::test]
+fn a_click_beside_the_thread_takes_the_keyboard_out_of_it(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = messages_of(cx, Selection::Chat(THREAD_CHAT.into()), 700.);
+    take_lost_keyboard_as_the_main_window(&mut visual);
+    receive(&mut visual, &app, (THREAD_CHAT, "u6"), |reply| {
+        reply.reply_to_id = Some("u3".to_owned());
+        reply.body_html = r#"<p>See <a href="https://example.com/log">the log</a></p>"#.to_owned();
+    });
+    change(&mut visual, &app, |state, cx| {
+        state.open_message(Selection::Chat(THREAD_CHAT.into()), "u6".to_owned(), cx)
+    });
+    let mut tabs = 0;
+    while !(focused_name(&mut visual) == MESSAGES && message(&mut visual).contains("the log")) {
+        press(&mut visual, "tab");
+        tabs += 1;
+        assert!(tabs < 60, "Tab does not reach the thread");
+    }
+    press(&mut visual, "enter");
+    assert_eq!(focused_name(&mut visual), "the log");
+    visual.simulate_click(point(px(410.), px(400.)), Modifiers::default());
+    collect(&mut visual, None);
+    assert_ne!(focused_name(&mut visual), MESSAGES);
+    press(&mut visual, "down");
+    assert!(!message(&mut visual).contains("the log"));
+}
+
+/// Its text was long enough for "See more", and "Undo" must not wait for that.
+#[gpui_kit::test]
+fn a_deleted_long_post_is_brought_back_with_the_keyboard(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let channel = Selection::Channel("demo-channel-1-3".into());
+    let (mut visual, app) = messages_of(cx, channel, 900.);
+    receive(&mut visual, &app, ("demo-channel-1-3", "r1"), |post| {
+        post.body_html = "<p>Please check your features.</p>".repeat(20);
+    });
+    enter_controls(&mut visual, "Release 43 review", &["See more"]);
+    press(&mut visual, "escape");
+    visual.simulate_keystrokes("menu");
+    pick(&mut visual, "Delete");
+    collect(&mut visual, None);
+    press(&mut visual, "enter");
+    assert_eq!(controls(&mut visual), ["Undo"]);
+}
+
+#[gpui_kit::test]
+fn a_reply_that_is_also_in_the_chat_opens_its_thread(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    for selection in [
+        Selection::Chat(THREAD_CHAT.into()),
+        Selection::Channel("demo-channel-1-2".into()),
+    ] {
+        let (mut visual, _) = messages_of(cx, selection, 700.);
+        enter_controls(&mut visual, "Replied in thread", &["Replied in thread"]);
+    }
+}
+
+#[gpui_kit::test]
+fn a_click_in_the_message_box_ends_the_stops_in_the_message(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut visual = release_chat(cx, 700.);
+    let name = enter(&mut visual, "Notes are in");
+    let message_box = visual.debug_bounds(COMPOSER_INPUT_TAG).expect("a field");
+    visual.simulate_click(message_box.center(), Modifiers::default());
+    for _ in 0..12 {
+        press(&mut visual, "shift-tab");
+        if focused_name(&mut visual) == MESSAGES {
+            break;
+        }
+        assert!(!focused_name(&mut visual).contains("example.com"));
+    }
+    assert_eq!(message(&mut visual), name);
+}
+
+/// Without a screen reader the links are drawn only as text.
+#[gpui_kit::test]
+fn a_link_opens_by_key_without_a_screen_reader(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (handle, app) = mount(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1280.), px(700.)));
+    change(&mut visual, &app, |state, cx| {
+        state.select(Selection::Chat(RELEASE.into()), cx)
+    });
+    // On a Mac, Ctrl+M is Return while the message box has the focus.
+    let to_the_messages = match cfg!(target_os = "macos") {
+        true => "cmd-p",
+        false => "ctrl-m",
+    };
+    visual.simulate_keystrokes(to_the_messages);
+    for _ in 0..40 {
+        press(&mut visual, "enter");
+        press_key(&mut visual, "enter");
+        if visual.opened_url().as_deref() == Some("https://example.com/build/42") {
+            return;
+        }
+        press(&mut visual, "escape");
+        press(&mut visual, "up");
+    }
+    panic!("the link was not opened: {:?}", visual.opened_url());
+}
+
+#[gpui_kit::test]
+fn enter_opens_the_link_and_presses_the_reaction(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut visual = release_chat(cx, 700.);
+    enter(&mut visual, "Build 42");
+    press_key(&mut visual, "enter");
+    assert_eq!(
+        visual.opened_url().as_deref(),
+        Some("https://example.com/build/42")
+    );
+    for (key, label) in [("tab", "👍: 5"), ("enter", "👍: 6"), ("space", "👍: 5")] {
+        press_key(&mut visual, key);
+        let name = focused_name(&mut visual);
+        assert!(name.starts_with(label), "{key}: {name}");
+    }
+}
+
+/// The message stays open for the keys, and the next arrow key starts there.
+#[gpui_kit::test]
+fn a_click_in_the_message_gives_the_page_the_keyboard(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut visual = release_chat(cx, 700.);
+    let name = enter(&mut visual, "Build 42");
+    let link = visual.update(|window, _| window.focused_bounds()).unwrap();
+    visual.simulate_click(link.center(), Modifiers::default());
+    assert_eq!(
+        visual.opened_url().as_deref(),
+        Some("https://example.com/build/42")
+    );
+    let beside = point(link.left() - px(300.), link.center().y);
+    visual.simulate_click(beside, Modifiers::default());
+    press(&mut visual, "up");
+    assert_eq!(message(&mut visual), name);
+}

@@ -8,10 +8,11 @@ use gpui_kit::component::ElementExt as _;
 use gpui_kit::*;
 
 use super::ConversationView;
+use super::inside_message::InsideMessage;
 use super::paging::MessageScroll;
 use crate::forward_selection::block_reason;
 use crate::rows::{MessageRow, Row};
-use crate::views::message_keys::{MESSAGE_RING_TAG, MessageKeys};
+use crate::views::message_keys::{InsideKeys, MESSAGE_RING_TAG, MessageKeys};
 use crate::views::message_row::OpenMessageContext;
 
 /// Room at the lower end of the list, with the padding of a message.
@@ -25,6 +26,7 @@ pub(super) struct MessageCursor {
     had_focus: bool,
     /// What a page key wants.
     choose_next: Option<End>,
+    pub(super) inside: InsideMessage,
 }
 
 impl MessageCursor {
@@ -33,6 +35,7 @@ impl MessageCursor {
             list: ListCursor::new(MESSAGE_RING_TAG, cx),
             had_focus: false,
             choose_next: None,
+            inside: InsideMessage::new(cx),
         }
     }
 }
@@ -51,6 +54,7 @@ pub(super) struct MessageMarks {
     marks: ListMarks,
     has_to_scroll: bool,
     shows_ring: bool,
+    inside: Option<(SharedString, InsideKeys)>,
 }
 
 impl MessageMarks {
@@ -64,11 +68,17 @@ impl MessageMarks {
         MessageKeys {
             has_keys: self.marks.is_on(&message.key),
             ring: self.ring(&message.key, open_menu),
+            inside: self.inside_keys(&message.key),
             go_to: Rc::new(move |cx| {
                 view.update(cx, |this, _| this.message_cursor.list.go_to(key.clone()))
                     .ok();
             }),
         }
+    }
+
+    fn inside_keys(&self, key: &str) -> Option<InsideKeys> {
+        let (message, keys) = self.inside.as_ref()?;
+        (message == key).then(|| keys.clone())
     }
 
     fn ring(&self, key: &str, open_menu: Option<OpenMessageContext>) -> Option<AnyElement> {
@@ -87,7 +97,7 @@ impl MessageMarks {
             let message = ring.dilate(px(RING_WIDTH));
             window.defer(cx, move |window, cx| {
                 let scrolls = |this: &mut ConversationView, cx: &mut Context<_>| {
-                    has_to_scroll && this.scroll_to_message(message, cx)
+                    has_to_scroll && this.scroll_to_show(message, cx)
                 };
                 // After a move the next frame opens the menu, where the message stays.
                 let Ok(false) = view.update(cx, scrolls) else {
@@ -144,7 +154,7 @@ impl ConversationView {
     /// Call it once in each frame, before the messages are drawn.
     pub(super) fn message_marks(
         &mut self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> MessageMarks {
         let has_focus = self.message_cursor.list.has_focus(window);
@@ -157,6 +167,7 @@ impl ConversationView {
             self.choose_after_this_frame(window, cx);
             self.scroll_to_chosen_row(&messages, window, cx)
         };
+        self.follow_inside(has_to_scroll, window, cx);
         let marks = self.message_cursor.list.marks(&messages, window);
         if !has_focus {
             self.message_cursor.had_focus = false;
@@ -167,6 +178,8 @@ impl ConversationView {
             marks,
             has_to_scroll,
             shows_ring: window.last_input_was_keyboard(),
+            inside: (self.message_cursor.inside.message())
+                .map(|message| (message.clone(), self.inside_keys(cx))),
         }
     }
 
@@ -278,14 +291,14 @@ impl ConversationView {
         true
     }
 
-    /// Moves the messages as little as it takes to show this one, its start when it is too tall.
-    /// Says whether they moved.
-    fn scroll_to_message(&mut self, message: Bounds<Pixels>, cx: &mut Context<Self>) -> bool {
+    /// Moves the messages as little as it takes to show this message or control, its start when it
+    /// is too tall. Says whether they moved.
+    pub(super) fn scroll_to_show(&mut self, place: Bounds<Pixels>, cx: &mut Context<Self>) -> bool {
         let Some(view) = self.view_of_messages() else {
             return false;
         };
-        let above = message.top() - view.top();
-        let below = message.bottom() - view.bottom();
+        let above = place.top() - view.top();
+        let below = place.bottom() - view.bottom();
         let distance = match above < px(0.) {
             true => above,
             false => below.clamp(px(0.), above),
@@ -389,9 +402,10 @@ impl ConversationView {
         }
     }
 
-    /// Picks the message while the user picks some to forward.
+    /// Goes into the message, or picks it while the user picks some to forward.
     fn press_message(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(snapshot) = self.active_forward_selection(cx) else {
+            self.message_cursor.inside.enter(key.to_owned().into());
             return;
         };
         let can_be_picked = (self.rows.borrow().iter())
@@ -410,9 +424,12 @@ impl ConversationView {
     pub(super) fn move_message_cursor(
         &mut self,
         scroll: MessageScroll,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.message_cursor.inside.has_control(window, cx) {
+            self.leave_message(window, cx);
+        }
         if !self.shows_messages() || !self.message_cursor.list.has_focus(window) {
             return false;
         }

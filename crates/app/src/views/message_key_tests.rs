@@ -15,14 +15,14 @@ use crate::app_state::{AppState, Selection};
 use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::collect;
 
-const MESSAGES: &str = "Messages";
+pub(super) const MESSAGES: &str = "Messages";
 /// Room for the pinned message above the others.
 const PIN_BANNER: f32 = 60.;
-const RELEASE: &str = "demo-chat-release";
+pub(super) const RELEASE: &str = "demo-chat-release";
 const NO_BANNER: &str = "demo-chat-atlas";
-const POSTS: &str = "demo-channel-1-1";
+pub(super) const POSTS: &str = "demo-channel-1-1";
 
-fn messages_of(
+pub(super) fn messages_of(
     cx: &mut TestAppContext,
     selection: Selection,
     height: f32,
@@ -40,12 +40,12 @@ fn chat(cx: &mut TestAppContext, height: f32) -> (VisualTestContext, Entity<AppS
 }
 
 /// What is read for the message with the keyboard.
-fn message(visual: &mut VisualTestContext) -> String {
+pub(super) fn message(visual: &mut VisualTestContext) -> String {
     row_with_the_keyboard(visual).1
 }
 
 /// Some of what a key does happens in the frame after it.
-fn press(visual: &mut VisualTestContext, key: &str) {
+pub(super) fn press(visual: &mut VisualTestContext, key: &str) {
     visual.simulate_keystrokes(key);
     visual.update(|window, cx| window.simulate_next_frame(cx));
 }
@@ -157,12 +157,12 @@ fn enter_and_space_open_no_menu(cx: &mut TestAppContext) {
     }
 }
 
-fn ring(visual: &mut VisualTestContext) -> Bounds<Pixels> {
+pub(super) fn ring(visual: &mut VisualTestContext) -> Bounds<Pixels> {
     collect(visual, None);
     visual.debug_bounds(MESSAGE_RING_TAG).expect("a ring")
 }
 
-fn scroll(visual: &mut VisualTestContext, by: f32) {
+pub(super) fn scroll(visual: &mut VisualTestContext, by: f32) {
     let position = visual.debug_bounds(TIMELINE_TAG).unwrap().center();
     visual.simulate_event(ScrollWheelEvent {
         position,

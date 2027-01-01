@@ -1,3 +1,4 @@
+use app_ui_kit::key_stops::with_key_stops;
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -21,7 +22,7 @@ use super::jump_highlight::{JumpHighlight, jump_news, jump_tint};
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
 use super::message_appear::{Appear, appear};
-use super::message_keys::MessageKeys;
+use super::message_keys::{MessageKeys, content_with_keys};
 use super::policy_dialog::open_policy_dialog;
 use super::profile_card::{opens_profile_by_name, opens_profile_on_avatar};
 use super::reaction_picker::PickHandler;
@@ -1447,6 +1448,18 @@ pub fn render_message_row(
     app: &Entity<AppState>,
     cx: &App,
 ) -> AnyElement {
+    with_key_stops(actions.keys.is_inside(), || {
+        message_row(row, index, actions, app, cx)
+    })
+}
+
+fn message_row(
+    row: &MessageRow,
+    index: usize,
+    actions: RowActions,
+    app: &Entity<AppState>,
+    cx: &App,
+) -> AnyElement {
     let directory = &app.read(cx).directory;
     if let Some(call) = &row.call {
         let selecting = actions.select.is_some();
@@ -1467,7 +1480,7 @@ pub fn render_message_row(
     }
     let spoken = spoken_label(row, &actions, directory, cx);
     let RowActions {
-        keys,
+        mut keys,
         select,
         bot,
         delivery,
@@ -1545,6 +1558,7 @@ pub fn render_message_row(
         Some(select) => selectable_body(select, index, body).into_any_element(),
         None => body.into_any_element(),
     };
+    let body = content_with_keys(keys.inside.take(), body);
     let container = container.child(
         div()
             .id(row_id(&row.key))
