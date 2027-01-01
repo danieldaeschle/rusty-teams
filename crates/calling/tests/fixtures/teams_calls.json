@@ -785,6 +785,28 @@
         ]
       }
     },
+    "start the meeting from the green room": {
+      "source": "calling-shell `updateMeetingLiveStateAsync`, `meetingGoLive` in 85707",
+      "method": "POST",
+      "link": "updateMeetingLiveState",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "meetingLiveState": {
+          "phase": "live",
+          "sequenceNumber": 3
+        },
+        "links": {
+          "updateMeetingLiveStateStatus": "<string>"
+        },
+        "operationId": "<string>"
+      }
+    },
     "take control of the breakout rooms": {
       "source": "`takeControlToManageBreakoutRooms` in 85707, state type `ManageBreakoutRooms` in 412089, sent as the other calling-pluginless PUBLISH_STATE requests",
       "method": "POST",

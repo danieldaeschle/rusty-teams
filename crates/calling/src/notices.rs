@@ -51,6 +51,7 @@ pub const DENY_FAILED_NOTICE: &str = "calls.notice.deny_failed";
 pub const REMOVE_PARTICIPANT_FAILED_NOTICE: &str = "calls.notice.remove_participant_failed";
 pub const MUTE_PARTICIPANT_FAILED_NOTICE: &str = "calls.notice.mute_participant_failed";
 pub const RENAME_FAILED_NOTICE: &str = "calls.notice.rename_failed";
+pub const START_MEETING_FAILED_NOTICE: &str = "calls.notice.start_meeting_failed";
 pub const MUTE_ALL_FAILED_NOTICE: &str = "calls.notice.mute_all_failed";
 pub const MEETING_LOCK_FAILED_NOTICE: &str = "calls.notice.meeting_lock_failed";
 pub const CHANGE_ROLE_FAILED_NOTICE: &str = "calls.notice.change_role_failed";

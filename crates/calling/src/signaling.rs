@@ -7,6 +7,7 @@ use url::{Position, Url};
 
 use crate::captions::{self, BotAction};
 use crate::error::{Error, Result};
+use crate::green_room::start_meeting_body;
 use crate::interpretation;
 use crate::meeting_timer::{self, MeetingTimerState};
 use crate::organizer::{self, Invitee, Target};
@@ -1228,6 +1229,27 @@ impl Signaling {
         )
         .await?;
         Ok(operation_id)
+    }
+
+    /// Starts the meeting for the attendees. Answers with the operation that the server names later.
+    pub async fn start_meeting(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+        sequence: u64,
+        callbacks: &CallbackLinks,
+    ) -> Result<String> {
+        let operation = uuid::Uuid::new_v4().to_string();
+        let status_url = callbacks.conversation("updateMeetingLiveStateStatus");
+        let body = start_meeting_body(from.wire(), sequence, &status_url, &operation);
+        self.send(
+            "POST updateMeetingLiveState",
+            Method::Post,
+            conversation.link("updateMeetingLiveState")?,
+            Some(body),
+        )
+        .await?;
+        Ok(operation)
     }
 
     /// Joins a language group or, with `leave`, goes back to the original sound.

@@ -1374,6 +1374,31 @@ pub(super) async fn on_command(
             });
             report_organizer_result(result, "rename", RENAME_FAILED_NOTICE, control, timeline);
         }
+        Some(CallCommand::StartMeeting) => {
+            if !s.green_room.is_waiting() || s.green_room.is_starting() {
+                return Ok(DriveStep::Stay);
+            }
+            let sequence = s.green_room.sequence();
+            match on_heap(|| {
+                s.remote.signaling.start_meeting(
+                    &s.remote.conversation,
+                    &s.remote.participant,
+                    sequence,
+                    &s.links,
+                )
+            })
+            .await
+            {
+                Ok(operation) => {
+                    s.green_room.start(operation, std::time::Instant::now());
+                    control.send(CallUpdate::GreenRoom(s.green_room.clone()));
+                }
+                Err(error) => {
+                    timeline.record("meeting start failed", error.to_string());
+                    control.send(CallUpdate::Notice(START_MEETING_FAILED_NOTICE.into()));
+                }
+            }
+        }
         Some(CallCommand::MuteAll) => {
             let others: Vec<String> = s
                 .roster
