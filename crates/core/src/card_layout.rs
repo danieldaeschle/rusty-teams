@@ -44,6 +44,11 @@ impl ContainerLayout {
             arrangements: CardArrangement::parse_all(value),
         }
     }
+
+    /// Whether the area has a colour, a border or a height without anything in it.
+    pub fn takes_room(&self) -> bool {
+        self.border || self.min_height.is_some() || self.style != ContainerStyle::Default
+    }
 }
 
 pub(crate) fn parse_horizontal_alignment(value: Option<&str>) -> Option<HorizontalAlignment> {
