@@ -198,10 +198,16 @@ fn find_occurrence(parts: &[Part], at: DateTime<Utc>) -> Result<Found> {
             Err(Error::UnreadableSeries)
         };
     }
+    // Where the clocks skip an hour, two local times are one moment, and one may be excluded.
+    let excluded_twin = series
+        .as_ref()
+        .is_some_and(|series| series.exdates.iter().any(|ex| slot.is_targeted_by(*ex)));
     let unreadable_rule = series.as_ref().is_some_and(has_unreadable_rule);
     let is_occurrence = found.changed_copy.is_some()
         || series.is_some_and(|series| !starts_near(series, at, Duration::zero()).is_empty());
-    if is_occurrence {
+    if is_occurrence && excluded_twin && found.changed_copy.is_none() {
+        Err(Error::UnreadableSeries)
+    } else if is_occurrence {
         Ok(found)
     } else if unreadable_rule {
         Err(Error::UnreadableSeries)
@@ -375,6 +381,9 @@ fn is_done_copy(lines: &[String], now: DateTime<Utc>) -> bool {
     let Some(event) = parse_event(lines).filter(|event| event.recurrence_id.is_some()) else {
         return false;
     };
+    if event.cancelled {
+        return true;
+    }
     let mut latest_end = event.end;
     for at in own_properties(lines) {
         let (name, params, value) = split_property(&lines[at]);
@@ -389,7 +398,7 @@ fn is_done_copy(lines: &[String], now: DateTime<Utc>) -> bool {
             latest_end = event.end + ANY_OFFSET;
         }
     }
-    event.cancelled || latest_end <= now
+    latest_end <= now
 }
 
 /// Sets the answer of the user's own ATTENDEE. False when the event does not invite them.
@@ -970,6 +979,8 @@ mod tests {
         // It changes the later meetings too.
         let range = SERIES.replace("RECURRENCE-ID", "RECURRENCE-ID;RANGE=THISANDFUTURE");
         assert_eq!(answer_at(&range, utc(6, 1, 0, 0)), ["ACCEPTED"; 2]);
+        let cancelled = range.replace("RECURRENCE-ID", "STATUS:CANCELLED\r\nRECURRENCE-ID");
+        assert_eq!(answer_at(&cancelled, utc(3, 1, 0, 0)), only_series);
         // Without a zone it ends at 14:30 wherever the user is.
         let (series, copy) = SERIES.split_once("RECURRENCE-ID").unwrap();
         let copy = copy.replace(";TZID=Europe/Berlin", "");
@@ -999,6 +1010,21 @@ mod tests {
         for result in accept("FREQ=WEEKLY;UNTIL=20251231T100000Z", utc(1, 12, 10, 0)) {
             assert!(matches!(result, Err(Error::UnexpectedAnswer(_))));
         }
+    }
+
+    #[test]
+    fn a_time_that_is_also_an_excluded_one_is_left_alone() {
+        // On 29 March the clocks skip 02:30, which is then the same moment as 03:30.
+        let twice = weekly(
+            ";TZID=Europe/Berlin:20260328T023000",
+            "FREQ=DAILY;BYHOUR=2,3;COUNT=6\r\nEXDATE;TZID=Europe/Berlin:20260329T023000",
+        );
+        let at = utc(3, 29, 1, 30);
+        let answered = set_partstat(&twice, AnswerFor::Occurrence(at), &me(), "DECLINED");
+        assert!(matches!(answered, Err(Error::UnreadableSeries)));
+        let deleted = exclude_occurrence_from_ics(&twice, at);
+        assert!(matches!(deleted, Err(Error::UnreadableSeries)));
+        assert!(exclude_occurrence_from_ics(&twice, utc(3, 30, 0, 30)).is_ok());
     }
 
     #[test]
