@@ -901,7 +901,7 @@ impl Store {
                   WHERE sender_id = value AND sender_name NOT IN ('', '?', ?2)
                     AND sender_name NOT LIKE 'orgid:%'
                   ORDER BY created_at DESC LIMIT 1))
-             FROM json_each(?1)",
+             FROM (SELECT DISTINCT value FROM json_each(?1))",
         )?;
         let ids = serde_json::to_string(user_ids).unwrap_or_else(|_| "[]".to_owned());
         let rows = statement.query_map(params![ids, UNKNOWN_USER_NAME], |row| {

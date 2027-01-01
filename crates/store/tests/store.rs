@@ -2501,9 +2501,15 @@ fn display_names_prefer_members_then_latest_sender_name() {
             sent_by("m6", 6, "user-sam", Some("orgid:user-sam")),
         ])
         .unwrap();
-    let wanted: Vec<String> = ["user-ada", "user-sam", "user-blank", "user-none"]
-        .map(str::to_owned)
-        .to_vec();
+    let wanted: Vec<String> = [
+        "user-ada",
+        "user-sam",
+        "user-sam",
+        "user-blank",
+        "user-none",
+    ]
+    .map(str::to_owned)
+    .to_vec();
     let names = store.display_names(&wanted).unwrap();
     assert_eq!(names.len(), 2);
     assert_eq!(names["user-ada"], "Ada Example");
