@@ -1,4 +1,5 @@
 mod agent_runs;
+mod app_parts;
 mod app_requests;
 mod app_settings;
 pub mod body;
@@ -7,17 +8,16 @@ pub mod changes;
 mod connection;
 mod demo;
 pub mod files;
-pub mod image_scale;
 mod meeting_options;
 pub mod meetings;
 mod new_chat;
 pub mod notices;
 pub mod pending;
-pub mod source;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
+use agent_source::AppSource;
 use app_base::ui_locale::tr_with;
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::*;
@@ -34,7 +34,6 @@ use crate::backend::LiveState;
 use crate::runtime;
 pub use app_requests::AppControl;
 use pending::PendingProposal;
-use source::AppSource;
 use state::account_context::TeamsContext;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -339,7 +338,10 @@ fn start(store: Arc<Store>, account: Account, demo: bool, cx: &mut App) {
     let (server_name, renamed) = own_server_name(&store, &account, is_first, cx);
     let hub = AgentHub::new(store.clone(), policy, ui);
     let token = mcp::load_or_create_token(&store).unwrap_or_default();
-    let source = Arc::new(AppSource::new(store.clone()));
+    let source = Arc::new(AppSource::new(
+        store.clone(),
+        Arc::new(app_parts::WindowParts),
+    ));
     let replaced_tokens = mcp::replaced_tokens(&store);
     let outdated_configs = !replaced_tokens.is_empty();
     let seen_proposals = pending::decode_seen(store.meta(SEEN_PROPOSALS_KEY).ok().flatten());

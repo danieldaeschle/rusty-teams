@@ -18,6 +18,7 @@ const BACKOFF_FACTOR: u32 = 3;
 const LIST_PAGE_SIZE: u32 = 200;
 const LIST_WINDOW_DAYS: i64 = 8;
 const COMPOSE_WINDOW_DAYS: i64 = 30;
+const THREAD_SUFFIX: &str = ";messageid=";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScheduledDraft {
@@ -28,6 +29,32 @@ pub struct ScheduledDraft {
     pub html: String,
     pub properties: Value,
     pub delivery_state: Option<String>,
+}
+
+impl ScheduledDraft {
+    /// Teams sends it about now and still lists it for a moment.
+    pub fn is_due(&self, now: DateTime<Utc>) -> bool {
+        self.delivery_state.is_none() && self.send_at <= now
+    }
+}
+
+pub fn conversation_of(inner_thread_id: &str) -> &str {
+    inner_thread_id
+        .split_once(THREAD_SUFFIX)
+        .map_or(inner_thread_id, |(conversation_id, _)| conversation_id)
+}
+
+pub fn thread_root_of(inner_thread_id: &str) -> Option<&str> {
+    inner_thread_id
+        .split_once(THREAD_SUFFIX)
+        .map(|(_, root_id)| root_id)
+}
+
+pub fn pending_drafts(drafts: Vec<ScheduledDraft>, now: DateTime<Utc>) -> Vec<ScheduledDraft> {
+    drafts
+        .into_iter()
+        .filter(|draft| !draft.is_due(now))
+        .collect()
 }
 
 /// A message left unsent in a composer, which Teams keeps on the server for every client.

@@ -138,6 +138,33 @@ fn the_base_knows_no_service() {
     assert!(found.is_empty(), "app-base must not depend on {found:?}");
 }
 
+/// What lives directly in `crates/` also works without a window, so it does not build GPUI.
+#[test]
+fn only_the_app_crates_know_gpui() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .expect("read crates directory")
+        .map(|entry| entry.expect("directory entry"))
+        .filter(|entry| entry.path().join("Cargo.toml").is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name != "app")
+        .collect();
+    names.sort();
+    assert!(names.iter().any(|name| name == "agent-source"));
+    let problems: Vec<String> = names
+        .iter()
+        .flat_map(|name| {
+            dependencies(name)
+                .into_iter()
+                .filter(|dependency| {
+                    dependency.starts_with("gpui") || dependency.starts_with("app-")
+                })
+                .map(move |dependency| format!("{name} must not depend on {dependency}"))
+        })
+        .collect();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 /// A glob hides what a crate needs from the ones below it.
 #[test]
 fn no_crate_root_imports_a_whole_crate() {
