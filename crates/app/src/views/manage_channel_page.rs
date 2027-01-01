@@ -242,7 +242,7 @@ impl ManageChannelPage {
             .p(px(8.))
             .rounded_md()
             .bg(theme::surface())
-            .child(caption(tr("channel_page.who_can_post")))
+            .child(caption(tr("channel_page.general_channel")))
             .child(self.general_radio(
                 "general-anyone-post",
                 tr("channel_page.general_anyone_post"),
@@ -289,6 +289,8 @@ impl ManageChannelPage {
             .child(radio(selected))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .text_size(theme::text_body())
                     .text_color(theme::text())
                     .child(label),
