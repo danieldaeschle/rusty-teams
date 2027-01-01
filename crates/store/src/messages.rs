@@ -21,6 +21,11 @@ use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_mill
 const UNNAMED_SENDER: &str = "sender_id IS NOT NULL AND sender_application_id IS NULL
     AND call_event_json IS NULL
     AND (sender_name IS NULL OR sender_name = '' OR substr(sender_name, 1, 6) = 'orgid:')";
+/// Answered by the index `messages_by_unread` alone, without reading the messages.
+const COUNT_MESSAGES_AFTER: &str = "SELECT COUNT(*) FROM messages
+     WHERE conversation_id = ?1 AND deleted = 0 AND created_at > ?2
+       AND call_event_json IS NULL
+       AND (sender_id IS NULL OR sender_id != ?3)";
 const MESSAGE_COLUMNS: &str = "conversation_id, message_id, reply_to_id, sender_id, sender_name, created_at, \
      edited_at, deleted, body_html, attachments_json, reactions_json, mentions_json, sender_application_id, links_json, subject, call_event_json, importance";
 
@@ -327,12 +332,7 @@ impl Store {
         not_from_user_id: &str,
     ) -> Result<usize> {
         let connection = self.read()?;
-        let mut statement = connection.prepare_cached(
-            "SELECT COUNT(*) FROM messages
-             WHERE conversation_id = ?1 AND deleted = 0 AND created_at > ?2
-               AND call_event_json IS NULL
-               AND (sender_id IS NULL OR sender_id != ?3)",
-        )?;
+        let mut statement = connection.prepare_cached(COUNT_MESSAGES_AFTER)?;
         let count: i64 = statement.query_row(
             params![
                 conversation_id,
@@ -1265,6 +1265,16 @@ mod tests {
             let plan = explain_plan(&store, sql);
             assert!(plan.iter().any(|line| line.contains(index)), "{plan:?}");
         }
+    }
+
+    #[test]
+    fn unread_messages_are_counted_without_reading_them() {
+        let store = Store::open_in_memory().unwrap();
+        let plan = explain_plan(&store, super::COUNT_MESSAGES_AFTER);
+        assert!(
+            plan[0].contains("USING COVERING INDEX messages_by_unread"),
+            "{plan:?}"
+        );
     }
 
     fn explain_plan(store: &Store, sql: &str) -> Vec<String> {

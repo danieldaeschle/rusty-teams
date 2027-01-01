@@ -647,10 +647,22 @@ pub enum SidebarEvent {
 
 impl EventEmitter<SidebarEvent> for SidebarView {}
 
+/// The filter of the chat list with everything else it looks at besides the chats.
+#[derive(PartialEq)]
+struct ActiveChatFilter {
+    filter: ChatFilter,
+    mentioned: HashSet<String>,
+    /// The open chat stays in the list even when the filter does not match it.
+    selected_id: Option<String>,
+}
+
 struct CachedChatSections {
+    filter: Option<ActiveChatFilter>,
     minute: i64,
     /// Section titles and previews are built with `tr`, so a language change must rebuild them.
     locale: &'static str,
+    /// The time labels are in this style, and it can change without an event.
+    date_style: Option<app_base::format::DateStyle>,
     sections: Vec<Section>,
     section_menus: Vec<SectionMenuTarget>,
 }
@@ -772,7 +784,8 @@ impl SidebarView {
                 AppEvent::Sidebar | AppEvent::Directory | AppEvent::Typing | AppEvent::Refresh => {
                     true
                 }
-                // Only a section that lists unread chats depends on the open chat and the drafts.
+                // Besides the filter, which is compared with the kept one, only a section that
+                // lists unread chats depends on the open chat and the drafts.
                 AppEvent::Selection | AppEvent::LocalPreviews => {
                     let folders = &state.read(cx).directory.folders;
                     folders.iter().any(|folder| folder.unread_only)
@@ -1973,8 +1986,20 @@ impl SidebarView {
             .into_any_element()
     }
 
+    fn active_chat_filter(&self, cx: &App) -> Option<ActiveChatFilter> {
+        self.chat_filter.is_active().then(|| ActiveChatFilter {
+            filter: self.chat_filter.clone(),
+            mentioned: self.mentioned_chats(cx),
+            selected_id: self.selected_chat_id(cx),
+        })
+    }
+
     fn chat_sections(&self, cx: &App) -> Vec<Section> {
-        if self.chat_filter.has(ChatFilterPill::Channels) {
+        self.sections_with(self.active_chat_filter(cx).as_ref(), cx)
+    }
+
+    fn sections_with(&self, filter: Option<&ActiveChatFilter>, cx: &App) -> Vec<Section> {
+        if filter.is_some_and(|active| active.filter.has(ChatFilterPill::Channels)) {
             return Vec::new();
         }
         let state = self.state.read(cx);
@@ -1992,17 +2017,14 @@ impl SidebarView {
             now,
             offset,
         };
-        if self.chat_filter.is_active() {
-            let mentioned = self.mentioned_chats(cx);
-            let selected_id = self.selected_chat_id(cx);
-            filtered_sections(
+        match filter {
+            Some(active) => filtered_sections(
                 &input,
-                &self.chat_filter,
-                &mentioned,
-                selected_id.as_deref(),
-            )
-        } else {
-            build_sections(&input)
+                &active.filter,
+                &active.mentioned,
+                active.selected_id.as_deref(),
+            ),
+            None => build_sections(&input),
         }
     }
 
@@ -2023,47 +2045,39 @@ impl SidebarView {
     ) -> AnyElement {
         // Empty in a guest org, where agents do not write.
         let proposal_agents = crate::agent_api::pending_agents(&self.state.read(cx).store, cx);
-        let filtered_sections_buf: Option<(Vec<Section>, Vec<SectionMenuTarget>)>;
-        let cached_guard: Option<std::cell::Ref<'_, Option<CachedChatSections>>>;
-        let build = |cx: &App| {
+        let filter = self.active_chat_filter(cx);
+        let minute = Utc::now().timestamp() / 60;
+        let locale = app_base::ui_locale::effective_locale(
+            app_widgets::active_locale::current_preference(cx),
+        );
+        let date_style = app_base::format::current_date_style();
+        let is_current = self.sections_cache.borrow().as_ref().is_some_and(|cached| {
+            cached.minute == minute
+                && cached.locale == locale
+                && cached.date_style == date_style
+                && cached.filter == filter
+        });
+        if !is_current {
             let state = self.state.read(cx);
-            let sections = self.chat_sections(cx);
+            let sections = self.sections_with(filter.as_ref(), cx);
             let section_menus =
                 section_menu_targets(&sections, &state.directory, state.mode.read_only);
             *self.section_ids.borrow_mut() =
                 sections.iter().map(|section| section.id.clone()).collect();
-            (sections, section_menus)
-        };
+            *self.sections_cache.borrow_mut() = Some(CachedChatSections {
+                filter,
+                minute,
+                locale,
+                date_style,
+                sections,
+                section_menus,
+            });
+        }
+        let cached = self.sections_cache.borrow();
         let (sections, section_menus): (&[Section], &[SectionMenuTarget]) =
-            if self.chat_filter.is_active() {
-                self.sections_cache.borrow_mut().take();
-                filtered_sections_buf = Some(build(cx));
-                cached_guard = None;
-                let (sections, section_menus) = filtered_sections_buf.as_ref().unwrap();
-                (sections.as_slice(), section_menus.as_slice())
-            } else {
-                let minute = Utc::now().timestamp() / 60;
-                let locale = app_base::ui_locale::effective_locale(
-                    app_widgets::active_locale::current_preference(cx),
-                );
-                let needs_rebuild = self
-                    .sections_cache
-                    .borrow()
-                    .as_ref()
-                    .is_none_or(|cached| cached.minute != minute || cached.locale != locale);
-                if needs_rebuild {
-                    let (sections, section_menus) = build(cx);
-                    *self.sections_cache.borrow_mut() = Some(CachedChatSections {
-                        minute,
-                        locale,
-                        sections,
-                        section_menus,
-                    });
-                }
-                cached_guard = Some(self.sections_cache.borrow());
-                let cached = cached_guard.as_ref().unwrap().as_ref().unwrap();
-                (cached.sections.as_slice(), cached.section_menus.as_slice())
-            };
+            cached.as_ref().map_or((&[], &[]), |cached| {
+                (&cached.sections, &cached.section_menus)
+            });
 
         let top = -f32::from(scroll_offset(&self.chats_scroll).y);
         let measured: f32 = f32::from(self.chats_scroll.bounds().size.height);
@@ -2319,7 +2333,7 @@ impl SidebarView {
         {
             list = list.child(self.filter_empty_state(cx));
         }
-        drop(cached_guard);
+        drop(cached);
         self.cursor_lost
             .set(cursor.is_some() && cursor_spot.is_none());
         let list = self.with_cursor_ring(list, cursor_spot, &self.chats_scroll, cx);
@@ -3763,5 +3777,123 @@ mod tests {
             assert!(ids.contains(&quick_view_button_id(view).to_string()));
             assert_eq!(quick_view_selector(view), format!("quick-view/{view:?}"));
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_drawn_list_follows_every_change_of_the_filter(cx: &mut gpui_kit::TestAppContext) {
+        use crate::activity_center::ActivityCenter;
+        use crate::app_state::{AppState, Selection};
+        use crate::chat_filter::ChatFilterPill;
+        use crate::views::activity_panel::ActivityPanel;
+        use gpui_kit::AppContext as _;
+
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let chat = |id: &str, kind: &str, unread| store::ChatRecord {
+            id: id.into(),
+            kind: kind.into(),
+            title: id.into(),
+            unread,
+            last_message_at: Some(chrono::Utc::now() - chrono::Duration::days(20)),
+            ..Default::default()
+        };
+        store
+            .upsert_chats(&[
+                chat("apple", "group", true),
+                chat("banana", "group", false),
+                chat("cherry", "meeting", true),
+            ])
+            .unwrap();
+        let (_, cx) = cx.add_window_view(|_, _| gpui_kit::Empty);
+        let (app, sidebar) = cx.update(|window, cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Default::default()));
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let panel = cx.new(|cx| ActivityPanel::new(app.clone(), activity, cx));
+            let sidebar = cx.new(|cx| super::SidebarView::new(app.clone(), panel, None, cx));
+            app.update(cx, |state, cx| state.reload_sidebar(cx));
+            (app, sidebar)
+        });
+        let drawn = |cx: &mut gpui_kit::VisualTestContext| {
+            let mut ids: Vec<String> = cx.update(|window, cx| {
+                sidebar.update(cx, |view, cx| {
+                    drop(view.list_body(900., window, cx));
+                    let cached = view.sections_cache.borrow();
+                    let sections = &cached.as_ref().unwrap().sections;
+                    assert_eq!(sections, &view.chat_sections(cx));
+                    crate::sidebar_model::visible_chat_ids(sections)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                })
+            });
+            ids.sort();
+            ids.join(" ")
+        };
+        macro_rules! change {
+            ($view:ident, $change:expr) => {
+                cx.update(|_, cx| sidebar.update(cx, |$view, _| $change))
+            };
+        }
+        assert_eq!(drawn(cx), "apple banana cherry");
+        change!(view, view.chat_filter.toggle(ChatFilterPill::Unread));
+        assert_eq!(drawn(cx), "apple cherry");
+        change!(view, view.chat_filter.toggle(ChatFilterPill::Chats));
+        assert_eq!(drawn(cx), "apple");
+        cx.update(|_, cx| {
+            app.update(cx, |state, _| {
+                state.selection = Some(Selection::Chat("banana".into()))
+            })
+        });
+        assert_eq!(drawn(cx), "apple banana");
+        cx.update(|_, cx| {
+            store
+                .upsert_chats(&[chat("apricot", "group", true)])
+                .unwrap();
+            app.update(cx, |state, cx| {
+                state.selection = None;
+                state.reload_sidebar(cx);
+            })
+        });
+        assert_eq!(drawn(cx), "apple apricot");
+        change!(view, view.chat_filter.text = "apr".into());
+        assert_eq!(drawn(cx), "apricot");
+        let section = sidebar.read_with(cx, |view, _| view.section_ids.borrow()[0].clone());
+        cx.update(|_, cx| app.update(cx, |state, cx| state.toggle_collapsed(&section, cx)));
+        assert_eq!(drawn(cx), "");
+        cx.update(|_, cx| app.update(cx, |state, cx| state.toggle_collapsed(&section, cx)));
+        change!(view, view.chat_filter.clear());
+        assert_eq!(drawn(cx), "apple apricot banana cherry");
+
+        // The mentions come from the activity feed, not from the state of the chats.
+        change!(view, view.chat_filter.toggle(ChatFilterPill::Mentions));
+        assert_eq!(drawn(cx), "");
+        let mut mention = teams_core::ActivityItem {
+            message_id: "1".into(),
+            activity_type: "mentionInChat".into(),
+            source_thread_id: "banana".into(),
+            timestamp_ms: 1,
+            version_ms: 1,
+            ..Default::default()
+        };
+        for (read, list) in [(false, "banana"), (true, "")] {
+            mention.read_flag = read;
+            let snapshot = teams_core::ActivitySnapshot {
+                items: vec![mention.clone()],
+                ..Default::default()
+            };
+            let feed = serde_json::to_string(&snapshot).unwrap();
+            store.set_meta("activity_feed", &feed).unwrap();
+            cx.update(|_, cx| app.update(cx, |_, cx| cx.emit(AppEvent::Activity)));
+            assert_eq!(drawn(cx), list);
+        }
+        change!(view, view.chat_filter.clear());
+
+        // `drawn` compares the time labels too.
+        for locale in ["de-DE", "en-US"] {
+            app_base::format::set_date_locale(Some(locale));
+            assert_eq!(drawn(cx), "apple apricot banana cherry");
+        }
+        app_base::format::set_date_style(None);
     }
 }
