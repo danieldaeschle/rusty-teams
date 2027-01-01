@@ -56,6 +56,11 @@ impl FailedEdits {
         }
     }
 
+    /// False once the edit was sent or given up, or is open in another box.
+    pub fn is_current(&self, number: u64) -> bool {
+        self.edits.iter().any(|edit| edit.number == number)
+    }
+
     pub fn change(&mut self, number: u64, outgoing: Outgoing) {
         if let Some(edit) = self.edits.iter_mut().find(|edit| edit.number == number) {
             edit.outgoing = outgoing;
@@ -118,7 +123,7 @@ impl AppState {
         Some((edit.number, edit.outgoing.clone()))
     }
 
-    /// An edit ends with its message. One of a sent message without any text has nothing to keep.
+    /// An edit ends with its message. One of a sent message without any content cannot be sent.
     fn waits(&self, edit: &FailedEdit) -> bool {
         let id = &edit.message_id;
         if edit.sending {
@@ -129,7 +134,9 @@ impl AppState {
         }
         let stored = (self.store).messages_by_id(&edit.conversation_id, std::slice::from_ref(id));
         let deleted = stored.is_ok_and(|found| found.get(id).is_some_and(|found| found.deleted));
-        !deleted && !(edit.outgoing.draft.is_blank() && !edit.outgoing.has_attachments())
+        let outgoing = &edit.outgoing;
+        let keeps_files = (outgoing.edit.as_ref()).is_some_and(|edit| edit.kept.files);
+        !deleted && (keeps_files || !outgoing.draft.is_blank() || outgoing.has_attachments())
     }
 }
 
@@ -197,9 +204,12 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_without_text_does_not_wait() {
-        let mut state = state();
-        (state.failed_edits).keep("chat", None, edit(""), false);
-        assert_eq!(take_up(&mut state, "chat", None), None);
+    fn an_edit_without_text_waits_only_when_the_message_keeps_a_file() {
+        for keeps_file in [false, true] {
+            let (mut state, mut edit) = (state(), edit(""));
+            edit.edit.as_mut().unwrap().kept.files = keeps_file;
+            (state.failed_edits).keep("chat", None, edit, false);
+            assert_eq!(take_up(&mut state, "chat", None).is_some(), keeps_file);
+        }
     }
 }

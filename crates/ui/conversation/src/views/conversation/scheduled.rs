@@ -11,7 +11,7 @@ use crate::notice::{short_error, truncated};
 use crate::rows::{Delivery, MessageRow, ScheduledState};
 use crate::runtime;
 use crate::scheduled_rows::{
-    draft_id_of, draft_key, scheduled_feed_rows, scheduled_outgoing, scheduled_rows,
+    draft_id_of, draft_key, scheduled_feed_rows, scheduled_key, scheduled_outgoing, scheduled_rows,
 };
 use crate::views::composer::{Composer, EditPreview, Outgoing, ReplyPreview};
 
@@ -584,12 +584,13 @@ impl ConversationView {
     ) {
         // A text is kept with the other edits.
         if !matches!(action, ScheduledAction::Update(_)) {
+            let draft_id = draft_id.clone();
             self.scheduled_failure = Some(ScheduledFailure { draft_id, action });
         }
         self.rebuild(false, cx);
         let failed = Delivery::Scheduled(ScheduledState::ChangeFailed);
-        let rows = self.scheduled_rows(None, cx);
-        if rows.iter().any(|row| row.delivery == failed) {
+        let (rows, key) = (self.scheduled_rows(None, cx), scheduled_key(&draft_id));
+        if (rows.iter()).any(|row| row.key == key && row.delivery == failed) {
             self.say(crate::i18n::tr("message_row.scheduled_change_failed"), cx);
         }
     }

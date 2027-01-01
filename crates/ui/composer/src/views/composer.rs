@@ -1582,7 +1582,6 @@ impl Composer {
     }
 
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
-        self.failed_edit = None;
         if self.editing.is_none() {
             self.save_draft_now(cx);
             let image_ids = self.live_image_ids(cx);
@@ -1590,6 +1589,7 @@ impl Composer {
             self.draft_before_edit = Some((self.compose(cx), image_ids, loading));
         }
         self.restore(&draft, window, cx);
+        self.failed_edit = None;
         if draft.edit.as_ref().is_some_and(|edit| edit.post) {
             self.begin_post_edit(draft.subject.as_deref(), window, cx);
         }
@@ -1610,7 +1610,10 @@ impl Composer {
 
     /// The user gives the edit up, also one that Teams did not take.
     pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((number, _)) = self.failed_edit.take() {
+        let failed = &self.app.read(cx).failed_edits;
+        if let Some((number, _)) =
+            (self.failed_edit).take_if(|(number, _)| failed.is_current(*number))
+        {
             self.app.update(cx, |state, cx| {
                 state.failed_edits.settle(number, false);
                 cx.emit(AppEvent::Scheduled);
@@ -1629,12 +1632,17 @@ impl Composer {
 
     /// What was changed in an edit that Teams did not take is kept with it.
     pub fn keep_failed_edit(&mut self, cx: &mut Context<Self>) {
-        if self.editing.is_none() || self.failed_edit.is_none() || self.is_empty(cx) {
+        let keeps_files = (self.editing.as_ref()).is_some_and(|edit| edit.kept.files);
+        if self.editing.is_none()
+            || self.failed_edit.is_none()
+            || self.is_empty(cx) && !keeps_files && !self.edits_scheduled_files(cx)
+        {
             return;
         }
         let edit = self.compose(cx);
         if let Some((number, known)) = &mut self.failed_edit
             && *known != edit
+            && self.app.read(cx).failed_edits.is_current(*number)
         {
             let number = *number;
             known.clone_from(&edit);
