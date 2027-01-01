@@ -418,8 +418,7 @@ impl RecordedNameForm {
         }
     }
 
-    /// Nobody would hear it again when the dialog closes now. While it is saved, that can still
-    /// fail.
+    /// Nobody would hear it again when the dialog closes now.
     fn is_unsaved(&self) -> bool {
         match &self.step {
             Step::Recording(recording, before) => {
@@ -431,7 +430,11 @@ impl RecordedNameForm {
     }
 
     /// Asks first when a recording would be lost. The microphone does not wait for the answer.
+    /// What is being saved cannot be taken back, so the dialog waits for it.
     fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.saving {
+            return false;
+        }
         if !self.is_unsaved() {
             return true;
         }
@@ -631,6 +634,7 @@ pub(super) fn open_recorded_name_form(
                 Button::new("recorded-name-cancel")
                     .debug_selector(|| "recorded-name-cancel".into())
                     .label(tr("common.cancel"))
+                    .disabled(shown.saving)
                     .on_click(move |_, window, cx| {
                         if cancelled.update(cx, |form, cx| form.may_close(window, cx)) {
                             window.close_dialog(cx);
