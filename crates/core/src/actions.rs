@@ -1,3 +1,4 @@
+use chatsvc::message_report::ReportReason;
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::{ChatApp, ConversationRef, bot_guid, read_horizon};
 use chrono::{DateTime, Duration, Utc};
@@ -1575,6 +1576,19 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.decide_policy(&target, case, decision).await?;
         let _ = self.refresh_message(conversation_id, message_id).await;
         Ok(())
+    }
+
+    pub async fn report_message(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        reason: ReportReason,
+        explanation: &str,
+    ) -> Result<()> {
+        let target = self.message_target(conversation_id, message_id)?;
+        self.remote
+            .report_message(&target, reason, explanation)
+            .await
     }
 
     pub async fn soft_delete_message(&self, conversation_id: &str, message_id: &str) -> Result<()> {

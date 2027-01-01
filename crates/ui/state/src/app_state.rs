@@ -613,6 +613,8 @@ pub struct AppState {
     pub allow_priority_messages: bool,
     pub allow_video_messages: bool,
     pub may_block_colleagues: bool,
+    /// Without an engine, in the demo, everything can be reported.
+    pub(crate) reports: chatsvc::message_report::ReportRights,
     pub allow_immersive_reader: bool,
     pub(crate) allow_channel_email: bool,
     pub(crate) suggests_replies: bool,
@@ -1223,6 +1225,10 @@ impl AppState {
             allow_priority_messages: true,
             allow_video_messages: false,
             may_block_colleagues: false,
+            reports: match mode.demo {
+                true => chatsvc::message_report::ReportRights::all(),
+                false => Default::default(),
+            },
             allow_immersive_reader: true,
             allow_channel_email: false,
             suggests_replies: false,
