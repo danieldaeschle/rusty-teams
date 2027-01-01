@@ -2492,6 +2492,7 @@ conversation:
     refresh_failed: "無法重新整理：%{error}"
     schedule_failed: "無法排程：%{error}"
     schedule_post_subject: "目前尚未支援排程含有主旨的貼文"
+    schedule_announcement: "目前尚未支援排程公告"
     scheduled_edit_lost: "已無法變更此排程訊息：您的文字已還原至撰寫方塊"
     seen: "已讀"
     send_failed: "無法傳送訊息。"

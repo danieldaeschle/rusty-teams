@@ -3,6 +3,7 @@ use chatsvc::{ConversationRef, ScheduledDraft};
 use chrono::{DateTime, Utc};
 use graph::OutgoingCard;
 use graph::{FileReference, HostedImage};
+use serde_json::Value;
 use store::MessageImportance;
 
 use crate::actions::{RecoveredChat, is_meeting_thread};
@@ -61,6 +62,32 @@ pub fn scheduled_pictures(html: &str) -> String {
                 .then(|| format!("<p>{tag}</p>"))
         })
         .collect()
+}
+
+/// Puts back what an edit in the compose box cannot hold, so that the changed message does not
+/// lose it: a message scheduled elsewhere can have a subject, a headline or an importance.
+pub fn keep_scheduled_extras(draft: &ScheduledDraft, html: &mut String, properties: &mut Value) {
+    const KEPT: [&str; 6] = [
+        "subject",
+        "title",
+        "importance",
+        "files",
+        "cards",
+        REPLY_PERMISSION,
+    ];
+    html.push_str(&scheduled_pictures(&draft.html));
+    let stored = |name: &str| (draft.properties.get(name)).filter(|value| !value.is_null());
+    for name in KEPT {
+        if let Some(value) = stored(name) {
+            properties[name] = value.clone();
+        }
+    }
+    if let Some(links) = stored("links") {
+        properties["links"] = chatsvc::links_in(links, html);
+    }
+    if let Some(cards) = stored("cards") {
+        html.push_str(&stored_card_marks(cards));
+    }
 }
 
 impl<R: Remote> SyncEngine<R> {
@@ -168,7 +195,7 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
-    /// Its files and pictures stay: an edit cannot change them.
+    /// Only the text, the mentions and the quotes change, see `keep_scheduled_extras`.
     pub async fn update_scheduled_with_quotes(
         &self,
         draft: &ScheduledDraft,
@@ -204,17 +231,7 @@ impl<R: Remote> SyncEngine<R> {
                 &draft.html,
             )
             .await?;
-        content.html.push_str(&scheduled_pictures(&draft.html));
-        if let Some(files) = draft.properties.get("files") {
-            content.properties["files"] = files.clone();
-        }
-        if let Some(permission) = draft.properties.get(REPLY_PERMISSION) {
-            content.properties[REPLY_PERMISSION] = permission.clone();
-        }
-        if let Some(cards) = draft.properties.get("cards") {
-            content.html.push_str(&stored_card_marks(cards));
-            content.properties["cards"] = cards.clone();
-        }
+        keep_scheduled_extras(draft, &mut content.html, &mut content.properties);
         let display_name = self.display_name().await?;
         self.remote
             .update_scheduled(draft, &content.html, &content.properties, &display_name)

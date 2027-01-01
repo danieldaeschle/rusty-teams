@@ -2492,6 +2492,7 @@ conversation:
     refresh_failed: "Не удалось обновить: %{error}"
     schedule_failed: "Не удалось отложить: %{error}"
     schedule_post_subject: "Пока нельзя отложить публикацию с темой"
+    schedule_announcement: "Пока нельзя отложить объявление"
     scheduled_edit_lost: "Это отложенное сообщение уже нельзя изменить: ваш текст вернулся в поле ввода"
     seen: "Просмотрено"
     send_failed: "Не удалось отправить сообщение."

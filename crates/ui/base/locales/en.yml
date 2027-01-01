@@ -2492,6 +2492,7 @@ conversation:
     refresh_failed: "Could not refresh: %{error}"
     schedule_failed: "Couldn't schedule: %{error}"
     schedule_post_subject: "Can't schedule a post with a subject yet"
+    schedule_announcement: "Can't schedule an announcement yet"
     scheduled_edit_lost: "This scheduled message can no longer be changed: your text is back in the composer"
     seen: "Seen"
     send_failed: "Couldn't send the message."

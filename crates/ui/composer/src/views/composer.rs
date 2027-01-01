@@ -351,6 +351,8 @@ pub struct Composer {
     /// The uploaded files of that message, by tray item. Teams may already point at them, so
     /// nothing here deletes them until the request has failed.
     scheduled_files: Vec<(u64, teams_core::UploadedFile)>,
+    /// The importance the message had: it goes back when the message is not scheduled.
+    scheduled_importance: store::MessageImportance,
     scheduling_for: Option<String>,
     scheduling_thread: Option<String>,
     drawn_suggestion: send_suggestion::DrawnSuggestion,
@@ -555,6 +557,7 @@ impl Composer {
             unsent_voice: HashMap::new(),
             scheduling: None,
             scheduled_files: Vec::new(),
+            scheduled_importance: store::MessageImportance::Normal,
             scheduling_for: None,
             scheduling_thread: None,
             drawn_suggestion: Default::default(),

@@ -2492,6 +2492,7 @@ conversation:
     refresh_failed: "Nepodarilo sa obnoviť: %{error}"
     schedule_failed: "Nepodarilo sa naplánovať: %{error}"
     schedule_post_subject: "Príspevok s predmetom zatiaľ nemožno naplánovať"
+    schedule_announcement: "Oznámenie zatiaľ nemožno naplánovať"
     scheduled_edit_lost: "Túto naplánovanú správu už nemožno zmeniť: text je späť v editore správy"
     seen: "Zobrazené"
     send_failed: "Správu sa nepodarilo odoslať."

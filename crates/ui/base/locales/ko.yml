@@ -2492,6 +2492,7 @@ conversation:
     refresh_failed: "새로 고치지 못했습니다: %{error}"
     schedule_failed: "예약하지 못했습니다: %{error}"
     schedule_post_subject: "제목이 있는 게시물은 아직 예약할 수 없습니다"
+    schedule_announcement: "알림은 아직 예약할 수 없습니다"
     scheduled_edit_lost: "이 예약된 메시지는 더 이상 변경할 수 없습니다: 입력한 텍스트를 작성 상자로 되돌렸습니다"
     seen: "표시됨"
     send_failed: "메시지를 보내지 못했습니다."

@@ -241,8 +241,15 @@ impl ConversationView {
         let Some(conversation_id) = self.conversation_id() else {
             return;
         };
-        if !inline_reply && self.in_feed() && self.has_subject(cx) {
-            self.notice = Some(crate::i18n::tr("conversation.notice.schedule_post_subject"));
+        let blocked = if inline_reply || !self.in_feed() {
+            None
+        } else if outgoing.banner.is_some() {
+            Some("conversation.notice.schedule_announcement")
+        } else {
+            (self.has_subject(cx)).then_some("conversation.notice.schedule_post_subject")
+        };
+        if let Some(reason) = blocked {
+            self.notice = Some(crate::i18n::tr(reason));
             composer.update(cx, |composer, cx| composer.fail_schedule(cx));
             cx.notify();
             return;
@@ -575,10 +582,7 @@ impl ConversationView {
                 replies,
             } => {
                 let (mut html, mut properties) = demo_content(html, mentions, replies, &[]);
-                html.push_str(&teams_core::scheduled_pictures(&draft.html));
-                if let Some(files) = draft.properties.get("files") {
-                    properties["files"] = files.clone();
-                }
+                teams_core::keep_scheduled_extras(draft, &mut html, &mut properties);
                 let updated = ScheduledDraft {
                     html,
                     properties,

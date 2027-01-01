@@ -42,7 +42,7 @@ impl Composer {
             .urgent_availability(conversation_id, self.editing.is_some())
     }
 
-    /// Teams sends scheduled messages as Standard, and drops Urgent where it is no longer offered.
+    /// This app schedules messages as Standard. As in Teams, it drops Urgent where it is no longer offered.
     /// A sent message keeps what it has.
     pub(super) fn sendable_importance(&self, cx: &App) -> MessageImportance {
         match &self.editing {

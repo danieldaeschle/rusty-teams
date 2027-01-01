@@ -1220,6 +1220,7 @@ conversation:
   suggested_file: "Een bestand delen"
   notice:
     message_too_large: "Bericht is te groot voor verzending."
+    schedule_announcement: "Een aankondiging kan nog niet worden gepland"
 chat_pop_out:
   close_again: "Het bestand, spraakbericht, de bewerking of het antwoord in dit venster is nog niet verstuurd. Sluit het venster nog een keer om dit te verwijderen."
   new_window: "Openen in nieuw venster"

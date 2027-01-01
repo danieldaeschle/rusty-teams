@@ -254,7 +254,8 @@ impl Composer {
         }
         let suggested = self.suggested_send_time(cx).filter(|time| *time != at);
         self.put_suggestion_away(suggested, cx);
-        self.importance = store::MessageImportance::Normal;
+        self.scheduled_importance =
+            std::mem::replace(&mut self.importance, store::MessageImportance::Normal);
         // As in Teams, a time takes back "thread and channel".
         self.share_in_main = false;
         let outgoing = self.compose(cx);
@@ -336,6 +337,28 @@ impl Composer {
         self.scheduling = None;
         let files = std::mem::take(&mut self.scheduled_files);
         self.tray.take_back_files(files);
+        let importance = std::mem::replace(
+            &mut self.scheduled_importance,
+            store::MessageImportance::Normal,
+        );
+        let thread_root = self.scheduling_thread.take();
+        // Another chat can be open by now, and the user can have chosen again meanwhile.
+        let same_place = (self.scheduling_for.as_deref())
+            .is_some_and(|chat_id| self.is_in(chat_id, thread_root.as_deref()));
+        let current = match &mut self.draft_before_edit {
+            // The box shows a sent message that is being edited, the draft waits.
+            Some((draft, ..)) => &mut draft.importance,
+            None => &mut self.importance,
+        };
+        if same_place
+            && *current == store::MessageImportance::Normal
+            && importance != store::MessageImportance::Normal
+        {
+            *current = importance;
+            if self.draft_before_edit.is_none() {
+                self.schedule_draft_save(cx);
+            }
+        }
         cx.notify();
     }
 

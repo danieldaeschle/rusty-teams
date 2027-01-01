@@ -2171,6 +2171,7 @@ conversation:
     refresh_failed: "更新できませんでした: %{error}"
     schedule_failed: "スケジュールを設定できませんでした: %{error}"
     schedule_post_subject: "件名付きの投稿はまだスケジュール設定できません"
+    schedule_announcement: "アナウンスはまだスケジュール設定できません"
     scheduled_edit_lost: "このスケジュール済みメッセージは変更できなくなりました: テキストは作成ボックスに戻されています"
     seen: "既読"
     send_failed: "メッセージを送信できませんでした。"

@@ -2492,6 +2492,7 @@ conversation:
     refresh_failed: "Nie udało się odświeżyć: %{error}"
     schedule_failed: "Nie udało się zaplanować: %{error}"
     schedule_post_subject: "Nie można jeszcze zaplanować wpisu z tematem"
+    schedule_announcement: "Nie można jeszcze zaplanować ogłoszenia"
     scheduled_edit_lost: "Tej zaplanowanej wiadomości nie można już zmienić: tekst wrócił do pola wiadomości"
     seen: "Wyświetlono"
     send_failed: "Nie udało się wysłać wiadomości."
