@@ -1197,6 +1197,7 @@ calls:
     err_no_email: "%{name} için e-posta adresi bulunamadı."
     err_ics_delete: Salt okunur ICS abonelikleri etkinlik silemez
     err_ics_rsvp: Salt okunur ICS abonelikleri yanıt veremez
+    err_caldav_series: "Hiçbir şey değiştirilmedi: Bu serinin tarihleri burada güvenilir biçimde okunamıyor. Bu toplantı için başka bir takvim uygulaması kullanın."
     err_other_outlook_delete: Salt okunur Outlook takvimleri etkinlik silemez
     err_other_outlook_rsvp: Salt okunur Outlook takvimleri yanıt veremez
     err_cancelled: İstek iptal edildi.

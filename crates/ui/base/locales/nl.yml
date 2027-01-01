@@ -651,6 +651,7 @@ calls:
     new_title: Nieuwe vergadering
     title_label: Titel
     title_placeholder: Een titel toevoegen
+    err_caldav_series: "Er is niets gewijzigd: de datums van deze reeks kunnen hier niet betrouwbaar worden gelezen. Gebruik een andere agenda-app voor deze vergadering."
     people: Personen
     date: Datum
     time: Tijd

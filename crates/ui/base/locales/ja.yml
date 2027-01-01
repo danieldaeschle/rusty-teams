@@ -1040,6 +1040,7 @@ calls:
     err_no_email: "%{name} のメール アドレスが見つかりません。"
     err_ics_delete: "読み取り専用の ICS サブスクリプションではイベントを削除できません"
     err_ics_rsvp: "読み取り専用の ICS サブスクリプションでは出欠を返信できません"
+    err_caldav_series: "何も変更されていません。この定期的な予定の日付をここでは正しく読み取れません。この会議には別の予定表アプリを使用してください。"
     err_other_outlook_delete: "読み取り専用の Outlook 予定表ではイベントを削除できません"
     err_other_outlook_rsvp: "読み取り専用の Outlook 予定表では出欠を返信できません"
     err_cancelled: "リクエストはキャンセルされました。"

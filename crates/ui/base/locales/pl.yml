@@ -1197,6 +1197,7 @@ calls:
     err_no_email: "Nie znaleziono adresu e-mail dla: %{name}."
     err_ics_delete: "Subskrypcje ICS tylko do odczytu nie mogą usuwać wydarzeń"
     err_ics_rsvp: "Subskrypcje ICS tylko do odczytu nie mogą odpowiadać na zaproszenia"
+    err_caldav_series: "Nic nie zmieniono: dat tej serii nie można tu wiarygodnie odczytać. Użyj innej aplikacji kalendarza dla tego spotkania."
     err_other_outlook_delete: "Kalendarze Outlook tylko do odczytu nie mogą usuwać wydarzeń"
     err_other_outlook_rsvp: "Kalendarze Outlook tylko do odczytu nie mogą odpowiadać na zaproszenia"
     err_cancelled: "Żądanie zostało anulowane."

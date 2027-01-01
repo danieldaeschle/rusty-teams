@@ -28,6 +28,7 @@ use teams_core::{CalendarBodyPart, ImageRef};
 
 use crate::app_state::{AppEvent, AppState};
 use crate::call::week_grid::{all_day_dates, is_effective_all_day};
+use crate::events::answerable_series;
 use crate::i18n::{tr, tr_args};
 use crate::theme::{self, ElevatedSurface as _};
 use crate::views::avatar::person_avatar;
@@ -815,7 +816,7 @@ impl EventPeek {
             (rsvp.clone(), rsvp)
         };
         let series = self.event.series;
-        let has_master = self.event.series_master_id.is_some();
+        let has_master = answerable_series(&self.event).is_some();
         // The card has no "Email organizer" box, so its menu shows that setting.
         let send_response = (!self.expanded).then(|| self.calendar.read(cx).rsvp_send_response);
         let peek = cx.entity();

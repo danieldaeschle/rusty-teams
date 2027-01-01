@@ -81,6 +81,7 @@ pub fn describe_chatsvc(error: &chatsvc::Error) -> String {
         Error::AccessDenied => tr("errors.chatsvc.access_denied"),
         Error::Decode(detail) => with_error("errors.chatsvc.decode", detail),
         Error::NoAgentEntitlement => tr("errors.core.no_agent_entitlement"),
+        Error::UnreadableSeries => tr("calls.meeting.err_caldav_series"),
     }
 }
 

@@ -1193,6 +1193,7 @@ calls:
     err_no_email: "Nenhum endereço de email encontrado para %{name}."
     err_ics_delete: "Não é possível excluir eventos em assinaturas ICS somente leitura"
     err_ics_rsvp: "Não é possível responder a convites em assinaturas ICS somente leitura"
+    err_caldav_series: "Nada foi alterado: as datas desta série não podem ser lidas aqui de forma confiável. Use outro aplicativo de calendário para esta reunião."
     err_other_outlook_delete: "Não é possível excluir eventos em calendários do Outlook somente leitura"
     err_other_outlook_rsvp: "Não é possível responder a convites em calendários do Outlook somente leitura"
     err_cancelled: "A solicitação foi cancelada."

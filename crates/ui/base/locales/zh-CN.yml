@@ -1197,6 +1197,7 @@ calls:
     err_no_email: "找不到 %{name} 的电子邮件地址。"
     err_ics_delete: "无法删除只读 ICS 订阅中的事件"
     err_ics_rsvp: "无法在只读 ICS 订阅中答复邀请"
+    err_caldav_series: "未做任何更改：此处无法可靠读取该系列的日期。请使用其他日历应用处理此会议。"
     err_other_outlook_delete: "无法删除只读 Outlook 日历中的事件"
     err_other_outlook_rsvp: "无法在只读 Outlook 日历中答复邀请"
     err_cancelled: "已取消请求。"

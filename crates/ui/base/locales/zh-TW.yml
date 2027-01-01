@@ -1197,6 +1197,7 @@ calls:
     err_no_email: "找不到 %{name} 的電子郵件地址。"
     err_ics_delete: "唯讀的 ICS 訂閱無法刪除活動"
     err_ics_rsvp: "唯讀的 ICS 訂閱無法回覆邀請"
+    err_caldav_series: "未變更任何內容：此處無法可靠讀取這個週期性事件的日期。請使用其他行事曆應用程式處理此會議。"
     err_other_outlook_delete: "唯讀的 Outlook 行事曆無法刪除活動"
     err_other_outlook_rsvp: "唯讀的 Outlook 行事曆無法回覆邀請"
     err_cancelled: "要求已取消。"

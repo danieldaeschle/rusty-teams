@@ -101,7 +101,8 @@ pub use app_bar::{AppBarClient, PersonalApp, PinnedApp};
 pub use bot_profiles::{BotProfile, BotProfiles, parse_bot_profiles};
 pub use caldav::{
     CalDavClient, CalDavEvent, ListedCalendar, discover as discover_caldav, href_from_object_id,
-    new_event_uid, object_id_for, partstat_for_reply,
+    new_event_uid, object_id_for, occurrence_from_object_id, partstat_for_reply,
+    series_from_object_id,
 };
 pub use calendar::{
     Attendee, AttendeeResponseCounts, BusyTime, Calendar, CalendarEvent, CalendarSource,
@@ -151,8 +152,8 @@ pub use google_calendar::{
     wait_for_code,
 };
 pub use ical::{
-    CalDavEventDraft, ExpansionBudget, build_vevent, exclude_occurrence_from_ics, expand_events,
-    parse_calendar, teams_join_url,
+    AnswerFor, CalDavEventDraft, ExpansionBudget, build_vevent, exclude_occurrence_from_ics,
+    expand_events, parse_calendar, teams_join_url,
 };
 pub use language_settings::{
     LanguageSettings, LanguageSettingsClient, TranslationBehavior, authoring_patch, behavior_patch,

@@ -1189,6 +1189,7 @@ calls:
     err_no_email: "Aucune adresse e-mail trouvée pour %{name}."
     err_ics_delete: "Les abonnements ICS en lecture seule ne permettent pas de supprimer des événements"
     err_ics_rsvp: "Les abonnements ICS en lecture seule ne permettent pas de répondre aux invitations"
+    err_caldav_series: "Rien n’a été modifié : les dates de cette série ne peuvent pas être lues de façon fiable ici. Utilisez une autre application de calendrier pour cette réunion."
     err_other_outlook_delete: "Impossible de supprimer des événements dans les calendriers Outlook en lecture seule"
     err_other_outlook_rsvp: "Impossible de répondre aux invitations dans les calendriers Outlook en lecture seule"
     err_cancelled: "La requête a été annulée."

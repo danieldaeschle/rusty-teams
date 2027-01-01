@@ -10,7 +10,22 @@ pub fn resolve_tzid(tzid: &str) -> Option<Tz> {
     if let Ok(tz) = trimmed.parse::<Tz>() {
         return Some(tz);
     }
-    windows_to_iana(trimmed).and_then(|iana| iana.parse().ok())
+    windows_to_iana(trimmed)
+        .and_then(|iana| iana.parse().ok())
+        .or_else(|| zone_at_the_end(trimmed))
+}
+
+/// The zone of a path such as `/freeassociation.sourceforge.net/Europe/Berlin`: RFC 5545 3.2.19
+/// starts a globally unique id with a slash, and programs put the usual name at its end.
+fn zone_at_the_end(path: &str) -> Option<Tz> {
+    let mut rest = path.strip_prefix('/')?;
+    while let Some((_, name)) = rest.split_once('/') {
+        if let Ok(tz) = name.parse() {
+            return Some(tz);
+        }
+        rest = name;
+    }
+    None
 }
 
 /// Windows zone names, as Outlook writes them, and the place CLDR gives for each.
@@ -296,6 +311,29 @@ mod tests {
         };
         assert_eq!(label(1), "(UTC+01:00) Berlin");
         assert_eq!(label(7), "(UTC+02:00) Berlin");
+    }
+
+    #[test]
+    fn a_path_ends_with_its_zone() {
+        for (tzid, zone) in [
+            (
+                "/freeassociation.sourceforge.net/Europe/Berlin",
+                "Europe/Berlin",
+            ),
+            (
+                "/mozilla.org/20050126_1/America/Argentina/Buenos_Aires",
+                "America/Argentina/Buenos_Aires",
+            ),
+        ] {
+            assert_eq!(resolve_tzid(tzid).map(|tz| tz.name()), Some(zone));
+        }
+        for unknown in [
+            "/example.org/Customized Time Zone",
+            "Customized Time Zone",
+            "(UTC+01:00) Amsterdam, Berlin, Bern, Rome, Stockholm, Vienna",
+        ] {
+            assert_eq!(resolve_tzid(unknown), None);
+        }
     }
 
     #[test]
