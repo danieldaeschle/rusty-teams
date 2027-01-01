@@ -90,6 +90,7 @@ pub struct MessageMenu {
     pub followed: bool,
     pub edit: Option<Action>,
     pub delete: Option<Action>,
+    pub report: Option<Action>,
     pub mark_unread: Option<Action>,
     pub refresh_card: Option<Action>,
     pub read_by: Option<ReadBy>,
@@ -310,6 +311,7 @@ pub struct MenuActions {
     followed: bool,
     edit: Option<Action>,
     delete: Option<Action>,
+    report: Option<Action>,
     mark_unread: Option<Action>,
     refresh_card: Option<Action>,
     read_by: Option<ReadBy>,
@@ -343,6 +345,7 @@ impl MenuActions {
             followed: menu.followed,
             edit: menu.edit.clone(),
             delete: menu.delete.clone(),
+            report: menu.report.clone(),
             mark_unread: menu.mark_unread.clone(),
             refresh_card: menu.refresh_card.clone(),
             read_by: menu.read_by.clone(),
@@ -582,6 +585,9 @@ impl MenuActions {
                 cx,
                 move |submenu, _, _| entries.iter().cloned().fold(submenu, app_action),
             );
+        }
+        if let Some(report) = self.report.clone() {
+            popup = popup.item(item(tr("message_menu.report"), IconName::Flag, report));
         }
         if let Some(delete) = self.delete.clone() {
             popup = popup

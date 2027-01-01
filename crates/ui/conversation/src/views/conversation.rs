@@ -2662,6 +2662,8 @@ impl ConversationView {
                     this.ask_to_delete(key, window, cx);
                 })
             }),
+            report: (!state.report_reasons(message, in_chat).is_empty())
+                .then(|| action(|this, key, window, cx| this.report_message(key, window, cx))),
             mark_unread: (in_chat && !own)
                 .then(|| action(|this, key, _, cx| this.mark_unread_from(key, cx))),
             refresh_card,
