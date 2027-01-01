@@ -829,6 +829,7 @@ calls:
   confirm:
     end_title: "Voulez-vous mettre fin à la réunion ?"
     end_detail: "Vous mettrez fin à la réunion pour tout le monde."
+    start_title: "Démarrer la réunion pour tout le monde ?"
     mute_title: "Désactiver tous les micros ?"
     mute_detail: "Cette opération va désactiver le son de tous les participants à la réunion, sauf vous."
     lower_title: "Baisser toutes les mains ?"
@@ -920,6 +921,7 @@ calls:
     remove_participant_failed: Impossible de retirer cette personne
     mute_participant_failed: Impossible de couper le son de cette personne
     rename_failed: "Nous n’avons pas pu mettre à jour le nom complet"
+    start_meeting_failed: "Impossible de démarrer la réunion. Attendez et réessayez plus tard ou demandez à un autre présentateur ou organisateur de démarrer la réunion pour vous."
     muted_by_someone: "Votre micro a été désactivé. Quelqu’un dans la réunion a désactivé votre micro."
     speaking_while_muted: "Votre micro est désactivé."
     unmute: "Activer le son"
@@ -1096,6 +1098,9 @@ calls:
     you_spoke: "Nous avons détecté que vous avez parlé."
     keep_hand: "La garder en l’air"
     five_minutes_left: "Il reste 5 minutes à votre réunion."
+    green_room: "Démarrez la réunion dès que vous êtes prêt."
+    start_meeting: "Commencer la réunion"
+    starting_meeting: "Démarrage de la réunion"
     spotlighted: "Vous êtes mis(e) en évidence. Votre vidéo est mise en surbrillance pour tous les participants à la réunion."
     no_longer_spotlighted: "Vous n'êtes plus mis(e) en évidence"
     hand_position: "Main %{position}"
@@ -1451,7 +1456,7 @@ calls:
     co_organizers: "Co-organisateurs"
     green_room: "Activer la salle verte"
     green_room_needs_presenters: "Réglez d’abord « Qui peut présenter » sur « Moi uniquement », ou sur des personnes spécifiques dans Teams."
-    green_room_start: "Les participants attendent qu’un présentateur démarre la réunion. Pour l’instant, c’est possible uniquement dans Teams sur un ordinateur. Un changement pendant la réunion compte à partir du prochain démarrage."
+    green_room_start: "Les participants attendent qu’un présentateur démarre la réunion. Un changement pendant la réunion compte à partir du prochain démarrage."
     interpretation: "Activer l’interprétation de langue"
     interpreters: "Interprètes"
     interpreters_need_people: "Pour affecter des interprètes, ajoutez d’abord des participants à la réunion."

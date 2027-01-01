@@ -11,6 +11,7 @@ use crate::i18n::tr;
 /// What Teams asks about first, because it changes the meeting for everybody.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MeetingAction {
+    Start,
     End,
     MuteAll,
     LowerHands,
@@ -24,6 +25,11 @@ pub enum MeetingAction {
 impl MeetingAction {
     fn keys(&self) -> (&'static str, Option<&'static str>, &'static str) {
         match self {
+            Self::Start => (
+                "calls.confirm.start_title",
+                None,
+                "calls.chrome.start_meeting",
+            ),
             Self::End => (
                 "calls.confirm.end_title",
                 Some("calls.confirm.end_detail"),
@@ -66,6 +72,7 @@ impl MeetingAction {
 
     fn run(self, state: &mut AppState, cx: &mut Context<AppState>) {
         match self {
+            Self::Start => state.start_meeting_for_all(),
             Self::End => state.end_meeting_for_all(cx),
             Self::MuteAll => state.mute_all_call(cx),
             Self::LowerHands => state.lower_all_call_hands(cx),
@@ -137,6 +144,7 @@ mod tests {
         let _lock = locale_test_lock();
         let person = || "8:orgid:a".to_owned();
         for action in [
+            MeetingAction::Start,
             MeetingAction::End,
             MeetingAction::MuteAll,
             MeetingAction::LowerHands,

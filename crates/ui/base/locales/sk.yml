@@ -829,6 +829,7 @@ calls:
   confirm:
     end_title: "Ukončiť schôdzu?"
     end_detail: "Ukončíte schôdzu pre všetkých."
+    start_title: "Začať schôdzu pre všetkých?"
     mute_title: "Stlmiť všetkých?"
     mute_detail: "Týmto sa stlmia všetci účastníci schôdze okrem vás."
     lower_title: "Zrušiť prihlásenie všetkých?"
@@ -920,6 +921,7 @@ calls:
     remove_participant_failed: Túto osobu sa nepodarilo odstrániť
     mute_participant_failed: Túto osobu sa nepodarilo stíšiť
     rename_failed: "Zobrazovaný názov sa nepodarilo aktualizovať"
+    start_meeting_failed: "Nepodarilo sa začať schôdzu. Počkajte a skúste to znova neskôr alebo požiadajte iného prezentujúceho alebo organizátora, aby za vás spustil schôdzu."
     muted_by_someone: "Váš mikrofón bol stlmený. Stlmil vás niekto na schôdzi."
     speaking_while_muted: "Váš mikrofón je stlmený."
     unmute: "Zrušiť stlmenie"
@@ -1096,6 +1098,9 @@ calls:
     you_spoke: "Všimli sme si, že ste hovorili."
     keep_hand: "Hlásiť sa naďalej"
     five_minutes_left: "Zostáva 5 minút schôdze."
+    green_room: "Začnite schôdzu, keď budete pripravení."
+    start_meeting: "Začať schôdzu"
+    starting_meeting: "Začína sa schôdza"
     spotlighted: "Ste v popredí. Vaše video je zvýraznené pre všetkých účastníkov schôdze."
     no_longer_spotlighted: "Už nie ste v popredí"
     hand_position: "Ruka %{position}"
@@ -1451,7 +1456,7 @@ calls:
     co_organizers: "Spoluorganizátori"
     green_room: "Povoliť predsieň"
     green_room_needs_presenters: "Najprv nastavte „Kto môže prezentovať“ na „Iba ja“ alebo v Teams na konkrétnych ľudí."
-    green_room_start: "Účastníci čakajú, kým prezentujúci nezačne schôdzu. Zatiaľ je to možné len v Teams na počítači. Zmena počas schôdze platí od ďalšieho začiatku."
+    green_room_start: "Účastníci čakajú, kým prezentujúci nezačne schôdzu. Zmena počas schôdze platí od ďalšieho začiatku."
     interpretation: "Povoliť tlmočenie jazyka"
     interpreters: "Tlmočníci"
     interpreters_need_people: "Ak chcete priradiť tlmočníkov, najskôr pridajte do schôdze účastníkov."

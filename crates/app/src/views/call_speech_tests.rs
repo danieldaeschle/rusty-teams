@@ -855,6 +855,55 @@ fn each_copy_button_of_the_meeting_info_says_copied(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_presenter_starts_the_meeting_from_the_green_room(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, organized_meeting(), 1700.);
+    let text = "Start the meeting whenever you're ready.";
+    assert!(nodes(&mut window.visual, "Button", "Start meeting").is_empty());
+
+    let mut room = calling::GreenRoom::default();
+    let own = "8:orgid:own";
+    let waiting = serde_json::json!({
+        "meetingCapability": {
+            "stagingRoomEnabled": true,
+            "meetingLiveState": {"phase": "staging", "seqNum": 0},
+        },
+        "participants": {own: {"endpoints": {"here": {
+            "meetingGroupDetails": {"groups": {"greenGroup": [{"id": "green"}]}},
+        }}}},
+    });
+    room.apply(&waiting, own, "here");
+    window.apply(CallUpdate::GreenRoom(room.clone()));
+    assert!(read_texts(&mut window).iter().any(|said| said == text));
+    window.click("Start meeting");
+    assert_eq!(window.commands(), Vec::new(), "Teams asks first");
+    let confirm = window
+        .visual
+        .debug_bounds("meeting-action-confirm")
+        .unwrap();
+    (window.visual).simulate_click(confirm.center(), Modifiers::default());
+    assert_eq!(window.commands(), [CallCommand::StartMeeting]);
+
+    room.start("operation".into(), std::time::Instant::now());
+    window.apply(CallUpdate::GreenRoom(room.clone()));
+    assert_eq!(window.button("Start meeting")["disabled"], true);
+    assert!(
+        read_texts(&mut window)
+            .iter()
+            .any(|said| said == "Starting the meeting")
+    );
+    let live = serde_json::json!({"meetingCapability": {"meetingLiveState": {"phase": "live", "seqNum": 1}}});
+    room.apply(&live, own, "here");
+    window.apply(CallUpdate::GreenRoom(room));
+    let texts = read_texts(&mut window);
+    assert!(
+        !texts
+            .iter()
+            .any(|said| said == text || said == "Starting the meeting")
+    );
+}
+
+#[gpui_kit::test]
 fn the_own_name_can_be_changed_when_the_meeting_allows_it(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let mut call = organized_meeting();

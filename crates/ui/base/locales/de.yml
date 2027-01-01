@@ -829,6 +829,7 @@ calls:
   confirm:
     end_title: "Möchten Sie die Besprechung beenden?"
     end_detail: "Damit beenden Sie die Besprechung für alle Teilnehmer."
+    start_title: "Die Besprechung für alle starten?"
     mute_title: "Alle stummschalten?"
     mute_detail: "Hierdurch werden alle in der Besprechung stummgeschaltet, ausser Ihnen."
     lower_title: "Alle Hände senken?"
@@ -920,6 +921,7 @@ calls:
     remove_participant_failed: Diese Person konnte nicht entfernt werden
     mute_participant_failed: Diese Person konnte nicht stummgeschaltet werden
     rename_failed: "Anzeigename konnte nicht aktualisiert werden"
+    start_meeting_failed: "Die Besprechung kann nicht gestartet werden. Warten Sie, und versuchen Sie es später noch einmal, oder bitten Sie einen anderen Referenten oder Organisator, die Besprechung für Sie zu starten."
     muted_by_someone: "Sie wurden stummgeschaltet. Jemand in der Besprechung hat Sie stummgeschaltet."
     speaking_while_muted: "Ihr Mikrofon ist stummgeschaltet."
     unmute: "Stummschaltung aufheben"
@@ -1096,6 +1098,9 @@ calls:
     you_spoke: "Wir haben bemerkt, dass Sie gesprochen haben."
     keep_hand: "Hochhalten"
     five_minutes_left: "Noch 5 Minuten in Ihrer Besprechung."
+    green_room: "Starten Sie die Besprechung, wenn Sie bereit sind."
+    start_meeting: "Besprechung starten"
+    starting_meeting: "Besprechung wird gestartet"
     spotlighted: "Sie sind im Spotlight. Ihr Video ist für alle Teilnehmer der Besprechung hervorgehoben."
     no_longer_spotlighted: "Sie sind nicht mehr im Spotlight"
     hand_position: "Hand %{position}"
@@ -1451,7 +1456,7 @@ calls:
     co_organizers: "Mitorganisatoren"
     green_room: "Warteraum aktivieren"
     green_room_needs_presenters: "Stellen Sie zuerst «Wer kann präsentieren» auf «Nur ich», oder in Teams auf bestimmte Personen."
-    green_room_start: "Teilnehmende warten, bis ein Referent die Besprechung startet. Das geht vorerst nur in Teams auf einem Computer. Eine Änderung während der Besprechung gilt ab dem nächsten Start."
+    green_room_start: "Teilnehmende warten, bis ein Referent die Besprechung startet. Eine Änderung während der Besprechung gilt ab dem nächsten Start."
     interpretation: "Sprachdolmetschen aktivieren"
     interpreters: "Dolmetschende"
     interpreters_need_people: "Um Dolmetschende zuzuweisen, fügen Sie der Besprechung zuerst Teilnehmende hinzu."

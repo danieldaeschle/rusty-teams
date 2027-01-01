@@ -10,6 +10,7 @@ use gpui_kit::*;
 use super::call_health::dark_text;
 use super::call_organizer::pill;
 use super::call_record::open_captions_settings;
+use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::rename_self::RENAME_LEARN_MORE;
 use super::widgets::symbol;
 use crate::app_state::AppState;
@@ -189,6 +190,32 @@ pub(super) fn spotlight_banner(model: &CallModel) -> Option<AnyElement> {
         .child(banner_text(tr(text)))
         .into_any_element()
     })
+}
+
+pub(super) fn green_room_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {
+    if !model.can_start_meeting() {
+        return None;
+    }
+    let starting = model.green_room.is_starting();
+    let app = app.clone();
+    let start = pill("call-start-meeting", tr("calls.chrome.start_meeting"), true);
+    // It stays while the server answers, so the keyboard does not lose its place.
+    let start = if starting {
+        start.opacity(0.5).on_press_nothing()
+    } else {
+        start.on_press(move |_, window, cx| {
+            confirm_meeting_action(&app, MeetingAction::Start, window, cx);
+        })
+    };
+    let text = if starting {
+        "calls.chrome.starting_meeting"
+    } else {
+        "calls.chrome.green_room"
+    };
+    let banner = call_banner("call-green-room-banner", theme::amber(), dark_text())
+        .child(banner_text(tr(text)).aria_live_polite())
+        .child(banner_buttons().child(start));
+    Some(banner.into_any_element())
 }
 
 pub(super) fn role_banner(model: &CallModel) -> Option<AnyElement> {

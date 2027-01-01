@@ -829,6 +829,7 @@ calls:
   confirm:
     end_title: "Finalizar a reunião?"
     end_detail: "Você encerrará a reunião para todos."
+    start_title: "Iniciar a reunião para todos?"
     mute_title: "Ativar mudo para todos?"
     mute_detail: "Isso ativará o mudo para todas as pessoas na reunião, exceto para você."
     lower_title: "Baixar todas as mãos?"
@@ -920,6 +921,7 @@ calls:
     remove_participant_failed: Não foi possível remover essa pessoa
     mute_participant_failed: Não foi possível silenciar essa pessoa
     rename_failed: "Não foi possível atualizar o nome de exibição"
+    start_meeting_failed: "Não é possível iniciar a reunião. Aguarde e tente novamente mais tarde ou peça a outro apresentador ou organizador para iniciar a reunião para você."
     muted_by_someone: "Seu microfone foi desativado. Alguém na reunião desativou seu microfone."
     speaking_while_muted: "O microfone está com mudo ativado."
     unmute: "Ativar microfone"
@@ -1096,6 +1098,9 @@ calls:
     you_spoke: "Notamos que você falou."
     keep_hand: "Mantenha-a levantada"
     five_minutes_left: "5 minutos restantes na reunião."
+    green_room: "Iniciar a reunião quando estiver pronto."
+    start_meeting: "Iniciar reunião"
+    starting_meeting: "Iniciando a reunião"
     spotlighted: "Você está destacado. Seu vídeo está destacado para todos na reunião."
     no_longer_spotlighted: "Você não está mais destacado"
     hand_position: "Mão %{position}"
@@ -1451,7 +1456,7 @@ calls:
     co_organizers: "Coorganizadores"
     green_room: "Ativar sala de espera"
     green_room_needs_presenters: "Primeiro defina \"Quem pode apresentar\" como \"Somente eu\" ou, no Teams, como pessoas específicas."
-    green_room_start: "Os participantes esperam até que um apresentador inicie a reunião. Por enquanto, isso só é possível no Teams em um computador. Uma alteração durante a reunião vale a partir do próximo início."
+    green_room_start: "Os participantes esperam até que um apresentador inicie a reunião. Uma alteração durante a reunião vale a partir do próximo início."
     interpretation: "Habilitar a interpretação de idiomas"
     interpreters: "Intérpretes"
     interpreters_need_people: "Para atribuir intérpretes, adicione os participantes à reunião primeiro."
