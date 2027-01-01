@@ -648,6 +648,12 @@ rail:
   calendar: Takvim
   calls: Aramalar
   agents: "Aracılar"
+  more_apps: "Diğer uygulamalar"
+  search_apps: "Uygulama arayın"
+  no_apps: "Sonuç bulunamadı"
+  pin_app: "Sabitle"
+  unpin_app: "Sabitlemeyi kaldır"
+  get_more_apps: "Daha fazla uygulama edin"
   other_orgs: "Diğer hesaplardaki ve kuruluşlardaki etkinlikler"
   unread_chats: "Cevapsız sohbet mesajları"
   unread_channels: "Ekipler ve kanallar"

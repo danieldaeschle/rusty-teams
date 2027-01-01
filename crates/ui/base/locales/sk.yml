@@ -648,6 +648,12 @@ rail:
   calendar: Kalendár
   calls: Hovory
   agents: Agenti
+  more_apps: "Ďalšie aplikácie"
+  search_apps: "Hľadať aplikácie"
+  no_apps: "Nenašli sa žiadne výsledky"
+  pin_app: "Pripnúť"
+  unpin_app: "Zrušiť pripnutie"
+  get_more_apps: "Získať ďalšie aplikácie"
   other_orgs: "Aktivita v iných kontách a organizáciách"
   unread_chats: "Neprečítané správy v chate"
   unread_channels: "Tímy a kanály"

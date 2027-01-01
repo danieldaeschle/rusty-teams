@@ -648,6 +648,12 @@ rail:
   calendar: 行事曆
   calls: 通話
   agents: 代理程式
+  more_apps: "其他應用程式"
+  search_apps: "搜尋應用程式"
+  no_apps: "找不到結果"
+  pin_app: "釘選"
+  unpin_app: "取消釘選"
+  get_more_apps: "取得更多應用程式"
   other_orgs: "其他帳戶和組織中的活動"
   unread_chats: "未讀取的聊天訊息"
   unread_channels: "Teams 和頻道"

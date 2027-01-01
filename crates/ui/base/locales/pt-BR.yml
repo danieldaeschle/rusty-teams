@@ -648,6 +648,12 @@ rail:
   calendar: Calendário
   calls: Chamadas
   agents: Agentes
+  more_apps: "Mais aplicativos"
+  search_apps: "Pesquisar aplicativos"
+  no_apps: "Nenhum resultado encontrado"
+  pin_app: "Fixar"
+  unpin_app: "Desafixar"
+  get_more_apps: "Obter mais aplicativos"
   other_orgs: "Atividade em outras contas e organizações"
   unread_chats: "Mensagens de chat não lidas"
   unread_channels: "Equipes e Canais"

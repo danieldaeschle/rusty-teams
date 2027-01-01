@@ -16,7 +16,7 @@ use chatsvc::workplace::WorkplacePolicy;
 use chatsvc::{
     ActivityFeed, ActivitySnapshot, AppBarClient, AppConsumptionHorizon, ChatNotificationMode,
     ChatNotificationWrite, ChatSettingChange, ChatSettingsClient, ChatSettingsDocument,
-    DesktopNotifications, PinnedApp, UserSettings, parse_app_consumption_horizon,
+    DesktopNotifications, PersonalApp, PinnedApp, UserSettings, parse_app_consumption_horizon,
 };
 use chatsvc::{
     BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ChatRequests,
@@ -1119,6 +1119,14 @@ pub trait Remote {
 
     async fn app_bar_pinned_strict(&self) -> Result<Vec<PinnedApp>> {
         self.app_bar_pinned().await
+    }
+
+    async fn personal_apps(&self) -> Result<(Vec<PersonalApp>, Vec<PinnedApp>)> {
+        Err(Error::Unsupported("personal apps"))
+    }
+
+    async fn can_pin_apps(&self) -> Result<bool> {
+        Ok(false)
     }
 
     async fn save_app_bar_pinned(&self, _apps: &[PinnedApp]) -> Result<()> {
@@ -2828,6 +2836,14 @@ impl Remote for Graph {
         Ok(AppBarClient::new(self.session())
             .pinned_apps_strict()
             .await?)
+    }
+
+    async fn personal_apps(&self) -> Result<(Vec<PersonalApp>, Vec<PinnedApp>)> {
+        Ok(AppBarClient::new(self.session()).personal_apps().await?)
+    }
+
+    async fn can_pin_apps(&self) -> Result<bool> {
+        Ok(AppBarClient::new(self.session()).can_pin_apps().await?)
     }
 
     async fn save_app_bar_pinned(&self, apps: &[PinnedApp]) -> Result<()> {

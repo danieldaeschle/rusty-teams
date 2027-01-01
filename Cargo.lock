@@ -739,6 +739,7 @@ dependencies = [
  "chatsvc",
  "chrono",
  "gpui-kit",
+ "image",
  "mcp",
  "serde_json",
  "store",

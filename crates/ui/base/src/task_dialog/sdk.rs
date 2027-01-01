@@ -6,7 +6,7 @@ const SDK_VERSION: &str = "2.1.0";
 const DIALOG_FRAME: &str = "task";
 const TAB_FRAME: &str = "content";
 const CLIENT_TYPE: &str = "web";
-const HOST_NAME: &str = "Teams";
+pub const HOST_NAME: &str = "TeamsModern";
 const LOCALE: &str = "en-us";
 const NOT_SUPPORTED: &str = "not supported";
 const NO_SSO_RESOURCE: &str = "resourceDisabled";
@@ -76,6 +76,8 @@ pub enum Effect {
     },
     OpenLink(String),
     Board(BoardMessage),
+    /// The page cannot work here, such as one that needs a sign-in this host does not give.
+    Failed,
 }
 
 /// What the whiteboard tells Teams beside the calls of the public SDK.
@@ -292,12 +294,19 @@ fn call(request: &Request, context: &HostContext) -> Handled {
             json!(SDK_VERSION),
         ])),
         "getContext" => answer(request.reply(vec![legacy_context(context)])),
-        "authentication.getAuthToken" => {
-            answer(match context.web_application_resource.as_deref() {
-                Some(resource) if may_sign_in(resource, context) => request.auth_token(resource),
-                _ => request.reply(vec![json!(false), json!(NO_SSO_RESOURCE)]),
-            })
-        }
+        "authentication.getAuthToken" => match context.web_application_resource.as_deref() {
+            Some(resource) if may_sign_in(resource, context) => {
+                answer(request.auth_token(resource))
+            }
+            _ => Handled {
+                effect: asks_for_services(request).then_some(Effect::Failed),
+                ..answer(request.reply(vec![json!(false), json!(NO_SSO_RESOURCE)]))
+            },
+        },
+        "appInitialization.failure" => Handled {
+            directives: Vec::new(),
+            effect: Some(Effect::Failed),
+        },
         "tasks.completeTask" | "tasks.submitTask" | "dialog.url.submit" => Handled {
             directives: Vec::new(),
             effect: request
@@ -313,6 +322,8 @@ fn call(request: &Request, context: &HostContext) -> Handled {
         },
         "executeDeepLink" | "app.openLink" => open_link(request),
         "registerHandler" => register_handler(request, context),
+        // The OneDrive app stays empty without a list. Storage of others is not offered here.
+        "files.getExternalProviders" => answer(request.reply(vec![Value::Null, json!([])])),
         name if is_notification(name) => Handled::default(),
         _ => answer(request.reply(vec![json!(false), json!(NOT_SUPPORTED)])),
     }
@@ -323,6 +334,12 @@ fn answer(directive: Value) -> Handled {
         directives: vec![directive],
         effect: None,
     }
+}
+
+/// Whether the page wants the sign-in of other services instead of its own.
+fn asks_for_services(request: &Request) -> bool {
+    let resources = request.args.first().and_then(Value::as_array);
+    resources.is_some_and(|resources| !resources.is_empty())
 }
 
 fn is_notification(name: &str) -> bool {
@@ -521,7 +538,7 @@ mod tests {
         let legacy = &args[0];
         assert_eq!(legacy["frameContext"], "task");
         assert_eq!(legacy["hostClientType"], "web");
-        assert_eq!(legacy["hostName"], "Teams");
+        assert_eq!(legacy["hostName"], "TeamsModern");
         assert_eq!(legacy["locale"], "en-us");
         assert_eq!(legacy["theme"], "dark");
         assert_eq!(legacy["userObjectId"], "user-1");
@@ -794,7 +811,6 @@ mod tests {
         for func in [
             "appInitialization.appLoaded",
             "appInitialization.success",
-            "appInitialization.failure",
             "readyToUnload",
         ] {
             assert_eq!(
@@ -802,6 +818,28 @@ mod tests {
                 Handled::default()
             );
         }
+    }
+
+    #[test]
+    fn a_page_that_cannot_work_here_has_failed() {
+        let failure = call("appInitialization.failure", json!(["AuthFailed"]));
+        assert_eq!(handle(&failure, &context()).effect, Some(Effect::Failed));
+        let app = HostContext {
+            web_application_resource: None,
+            ..context()
+        };
+        let services = json!([["https://graph.microsoft.com"], null, null, null]);
+        let refused = handle(&call("authentication.getAuthToken", services), &app);
+        assert_eq!(refused.effect, Some(Effect::Failed));
+        assert_eq!(reply_args(&refused), json!([false, NO_SSO_RESOURCE]));
+        let own = handle(&call("authentication.getAuthToken", json!([])), &app);
+        assert_eq!(own.effect, None);
+    }
+
+    #[test]
+    fn the_onedrive_app_gets_a_list_of_storage() {
+        let asked = call("files.getExternalProviders", json!([false]));
+        assert_eq!(reply_args(&handle(&asked, &context())), json!([null, []]));
     }
 
     #[test]

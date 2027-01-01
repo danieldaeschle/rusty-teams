@@ -789,6 +789,13 @@
       "path": "v1/threads/{conversation}/members/{person}",
       "body": { "relationshipState": "Accepted" }
     },
+    "pin apps to the app bar": {
+      "source": "web worker inner~0 `beta/users/apps/pinned`, with all pinned apps each time",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/users/apps/pinned",
+      "body": { "appBarPinnedApps": [{ "appId": "<string>", "appBarOrder": "<number>" }] }
+    },
     "block a person": {
       "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `blocklist/manage`; the report to Microsoft is left out",
       "service": "middle tier",

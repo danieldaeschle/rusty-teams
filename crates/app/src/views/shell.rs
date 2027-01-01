@@ -44,11 +44,11 @@ use super::shortcuts::{
     ClearChatFilters, CollapseAllSections, DeclineCall, FilterMeetingChats, FilterMutedChats,
     FilterNonMeetingChats, FilterUnreadChats, FindInChat, GoBack, GoForward, GoToShareBar,
     HangUpCall, JoinMeetingFromToast, JumpToLastReadOrNewest, MarkAllRead, NextConversation,
-    OpenActivity, OpenAgents, OpenCalendar, OpenCallsTab, OpenChannelsTab, OpenChatFilter,
-    OpenChatFromReminder, OpenChatsTab, OpenLobbyList, OpenSaved, OpenSettings, PopOutNewChat,
-    PopOutSelectedChat, PreviousConversation, PushToTalk, Scope, ShowShortcuts, StartAudioCall,
-    StartVideoCall, ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn, ZoomOut, ZoomReset,
-    ends_push_to_talk, push_to_talk_modifier_held,
+    OpenActivity, OpenAgents, OpenAppAt, OpenCalendar, OpenCallsTab, OpenChannelsTab,
+    OpenChatFilter, OpenChatFromReminder, OpenChatsTab, OpenLobbyList, OpenSaved, OpenSettings,
+    PopOutNewChat, PopOutSelectedChat, PreviousConversation, PushToTalk, Scope, ShowShortcuts,
+    StartAudioCall, StartVideoCall, ToggleCallCamera, ToggleCallHand, ToggleCallShare, ZoomIn,
+    ZoomOut, ZoomReset, ends_push_to_talk, push_to_talk_modifier_held,
 };
 use super::shortcuts_dialog::{ShortcutsDialog, ShortcutsDialogEvent};
 use super::sidebar::{SidebarEvent, SidebarTab, SidebarView};
@@ -2560,9 +2560,11 @@ impl Render for AppShell {
         let organization_open = self.state.read(cx).organization.is_some();
         let contacts_open = self.state.read(cx).contacts.open;
         let page_open = search_open || document_open || organization_open || contacts_open;
-        let calendar_open = calendar_tab && !page_open;
-        let calls_open = calls_tab && !page_open;
-        let show_sidebar = !calendar_open && !calls_open && !page_open;
+        // An app of the app bar takes the place of the list too.
+        let bar_app_open = !page_open && self.state.read(cx).open_bar_app().is_some();
+        let calendar_open = calendar_tab && !page_open && !bar_app_open;
+        let calls_open = calls_tab && !page_open && !bar_app_open;
+        let show_sidebar = !calendar_open && !calls_open && !page_open && !bar_app_open;
         let quick_view_open = chats_tab
             && self.state.read(cx).quick_view.is_some()
             && !organization_open
@@ -2579,8 +2581,11 @@ impl Render for AppShell {
             && self.state.read(cx).all_teams.is_some();
         let team_page_open = manage_team_open || join_team_open || all_teams_open;
         let activity_tab = self.sidebar.read(cx).tab() == SidebarTab::Activity;
-        let app_page_open =
-            activity_tab && !page_open && !team_page_open && self.state.read(cx).app_page.is_some();
+        let app_page_open = bar_app_open
+            || activity_tab
+                && !page_open
+                && !team_page_open
+                && self.state.read(cx).app_page.is_some();
         if !app_page_open {
             self.app_page.update(cx, |page, _| page.leave());
             if self.app_page_shown {
@@ -2896,6 +2901,11 @@ impl Render for AppShell {
                 this.close_lightbox(window, cx);
                 this.sidebar
                     .update(cx, |sidebar, cx| sidebar.show_channels(cx));
+            }))
+            .on_action(cx.listener(|this, open: &OpenAppAt, window, cx| {
+                this.close_lightbox(window, cx);
+                this.rail
+                    .update(cx, |rail, cx| rail.open_app_at(open.0, cx));
             }))
             .on_action(cx.listener(|this, _: &OpenCallsTab, window, cx| {
                 this.close_lightbox(window, cx);

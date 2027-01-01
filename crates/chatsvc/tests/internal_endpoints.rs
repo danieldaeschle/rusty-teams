@@ -66,6 +66,14 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
         "host check of links to a page of an app",
     ),
     (
+        "ui/state/src/personal_apps.rs",
+        "link to the page of an app, for the browser",
+    ),
+    (
+        "ui/sidebar/src/views/more_apps.rs",
+        "app store of Teams, for the browser",
+    ),
+    (
         "ui/state/src/storyline.rs",
         "Viva Engage page of the Storyline tab",
     ),

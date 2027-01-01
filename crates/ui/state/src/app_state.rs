@@ -501,6 +501,7 @@ pub struct AppState {
     pub search_page: Option<crate::search_page::SearchPage>,
     pub organization: Option<crate::organization::OrganizationView>,
     pub contacts: crate::contacts::Contacts,
+    pub personal_apps: crate::personal_apps::PersonalApps,
     pub scheduled: Vec<ScheduledDraft>,
     pub scheduled_polling: bool,
     pub(crate) draft_sync: crate::draft_sync::DraftSyncLock,
@@ -628,7 +629,7 @@ pub struct AppState {
     pub quick_view_displays: crate::quick_view_display::QuickViewDisplays,
     /// The app bar is folded into the menu button at every window width.
     pub app_bar_auto_collapse: bool,
-    rail_order: Option<String>,
+    pub(crate) rail_order: Option<String>,
     app_bar_save_task: Option<Task<()>>,
     app_bar_save_in_flight: bool,
     app_bar_save_pending: Option<(String, Vec<String>)>,
@@ -831,6 +832,7 @@ impl AppState {
         self.refresh_sound_settings(cx);
         self.refresh_chat_settings(cx);
         self.refresh_app_bar_order(cx);
+        self.refresh_personal_apps(cx);
     }
 
     pub fn refresh_app_bar_order(&mut self, cx: &mut Context<Self>) {
@@ -926,6 +928,9 @@ impl AppState {
                 state.app_bar_save_in_flight = false;
                 if let Some((next_order, next_visible)) = state.app_bar_save_pending.take() {
                     state.flush_app_bar_order(next_order, next_visible, cx);
+                } else {
+                    // The apps between the parts of Teams have other neighbours now.
+                    state.refresh_personal_apps(cx);
                 }
             });
         })
@@ -1115,6 +1120,7 @@ impl AppState {
             search_page: None,
             organization: None,
             contacts: crate::contacts::Contacts::default(),
+            personal_apps: Default::default(),
             scheduled: Vec::new(),
             scheduled_polling: false,
             draft_sync: Default::default(),
@@ -5763,6 +5769,7 @@ mod tests {
             state.app_page = Some(crate::app_page::AppPage {
                 id: 1,
                 link: crate::app_page::AppLink::parse(link).unwrap(),
+                whole_window: false,
                 page: None,
             });
             state.jump_to_message(Selection::Chat("chat".into()), "message".into(), cx);

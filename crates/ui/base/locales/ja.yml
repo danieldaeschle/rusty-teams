@@ -555,6 +555,12 @@ rail:
   calendar: 予定表
   calls: 通話
   agents: エージェント
+  more_apps: "その他のアプリ"
+  search_apps: "アプリの検索"
+  no_apps: "結果が見つかりませんでした"
+  pin_app: "固定"
+  unpin_app: "固定表示を解除"
+  get_more_apps: "さらにアプリを取得する"
   other_orgs: "他のアカウントと組織でのアクティビティ"
   unread_chats: "チャットの未読メッセージ"
   unread_channels: "チームとチャネル"
