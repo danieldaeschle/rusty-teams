@@ -4632,3 +4632,10 @@ contact_tags:
   color_grey_dark: "Темно-сірий"
   color_black: "Чорний"
   color_brown_medium: "Помірний коричневий"
+chat_apps:
+  not_removed: "Не вдалося вилучити програму. Спробуйте знову."
+  remove_body: "Це призведе до вилучення %{name} лише з %{place}. Це не вплине на інші місця, де ви, можливо, використовуєте цю програму в Teams."
+  remove_question: "Вилучити %{name}?"
+  title: "Керування програмами"
+  uninstall: "Видалити"
+  view_details: "Переглянути відомості"

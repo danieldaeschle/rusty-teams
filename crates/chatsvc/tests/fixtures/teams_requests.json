@@ -729,6 +729,13 @@
       "path": "beta/chats/{conversation}/apps/entitlements/{app}",
       "body": null
     },
+    "remove an app from a chat": {
+      "source": "Teams web worker inner~4, `deleteAppEntitlement`, sent by \"Uninstall\" under \"Manage apps\" of a chat (static trace); same request as the captured removal of an agent",
+      "service": "middle tier",
+      "method": "DELETE",
+      "path": "beta/chats/{conversation}/apps/entitlements/{app}",
+      "body": null
+    },
     "add an app to a chat": {
       "source": "Teams web worker inner~4, `createAppEntitlement`, sent by `installApp` of the apps in a meeting with the definition of the app (static trace)",
       "service": "middle tier",

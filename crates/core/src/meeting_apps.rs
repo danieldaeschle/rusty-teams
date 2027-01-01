@@ -122,6 +122,10 @@ impl<R: Remote> SyncEngine<R> {
     pub async fn add_app_to_chat(&self, chat_id: &str, definition: &Value) -> Result<()> {
         self.remote.add_app(chat_id, definition).await
     }
+
+    pub async fn installed_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
+        self.remote.installed_apps(chat_id).await
+    }
 }
 
 #[cfg(test)]

@@ -26,6 +26,7 @@ pub mod channel_files;
 pub mod channel_menu;
 pub mod channel_share;
 pub mod chat_actions;
+pub mod chat_apps;
 pub mod chat_list_width;
 pub mod chat_members;
 pub mod chat_settings_actions;

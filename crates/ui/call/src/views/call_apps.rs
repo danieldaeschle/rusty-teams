@@ -5,8 +5,8 @@ use app_base::open_link::open_url;
 use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spinner::spinner;
 use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_text};
-use app_viewers::views::app_page::app_picture;
 use app_viewers::views::web_board::{WebBoard, WebBoardEvent};
+use app_widgets::views::app_picture::app_picture;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -22,6 +22,8 @@ use state::call::meeting_apps::{MeetingApp, MeetingApps, OfferedApp};
 use state::tab_apps::{ChatApp, TabApp};
 
 use app_conversation::views::tab_app_dialog::{TabPlace, open_setup};
+
+use app_people::views::chat_apps_dialog::open_chat_apps;
 
 use super::call_toolbar::{tool_face, tool_trigger};
 use super::call_view::side_panel;
@@ -215,6 +217,24 @@ impl AppsFlyout {
                 )
             };
         let closes = this.clone();
+        let manages = this.clone();
+        let manage = state.meeting_to_manage_apps_of().map(|chat_id| {
+            Button::new("call-apps-manage")
+                .debug_selector(|| "call-apps-manage".into())
+                .ghost()
+                .small()
+                .label(tr("chat_apps.title"))
+                .on_click(move |_, window, cx| {
+                    let app = manages.update(cx, |this, cx| {
+                        this.close(cx);
+                        this.app.clone()
+                    });
+                    let chat_id = chat_id.clone();
+                    window.defer(cx, move |window, cx| {
+                        open_chat_apps(&app, &chat_id, window, cx)
+                    });
+                })
+        });
         v_flex()
             .debug_selector(|| "call-apps-panel".into())
             .w(px(FLYOUT_WIDTH))
@@ -242,17 +262,22 @@ impl AppsFlyout {
                     .vertical_scrollbar(&self.scroll),
             )
             .child(
-                h_flex().p(px(PADDING)).pt(px(10.)).child(
-                    Button::new("call-apps-store")
-                        .ghost()
-                        .small()
-                        .icon(IconName::ExternalLink)
-                        .label(tr("rail.get_more_apps"))
-                        .on_click(move |_, _, cx| {
-                            closes.update(cx, |this, cx| this.close(cx));
-                            open_url(cx, APP_STORE_LINK);
-                        }),
-                ),
+                h_flex()
+                    .justify_between()
+                    .p(px(PADDING))
+                    .pt(px(10.))
+                    .children(manage)
+                    .child(
+                        Button::new("call-apps-store")
+                            .ghost()
+                            .small()
+                            .icon(IconName::ExternalLink)
+                            .label(tr("rail.get_more_apps"))
+                            .on_click(move |_, _, cx| {
+                                closes.update(cx, |this, cx| this.close(cx));
+                                open_url(cx, APP_STORE_LINK);
+                            }),
+                    ),
             )
             .into_any_element()
     }

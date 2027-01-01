@@ -751,6 +751,11 @@ async fn an_agent_is_removed_and_a_status_followed_as_teams_does() {
 
     let recorder = Recorder::default();
     let cards = CardActions::with_transport(&recorder, "emea", "emea");
+    cards.remove_app(CHAT, "app").await.unwrap();
+    check("remove an app from a chat", &recorder.only());
+
+    let recorder = Recorder::default();
+    let cards = CardActions::with_transport(&recorder, "emea", "emea");
     let definition = json!({"id": "app", "name": "Polls"});
     cards.add_app(CHAT, &definition).await.unwrap();
     check("add an app to a chat", &recorder.only());

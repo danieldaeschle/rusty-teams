@@ -4632,3 +4632,10 @@ contact_tags:
   color_grey_dark: "Xám sẫm"
   color_black: "Đen"
   color_brown_medium: "Nâu trung bình"
+chat_apps:
+  not_removed: "Chúng tôi không thể loại bỏ ứng dụng. Hãy thử lại."
+  remove_body: "Thao tác này sẽ chỉ loại bỏ %{name} khỏi %{place}. Nó sẽ không ảnh hưởng đến bất kỳ vị trí nào khác mà bạn có thể đang sử dụng ứng dụng trong Teams."
+  remove_question: "Xóa %{name}?"
+  title: "Quản lý ứng dụng"
+  uninstall: "Gỡ cài đặt"
+  view_details: "Xem chi tiết"

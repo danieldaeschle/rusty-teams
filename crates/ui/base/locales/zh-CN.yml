@@ -4632,3 +4632,10 @@ contact_tags:
   color_grey_dark: "深灰色"
   color_black: "黑色"
   color_brown_medium: "中等褐色"
+chat_apps:
+  not_removed: "无法删除应用。再试一次。"
+  remove_body: "这只会从 %{place} 中删除 %{name}。它不会影响可能在 Teams 中使用该应用的任何其他位置。"
+  remove_question: "是否删除 %{name}?"
+  title: "管理应用"
+  uninstall: "卸载"
+  view_details: "查看详细信息"

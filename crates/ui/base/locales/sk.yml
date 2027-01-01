@@ -4632,3 +4632,10 @@ contact_tags:
   color_grey_dark: "Tmavosivá"
   color_black: "Čierna"
   color_brown_medium: "Stredná hnedá"
+chat_apps:
+  not_removed: "Aplikáciu sa nám nepodarilo odstrániť. Skúste to znova."
+  remove_body: "Tým sa odstráni %{name} len z %{place}. Nebude to mať vplyv na žiadne iné miesta, kde prípadne používate aplikáciu Teams."
+  remove_question: "Chcete odstrániť aplikáciu %{name}?"
+  title: "Správa aplikácií"
+  uninstall: "Odinštalovať"
+  view_details: "Zobraziť podrobnosti"

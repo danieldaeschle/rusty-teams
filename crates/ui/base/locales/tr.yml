@@ -4632,3 +4632,10 @@ contact_tags:
   color_grey_dark: "Koyu gri"
   color_black: "Siyah"
   color_brown_medium: "Kahverengi"
+chat_apps:
+  not_removed: "Uygulama kaldırılamadı. Yeniden deneyin."
+  remove_body: "Bu, %{name} uygulamasını yalnızca %{place} üzerinden kaldırır. Uygulamayı Teams'de kullanıyor olabileceğiniz diğer yerleri etkilemez."
+  remove_question: "%{name} kaldırılsın mı?"
+  title: "Uygulamaları yönetme"
+  uninstall: "Kaldır"
+  view_details: "Ayrıntıları görüntüle"

@@ -10,6 +10,7 @@ use store::Store;
 use teams_core::{ChatNotificationMode, DesktopNotifications, chat_link, is_notes_chat};
 
 use super::app_hooks::pop_out_conversation;
+use super::chat_apps_dialog::open_chat_apps;
 use super::proposal_parts::duration_label;
 use super::widgets::menu_icon;
 use super::workflows_dialog::open_workflows;
@@ -222,6 +223,14 @@ pub fn chat_menu(
             PopupMenuItem::new(tr("workflows_dialog.title"))
                 .icon(menu_icon(IconName::Zap))
                 .on_click(move |_, window, cx| open_workflows(&state, &chat_id, window, cx)),
+        );
+    }
+    if context.state.read(cx).can_manage_apps(&target.id) {
+        let (state, chat_id) = (context.state.clone(), target.id.clone());
+        popup = popup.item(
+            PopupMenuItem::new(tr("chat_apps.title"))
+                .icon(menu_icon(IconName::LayoutGrid))
+                .on_click(move |_, window, cx| open_chat_apps(&state, &chat_id, window, cx)),
         );
     }
     popup = popup.separator().item(hide_item);

@@ -1720,3 +1720,10 @@ contact_tags:
   color_grey_dark: "Donkergrijs"
   color_black: "Zwart"
   color_brown_medium: "Bruin gemiddeld"
+chat_apps:
+  not_removed: "We konden de app niet verwijderen. Probeer het opnieuw."
+  remove_body: "Hiermee wordt alleen %{name} verwijderd uit %{place}. Dit heeft geen invloed op andere plaatsen in Teams waar u de app mogelijk gebruikt."
+  remove_question: "%{name} verwijderen?"
+  title: "Apps beheren"
+  uninstall: "Verwijderen"
+  view_details: "Details weergeven"

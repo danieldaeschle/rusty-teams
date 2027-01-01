@@ -263,6 +263,11 @@ impl<T: CardTransport> CardActions<T> {
         parse_chat_apps(&body)
     }
 
+    pub async fn installed_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
+        let request = Request::get(self.entitlements_url(chat_id));
+        parse_installed_apps(&self.read_apps(request, "chatentitlements").await?)
+    }
+
     /// Removes a bot's app from the chat, the way Teams web does when an agent is removed from
     /// the members list: a capture shows `DELETE .../apps/entitlements/{id}` with no body, where
     /// the id is the app's entry in the chat's entitlements. An agent without an app entitlement
@@ -276,11 +281,16 @@ impl<T: CardTransport> CardActions<T> {
             )
             .await?;
         let entitlement = bot_entitlement_id(&body, bot_id).ok_or(Error::NoAgentEntitlement)?;
+        self.remove_app(chat_id, &entitlement).await
+    }
+
+    /// Removes an app from the chat for everybody in it.
+    pub async fn remove_app(&self, chat_id: &str, app_id: &str) -> Result<()> {
         let url = format!(
             "{}/chats/{}/apps/entitlements/{}",
             self.mt_base,
             encode(chat_id),
-            encode(&entitlement)
+            encode(app_id)
         );
         let answer = self
             .transport
@@ -595,6 +605,22 @@ pub fn parse_chat_apps(body: &Value) -> Result<Vec<ChatApp>> {
         .and_then(Value::as_array)
         .ok_or_else(|| Error::UnexpectedAnswer("no app definitions".into()))?;
     Ok(definitions.iter().filter_map(parse_app).collect())
+}
+
+/// The states with which Teams lists an app under "Manage apps" of a chat.
+const LISTED_IN_CHAT: [&str; 3] = ["Installed", "AdminPreInstalled", "InstalledAndFavorited"];
+
+/// The apps that stand in the chat, by name.
+pub fn parse_installed_apps(body: &Value) -> Result<Vec<ChatApp>> {
+    let entitlements = body["value"]["entitlements"].as_array();
+    let listed: Vec<&str> = (entitlements.into_iter().flatten())
+        .filter(|entry| (entry["state"].as_str()).is_some_and(|it| LISTED_IN_CHAT.contains(&it)))
+        .filter_map(|entry| entry["id"].as_str())
+        .collect();
+    let mut apps = parse_chat_apps(body)?;
+    apps.retain(|app| (listed.iter()).any(|id| id.eq_ignore_ascii_case(&app.app_id)));
+    apps.sort_by_cached_key(|app| app.name.to_lowercase());
+    Ok(apps)
 }
 
 /// The user's apps arrive keyed by app id instead of as a list.
@@ -1234,6 +1260,23 @@ mod tests {
         assert_eq!(bot_entitlement_id(&body, bot).as_deref(), Some("app-1"));
         body["value"]["entitlements"][0]["state"] = json!("PreConsented");
         assert_eq!(bot_entitlement_id(&body, bot), None);
+    }
+
+    #[test]
+    fn only_apps_that_stand_in_the_chat_are_listed() {
+        let app = |id: &str| json!({"id": id, "name": id});
+        let body = json!({"value": {
+            "definitions": [app("polls"), app("Agenda"), app("allowed"), app("hidden"), app("gone")],
+            "entitlements": [
+                {"id": "POLLS", "state": "Installed"},
+                {"id": "Agenda", "state": "AdminPreInstalled"},
+                {"id": "allowed", "state": "PreConsented"},
+                {"id": "hidden", "state": "InstalledAndHidden"},
+            ],
+        }});
+        let found = parse_installed_apps(&body).unwrap();
+        let names: Vec<_> = found.iter().map(|app| app.name.as_str()).collect();
+        assert_eq!(names, ["Agenda", "polls"]);
     }
 
     #[test]

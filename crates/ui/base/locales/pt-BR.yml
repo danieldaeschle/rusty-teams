@@ -4632,3 +4632,10 @@ contact_tags:
   color_grey_dark: "Cinza escuro"
   color_black: "Preto"
   color_brown_medium: "Marrom médio"
+chat_apps:
+  not_removed: "Não foi possível remover o aplicativo. Tente novamente."
+  remove_body: "Isso removerá %{name} de %{place} somente. Isso não afetará nenhum outro local em que você possivelmente esteja usando o aplicativo no Teams."
+  remove_question: "Remover %{name}?"
+  title: "Gerenciar aplicativos"
+  uninstall: "Desinstalar"
+  view_details: "Exibir detalhes"

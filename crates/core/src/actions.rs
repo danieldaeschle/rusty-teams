@@ -1,5 +1,5 @@
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
-use chatsvc::{ConversationRef, read_horizon};
+use chatsvc::{ChatApp, ConversationRef, bot_guid, read_horizon};
 use chrono::{DateTime, Duration, Utc};
 use graph::{
     FileReference, LinkAccess, MessageExtras, MessageTarget, OutgoingMention, Recipient, ShareRole,
@@ -1270,6 +1270,25 @@ impl<R: Remote> SyncEngine<R> {
     /// the bot then leaves the roster like a removed person.
     pub async fn remove_chat_agent(&self, chat_id: &str, bot_id: &str) -> Result<()> {
         self.remote.remove_chat_agent(chat_id, bot_id).await?;
+        self.bot_left(chat_id, bot_id)?;
+        let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.load_change_line(chat_id).await;
+        Ok(())
+    }
+
+    /// Its bots leave the roster with it.
+    pub async fn remove_app_from_chat(&self, chat_id: &str, app: &ChatApp) -> Result<()> {
+        self.remote.remove_app(chat_id, &app.app_id).await?;
+        for bot_id in &app.bot_ids {
+            let bot_id = format!("28:{}", bot_guid(bot_id));
+            self.bot_left(chat_id, &bot_id)?;
+        }
+        let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.load_change_line(chat_id).await;
+        Ok(())
+    }
+
+    fn bot_left(&self, chat_id: &str, bot_id: &str) -> Result<()> {
         self.receipts.member_changes.note(chat_id);
         self.forget_chat_app(chat_id, bot_id);
         if let Some(native) = self.remote.native_cache() {
@@ -1282,8 +1301,6 @@ impl<R: Remote> SyncEngine<R> {
                 .retain(|member| member.user_id.as_deref() != Some(bot_id));
             self.store.upsert_chats(std::slice::from_ref(&chat))?;
         }
-        let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
-        self.load_change_line(chat_id).await;
         Ok(())
     }
 

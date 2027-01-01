@@ -4632,3 +4632,10 @@ contact_tags:
   color_grey_dark: "진한 회색"
   color_black: "검은색"
   color_brown_medium: "중간 갈색"
+chat_apps:
+  not_removed: "앱을 제거할 수 없습니다. 다시 시도하세요."
+  remove_body: "이렇게 하면 %{place}에서만 %{name}이(가) 제거됩니다. Teams에서 앱을 사용중일 수 있는 다른 위치에는 영향을 주지 않습니다."
+  remove_question: "%{name}을(를) 제거할까요?"
+  title: "앱 관리"
+  uninstall: "제거"
+  view_details: "세부 정보 보기"

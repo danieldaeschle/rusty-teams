@@ -4632,3 +4632,10 @@ contact_tags:
   color_grey_dark: "رمادي داكن"
   color_black: "أسود"
   color_brown_medium: "بني متوسط"
+chat_apps:
+  not_removed: "تعذرت علينا إزالة التطبيق. حاول مرة أخرى."
+  remove_body: "سيؤدي ذلك إلى إزالة %{name} من %{place} فقط. لن يؤثر على أي أماكن أخرى ربما تستخدم التطبيق في Teams."
+  remove_question: "هل تريد إزالة %{name}؟"
+  title: "إدارة التطبيقات"
+  uninstall: "إلغاء التثبيت"
+  view_details: "عرض التفاصيل"

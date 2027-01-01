@@ -53,6 +53,12 @@ impl AppState {
             .filter(|id| !id.contains(CHANNEL_THREAD))
     }
 
+    /// The chat of the running meeting, when the user can manage its apps.
+    pub fn meeting_to_manage_apps_of(&self) -> Option<String> {
+        self.meeting_apps_chat()
+            .filter(|chat_id| self.can_manage_apps(chat_id))
+    }
+
     pub fn can_show_meeting_apps(&self) -> bool {
         self.meeting_apps_chat().is_some()
     }
@@ -310,6 +316,20 @@ impl AppState {
         self.raise_notice(tr_with("rail.app_not_added", &[("app", name)]), None, cx);
         let open = self.meeting_apps.open.as_ref();
         if open.is_some_and(|open| open.id == id) {
+            self.close_meeting_app(cx);
+        }
+    }
+
+    pub(crate) fn close_removed_meeting_app(
+        &mut self,
+        chat_id: &str,
+        app_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.meeting_apps.open.as_ref();
+        if open.is_some_and(|open| {
+            open.chat_id == chat_id && open.app.app.app_id.eq_ignore_ascii_case(app_id)
+        }) {
             self.close_meeting_app(cx);
         }
     }

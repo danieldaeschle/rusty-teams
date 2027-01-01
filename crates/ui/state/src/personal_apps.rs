@@ -48,6 +48,10 @@ impl PersonalApps {
     }
 }
 
+pub fn app_details_link(app_id: &str) -> String {
+    format!("https://teams.microsoft.com/l/app/{app_id}")
+}
+
 fn link_of(app: &ChatApp) -> String {
     let encoded = |part: &str| {
         percent_encoding::utf8_percent_encode(part, percent_encoding::NON_ALPHANUMERIC).to_string()

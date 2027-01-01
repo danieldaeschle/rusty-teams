@@ -956,6 +956,14 @@ pub trait Remote {
         Err(Error::Unsupported("adding an app"))
     }
 
+    async fn installed_apps(&self, _chat_id: &str) -> Result<Vec<ChatApp>> {
+        Err(Error::Unsupported("apps of a chat"))
+    }
+
+    async fn remove_app(&self, _chat_id: &str, _app_id: &str) -> Result<()> {
+        Err(Error::Unsupported("removing an app"))
+    }
+
     async fn app_tabs(&self, _chat_id: &str) -> Result<Vec<AppTabPage>> {
         Err(Error::Unsupported("tabs of apps"))
     }
@@ -2652,6 +2660,18 @@ impl Remote for Graph {
     async fn add_app(&self, chat_id: &str, definition: &serde_json::Value) -> Result<()> {
         Ok(CardActions::new(self.session())
             .add_app(chat_id, definition)
+            .await?)
+    }
+
+    async fn installed_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
+        Ok(CardActions::new(self.session())
+            .installed_apps(chat_id)
+            .await?)
+    }
+
+    async fn remove_app(&self, chat_id: &str, app_id: &str) -> Result<()> {
+        Ok(CardActions::new(self.session())
+            .remove_app(chat_id, app_id)
             .await?)
     }
 

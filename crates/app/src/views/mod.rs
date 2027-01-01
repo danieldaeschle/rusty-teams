@@ -30,6 +30,8 @@ mod channel_email_tests;
 #[cfg(test)]
 mod channel_share_tests;
 #[cfg(test)]
+mod chat_apps_tests;
+#[cfg(test)]
 mod chat_list_menu_key_tests;
 #[cfg(test)]
 mod chat_list_menu_tests;
