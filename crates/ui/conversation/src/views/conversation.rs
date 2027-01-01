@@ -6479,6 +6479,200 @@ mod tests {
         (text, thread.map(str::to_owned))
     }
 
+    const OWN_MESSAGE: &str = "my-sent-message";
+
+    fn save_own_message(store: &Store, conversation_id: &str, subject: Option<&str>) {
+        let own = store::MessageRecord {
+            conversation_id: conversation_id.into(),
+            message_id: OWN_MESSAGE.into(),
+            sender_id: Some(crate::demo::DEMO_USER_ID.into()),
+            created_at: chrono::Utc::now(),
+            subject: subject.map(str::to_owned),
+            body_html: "<p>sent before</p>".into(),
+            mentions_json: "[]".into(),
+            attachments_json: "[]".into(),
+            ..Default::default()
+        };
+        store.upsert_messages(&[own]).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn the_draft_comes_back_after_an_edit_that_could_not_be_sent(cx: &mut TestAppContext) {
+        const CHAT: &str = "demo-chat-1";
+        let (handle, view, store) = view_of(cx, Selection::Chat(CHAT.into()));
+        save_own_message(&store, CHAT, None);
+        let too_long = "a".repeat(100_000);
+        for (connected, edited, notice) in [
+            (true, too_long.as_str(), "message_too_large"),
+            (false, "changed", "read_only_edit"),
+        ] {
+            for sends_again in [false, true] {
+                let case = format!("connected: {connected}, sends again: {sends_again}");
+                step(cx, handle, &view, |view, window, cx| {
+                    view.app.update(cx, |state, _| state.mode.demo = connected);
+                    view.set_composer_text("my draft", window, cx)
+                });
+                let refused = step(cx, handle, &view, |view, window, cx| {
+                    view.begin_edit(OWN_MESSAGE, window, cx);
+                    view.composer.update(cx, |composer, cx| {
+                        composer.set_text(edited, window, cx);
+                        composer.submit_current(window, cx);
+                    });
+                });
+                assert_eq!(refused, holds("", None), "{case}");
+                let back = step(cx, handle, &view, |view, window, cx| {
+                    let said = crate::i18n::tr(&format!("conversation.notice.{notice}"));
+                    assert_eq!(view.notice.take(), Some(said), "{case}");
+                    view.app.update(cx, |state, _| state.mode.demo = true);
+                    view.composer.update(cx, |composer, cx| {
+                        assert!(composer.is_editing_message(OWN_MESSAGE), "{case}");
+                        assert!(!composer.is_empty(cx), "the edited text, {case}");
+                        if sends_again {
+                            composer.set_text("shorter", window, cx);
+                            composer.submit_current(window, cx);
+                        } else {
+                            composer.cancel_edit(window, cx);
+                        }
+                        composer.save_draft_now(cx);
+                    });
+                });
+                assert_eq!(back, holds("my draft", None), "{case}");
+                let stored = store.draft(CHAT).unwrap().expect("the stored draft");
+                assert_eq!(stored.preview, "my draft", "{case}");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_draft_comes_back_after_a_scheduled_edit_that_could_not_be_sent(cx: &mut TestAppContext) {
+        const CHAT: &str = "demo-chat-1";
+        let (handle, view, _) = view_of(cx, Selection::Chat(CHAT.into()));
+        let scheduled = teams_core::ScheduledDraft {
+            id: "later".into(),
+            client_message_id: "c1".into(),
+            inner_thread_id: CHAT.into(),
+            send_at: chrono::Utc::now() + chrono::Duration::days(1),
+            html: "<p>see you tomorrow</p>".into(),
+            properties: serde_json::json!({}),
+            delivery_state: None,
+        };
+        let too_long = "a".repeat(100_000);
+        for (case, edited, notice) in [
+            ("too long", too_long.as_str(), "message_too_large"),
+            ("sent meanwhile", "changed", "scheduled_edit_lost"),
+            ("not connected", "changed", "read_only_nothing_changed"),
+        ] {
+            step(cx, handle, &view, |view, window, cx| {
+                view.app.update(cx, |state, _| {
+                    state.mode.demo = true;
+                    state.scheduled = vec![scheduled.clone()];
+                });
+                view.set_composer_text("my draft", window, cx)
+            });
+            let refused = step(cx, handle, &view, |view, window, cx| {
+                view.begin_scheduled_edit("later", window, cx);
+                view.app.update(cx, |state, _| match case {
+                    "sent meanwhile" => state.scheduled.clear(),
+                    "not connected" => state.mode.demo = false,
+                    _ => {}
+                });
+                view.composer.update(cx, |composer, cx| {
+                    assert!(composer.is_editing(), "{case}");
+                    composer.set_text(edited, window, cx);
+                    composer.submit_current(window, cx);
+                });
+            });
+            assert_eq!(refused, holds("", None), "{case}");
+            let back = step(cx, handle, &view, |view, window, cx| {
+                let said = crate::i18n::tr(&format!("conversation.notice.{notice}"));
+                assert_eq!(view.notice.take(), Some(said), "{case}");
+                view.composer.update(cx, |composer, cx| {
+                    assert!(composer.is_editing(), "{case}");
+                    assert!(!composer.is_empty(cx), "the edited text, {case}");
+                    composer.cancel_edit(window, cx)
+                });
+            });
+            assert_eq!(back, holds("my draft", None), "{case}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_announcement_keeps_its_headline_behind_an_edit(cx: &mut TestAppContext) {
+        let (handle, view, store) = view_of(cx, Selection::Channel(DRAFT_CHANNEL.into()));
+        save_own_message(&store, DRAFT_CHANNEL, Some("Release plan"));
+        step(cx, handle, &view, |view, window, cx| {
+            view.open_new_announcement(window, cx);
+            view.set_composer_text("no merges on Friday", window, cx);
+            let mut outgoing = view.composer.read(cx).unsent(cx).unwrap();
+            outgoing.subject = Some("Please read".into());
+            outgoing.banner = Some(teams_core::AnnouncementBanner {
+                title: "Code freeze".into(),
+                background: teams_core::BannerBackground::Color(String::new()),
+            });
+            view.composer
+                .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+        });
+        let too_long = "a".repeat(100_000);
+        for (edited, by_card) in [
+            (too_long.as_str(), false),
+            (too_long.as_str(), true),
+            ("shorter", false),
+        ] {
+            step(cx, handle, &view, |view, window, cx| {
+                view.begin_edit(OWN_MESSAGE, window, cx);
+                view.composer.update(cx, |composer, cx| {
+                    composer.set_text(edited, window, cx);
+                    composer.submit_current(window, cx);
+                });
+            });
+            let back = step(cx, handle, &view, |view, window, cx| {
+                assert_eq!(view.composer.read(cx).is_editing(), edited == too_long);
+                if by_card {
+                    view.cancel_new_post(window, cx);
+                } else if edited == too_long {
+                    view.composer
+                        .update(cx, |composer, cx| composer.cancel_edit(window, cx));
+                }
+            });
+            assert_eq!(back, holds("no merges on Friday", None));
+            cx.update(|cx| {
+                let view = view.read(cx);
+                assert!(view.new_post_open);
+                let unsent = view.composer.read(cx).unsent(cx).unwrap();
+                assert_eq!(unsent.subject.as_deref(), Some("Please read"));
+                let banner = unsent.banner.expect("the headline");
+                assert_eq!(banner.title, "Code freeze");
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_post_keeps_its_subject_when_its_edit_is_sent_a_second_time(cx: &mut TestAppContext) {
+        let (handle, view, store) = view_of(cx, Selection::Channel(DRAFT_CHANNEL.into()));
+        save_own_message(&store, DRAFT_CHANNEL, Some("Release plan"));
+        step(cx, handle, &view, |view, window, cx| {
+            view.begin_edit(OWN_MESSAGE, window, cx);
+            view.composer.update(cx, |composer, cx| {
+                composer.set_text(&"a".repeat(100_000), window, cx);
+                composer.submit_current(window, cx);
+            });
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            view.composer.update(cx, |composer, cx| {
+                assert!(composer.is_editing_message(OWN_MESSAGE));
+                composer.set_text("shorter", window, cx);
+                composer.submit_current(window, cx);
+            });
+        });
+        let edited = store
+            .messages_by_id(DRAFT_CHANNEL, &[OWN_MESSAGE.into()])
+            .unwrap()
+            .remove(OWN_MESSAGE)
+            .unwrap();
+        assert!(edited.body_html.contains("shorter"));
+        assert_eq!(edited.subject.as_deref(), Some("Release plan"));
+    }
+
     #[gpui_kit::test]
     fn an_unsent_message_stays_in_the_chat_it_was_written_in(cx: &mut TestAppContext) {
         let chat = |id: &str| Selection::Chat(id.into());
