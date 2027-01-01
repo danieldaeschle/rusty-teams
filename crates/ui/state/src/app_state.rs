@@ -3321,8 +3321,10 @@ impl AppState {
         for conversation_id in conversation_ids {
             changed |= self.read_chat(conversation_id, cx);
         }
-        if changed {
-            self.reload_sidebar(cx);
+        match conversation_ids {
+            _ if !changed => {}
+            [conversation_id] => self.show_changed_chat(conversation_id, cx),
+            _ => self.reload_sidebar(cx),
         }
     }
 
@@ -3906,6 +3908,43 @@ impl AppState {
             self.reload_directory();
             self.release_retired_avatar_textures(cx);
             self.load_own_time_zone(cx);
+        }
+        cx.emit(AppEvent::Sidebar);
+        cx.notify();
+    }
+
+    /// Shows a change that an action here made to one chat in the store. The other chats did not
+    /// change, so they are not read again.
+    pub(crate) fn show_changed_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        self.sidebar_load.local_change();
+        let Ok(stored) = self.store.chat(chat_id) else {
+            self.reload_sidebar_after_sync(cx);
+            return;
+        };
+        let chats = &mut self.sidebar.chats;
+        chats.retain(|chat| chat.id != chat_id);
+        if let Some(chat) = stored {
+            // The order of `Store::recent_chats`.
+            let index = chats.partition_point(|other| {
+                (chat.last_message_at.cmp(&other.last_message_at))
+                    .then_with(|| other.id.cmp(&chat.id))
+                    .is_lt()
+            });
+            chats.insert(index, chat);
+        }
+        self.clear_badges_of_read_marks_on_their_way();
+        self.apply_bot_titles();
+        self.calls_list.invalidate();
+        if !self.mode.demo {
+            let changed = self.sidebar.chats.iter().find(|chat| chat.id == chat_id);
+            let unread = crate::sidebar_load::unread_of(
+                self.engine.as_deref(),
+                changed.map_or(&[], std::slice::from_ref),
+            );
+            self.directory.unread_counts.remove(chat_id);
+            self.directory.unread_importance.remove(chat_id);
+            self.directory.unread_counts.extend(unread.counts);
+            self.directory.unread_importance.extend(unread.importance);
         }
         cx.emit(AppEvent::Sidebar);
         cx.notify();
