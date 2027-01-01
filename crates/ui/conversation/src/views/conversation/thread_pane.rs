@@ -709,6 +709,7 @@ mod tests {
     use super::{ConversationView, PaneEvent, send_to_label};
     use crate::app_state::{AppEvent, AppState, Mode, Selection};
     use crate::i18n::tr;
+    use crate::read_state::ReadTrigger;
     use crate::rows::Row;
     use crate::views::composer::ReplyPreview;
     use crate::views::conversation::ChannelKind;
@@ -1584,6 +1585,109 @@ mod tests {
             });
         })
         .unwrap();
+    }
+
+    /// The thread has an unread mark and the replies are past what was seen.
+    fn mark_unread(s: &Setup, cx: &mut TestAppContext) -> i64 {
+        let newest = s
+            .app
+            .read_with(cx, |state, _| {
+                state.newest_thread_reply_id(CHANNEL, &s.answered)
+            })
+            .expect("the demo thread has replies");
+        s.store
+            .upsert_thread_states(
+                CHANNEL,
+                &[store::ThreadStateRecord {
+                    root_id: s.answered.clone(),
+                    follow: Some(2),
+                    seen_reply_id: Some(1),
+                    unread_after: Some(1),
+                }],
+            )
+            .unwrap();
+        newest
+    }
+
+    fn stored_read(s: &Setup) -> (Option<i64>, Option<i64>) {
+        let row = s.store.thread_state(CHANNEL, &s.answered).unwrap().unwrap();
+        (row.seen_reply_id, row.unread_after)
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_shown_in_the_pane_is_stored_as_read_and_its_unread_mark_goes(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        let newest = mark_unread(&s, cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(root, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        pane.update(cx, |pane, cx| {
+            pane.window_active = true;
+            pane.mark_read(ReadTrigger::Open, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(stored_read(&s), (Some(newest), None));
+    }
+
+    #[gpui_kit::test]
+    fn a_pane_out_of_sight_or_in_a_window_behind_reads_nothing(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let newest = mark_unread(&s, cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(root, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        pane.update(cx, |pane, cx| {
+            pane.window_active = true;
+            pane.set_covered(true, cx);
+            pane.mark_read(ReadTrigger::Open, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(stored_read(&s), (Some(1), Some(1)), "covered");
+        pane.update(cx, |pane, cx| {
+            pane.set_covered(false, cx);
+            pane.window_active = false;
+            pane.mark_read(ReadTrigger::Open, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(stored_read(&s), (Some(1), Some(1)), "window behind");
+        pane.update(cx, |pane, cx| {
+            pane.window_active = true;
+            pane.mark_read(ReadTrigger::Open, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(stored_read(&s), (Some(newest), None), "in front again");
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_that_fills_the_view_of_a_posts_channel_writes_no_thread_marker(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        mark_unread(&s, cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open(Selection::Channel(OTHER_CHANNEL.into()), window, cx);
+                view.open_thread(root, window, cx);
+                view.window_active = true;
+                view.mark_read(ReadTrigger::Open, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(stored_read(&s), (Some(1), Some(1)));
     }
 
     #[gpui_kit::test]

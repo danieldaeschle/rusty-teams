@@ -122,6 +122,7 @@ pub mod support_bundle;
 pub mod tab_apps;
 pub mod task_dialog;
 pub mod team_admin;
+pub mod thread_read;
 pub mod translation;
 pub mod translation_actions;
 pub mod typing;

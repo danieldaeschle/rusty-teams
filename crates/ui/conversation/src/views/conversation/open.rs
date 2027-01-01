@@ -1976,6 +1976,14 @@ impl ConversationView {
         .detach();
     }
     pub(super) fn mark_read(&mut self, trigger: ReadTrigger, cx: &mut Context<Self>) {
+        // The pane of a thread reads that thread, as the web client does when it shows one.
+        if self.in_pane
+            && !self.draft_active
+            && !self.recap_only
+            && let Some(root_id) = self.pinned_thread.clone()
+        {
+            return self.mark_thread_read(&root_id, trigger, cx);
+        }
         // Viewing one meeting must not mark the whole channel read.
         if self.draft_active || self.pinned_thread.is_some() || self.recap_only {
             return;
@@ -2030,6 +2038,46 @@ impl ConversationView {
                 self.drop_divider(cx);
             }
         }
+    }
+    /// The thread in the pane is shown: Teams is told what its own client tells, when that
+    /// changes anything. Only in a Threads channel, not in a chat thread (nothing is captured of
+    /// those), and not in a pane that is out of sight or in a window that is not in front.
+    fn mark_thread_read(&mut self, root_id: &str, trigger: ReadTrigger, cx: &mut Context<Self>) {
+        let Some(Selection::Channel(channel_id)) = self
+            .current
+            .as_ref()
+            .map(|current| current.selection.clone())
+        else {
+            return;
+        };
+        if self.channel_kind(cx) != ChannelKind::Threads {
+            return;
+        }
+        let state = self.app.read(cx);
+        if state.mode.read_only || !(state.engine.is_some() || state.mode.demo) {
+            return;
+        }
+        let Some(newest) = state.newest_thread_reply_id(&channel_id, root_id) else {
+            return;
+        };
+        let needed = state::thread_read::thread_read_needed(
+            state.thread_state(&channel_id, root_id).as_ref(),
+            newest,
+        );
+        if plan_read(
+            self.window_active,
+            self.covered,
+            user_active(cx),
+            needed,
+            trigger,
+        )
+        .is_none()
+        {
+            return;
+        }
+        self.app.update(cx, |state, cx| {
+            state.mark_thread_read(&channel_id, root_id, newest, cx)
+        });
     }
     pub(super) fn request_older(&mut self, cx: &mut Context<Self>) {
         if self.is_detached() {
