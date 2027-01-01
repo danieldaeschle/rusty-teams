@@ -95,6 +95,8 @@ class DesktopFrame {
 
   const uint8_t* data() const { return frame->data(); }
 
+  bool changed() const { return !frame->updated_region().is_empty(); }
+
  private:
   std::unique_ptr<webrtc::DesktopFrame> frame;
 };
