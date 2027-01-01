@@ -1021,7 +1021,7 @@ async fn speak_until_hangup(
                     people.iter().for_each(|(mri, _)| control.video.forget(&VideoKey::Person(mri.clone())));
                     control.send(CallUpdate::IncomingVideo(enabled));
                 }
-                Some(CallCommand::SetCameraEffects(_) | CallCommand::SetVideoQuality(_) | CallCommand::SetVideoWants(_) | CallCommand::SetShareMotion(_) | CallCommand::SetShareStandout(_)) => {}
+                Some(CallCommand::SetCameraEffects(_) | CallCommand::SetVideoQuality(_) | CallCommand::SetVideoWants(_) | CallCommand::SetShareMotion(_) | CallCommand::SetPresenterMode(_)) => {}
                 Some(CallCommand::StartRecording { kind, language, .. }) => {
                     control.send(CallUpdate::SpokenLanguage(language));
                     recording_on = kind != RecordingKind::TranscriptOnly;

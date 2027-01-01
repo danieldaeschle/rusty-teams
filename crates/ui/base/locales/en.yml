@@ -1044,6 +1044,12 @@ calls:
     title: "Breakout rooms"
     tool: "Rooms"
     unassigned: "Unassigned"
+  presenter_mode:
+    title: "Presenter mode"
+    content_only: "Content only"
+    standout: "Standout"
+    side_by_side: "Side-by-side"
+    reporter: "Reporter"
   chrome:
     group_too_big: "Calls aren't available in chats with more than %{count} people"
     ring_group_question: "Are you sure you want to call everyone in the group?"
@@ -1077,7 +1083,6 @@ calls:
     lobby_waiting: Waiting in the lobby...
     include_computer_sound: Include computer sound
     optimize_motion: "Optimize for playing video"
-    show_me_over_content: Show me over my content
     camera_on_first: Turn your camera on first
     noise_suppression: Noise suppression
     music_mode: Music mode

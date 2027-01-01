@@ -50,11 +50,12 @@ use super::call_toolbar::{
     GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, dimmed_tool, group_divider, more_for,
     on_tool_click, split_chevron, tool_face, tool_trigger, unusable_tool,
 };
-use super::call_view_menu::{menu_switch, switch_item, view_button};
+use super::call_view_menu::{switch_item, view_button};
 use super::camera_menu::{CameraMenu, MENU_WIDTH};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::interpretation::interpretation_banner;
+use super::presenter_mode::{mode_button, mode_items};
 use super::rename_self::{edited_mark, own_name, spoken_name};
 use super::share_camera::{self, share_camera_page};
 use super::share_panel::share_panel;
@@ -109,7 +110,7 @@ const AVATAR_NAME_GAP: f32 = 12.;
 const NAME_LINE: f32 = 23.;
 const CAPTION_LINE: f32 = 22.;
 /// A longer title leaves the buttons their place in the same line.
-const SHARING_TITLE_MAX_WIDTH: f32 = 660.;
+const SHARING_TITLE_MAX_WIDTH: f32 = 500.;
 pub const SHARING_BANNER_TAG: &str = "shell/islands/main/call-banners/sharing";
 pub const SHARING_STOP_TAG: &str = "shell/islands/main/call-banners/sharing/stop";
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
@@ -833,65 +834,9 @@ pub(super) fn camera_on(state: &AppState) -> bool {
     state.call.as_ref().is_some_and(|call| call.model.camera_on)
 }
 
-/// The "Show me over my content" row. It needs the camera, so it carries a
-/// hint and stays inactive while the camera is off.
-///
-/// The menu is built once, so the row reads the camera live: while it is
-/// off, the menu dims the row and gives it no hover highlight, and a click
-/// or Enter does nothing and leaves the menu open. Once the camera comes
-/// on, the row toggles again without reopening the menu.
-fn standout_switch_item(app: &Entity<AppState>) -> PopupMenuItem {
-    let render_app = app.clone();
-    let inactive_app = app.clone();
-    let toggled_app = app.clone();
-    let app = app.clone();
-    PopupMenuItem::element(move |_, cx| {
-        let state = render_app.read(cx);
-        let camera_on = camera_on(state);
-        v_flex()
-            .id("call-share-standout-row")
-            .w_full()
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(px(16.))
-                    .items_center()
-                    .justify_between()
-                    .child(tr("calls.chrome.show_me_over_content"))
-                    .child(menu_switch("call-share-standout", standout_on(state))),
-            )
-            .when(!camera_on, |row| {
-                row.child(
-                    div()
-                        .text_size(theme::text_caption())
-                        .text_color(theme::text_muted())
-                        .child(tr("calls.chrome.camera_on_first")),
-                )
-            })
-    })
-    .aria_label(tr("calls.chrome.show_me_over_content"))
-    .toggled_when(move |cx| standout_on(toggled_app.read(cx)))
-    .inactive_when(move |cx| !camera_on(inactive_app.read(cx)))
-    .keep_open(true)
-    .on_click(move |_, _, cx| {
-        app.update(cx, |state, cx| {
-            // The menu already ignores a click while the row is inactive;
-            // this keeps the camera rule even if that check is bypassed.
-            if camera_on(state) {
-                state.set_call_share_standout(!state.call_share_standout, cx)
-            }
-        })
-    })
-}
-
-/// Whether the standout switch shows on: it needs the camera.
-pub(super) fn standout_on(state: &AppState) -> bool {
-    state.call_share_standout && camera_on(state)
-}
-
 /// The switch rows at the top of the share menu. They toggle in place and
 /// keep the menu open; only picking what to share closes it.
-fn share_switch_items(app: &Entity<AppState>) -> [PopupMenuItem; 3] {
+fn share_switch_items(app: &Entity<AppState>) -> [PopupMenuItem; 2] {
     [
         switch_item(
             "call-share-sound",
@@ -907,7 +852,6 @@ fn share_switch_items(app: &Entity<AppState>) -> [PopupMenuItem; 3] {
             |state| state.call_share_motion,
             |state, cx| state.set_call_share_motion(!state.call_share_motion, cx),
         ),
-        standout_switch_item(app),
     ]
 }
 
@@ -1029,6 +973,7 @@ fn portal_share_items(app: &Entity<AppState>) -> Vec<PopupMenuItem> {
         .on_click(move |_, _, cx| share_camera::open_page(&camera_app, cx));
     share_switch_items(app)
         .into_iter()
+        .chain(mode_items(app))
         .chain([
             PopupMenuItem::separator(),
             start("calls.chrome.share_entire_screen", ShareKind::Screen),
@@ -1174,6 +1119,7 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
                                     .update(cx, |state, cx| state.set_call_share_sound(!sound, cx))
                             }),
                     )
+                    .child(mode_button(&app))
                     .child(
                         div()
                             .id("call-sharing-pause")
@@ -2263,8 +2209,8 @@ mod tests {
     use super::{
         BADGES_ABOVE_PLATE_MIN, HEADER_MENU_RESERVED_HEIGHT, HEADER_MENU_WINDOW_CHROME, NAME_PLATE,
         TILE_BADGES, TileExtras, TileSize, VIDEO_BORDER, badges_above_plate,
-        header_menu_max_height, mic_processing_items, music_mode_item, name_fits_below_avatar,
-        name_plate_metrics, push_to_talk_hint, share_switch_items,
+        header_menu_max_height, mic_processing_items, mode_items, music_mode_item,
+        name_fits_below_avatar, name_plate_metrics, push_to_talk_hint, share_switch_items,
     };
     use crate::app_state::{AppState, Mode};
     use crate::call::{CallModel, Tile};
@@ -2647,16 +2593,20 @@ mod tests {
         assert!(items.iter().all(PopupMenuItem::keeps_open));
     }
 
-    /// Without a camera, the standout row is inactive; the other share
-    /// switches never are.
+    /// Without a camera only the content shows, so the other modes wait for it.
     #[gpui_kit::test]
-    fn share_standout_is_inactive_without_a_camera(cx: &mut TestAppContext) {
+    fn the_presenter_modes_are_inactive_without_a_camera(cx: &mut TestAppContext) {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
-        let [sound, motion, standout] = cx.update(|_| share_switch_items(&app));
-        assert!(!cx.update(|cx| sound.is_inactive(cx)));
-        assert!(!cx.update(|cx| motion.is_inactive(cx)));
-        assert!(cx.update(|cx| standout.is_inactive(cx)));
+        let rows = cx.update(|_| mode_items(&app));
+        let inactive = |cx: &mut TestAppContext| -> Vec<bool> {
+            rows[1..]
+                .iter()
+                .map(|row| cx.update(|cx| row.is_inactive(cx)))
+                .collect()
+        };
+        assert_eq!(inactive(cx), [false, true, true, true]);
+        assert!(rows[1..].iter().all(PopupMenuItem::keeps_open));
     }
 
     /// Music mode in the microphone menu toggles in place like the share

@@ -1044,6 +1044,12 @@ calls:
     title: "Salas para sessão de grupo"
     tool: "Salas"
     unassigned: "Não atribuído"
+  presenter_mode:
+    title: "Modo de apresentador"
+    content_only: "Apenas conteúdo"
+    standout: "Destaque"
+    side_by_side: "Lado a lado"
+    reporter: "Repórter"
   chrome:
     group_too_big: "As chamadas não estão disponíveis em chats com mais de %{count} pessoas"
     ring_group_question: "Tem certeza de que deseja fazer uma chamada para todos no grupo?"
@@ -1077,7 +1083,6 @@ calls:
     lobby_waiting: "Esperando no lobby..."
     include_computer_sound: Incluir som do computador
     optimize_motion: "Otimizar para reproduzir vídeo"
-    show_me_over_content: Me mostrar sobre o conteúdo
     camera_on_first: Ligue sua câmera primeiro
     noise_suppression: Supressão de ruído
     music_mode: Modo música

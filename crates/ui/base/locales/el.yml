@@ -1044,6 +1044,12 @@ calls:
     title: "Επιμέρους αίθουσες"
     tool: "Αίθουσες"
     unassigned: "Χωρίς ανάθεση"
+  presenter_mode:
+    title: "Λειτουργία παρουσιαστή"
+    content_only: "Μόνο περιεχόμενο"
+    standout: "Διάκριση"
+    side_by_side: "Παράθεση"
+    reporter: "Ανταποκριτής"
   chrome:
     group_too_big: "Οι κλήσεις δεν είναι διαθέσιμες σε συνομιλίες με περισσότερα από %{count} άτομα"
     ring_group_question: "Σίγουρα θέλετε να καλέσετε όλα τα άτομα στην ομάδα;"
@@ -1077,7 +1083,6 @@ calls:
     lobby_waiting: "Αναμονή στον χώρο αναμονής..."
     include_computer_sound: Συμπερίληψη ήχου υπολογιστή
     optimize_motion: "Βελτιστοποίηση για αναπαραγωγή βίντεο"
-    show_me_over_content: Εμφάνισή μου πάνω από το περιεχόμενό μου
     camera_on_first: Ενεργοποιήστε πρώτα την κάμερά σας
     noise_suppression: Καταστολή θορύβου
     music_mode: Λειτουργία μουσικής

@@ -1956,7 +1956,7 @@ pub(super) async fn on_command(
             }
         }
         Some(CallCommand::SetShareMotion(on)) => s.local_video.set_motion(on),
-        Some(CallCommand::SetShareStandout(on)) => s.local_video.set_standout(on),
+        Some(CallCommand::SetPresenterMode(mode)) => s.local_video.set_presenter_mode(mode),
         Some(CallCommand::SetCameraEffects(effects)) => s.local_video.set_effects(effects),
         Some(CallCommand::SendReaction(reaction, skin_tone)) => {
             if let Err(error) = on_heap(|| {

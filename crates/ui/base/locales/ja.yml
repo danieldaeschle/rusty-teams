@@ -912,6 +912,12 @@ calls:
     title: "ブレークアウト ルーム"
     tool: "ルーム"
     unassigned: "未割り当て"
+  presenter_mode:
+    title: "発表者モード"
+    content_only: "コンテンツのみ"
+    standout: "スタンドアウト"
+    side_by_side: "左右に並べて表示"
+    reporter: "Reporter"
   chrome:
     group_too_big: "通話は、%{count} 人を超えるユーザーとのチャットでは使用できません"
     ring_group_question: "グループ内のすべてのユーザーに通話しますか?"
@@ -945,7 +951,6 @@ calls:
     lobby_waiting: ロビーで待機しています...
     include_computer_sound: コンピューター サウンドを含める
     optimize_motion: "ビデオを再生するために最適化"
-    show_me_over_content: コンテンツの上に自分を表示
     camera_on_first: 先にカメラをオンにしてください
     noise_suppression: ノイズ抑制
     music_mode: 音楽モード

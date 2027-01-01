@@ -94,7 +94,7 @@ pub use schedule::{
     form_moments, form_window, only_optional, utc_of,
 };
 pub use share_actions::{PanStep, ZoomStep};
-pub use share_view::{SHARE_MOTION_META_KEY, SHARE_STANDOUT_META_KEY, ShareStage, load_flag};
+pub use share_view::{SHARE_MOTION_META_KEY, ShareStage, load_flag, load_presenter_mode};
 pub use speed_dial::SpeedDialEntry;
 pub use stage_layout::{contain_size, focus_stage_size, gallery_grid};
 pub use stage_split::{

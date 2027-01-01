@@ -1044,6 +1044,12 @@ calls:
     title: "Stanze di lavoro"
     tool: "Sale"
     unassigned: "Non assegnati"
+  presenter_mode:
+    title: "Modalità relatore"
+    content_only: "Solo contenuto"
+    standout: "Contenuto condiviso sullo sfondo"
+    side_by_side: "Affiancato"
+    reporter: "Reporter"
   chrome:
     group_too_big: "Le chiamate non sono disponibili nelle chat con più di %{count} persone"
     ring_group_question: "Sei sicuro di voler chiamare tutti i membri del gruppo?"
@@ -1077,7 +1083,6 @@ calls:
     lobby_waiting: "In sala d'attesa..."
     include_computer_sound: "Includi audio del computer"
     optimize_motion: "Ottimizza per la riproduzione di video"
-    show_me_over_content: Mostrami sopra il contenuto
     camera_on_first: Attiva prima la fotocamera
     noise_suppression: Eliminazione del rumore
     music_mode: Modalità musica

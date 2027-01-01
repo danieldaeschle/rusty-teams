@@ -1044,6 +1044,12 @@ calls:
     title: "Окремі кімнати"
     tool: "Кімнати"
     unassigned: "Не призначено"
+  presenter_mode:
+    title: "Режим доповідача"
+    content_only: "Лише вміст"
+    standout: "Фоновий вміст"
+    side_by_side: "Поруч"
+    reporter: "Репортер"
   chrome:
     group_too_big: "Дзвінки не доступні в чатах, де користувачів більше ніж %{count}"
     ring_group_question: "Справді зателефонувати всім учасникам групи?"
@@ -1077,7 +1083,6 @@ calls:
     lobby_waiting: "Очікування у фойє..."
     include_computer_sound: "Включити звук із комп’ютера"
     optimize_motion: "Оптимізувати для відтворення відео"
-    show_me_over_content: Показувати мене поверх вмісту
     camera_on_first: Спершу ввімкніть камеру
     noise_suppression: Придушення шуму
     music_mode: Музичний режим
