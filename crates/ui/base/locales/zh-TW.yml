@@ -594,6 +594,7 @@ settings:
     port_detail_proxy: "此電腦和您的代理可以連線"
     port_in_use: "連接埠 %{port} 已被其他程式佔用。請選擇另一個連接埠，並為每個代理程式重新按一次安裝。"
     port_invalid: "請輸入 1 到 65535 之間的連接埠。尚未儲存任何變更。"
+    port_taken: "連接埠 %{port} 屬於另一個帳戶。尚未儲存任何變更。"
     proxy_host: "反向代理主機"
     proxy_host_detail: "選用：您自己的代理的確切主機名稱，僅用於 MCP。持有權杖的任何人都可以從外部使用此處允許的所有功能"
     proxy_host_invalid: "請輸入單一主機名稱，不要包含萬用字元、路徑或空格。未儲存任何內容。"
@@ -647,6 +648,12 @@ rail:
   calendar: 行事曆
   calls: 通話
   agents: 代理程式
+  more_apps: "其他應用程式"
+  search_apps: "搜尋應用程式"
+  no_apps: "找不到結果"
+  pin_app: "釘選"
+  unpin_app: "取消釘選"
+  get_more_apps: "取得更多應用程式"
   other_orgs: "其他帳戶和組織中的活動"
   unread_chats: "未讀取的聊天訊息"
   unread_channels: "Teams 和頻道"

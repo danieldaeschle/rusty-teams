@@ -186,6 +186,7 @@ pub(crate) struct Fake {
     pub(crate) user_apps_fail: Mutex<bool>,
     pub(crate) user_apps_delay: Mutex<std::time::Duration>,
     pub(crate) app_bar_pinned: Mutex<Vec<chatsvc::PinnedApp>>,
+    pub(crate) personal_apps: Mutex<Vec<chatsvc::PersonalApp>>,
     pub(crate) app_bar_pinned_fail: Mutex<bool>,
     pub(crate) app_bar_pinned_strict_fail: Mutex<bool>,
     pub(crate) saved_app_bar_pinned: Mutex<Vec<Vec<chatsvc::PinnedApp>>>,
@@ -1710,6 +1711,11 @@ impl Remote for Handle {
             return Err(teams_core::Error::Unsupported("app bar pinned apps"));
         }
         Ok(self.app_bar_pinned.lock().unwrap().clone())
+    }
+
+    async fn personal_apps(&self) -> Result<(Vec<chatsvc::PersonalApp>, Vec<chatsvc::PinnedApp>)> {
+        let apps = self.personal_apps.lock().unwrap().clone();
+        Ok((apps, self.app_bar_pinned().await?))
     }
 
     async fn app_bar_pinned_strict(&self) -> Result<Vec<chatsvc::PinnedApp>> {

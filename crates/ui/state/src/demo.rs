@@ -1655,6 +1655,8 @@ pub fn seed_directory(state: &mut AppState) {
         },
     ];
     state.bot_apps.insert(BOT_CHAT.to_owned(), vec![bot_app()]);
+    state.personal_apps.list = personal_apps();
+    state.personal_apps.can_pin = true;
     state
         .directory
         .mark_image_failed("https://images.example.invalid/missing.png");
@@ -2545,6 +2547,34 @@ fn bot_app() -> ChatApp {
         tabs: Vec::new(),
         commands: Vec::new(),
     }
+}
+
+fn personal_apps() -> Vec<teams_core::BarApp> {
+    let page = |id: &str, name: &str| ChatApp {
+        app_id: id.to_owned(),
+        name: name.to_owned(),
+        short_description: None,
+        bot_ids: Vec::new(),
+        tabs: vec![teams_core::AppTab {
+            entity_id: "home".to_owned(),
+            content_url: "https://example.com/".to_owned(),
+            scopes: vec!["personal".to_owned()],
+        }],
+        ..bot_app()
+    };
+    let in_bar = |app: ChatApp, after: Option<&'static str>| teams_core::BarApp {
+        app,
+        outline_url: None,
+        pinned: after.is_some(),
+        after,
+    };
+    vec![
+        in_bar(page("demo-app-tasks", "Task Board"), Some("teams")),
+        in_bar(page("demo-app-expenses", "Expenses"), None),
+        in_bar(page("demo-app-learning", "Learning Paths"), None),
+        in_bar(page("demo-app-rooms", "Meeting Room Finder"), None),
+        in_bar(bot_app(), None),
+    ]
 }
 
 pub async fn card_answer(task: CardTask) -> CardAnswer {

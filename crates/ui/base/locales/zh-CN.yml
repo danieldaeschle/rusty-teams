@@ -594,6 +594,7 @@ settings:
     port_detail_proxy: "此计算机和你的代理可以连接"
     port_in_use: "端口 %{port} 已被其他程序占用。请选择其他端口，然后为每个智能体重新单击“安装”。"
     port_invalid: "请输入 1 到 65535 之间的端口号。更改未保存。"
+    port_taken: "端口 %{port} 属于另一个帐户。更改未保存。"
     proxy_host: "反向代理主机"
     proxy_host_detail: "可选：你自己的代理的确切主机名，仅用于 MCP。持有令牌的任何人都可以从外部使用此处允许的所有功能"
     proxy_host_invalid: "请输入单个主机名，不要包含通配符、路径或空格。未保存任何内容。"
@@ -647,6 +648,12 @@ rail:
   calendar: 日历
   calls: 通话
   agents: 智能体
+  more_apps: "更多应用"
+  search_apps: "搜索应用"
+  no_apps: "未找到结果"
+  pin_app: "固定"
+  unpin_app: "取消固定"
+  get_more_apps: "获取更多应用"
   other_orgs: "其他帐户和组织中的活动"
   unread_chats: "未读聊天消息"
   unread_channels: "团队和频道"

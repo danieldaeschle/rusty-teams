@@ -28,6 +28,7 @@ impl ConversationView {
             self.remember_delete(&record, Utc::now(), cx);
             if let Some(proposal_id) = &proposal_id {
                 crate::agent_api::resolve_reaction_proposal(
+                    &self.store(cx),
                     &record.conversation_id,
                     message_id,
                     proposal_id,
@@ -49,7 +50,7 @@ impl ConversationView {
         }
         if proposal_id
             .as_ref()
-            .is_some_and(|id| !crate::agent_api::begin_reaction_execution(id, cx))
+            .is_some_and(|id| !crate::agent_api::begin_reaction_execution(&self.store(cx), id, cx))
         {
             return;
         }
@@ -59,7 +60,7 @@ impl ConversationView {
                 .begin(&state.store, &record.conversation_id, message_id)
         }) {
             if let Some(proposal_id) = &proposal_id {
-                crate::agent_api::release_reaction_execution(proposal_id, cx);
+                crate::agent_api::release_reaction_execution(&self.store(cx), proposal_id, cx);
             }
             return;
         }
@@ -83,6 +84,7 @@ impl ConversationView {
                     .map_err(|error| error.to_string())
             }
         });
+        let agent_store = self.store(cx);
         cx.spawn(async move |this, cx| {
             let error = match receiver.await {
                 Ok(Ok(())) => None,
@@ -101,10 +103,11 @@ impl ConversationView {
             if let Some(proposal_id) = &proposal_id {
                 cx.update(|cx| {
                     if error.is_some() {
-                        crate::agent_api::release_reaction_execution(proposal_id, cx);
+                        crate::agent_api::release_reaction_execution(&agent_store, proposal_id, cx);
                         return;
                     }
                     crate::agent_api::resolve_reaction_proposal(
+                        &agent_store,
                         &failed_conversation,
                         &failed_message,
                         proposal_id,

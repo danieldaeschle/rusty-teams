@@ -351,8 +351,8 @@ impl CalendarView {
         let calendar = calendar(&state, cx);
         let agenda = AgendaList::new(&calendar);
         let calendar_observation = cx.observe(&calendar, |_, _, cx| cx.notify());
-        let agent_observation =
-            crate::agent_api::handle(cx).map(|api| cx.observe(&api, |_, _, cx| cx.notify()));
+        let agent_observation = crate::agent_api::of_account(state.read(cx), cx)
+            .map(|api| cx.observe(&api, |_, _, cx| cx.notify()));
         CalendarView {
             state,
             calendar,
@@ -3367,7 +3367,10 @@ impl Render for CalendarView {
                     .children(load_notices(&self.calendar, &failures, loading))
                     .children(people_loading)
                     .children(people_notice)
-                    .children(meeting_proposal_cards(cx))
+                    .children(meeting_proposal_cards(
+                        &crate::agent_api::account_store(self.state.read(cx), cx),
+                        cx,
+                    ))
                     .map(|calendar| {
                         if span == CalendarSpan::Month {
                             calendar.child(

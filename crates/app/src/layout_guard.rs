@@ -847,9 +847,6 @@ pub(crate) mod frames {
             let store = Store::open_in_memory().expect("in-memory store");
             demo::seed(&store);
             let store = Arc::new(store);
-            if agent_api {
-                crate::agent_api::init(store.clone(), true, cx);
-            }
             let mode = Mode {
                 demo: true,
                 read_only: false,
@@ -857,6 +854,9 @@ pub(crate) mod frames {
                 ..Default::default()
             };
             let state = cx.new(|_| AppState::new(store, mode));
+            if agent_api {
+                crate::agent_api::install(&state, cx);
+            }
             install_globals(&state, UserInput::new(), cx);
             crate::agents::install(state.clone(), cx);
             demo::start_session(&state, cx);

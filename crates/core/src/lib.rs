@@ -127,7 +127,7 @@ pub use announcement::{
     ANNOUNCEMENT_APP_ID, ANNOUNCEMENT_BANNER_TYPE, AnnouncementBanner, BannerBackground,
     TeamsBannerImage, teams_theme,
 };
-pub use app_bar_sync::{META_RAIL_ORDER, merge_rail_order};
+pub use app_bar_sync::{BarApp, META_RAIL_ORDER, merge_rail_order};
 pub use app_commands::{CommandOrigin, CommandStep, apps_with_commands};
 pub use avatars::{
     Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, avatar_cutoff, chat_picture_key,

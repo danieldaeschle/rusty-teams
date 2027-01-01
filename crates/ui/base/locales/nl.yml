@@ -334,6 +334,12 @@ rail:
   calendar: Agenda
   calls: Gesprekken
   agents: Agents
+  more_apps: "Meer apps"
+  search_apps: "Apps zoeken"
+  no_apps: "Geen resultaten gevonden"
+  pin_app: "Vastmaken"
+  unpin_app: "Losmaken"
+  get_more_apps: "Meer apps downloaden"
   other_orgs: "Activiteit in andere accounts en organisaties"
   unread_chats: "Ongelezen chatberichten"
   unread_channels: "Teams en kanalen"

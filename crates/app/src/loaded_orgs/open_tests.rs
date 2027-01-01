@@ -8,9 +8,11 @@ use std::time::Duration;
 use app_base::orgs::Org;
 use app_ui_kit::render::hooks::open_link;
 use gpui_kit::base::Root;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, WindowOptions,
 };
+use state::search_page::SearchTab;
 use store::Store;
 use store::account::Account;
 
@@ -21,6 +23,7 @@ use crate::call::remote_command::{LINK_WAIT, RemoteCommand};
 use crate::demo;
 use crate::loaded_accounts::MainRoot;
 use crate::main_window;
+use crate::notice::NoticeAction;
 use crate::org_actions::{OpenTarget, OrgRequest};
 use crate::settings_section::SettingsSection;
 use crate::user_activity::UserInput;
@@ -43,6 +46,15 @@ struct Running {
     orgs: Entity<LoadedOrgs>,
     home: Entity<AppState>,
     guest: Entity<AppState>,
+}
+
+impl Running {
+    fn guest_org(&self, cx: &TestAppContext) -> Org {
+        self.home.read_with(cx, |state, _| {
+            let guest = state.orgs.list.iter().find(|org| org.guest);
+            guest.expect("the guest org").clone()
+        })
+    }
 }
 
 /// The demo with the home org on screen, `OPEN_CHAT` open in it, and a guest org behind it.
@@ -147,7 +159,7 @@ fn shown_conversation(running: &Running, cx: &TestAppContext) -> Option<String> 
 
 fn with_main_root<R>(
     cx: &mut TestAppContext,
-    run: impl FnOnce(&MainRoot, &mut gpui_kit::App) -> R,
+    run: impl FnOnce(&mut MainRoot, &mut gpui_kit::App) -> R,
 ) -> R {
     cx.update(|cx| {
         let window = main_window::current(cx).expect("the main window is open");
@@ -213,6 +225,104 @@ fn a_forwarded_target_opens_in_the_org_that_has_it(cx: &mut TestAppContext) {
         let shown = running.orgs.read_with(cx, |orgs, _| orgs.shown().clone());
         assert!(shown == *org, "{target:?} shows the wrong org");
     }
+}
+
+fn toasts(cx: &mut TestAppContext) -> usize {
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let window = main_window::current(cx).expect("the main window is open");
+        window
+            .update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.notifications(cx).len()
+            })
+            .unwrap()
+    })
+}
+
+/// An agent works with the home org also while the window shows another one.
+#[gpui_kit::test]
+fn review_of_a_meeting_opens_the_calendar_of_its_org(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    switch_to(&running.home, &running.guest_org(cx), cx);
+    // The user has not seen the other org since the start.
+    with_main_root(cx, |root, _| {
+        let shown = root.shown.clone();
+        root.shells.retain(|(_, shell)| *shell == shown);
+    });
+    cx.update(|cx| {
+        let review = NoticeAction::new("Review", |state, cx| state.open_calendar(cx));
+        let text = "Agent proposes a meeting".to_owned();
+        crate::agent_api::notices::raise(&running.home, text, Some(review), None, cx);
+    });
+    assert_eq!(toasts(cx), 1);
+    running
+        .guest
+        .update(cx, |state, cx| state.run_notice_action(cx));
+    cx.run_until_parked();
+    let shown = running.orgs.read_with(cx, |orgs, _| orgs.shown().clone());
+    assert!(shown == running.home);
+    assert_eq!(shown_tab(cx), SidebarTab::Calendar);
+    assert_eq!(toasts(cx), 0);
+}
+
+#[gpui_kit::test]
+fn asking_for_the_calendar_leaves_a_page_that_covers_it(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    let ask = |cx: &mut TestAppContext| {
+        running.home.update(cx, |state, cx| state.open_calendar(cx));
+        cx.run_until_parked();
+        assert_eq!(shown_tab(cx), SidebarTab::Calendar);
+    };
+    ask(cx);
+    running.home.update(cx, |state, cx| {
+        state.open_search_page("plan", SearchTab::Messages, cx)
+    });
+    cx.run_until_parked();
+    ask(cx);
+    assert!(
+        running
+            .home
+            .read_with(cx, |state, _| state.search_page.is_none())
+    );
+}
+
+/// The draft of an agent can exist only in its notice.
+#[gpui_kit::test]
+fn a_notice_stays_with_its_org_when_the_user_leaves_it(cx: &mut TestAppContext) {
+    let running = running_app(cx);
+    running.home.update(cx, |state, cx| {
+        let open = NoticeAction::new("Open", |_, _| {});
+        state.raise_lasting_notice(Duration::from_secs(120), "Draft".into(), open, cx);
+    });
+    assert_eq!(toasts(cx), 1);
+    switch_to(&running.home, &running.guest_org(cx), cx);
+    assert_eq!(toasts(cx), 0);
+    let home_org = org("home", "Contoso", false);
+    switch_to(&running.guest, &home_org, cx);
+    assert_eq!(notice(&running.home, cx).as_deref(), Some("Draft"));
+    assert_eq!(toasts(cx), 1);
+}
+
+/// Without this each window takes the notice of the other one for its own old one, without an end.
+#[gpui_kit::test]
+fn two_windows_keep_the_notices_of_their_own_orgs(cx: &mut TestAppContext) {
+    let raise = |org: &Entity<AppState>, text: &str, cx: &mut TestAppContext| {
+        org.update(cx, |state, cx| {
+            let open = NoticeAction::new("Open", |_, _| {});
+            state.raise_lasting_notice(Duration::from_secs(120), text.into(), open, cx);
+        });
+        cx.run_until_parked();
+    };
+    let first = running_app(cx);
+    raise(&first.home, "First", cx);
+    let second = running_app(cx);
+    raise(&second.home, "Second", cx);
+    assert_eq!(toasts(cx), 1);
+    assert_eq!(notice(&first.home, cx).as_deref(), Some("First"));
+    assert_eq!(notice(&second.home, cx).as_deref(), Some("Second"));
 }
 
 /// Every org has its own notes chat under one id.

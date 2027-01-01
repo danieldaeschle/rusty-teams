@@ -117,6 +117,11 @@ pub fn is_custom(label: &str) -> bool {
     CUSTOM.with_borrow(|custom| custom.contains_key(label))
 }
 
+/// Whether the user gave `keys` to a shortcut.
+pub(super) fn given(keys: &str) -> bool {
+    CUSTOM.with_borrow(|custom| custom.values().any(|own| same_keys(own, keys)))
+}
+
 /// Whether the user gave `keys` to another shortcut that works where `shortcut` does.
 pub(super) fn taken(shortcut: &Shortcut, keys: &str) -> bool {
     CUSTOM.with_borrow(|custom| {

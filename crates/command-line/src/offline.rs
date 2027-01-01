@@ -48,8 +48,7 @@ pub async fn ask(noun: &str, verb: &str, asked: &Value) -> Result<Value, Failure
     if !supports_offline(noun, verb, asked) {
         return Err(app_closed());
     }
-    let path =
-        store::default_database_path(store::account::process()).map_err(Failure::internal)?;
+    let path = crate::client::database()?;
     if !path.is_file() {
         return Err(app_closed());
     }

@@ -154,6 +154,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// Makes a refresh's check and its cache store one step against a write's own store.
     pub(crate) folder_write_lock: tokio::sync::Mutex<()>,
     pub(crate) channel_layout_lock: tokio::sync::Mutex<()>,
+    /// Each write sends the whole app bar that it read before.
+    pub(crate) app_bar_lock: tokio::sync::Mutex<()>,
     /// The newest expand or collapse of each section, so an older one never stores over it.
     pub(crate) folder_toggles: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     /// Per section, when its last expand or collapse started or finished, on `folder_toggle_seq`.
@@ -257,6 +259,7 @@ impl<R: Remote> SyncEngine<R> {
             settings_writes: UserWrites::default(),
             folder_write_lock: tokio::sync::Mutex::new(()),
             channel_layout_lock: tokio::sync::Mutex::new(()),
+            app_bar_lock: tokio::sync::Mutex::new(()),
             folder_toggles: std::sync::Mutex::default(),
             folder_toggles_touched: std::sync::Mutex::default(),
             folder_toggle_seq: AtomicU64::new(0),
