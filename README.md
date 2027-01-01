@@ -249,6 +249,7 @@ The SQLite cache migrates forward only. A newer build can raise its schema versi
 | `app-desktop` | Tray, badge, toasts, sounds, one running instance |
 | `app-demo` | Sample content of the demo |
 | `app-base` | Languages, formatting, diagnostics, downloads, updater |
+| `agent-source` | What agents read from Teams and change in it, for the MCP server and the `teams` command |
 | `agents` | Local coding-agent CLIs: profiles, actions, running a prompt |
 | `core` | Sync engine, draft model, people ranking, cards |
 | `store` | SQLite cache, migrations, search, image file cache |

@@ -1,19 +1,28 @@
-//! The breakout rooms of a meeting as its organizer sees them.
+//! The breakout rooms of a meeting as its organizer and the managers of the rooms see them.
 
 use std::hash::{BuildHasher as _, RandomState};
 
 use calling::{BreakoutRoom, MeetingRooms, RoomPerson, RoomsRequest};
 
 use crate::model::{CallKind, CallModel, TileState};
+use calling::MeetingRole;
 
 const BOT_PREFIX: &str = "28:";
 const PHONE_PREFIX: &str = "4:";
+/// Guests without an account cannot manage rooms.
+const ACCOUNT_PREFIX: &str = "8:orgid:";
 
 #[derive(Debug, Clone, Default)]
 pub struct BreakoutBoard {
     pub loaded: Option<MeetingRooms>,
     pub running: Option<RoomsRequest>,
     pub failed: bool,
+    /// The people who may manage the rooms beside the organizer.
+    pub managers: Vec<String>,
+    /// Who controls the rooms now. Only one person does at a time.
+    pub controller: Option<String>,
+    /// Somebody else had control, so the rooms have to be read again before they can change.
+    pub outdated: bool,
     /// Threads of the open rooms. The list of the service calls an open room without people closed.
     open: Option<Vec<String>>,
 }
@@ -21,9 +30,11 @@ pub struct BreakoutBoard {
 impl BreakoutBoard {
     /// False while another request is on its way.
     pub fn start(&mut self, request: &RoomsRequest) -> bool {
-        if self.running.is_some() {
+        let is_load = *request == RoomsRequest::Load;
+        if self.running.is_some() || self.outdated && !is_load {
             return false;
         }
+        self.outdated = false;
         self.running = Some(request.clone());
         self.failed = false;
         true
@@ -49,7 +60,15 @@ impl BreakoutBoard {
             Some(RoomsRequest::DeleteAll) => self.open = None,
             _ => {}
         }
-        self.loaded = Some(rooms);
+        // Asked for before the control changed hands.
+        if !self.outdated {
+            self.loaded = Some(rooms);
+        }
+    }
+
+    pub fn outdate(&mut self) {
+        self.outdated = true;
+        self.loaded = None;
     }
 
     fn open_threads(&self, rooms: &MeetingRooms) -> Vec<String> {
@@ -99,19 +118,74 @@ impl BreakoutBoard {
         changed
     }
 
-    pub fn shuffled(&self, people: Vec<RoomPerson>) -> Vec<BreakoutRoom> {
+    /// `is_here` is for people you cannot move: they stay in their room as long as they are here.
+    pub fn shuffled(
+        &self,
+        people: Vec<RoomPerson>,
+        is_here: impl Fn(&str) -> bool,
+    ) -> Vec<BreakoutRoom> {
+        let moves: Vec<String> = people.iter().map(|person| person.mri.clone()).collect();
         let groups = random_groups(people, self.rooms().len());
         let rooms = self.rooms().iter().cloned().zip(groups);
         rooms
             .map(|(mut room, people)| {
-                room.people = people;
+                room.people
+                    .retain(|person| is_here(&person.mri) && !moves.contains(&person.mri));
+                room.people.extend(people);
                 room
             })
             .collect()
     }
 }
 
-/// People who can be sent to a room: not bots, not phones, not yourself.
+impl CallModel {
+    pub fn may_manage_rooms(&self) -> bool {
+        let manages =
+            (self.own_mri.as_ref()).is_some_and(|own| self.breakout_board.managers.contains(own));
+        self.organizes_meeting()
+            || self.kind == CallKind::Meeting
+                && manages
+                && self.own_role != Some(MeetingRole::Attendee)
+    }
+
+    /// The organizer needs no control as long as nobody else took it.
+    pub fn controls_rooms(&self) -> bool {
+        match &self.breakout_board.controller {
+            Some(controller) => self.own_mri.as_ref() == Some(controller),
+            None => self.organizes_meeting(),
+        }
+    }
+
+    /// The presenters the organizer can choose, and the managers who are not here now.
+    pub fn manager_choices(&self, managers: &[RoomPerson]) -> Vec<(RoomPerson, Option<String>)> {
+        let presents = |role| matches!(role, Some(MeetingRole::Presenter | MeetingRole::Organizer));
+        let is_manager = |mri: &str| managers.iter().any(|manager| manager.mri == mri);
+        let mut choices: Vec<_> = self
+            .tiles
+            .iter()
+            .filter(|tile| tile.state == TileState::Present && tile.mri.starts_with(ACCOUNT_PREFIX))
+            .filter(|tile| presents(tile.role) || is_manager(&tile.mri))
+            .map(|tile| {
+                let person = RoomPerson {
+                    mri: tile.mri.clone(),
+                    upn: None,
+                };
+                (person, Some(tile.name.clone()))
+            })
+            .collect();
+        for manager in managers {
+            if !choices.iter().any(|(person, _)| person.mri == manager.mri) {
+                let left = self.tiles.iter().find(|tile| tile.mri == manager.mri);
+                let name = left.map(|tile| tile.name.clone());
+                choices.push((manager.clone(), name.or_else(|| manager.upn.clone())));
+            }
+        }
+        choices
+    }
+}
+
+/// People who can be sent to a room: not bots, not phones, not yourself, and for a manager not
+/// the organizer.
 pub fn assignable(model: &CallModel) -> Vec<(RoomPerson, String)> {
     if model.kind != CallKind::Meeting {
         return Vec::new();
@@ -120,6 +194,7 @@ pub fn assignable(model: &CallModel) -> Vec<(RoomPerson, String)> {
         tile.state == TileState::Present
             && !tile.mri.starts_with(BOT_PREFIX)
             && !tile.mri.starts_with(PHONE_PREFIX)
+            && (model.organizes_meeting() || tile.role != Some(MeetingRole::Organizer))
     });
     let person = |mri: &String| RoomPerson {
         mri: mri.clone(),
@@ -207,6 +282,28 @@ mod tests {
     }
 
     #[test]
+    fn rooms_from_before_a_change_of_control_are_not_used() {
+        let mut board = board();
+        let old = board.loaded.clone().unwrap();
+        assert!(board.start(&RoomsRequest::Load));
+        board.outdate();
+        board.settle(Ok(old.clone()));
+        assert!(board.loaded.is_none());
+        assert!(!board.start(&RoomsRequest::DeleteAll));
+        assert!(board.start(&RoomsRequest::Load));
+        board.settle(Ok(old));
+        assert_eq!(board.rooms().len(), 2);
+    }
+
+    #[test]
+    fn a_shuffle_keeps_people_who_cannot_be_moved_in_their_room() {
+        let shuffled = board().shuffled(vec![person("ana")], |mri| mri == "8:orgid:bo");
+        assert!(shuffled[0].people.contains(&person("bo")));
+        let ana = shuffled.iter().flat_map(|room| &room.people);
+        assert_eq!(ana.filter(|other| **other == person("ana")).count(), 1);
+    }
+
+    #[test]
     fn a_person_is_in_one_room_only() {
         let board = board();
         let changed = board.moved(&person("bo"), Some("19:two@thread.v2"));
@@ -224,7 +321,7 @@ mod tests {
     #[test]
     fn a_shuffle_spreads_everybody_evenly() {
         let people: Vec<RoomPerson> = ["a", "b", "c", "d", "e"].map(person).into();
-        let rooms = board().shuffled(people.clone());
+        let rooms = board().shuffled(people.clone(), |_| false);
         let mut sizes: Vec<usize> = rooms.iter().map(|room| room.people.len()).collect();
         sizes.sort_unstable();
         assert_eq!(sizes, [2, 3]);

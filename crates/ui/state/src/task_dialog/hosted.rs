@@ -141,6 +141,8 @@ async fn run(
         sub_entity_id: None,
         in_meeting: false,
         on_stage: false,
+        meeting: Default::default(),
+        live_share: false,
         sets_up_tab: false,
     };
     let page_html = HostPage {
@@ -392,8 +394,8 @@ async fn apply(
             state,
             cx,
         ),
-        // Only the whiteboard and the setup of a tab say that, and they are no dialogs.
-        Effect::Board(_) | Effect::Setup(_) | Effect::Failed => {}
+        // Only other pages say that, no dialogs.
+        Effect::Board(_) | Effect::Setup(_) | Effect::LiveShare(_) | Effect::Failed => {}
         Effect::OpenLink(link) => {
             cx.update(|cx| app_base::open_link::open_url(cx, &link));
         }

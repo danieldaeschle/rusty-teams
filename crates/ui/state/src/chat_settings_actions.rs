@@ -472,7 +472,7 @@ impl AppState {
         };
         let muted = mode == ChatNotificationMode::Mute;
         let _ = self.store.set_chat_muted(chat_id, muted);
-        self.reload_sidebar(cx);
+        self.show_changed_chat(chat_id, cx);
         let Some(engine) = engine_or_demo else {
             self.demo_chat_desktop.insert(chat_id.to_owned(), desktop);
             return;
@@ -488,7 +488,7 @@ impl AppState {
             },
             move |state, cx| {
                 let _ = state.store.set_chat_muted(&revert_id, previous_muted);
-                state.reload_sidebar(cx);
+                state.show_changed_chat(&revert_id, cx);
             },
             |_, _| {},
             cx,

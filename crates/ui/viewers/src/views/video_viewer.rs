@@ -4,6 +4,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use app_ui_kit::spinner::spinner;
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -11,7 +13,8 @@ use image::{Frame, RgbaImage};
 
 use super::image_memory::bounded;
 use super::image_viewer::{
-    BACKDROP, HEADER_HEIGHT, SIDE_PADDING, control_button, header_left_padding, sender_heading,
+    BACKDROP, BUTTON_RADIUS, BUTTON_SIZE, DISABLED_OPACITY, HEADER_HEIGHT, SIDE_PADDING,
+    control_button, header_left_padding, sender_heading,
 };
 use super::shortcuts::ToggleCallFullscreen;
 use super::widgets::symbol;
@@ -22,8 +25,9 @@ use crate::image_view_gallery::VideoClipRequest;
 use crate::image_view_math::{Pair, display_size, image_origin};
 use crate::theme;
 use crate::video_player::{
-    self, DecodedFrame, PlaybackPhase, PlayerCommand, PlayerSnapshot, PlayerUpdate,
-    VideoPlayerSession, format_timecode, progress_fraction, scrub_position,
+    self, DecodedFrame, PlaybackPhase, PlayerCommand, PlayerSnapshot, PlayerUpdate, SPEEDS,
+    VideoPlayerSession, format_timecode, next_speed, progress_fraction, scrub_position,
+    speed_label,
 };
 use crate::window_corners::WindowCorners as _;
 
@@ -32,6 +36,7 @@ const CONTROLS_MAX_WIDTH: f32 = 720.;
 const CAPTION_HEIGHT: f32 = 22.;
 const FOOTER_BOTTOM_PADDING: f32 = 12.;
 const TIMECODE_WIDTH: f32 = 96.;
+const SPEED_WIDTH: f32 = 48.;
 const SEEK_HIT_HEIGHT: f32 = 24.;
 const TRACK_HEIGHT: f32 = 4.;
 const THUMB_SIZE: f32 = 12.;
@@ -50,6 +55,8 @@ pub struct VideoViewer {
     snapshot: PlayerSnapshot,
     frame: Option<Arc<RenderImage>>,
     scrub_secs: Option<f64>,
+    speed: f64,
+    speed_menu_open: bool,
     track: Rc<Cell<Bounds<Pixels>>>,
     entered_fullscreen: bool,
     under_traffic_lights: bool,
@@ -122,6 +129,8 @@ impl VideoViewer {
             snapshot,
             frame: None,
             scrub_secs: None,
+            speed: 1.,
+            speed_menu_open: false,
             track: Rc::default(),
             entered_fullscreen: false,
             under_traffic_lights: cfg!(target_os = "macos") && under_traffic_lights,
@@ -170,6 +179,15 @@ impl VideoViewer {
         self.send(PlayerCommand::ToggleMute);
     }
 
+    fn set_speed(&mut self, speed: f64, cx: &mut Context<Self>) {
+        if !self.controls_active() {
+            return;
+        }
+        self.speed = speed;
+        self.send(PlayerCommand::SetSpeed(speed));
+        cx.notify();
+    }
+
     fn open_externally(&mut self, cx: &mut Context<Self>) {
         self.send(PlayerCommand::SetPaused(true));
         cx.open_with_system(&self.request.path);
@@ -213,7 +231,23 @@ impl VideoViewer {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let unmodified = !event.keystroke.modifiers.modified();
+        let in_menu = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains("PopupMenu"));
+        if in_menu {
+            cx.stop_propagation();
+            return;
+        }
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.alt && modifiers.number_of_modifiers() == 1 && !event.is_held {
+            match event.keystroke.key.as_str() {
+                "x" => self.set_speed(next_speed(self.speed, true), cx),
+                "z" => self.set_speed(next_speed(self.speed, false), cx),
+                _ => {}
+            }
+        }
+        let unmodified = !modifiers.modified();
         match (event.keystroke.key.as_str(), unmodified, event.is_held) {
             ("escape", true, false) => cx.emit(VideoViewerEvent::Close),
             ("space", true, false) => self.toggle_play(),
@@ -467,6 +501,71 @@ impl VideoViewer {
             .on_click(|_, _, cx| cx.stop_propagation())
     }
 
+    fn speed_button(&self, enabled: bool, cx: &mut Context<Self>) -> Div {
+        let speed = self.speed;
+        if !enabled {
+            return h_flex()
+                .flex_none()
+                .justify_center()
+                .w(px(SPEED_WIDTH))
+                .text_color(white())
+                .opacity(DISABLED_OPACITY)
+                .child(speed_label(speed));
+        }
+        // Weak: the window keeps the menu's state, and the clip must stop with the viewer.
+        let viewer = cx.entity().downgrade();
+        let opened = viewer.clone();
+        let button = Button::new("video-viewer-speed")
+            .debug_selector(|| "video-viewer/speed".into())
+            .accessibility_label(tr_with(
+                "video_viewer.speed_now",
+                &[("speed", &speed_label(speed))],
+            ))
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(white())
+                    .hover(white().opacity(0.12))
+                    .active(white().opacity(0.12)),
+            )
+            .rounded(px(BUTTON_RADIUS))
+            .p_0()
+            .w(px(SPEED_WIDTH))
+            .h(px(BUTTON_SIZE))
+            .label(speed_label(speed))
+            .tooltip(tr("video_viewer.speed"))
+            .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
+                SPEEDS.into_iter().fold(menu, |menu, choice| {
+                    let viewer = viewer.clone();
+                    menu.item(
+                        PopupMenuItem::new(speed_label(choice))
+                            .checked(choice == speed)
+                            .on_click(move |_, _, cx| {
+                                viewer
+                                    .update(cx, |this, cx| this.set_speed(choice, cx))
+                                    .ok();
+                            }),
+                    )
+                })
+            })
+            .on_open_change(move |open, _, cx| {
+                opened
+                    .update(cx, |this, cx| {
+                        this.speed_menu_open = *open;
+                        cx.notify();
+                    })
+                    .ok();
+            });
+        // The keys that press the focused button must not play or pause as well.
+        div()
+            .flex_none()
+            .on_key_down(|event, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "space" | "enter") {
+                    cx.stop_propagation();
+                }
+            })
+            .child(button)
+    }
+
     fn footer(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let width = (f32::from(window.viewport_size().width) - 2. * SIDE_PADDING)
             .clamp(0., CONTROLS_MAX_WIDTH);
@@ -533,6 +632,7 @@ impl VideoViewer {
                             .child(timecode),
                     )
                     .child(left_to_right(self.seek_bar(self.can_scrub(), cx)))
+                    .child(self.speed_button(active, cx))
                     .child(control_button(
                         "video-viewer-mute",
                         mute_glyph,
@@ -599,6 +699,10 @@ impl Render for VideoViewer {
                     .child(left_to_right(div().size_full().relative().child(picture))),
             )
             .child(header)
+            // A click beside the open menu only closes the menu, not the viewer.
+            .when(self.speed_menu_open, |viewer| {
+                viewer.child(div().absolute().top_0().left_0().size_full().occlude())
+            })
             .child(footer)
     }
 }
@@ -624,17 +728,36 @@ fn seek_thumb(fraction: f32) -> Div {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::path::Path;
     use std::rc::Rc;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, WindowOptions};
+    use gpui_kit::{
+        AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, WindowOptions,
+        point, px,
+    };
     use store::Store;
 
     use super::{DecodedFrame, VideoViewer, VideoViewerEvent, contain_scale, render_image};
     use crate::app_state::{AppState, Mode};
     use crate::image_view_gallery::VideoClipRequest;
     use crate::video_player::{self, PlaybackPhase};
+
+    fn clip_request(directory: &Path) -> VideoClipRequest {
+        let path = directory.join("clip.avi");
+        std::fs::write(&path, crate::demo_clip::avi()).unwrap();
+        VideoClipRequest {
+            path,
+            thumbnail_url: None,
+            conversation_title: "Release".to_owned(),
+            sender_id: None,
+            author: "Priya".to_owned(),
+            time: "12:45".to_owned(),
+            caption: String::new(),
+            declared_size: Some(crate::demo_clip::SIZE),
+        }
+    }
 
     fn shown_frame(
         viewer: &Entity<VideoViewer>,
@@ -673,18 +796,7 @@ mod tests {
         // would otherwise reject as nondeterministic.
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("clip.avi");
-        std::fs::write(&path, crate::demo_clip::avi()).unwrap();
-        let request = VideoClipRequest {
-            path,
-            thumbnail_url: None,
-            conversation_title: "Release".to_owned(),
-            sender_id: None,
-            author: "Priya".to_owned(),
-            time: "12:45".to_owned(),
-            caption: String::new(),
-            declared_size: Some(crate::demo_clip::SIZE),
-        };
+        let request = clip_request(directory.path());
         let viewer = cx.update(|cx| {
             let store = Arc::new(Store::open_in_memory().unwrap());
             let app = cx.new(|_| AppState::new(store, Mode::default()));
@@ -709,18 +821,7 @@ mod tests {
         cx.update(gpui_kit::init);
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("clip.avi");
-        std::fs::write(&path, crate::demo_clip::avi()).unwrap();
-        let request = VideoClipRequest {
-            path,
-            thumbnail_url: None,
-            conversation_title: "Release".to_owned(),
-            sender_id: None,
-            author: "Priya".to_owned(),
-            time: "12:45".to_owned(),
-            caption: String::new(),
-            declared_size: Some(crate::demo_clip::SIZE),
-        };
+        let request = clip_request(directory.path());
         let closed = Rc::new(Cell::new(false));
         let (window, viewer) = cx.update(|cx| {
             let store = Arc::new(Store::open_in_memory().unwrap());
@@ -737,29 +838,138 @@ mod tests {
             .unwrap()
         });
         let mut visual = VisualTestContext::from_window(window, cx);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            visual.run_until_parked();
-            if visual.read(|cx| viewer.read(cx).snapshot.phase == PlaybackPhase::Playing) {
-                break;
-            }
-            assert!(Instant::now() < deadline, "timed out waiting for playback");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        wait_until(&mut visual, &viewer, "playback", |viewer| {
+            viewer.snapshot.phase == PlaybackPhase::Playing
+        });
         visual.simulate_keystrokes("space");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            visual.run_until_parked();
-            if visual.read(|cx| viewer.read(cx).snapshot.phase == PlaybackPhase::Paused) {
-                break;
-            }
-            assert!(Instant::now() < deadline, "timed out waiting for pause");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        wait_until(&mut visual, &viewer, "pause", |viewer| {
+            viewer.snapshot.phase == PlaybackPhase::Paused
+        });
         assert!(!closed.get(), "space must not close the viewer");
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
         assert!(closed.get(), "escape closes the viewer");
+    }
+
+    fn wait_until(
+        visual: &mut VisualTestContext,
+        viewer: &Entity<VideoViewer>,
+        what: &str,
+        done: impl Fn(&VideoViewer) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            visual.run_until_parked();
+            if visual.read(|cx| done(viewer.read(cx))) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_speed_changes_with_the_keys_and_the_menu(cx: &mut TestAppContext) {
+        if video_player::libmpv_missing() {
+            return;
+        }
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let request = clip_request(directory.path());
+        let closed = Rc::new(Cell::new(false));
+        let (window, viewer) = cx.update(|cx| {
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            let closed = closed.clone();
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                let viewer = cx.new(|cx| VideoViewer::new(app, request, false, window, cx));
+                cx.subscribe(&viewer, move |_, _: &VideoViewerEvent, _| closed.set(true))
+                    .detach();
+                viewer
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(window, cx);
+        wait_until(&mut visual, &viewer, "playback", |viewer| {
+            viewer.controls_active()
+        });
+        let speed = |visual: &VisualTestContext| visual.read(|cx| viewer.read(cx).speed);
+        let menu_open =
+            |visual: &VisualTestContext| visual.read(|cx| viewer.read(cx).speed_menu_open);
+        visual.simulate_keystrokes("alt-x alt-x");
+        assert_eq!(speed(&visual), 1.5);
+        visual.simulate_keystrokes("alt-z x ctrl-alt-x");
+        assert_eq!(speed(&visual), 1.2);
+
+        let press = |visual: &mut VisualTestContext| {
+            visual.run_until_parked();
+            let button = visual.debug_bounds("video-viewer/speed").unwrap();
+            visual.simulate_click(button.center(), Modifiers::default());
+            visual.run_until_parked();
+        };
+        press(&mut visual);
+        assert!(menu_open(&visual));
+        // The menu starts with the fastest speed.
+        visual.simulate_keystrokes("down enter");
+        visual.run_until_parked();
+        assert!(!menu_open(&visual));
+        assert_eq!(speed(&visual), 2.);
+
+        press(&mut visual);
+        assert!(menu_open(&visual));
+        visual.simulate_click(point(px(20.), px(200.)), Modifiers::default());
+        visual.run_until_parked();
+        assert!(!menu_open(&visual));
+        assert!(
+            !closed.get(),
+            "a click beside the menu only closes the menu"
+        );
+
+        // Space presses the focused button. It must not start the clip again as well.
+        wait_until(&mut visual, &viewer, "the end", |viewer| {
+            viewer.snapshot.phase == PlaybackPhase::Ended
+        });
+        visual.update(|window, cx| window.focus_next(cx));
+        visual.simulate_keystrokes("space");
+        visual.run_until_parked();
+        assert!(menu_open(&visual));
+        std::thread::sleep(Duration::from_millis(200));
+        visual.run_until_parked();
+        assert!(visual.read(|cx| viewer.read(cx).snapshot.phase == PlaybackPhase::Ended));
+        // An open menu without the focus leaves the keys to the viewer.
+        let focus_viewer = |visual: &mut VisualTestContext| {
+            visual.update(|window, cx| {
+                let focus = viewer.read(cx).focus_handle();
+                window.focus(&focus, cx);
+            })
+        };
+        let menu_focus = visual.update(|window, cx| window.focused(cx).unwrap());
+        focus_viewer(&mut visual);
+        visual.simulate_keystrokes("alt-z");
+        assert_eq!(speed(&visual), 1.8);
+        visual.update(|window, cx| window.focus(&menu_focus, cx));
+        visual.simulate_keystrokes("alt-z escape");
+        visual.run_until_parked();
+        assert_eq!(speed(&visual), 1.8, "the menu keeps its keys");
+        assert!(!menu_open(&visual));
+        assert!(!closed.get(), "escape closes the menu first");
+
+        // The player follows: the clip of 3 seconds takes longer at the slowest speed.
+        focus_viewer(&mut visual);
+        visual.simulate_keystrokes("alt-z alt-z alt-z alt-z alt-z alt-z space");
+        assert_eq!(speed(&visual), 0.8);
+        let started = Instant::now();
+        wait_until(&mut visual, &viewer, "the replay", |viewer| {
+            viewer.snapshot.phase == PlaybackPhase::Playing
+        });
+        wait_until(&mut visual, &viewer, "the end of the replay", |viewer| {
+            viewer.snapshot.phase == PlaybackPhase::Ended
+        });
+        assert!(started.elapsed() > Duration::from_millis(3300));
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        assert!(closed.get());
     }
 
     #[test]

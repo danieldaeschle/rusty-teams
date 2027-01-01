@@ -3431,6 +3431,31 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_app_learns_about_the_running_meeting_of_its_chat_only(cx: &mut TestAppContext) {
+        const CHAT: &str = "19:meeting_standup@thread.v2";
+        let (app, _control) = app_with_commands(cx, live_meeting(false), Some(CHAT));
+        app.update(cx, |state, _| {
+            let call = state.call.as_mut().unwrap();
+            call.meeting_target = Some(calling::MeetingTarget {
+                thread_id: CHAT.into(),
+                message_id: None,
+                tenant_id: "tenant-1".into(),
+                organizer_id: "ada".into(),
+                meeting_data: None,
+            });
+            call.explicit_join_url = Some("https://example.com/join".into());
+            assert_eq!(state.meeting_for_apps("19:other@thread.v2"), None);
+            let told = state.meeting_for_apps(CHAT).unwrap();
+            assert_eq!(told["conversation"]["id"], CHAT);
+            assert_eq!(told["organizer"]["id"], "ada");
+            assert_eq!(told["organizer"]["tenantId"], "tenant-1");
+            assert_eq!(told["details"]["title"], "Standup");
+            assert_eq!(told["details"]["joinUrl"], "https://example.com/join");
+            assert!(told["details"].get("scheduledStartTime").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
     fn the_command_turns_things_off_and_never_on(cx: &mut TestAppContext) {
         use calling::MuteCommand;
 

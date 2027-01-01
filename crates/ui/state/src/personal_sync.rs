@@ -1246,6 +1246,7 @@ async fn map_chatsvc_conversations(
                     list.push(NativeMember {
                         user_id: my_user_id.to_owned(),
                         owner: false,
+                        guest: false,
                         name: name_hints.get(my_user_id).cloned(),
                     });
                 }
@@ -1254,6 +1255,7 @@ async fn map_chatsvc_conversations(
                     list.push(NativeMember {
                         user_id: peer_id.to_owned(),
                         owner: false,
+                        guest: false,
                         name: name_hints.get(peer_id).cloned(),
                     });
                 }
@@ -1361,6 +1363,7 @@ fn stored_native_members(chat: &store::ChatRecord) -> Vec<NativeMember> {
             Some(NativeMember {
                 user_id,
                 owner: false,
+                guest: false,
                 name,
             })
         })
@@ -1528,6 +1531,10 @@ fn personal_thread_members(thread: &Value) -> Vec<NativeMember> {
                     .get("role")
                     .and_then(Value::as_str)
                     .is_some_and(|role| role.eq_ignore_ascii_case(OWNER_ROLE)),
+                guest: member
+                    .get("role")
+                    .and_then(Value::as_str)
+                    .is_some_and(|role| role.eq_ignore_ascii_case("guest")),
                 name: member
                     .get("friendlyName")
                     .or_else(|| member.get("displayName"))

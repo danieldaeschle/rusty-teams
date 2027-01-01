@@ -825,6 +825,7 @@ calls:
     invite_person_failed: このユーザーを招待できませんでした
     spotlight_failed: このユーザーにスポットライトを設定できませんでした
     stop_spotlight_failed: スポットライトを終了できませんでした
+    manage_rooms_failed: "ブレークアウト ルームの管理を引き継げませんでした"
     no_chat: "このユーザーとのチャットはまだありません"
     bad_meeting_id: "招待状に記載されている会議 ID を入力してください。"
     consult_hung_up: "%{name} が通話を切りました"
@@ -865,6 +866,11 @@ calls:
     open_chat: "チャットを開く"
     remove_speed_dial: "短縮ダイヤルから削除"
   breakout:
+    assign_managers: "発表者をルームの管理者に割り当てる"
+    no_presenters: "ほかに発表者がいません。ルームを管理できるのは発表者だけです。"
+    manage: "ルームを管理"
+    in_control: "現在、%{name} さんがルームを管理しています。"
+    one_at_a_time: "ルームを管理できるのは一度に 1 人だけです。"
     action_failed: "操作できませんでした。"
     add: "ルームを追加"
     announce: "アナウンスを作成"
@@ -2054,6 +2060,8 @@ video_viewer:
   replay: "もう一度再生 (Space)"
   mute: "ミュート (M)"
   unmute: "ミュート解除 (M)"
+  speed: "再生速度 (Alt+Z で遅く、Alt+X で速く)"
+  speed_now: "再生速度: %{speed}"
   failed: "ビデオを再生できませんでした: %{detail}"
 group_picture:
   change_picture: 画像を変更
@@ -3603,6 +3611,10 @@ channel_page:
   moderation: "チャネルのモデレートの環境設定を設定します"
   who_can_post: "新しい投稿を開始できるのは誰ですか?"
   post_all: "誰でも新規の投稿を開始できます"
+  general_channel: "一般チャネル:"
+  general_anyone_post: "誰でもメッセージを投稿できます"
+  general_anyone_with_warning: "誰でも投稿できます。投稿が全員に通知されることを示すアラートが表示されます (大規模なチームに推奨)"
+  general_owners_post: "所有者だけがメッセージを投稿できます"
   post_everyone: "全員"
   post_no_guests: "ゲスト以外のだれでも新規の投稿を開始できます"
   post_moderators: "モデレーターのみ"

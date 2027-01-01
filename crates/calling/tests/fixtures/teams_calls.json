@@ -767,6 +767,44 @@
         }
       }
     },
+    "choose who manages the breakout rooms": {
+      "source": "`updateBreakoutRoomSettings` of the breakout room service in 669515, the person as `Md` writes it in 85707",
+      "body": {
+        "allowUsersToSelectBreakoutRoom": false,
+        "roomDuration": "<string>",
+        "extensionData": {
+          "allowJoinBackToMainMeeting": "<string>",
+          "allowMoveParticipantsAutomatically": "<string>"
+        },
+        "managers": [
+          {
+            "upn": "<string>",
+            "mri": "<string>",
+            "objectId": "<string>"
+          }
+        ]
+      }
+    },
+    "take control of the breakout rooms": {
+      "source": "`takeControlToManageBreakoutRooms` in 85707, state type `ManageBreakoutRooms` in 412089, sent as the other calling-pluginless PUBLISH_STATE requests",
+      "method": "POST",
+      "link": "publishState",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "publishedState": {
+          "content": "{}",
+          "level": "endpoint",
+          "stateType": "manageBreakoutRooms",
+          "sequenceNumber": "<number>"
+        }
+      }
+    },
     "toggle Facilitator in meeting options": {
       "source": "live Teams web capture (teams.cloud.microsoft, 2026-12-29), Meeting options -> Facilitator",
       "method": "POST",

@@ -47,6 +47,7 @@ pub mod channel_sharing;
 pub mod deleted_channels;
 pub mod language_settings;
 pub mod links;
+pub mod live_share;
 mod mask;
 pub mod members;
 pub mod message_extensions;
@@ -141,7 +142,10 @@ pub use conversations::{
 };
 pub use copy_restriction::copy_blocked;
 pub use deleted_channels::DeletedChannel;
-pub use drafts::{ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts};
+pub use drafts::{
+    ComposeDraft, DraftList, ScheduledDraft, ScheduledDrafts, conversation_of, pending_drafts,
+    thread_root_of,
+};
 pub use emotions::{EmotionReaction, MessageEmotions, parse_message_emotions, user_id_from_mri};
 pub use error::{Error, Result};
 pub use forward::{ForwardResult, MAX_FORWARD_MESSAGES};
@@ -178,12 +182,12 @@ pub use messages::{
 pub use messaging_policy::{MessagingPolicy, StorylinePolicy};
 pub use name_details::{NameAnswers, NameDetails, NameRules, PRONOUNS_LENGTH};
 pub use pins::{
-    ChannelAccess, ChannelFeed, ChannelLayout, ChannelLock, ChannelModerationChoice,
-    ChannelModerationSettings, ChannelPostPermission, ChannelSettingsSnapshot, ChannelTab,
-    ChatPinbar, FeedFollow, Folder, FolderKind, Folders, ListedChannel, ListedTeam, NewTab,
-    PinnedChannels, PinnedChats, PinnedMessage, Pins, TabTarget, TeamAbout, TeamLayout, TeamRights,
-    TeamRole, ThreadState, entity_tab_link, entity_tab_link_with_sub_entity, file_site_url,
-    file_tab_viewer,
+    ChannelAccess, ChannelFeed, ChannelLayout, ChannelLock, ChannelManageSettings,
+    ChannelModerationChoice, ChannelModerationSettings, ChannelPostPermission,
+    ChannelSettingsSnapshot, ChannelTab, ChatPinbar, FeedFollow, Folder, FolderKind, Folders,
+    ListedChannel, ListedTeam, NewTab, PinnedChannels, PinnedChats, PinnedMessage, Pins, TabTarget,
+    TeamAbout, TeamLayout, TeamRights, TeamRole, ThreadState, entity_tab_link,
+    entity_tab_link_with_sub_entity, file_site_url, file_tab_viewer,
 };
 pub use post_follow::PostFollowState;
 pub use presence::{
@@ -225,7 +229,8 @@ pub use team_admin::{
     TeamAdmin, TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy,
 };
 pub use team_settings::{
-    GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange, TeamSettings,
+    GeneralChannelPosting, GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange,
+    TeamSettings,
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};

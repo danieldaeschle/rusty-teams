@@ -1896,6 +1896,9 @@ pub(super) async fn on_callback(
             if let Some(open) = breakout::open_rooms(&body) {
                 control.send(CallUpdate::OpenBreakoutRooms(open));
             }
+            if let Some(managers) = breakout::managers(&body) {
+                control.send(CallUpdate::BreakoutManagers(managers));
+            }
             let moved = s
                 .room_watcher
                 .apply(breakout::room_assignment(&body))

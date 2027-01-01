@@ -63,6 +63,7 @@ mod library_selected_archive;
 mod line_fill;
 mod link_sync;
 mod links;
+mod live_share;
 mod loop_component;
 mod mapping;
 mod markdown;
@@ -172,6 +173,7 @@ pub use channel_invitations::ReceivedInvitation;
 pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::cards::TabApp;
+pub use chatsvc::live_share::{LiveSharePlace, LiveShareRequest};
 pub use meeting_apps::{AppsInMeeting, MeetingApp, OfferedApp};
 
 pub use chatsvc::DeletedChannel;
@@ -203,19 +205,20 @@ pub use chatsvc::{
 };
 pub use chatsvc::{
     ChannelArchiving, ChannelEmail, ChannelEmailAnswer, ChannelEmailProblem, ChannelEmailSenders,
-    ChannelModerationChoice, ChannelModerationSettings, ChannelPostPermission, ChannelPrivacy,
-    ChannelSettingsSnapshot, ChannelShare, ChatSection, ChatSectionSettings, CreateTeamOutcome,
-    JoinRefusal, JoinableTeam, JoinedByCode, LeaveTeamOutcome, MessagingPolicy, ModeratorUpdate,
-    RecordingPolicy, SafeLinksPolicy, ShareProblem, ShareRefusal, StorylinePolicy, TeamChange,
-    TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
+    ChannelManageSettings, ChannelModerationChoice, ChannelModerationSettings,
+    ChannelPostPermission, ChannelPrivacy, ChannelSettingsSnapshot, ChannelShare, ChatSection,
+    ChatSectionSettings, CreateTeamOutcome, JoinRefusal, JoinableTeam, JoinedByCode,
+    LeaveTeamOutcome, MessagingPolicy, ModeratorUpdate, RecordingPolicy, SafeLinksPolicy,
+    ShareProblem, ShareRefusal, StorylinePolicy, TeamChange, TeamCreation, TeamMemberChange,
+    TeamMemberOutcome, TeamPrivacy, link_needs_check,
 };
 pub use chatsvc::{
     DialogLength, MANAGE_WORKFLOWS_URL, WORKFLOWS_APPS, WorkflowPlace, WorkflowTemplate,
     WorkflowTemplates, workflow_web_link,
 };
 pub use chatsvc::{
-    GiphyRating, JoinCodeRequest, TeamAbout, TeamPermission, TeamRole, TeamSettingChange,
-    TeamSettings,
+    GeneralChannelPosting, GiphyRating, JoinCodeRequest, TeamAbout, TeamPermission, TeamRole,
+    TeamSettingChange, TeamSettings,
 };
 pub use chatsvc::{
     Language, LanguageSettings, MessageLanguage, Translation, TranslationBehavior,

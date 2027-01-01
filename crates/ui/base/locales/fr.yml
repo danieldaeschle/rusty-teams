@@ -931,6 +931,7 @@ calls:
     room_invite_failed: "Impossible d'ajouter %{room} à la réunion"
     spotlight_failed: Impossible de mettre cette personne en avant
     stop_spotlight_failed: "Impossible d'arrêter la mise en avant"
+    manage_rooms_failed: "Impossible de prendre la gestion des salles"
     meeting_timer_failed: "Impossible de mettre à jour le minuteur de réunion"
     listen_to_failed: "Impossible de changer la langue d’interprétation"
     no_chat: "Pas encore de conversation avec cette personne"
@@ -997,6 +998,11 @@ calls:
     whiteboard: "Microsoft Whiteboard"
     whiteboard_detail: "Travaillez ensemble sur un tableau blanc."
   breakout:
+    assign_managers: "Affecter des présentateurs à la gestion des salles"
+    no_presenters: "Personne d'autre ici n'est présentateur. Seuls les présentateurs peuvent gérer les salles."
+    manage: "Gérer les salles"
+    in_control: "%{name} gère les salles en ce moment."
+    one_at_a_time: "Une seule personne à la fois peut gérer les salles."
     action_failed: "Cela n'a pas fonctionné."
     add: "Ajouter une salle"
     announce: "Publier une annonce"
@@ -2353,6 +2359,8 @@ video_viewer:
   replay: "Relire (Espace)"
   mute: "Couper le son (M)"
   unmute: "Rétablir le son (M)"
+  speed: "Vitesse de lecture (Alt+Z plus lent, Alt+X plus rapide)"
+  speed_now: "Vitesse de lecture : %{speed}"
   failed: "Impossible de lire la vidéo : %{detail}"
 group_picture:
   change_picture: Changer la photo
@@ -4076,6 +4084,10 @@ channel_page:
   moderation: "Définir les préférences de modération de canal"
   who_can_post: "Qui peut démarrer une nouvelle publication ?"
   post_all: "Tous les membres peuvent démarrer une nouvelle publication"
+  general_channel: "Canal général :"
+  general_anyone_post: "Tout le monde peut publier des messages"
+  general_anyone_with_warning: "Tout le monde peut publier dans le canal ; afficher l'alerte indiquant que tous les membres seront avertis des publications (recommandé pour les équipes de grande taille)"
+  general_owners_post: "Seuls les propriétaires peuvent publier des messages"
   post_everyone: "Tout le monde"
   post_no_guests: "Tous les membres, hormis les invités, peuvent démarrer une nouvelle publication"
   post_moderators: "Modérateurs uniquement"

@@ -57,6 +57,7 @@ impl AppState {
         found: TabApp,
     ) -> impl Future<Output = Option<BoardPage>> + Send + use<> {
         let (engine, chat_id) = (self.engine.clone(), chat_id.to_owned());
+        let meeting = self.meeting_for_apps(&chat_id);
         async move {
             let engine = engine?;
             let tab = AppTab {
@@ -68,6 +69,7 @@ impl AppState {
                 tab: &tab,
                 sub_entity_id: None,
                 place: Place::TabSetup(&chat_id),
+                meeting,
             };
             let page = page_of(engine, &found.app, opened).await?;
             Some(BoardPage {

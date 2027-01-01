@@ -931,6 +931,7 @@ calls:
     room_invite_failed: "無法將 %{room} 新增至會議"
     spotlight_failed: 無法將該人員設為焦點
     stop_spotlight_failed: 無法停止焦點顯示
+    manage_rooms_failed: "無法接管分組討論會議室"
     meeting_timer_failed: "無法更新會議計時器"
     listen_to_failed: "無法切換解譯語言"
     no_chat: "尚未與此人建立聊天"
@@ -997,6 +998,11 @@ calls:
     whiteboard: "Microsoft Whiteboard"
     whiteboard_detail: "在白板上共同作業。"
   breakout:
+    assign_managers: "指派簡報者管理會議室"
+    no_presenters: "這裡沒有其他簡報者。只有簡報者可以管理會議室。"
+    manage: "管理會議室"
+    in_control: "%{name} 正在管理會議室。"
+    one_at_a_time: "一次只能由一個人管理會議室。"
     action_failed: "操作未成功。"
     add: "新增會議室"
     announce: "發佈公告"
@@ -2353,6 +2359,8 @@ video_viewer:
   replay: "重播 (空白鍵)"
   mute: "靜音 (M)"
   unmute: "取消靜音 (M)"
+  speed: "播放速度 (Alt+Z 減慢，Alt+X 加快)"
+  speed_now: "播放速度：%{speed}"
   failed: "無法播放影片：%{detail}"
 group_picture:
   change_picture: 變更圖片
@@ -4076,6 +4084,10 @@ channel_page:
   moderation: "設定頻道仲裁喜好設定"
   who_can_post: "誰可開始新文章?"
   post_all: "每個人可開始新文章"
+  general_channel: "一般頻道:"
+  general_anyone_post: "任何人都能張貼訊息"
+  general_anyone_with_warning: "任何人都能張貼訊息; 顯示警示，表示張貼訊息時，每個人都會收到通知 (建議大型團隊使用)"
+  general_owners_post: "只有擁有者能夠張貼訊息"
   post_everyone: "所有人"
   post_no_guests: "每個人都可以開始張貼新文章，除了來賓以外"
   post_moderators: "僅限版主"
