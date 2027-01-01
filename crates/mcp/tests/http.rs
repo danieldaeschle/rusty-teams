@@ -543,6 +543,22 @@ impl TeamsSource for FakeSource {
         })
     }
 
+    fn recording_file(&self, recording: SavedRecording) -> SourceFuture<'_, SavedFile> {
+        Box::pin(async move {
+            if let Some(change) = self.during_request.lock().unwrap().take() {
+                change();
+            }
+            let path = self.files.path().join(recording.name.unwrap());
+            std::fs::write(&path, b"video").unwrap();
+            Ok(SavedFile {
+                path,
+                size: 5,
+                text: None,
+                picture: None,
+            })
+        })
+    }
+
     fn plain_mention_spans(
         &self,
         markdown: &str,
@@ -6768,6 +6784,118 @@ async fn the_command_restores_only_own_messages_deleted_here_lately() {
         assert!(!policy.can_change(&waiting.change, waits_in));
         policy.copy_blocked.clear();
         policy.write = false;
+        assert!(!policy.can_change(&waiting.change, waits_in));
+        assert!(harness.hub.take_change(&waiting.id).is_some());
+    }
+}
+
+#[tokio::test]
+async fn the_command_saves_a_recording_only_with_the_right_to_transcripts() {
+    let harness = Harness::start(false).await;
+    store_recordings(
+        &harness.store,
+        &[
+            recording_event(ALLOWED_CHAT, "r1", Utc::now()),
+            recording_event(HIDDEN_CHAT, "r2", Utc::now()),
+        ],
+    );
+    let asked = |chat: &str, id: &str| json!({"conversation": chat, "recording": id});
+    let policy = AgentPolicy {
+        transcripts: true,
+        ..harness.hub.saved_policy()
+    };
+    let without = AgentPolicy {
+        transcripts: false,
+        ..policy.clone()
+    };
+    harness.hub.set_policy(without.clone());
+    let (status, _) = command(&harness, "recording/get", asked(ALLOWED_CHAT, "r1")).await;
+    assert_eq!(status, 403);
+
+    harness.hub.set_policy(policy);
+    let (status, answer) = command(&harness, "recording/get", asked(ALLOWED_CHAT, "r1")).await;
+    assert_eq!((status, &answer["size"]), (200, &json!(5)), "{answer}");
+    let path = std::path::PathBuf::from(answer["path"].as_str().unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), b"video");
+    for (chat, id) in [(ALLOWED_CHAT, "r2"), (HIDDEN_CHAT, "r2")] {
+        let (status, _) = command(&harness, "recording/get", asked(chat, id)).await;
+        assert_eq!(status, 404);
+    }
+
+    // The right goes away while it loads: nothing of it stays.
+    let hub = harness.hub.clone();
+    *harness.during_request.lock().unwrap() = Some(Box::new(move || hub.set_policy(without)));
+    let (status, _) = command(&harness, "recording/get", asked(ALLOWED_CHAT, "r1")).await;
+    assert_eq!(status, 403);
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn the_command_asks_before_it_deletes_a_recording_of_an_own_meeting() {
+    let harness = Harness::start(false).await;
+    let organized_by = |organizer: &str, chat: &str, id: &str| {
+        let mut event = recording_event(chat, id, Utc::now());
+        let mut call: Value = serde_json::from_str(&event.call_event_json.unwrap()).unwrap();
+        call["recording"]["organizer_id"] = json!(organizer);
+        event.call_event_json = Some(call.to_string());
+        event
+    };
+    store_recordings(
+        &harness.store,
+        &[
+            organized_by("user-me", ALLOWED_CHAT, "mine"),
+            organized_by("user-ada", ALLOWED_CHAT, "theirs"),
+            recording_event(ALLOWED_CHAT, "nobody", Utc::now()),
+            organized_by("user-me", HIDDEN_CHAT, "hidden"),
+            organized_by("user-me", CHANNEL, "post"),
+        ],
+    );
+    let asked = |chat: &str, id: &str| json!({"conversation": chat, "recording": id});
+    let policy = AgentPolicy {
+        meetings: false,
+        ..harness.hub.saved_policy()
+    };
+    harness.hub.set_policy(policy.clone());
+    let (status, _) = command(&harness, "recording/delete", asked(ALLOWED_CHAT, "mine")).await;
+    assert_eq!(status, 403);
+
+    harness.hub.set_policy(AgentPolicy {
+        meetings: true,
+        review: false,
+        ..policy
+    });
+    for (chat, id, expected) in [
+        (ALLOWED_CHAT, "theirs", 400),
+        (ALLOWED_CHAT, "nobody", 400),
+        (ALLOWED_CHAT, "unknown", 404),
+        (HIDDEN_CHAT, "hidden", 404),
+    ] {
+        let (status, answer) = command(&harness, "recording/delete", asked(chat, id)).await;
+        assert_eq!(status, expected, "{id}: {answer}");
+    }
+    assert!(harness.hub.pending_changes().is_empty());
+
+    // It waits also when the review of messages is off.
+    for (chat, id, waits_in) in [(ALLOWED_CHAT, "mine", ALLOWED_CHAT), (CHANNEL, "post", "")] {
+        let (status, answer) = command(&harness, "recording/delete", asked(chat, id)).await;
+        assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+        let waiting = harness.hub.pending_changes().pop().unwrap();
+        assert_eq!(waiting.conversation_id, waits_in);
+        assert_eq!(waiting.change.is_personal(), chat == CHANNEL);
+        let mut policy = harness.hub.policy();
+        assert!(policy.can_change(&waiting.change, waits_in));
+        policy.copy_blocked.insert(chat.to_owned());
+        assert!(!policy.can_change(&waiting.change, waits_in));
+        policy.copy_blocked.clear();
+        // Only the access to its own kind counts.
+        let before = policy.clone();
+        (policy.chats, policy.channels) = match chat == CHANNEL {
+            true => (Access::All, Access::Selected(BTreeSet::new())),
+            false => (Access::Selected(BTreeSet::new()), Access::All),
+        };
+        assert!(!policy.can_change(&waiting.change, waits_in));
+        policy = before;
+        policy.meetings = false;
         assert!(!policy.can_change(&waiting.change, waits_in));
         assert!(harness.hub.take_change(&waiting.id).is_some());
     }

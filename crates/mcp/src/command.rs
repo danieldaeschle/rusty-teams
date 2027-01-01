@@ -17,7 +17,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use store::Store;
+use store::{SavedRecording, Store};
 
 use crate::events::{cursor_from_seq, parse_cursor};
 use crate::hub::{
@@ -194,6 +194,21 @@ impl IntoResponse for Failure {
 fn as_json(status: StatusCode, body: &Value) -> Response {
     let header = [(CONTENT_TYPE, "application/json")];
     (status, header, body.to_string()).into_response()
+}
+
+/// The chat whose card asks, and the name of the channel: a channel shows no card, so its changes
+/// wait among the personal ones.
+fn card_place(
+    store: &Store,
+    kind: ConversationKind,
+    conversation: &str,
+) -> Result<(String, Option<String>), Failure> {
+    if kind != ConversationKind::Channel {
+        return Ok((conversation.to_owned(), None));
+    }
+    let channel = store.channel(conversation).map_err(Failure::internal)?;
+    let name = channel.map(|channel| channel.name).unwrap_or_default();
+    Ok((String::new(), Some(name)))
 }
 
 #[derive(Clone)]
@@ -491,6 +506,11 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Err(error) => Err(error),
         },
         ("recording", "list") => parse(&body).and_then(|asked| commands.recordings(asked)),
+        ("recording", "get") => match parse(&body) {
+            Ok(asked) => commands.recording_file(asked).await,
+            Err(error) => Err(error),
+        },
+        ("recording", "delete") => parse(&body).and_then(|asked| commands.delete_recording(asked)),
         ("attendance", "get") => match parse(&body) {
             Ok(asked) => commands.attendance(asked).await,
             Err(error) => Err(error),
@@ -879,6 +899,12 @@ struct RecordingsAsked {
     conversation: String,
     #[serde(flatten)]
     page: Page,
+}
+
+#[derive(Debug, Deserialize)]
+struct RecordingAsked {
+    conversation: String,
+    recording: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2987,15 +3013,7 @@ impl Commands {
                 "only your own messages that you deleted in this app in the last 24 hours can be restored",
             ));
         }
-        let channel = (kind == ConversationKind::Channel)
-            .then(|| store.channel(&asked.conversation))
-            .transpose()
-            .map_err(Failure::internal)?
-            .map(|channel| channel.map(|channel| channel.name).unwrap_or_default());
-        let waits_in = match channel {
-            Some(_) => String::new(),
-            None => asked.conversation.clone(),
-        };
+        let (waits_in, channel) = card_place(&store, kind, &asked.conversation)?;
         let change = ReviewedChange::RestoreMessage {
             conversation_id: asked.conversation,
             message_id: asked.message,
@@ -3926,6 +3944,65 @@ impl Commands {
             })
             .collect();
         asked.page.cut(items)
+    }
+
+    fn readable_recording(
+        &self,
+        asked: &RecordingAsked,
+    ) -> Result<(ConversationKind, SavedRecording), Failure> {
+        let store = self.store()?;
+        let kind = self.readable(&store, &asked.conversation)?;
+        let recording = store
+            .saved_recording(&asked.conversation, &asked.recording)
+            .map_err(Failure::internal)?
+            .ok_or_else(|| Failure::not_found(format!("no recording {}", asked.recording)))?;
+        Ok((kind, recording))
+    }
+
+    /// What was said is in it, so it needs the same right as the transcript.
+    async fn recording_file(&self, asked: RecordingAsked) -> Answer {
+        let allowed = || {
+            if !self.policy().transcripts {
+                return Err(Failure::new("access_off", TRANSCRIPTS_DISABLED));
+            }
+            self.readable_recording(&asked)
+        };
+        let (_, recording) = allowed()?;
+        let saved = (self.source.recording_file(recording).await).map_err(Failure::from_source)?;
+        // The user may have taken the permission back while it was loading.
+        if let Err(failure) = allowed() {
+            let _ = std::fs::remove_file(&saved.path);
+            return Err(failure);
+        }
+        let name = saved.path.file_name().unwrap_or_default();
+        Ok(json!({
+            "id": asked.recording,
+            "name": name.to_string_lossy(),
+            "size": saved.size,
+            "path": saved.path.to_string_lossy(),
+        }))
+    }
+
+    fn delete_recording(&self, asked: RecordingAsked) -> Answer {
+        if !self.policy().can_organize_meetings() {
+            return Err(Failure::new("access_off", MEETINGS_DISABLED));
+        }
+        let (kind, recording) = self.readable_recording(&asked)?;
+        if !(recording.organizer_id.as_deref()).is_some_and(|id| self.is_me(id)) {
+            return Err(Failure::argument(
+                "only the organizer of the meeting can delete its recording",
+            ));
+        }
+        let (waits_in, channel) = card_place(&*self.store()?, kind, &asked.conversation)?;
+        let change = ReviewedChange::DeleteRecording {
+            conversation_id: asked.conversation,
+            message_id: asked.recording,
+            start: (recording.began_at).unwrap_or_else(|| recording.estimated_start()),
+            url: recording.url,
+            name: recording.name,
+            channel,
+        };
+        self.propose(waits_in, change)
     }
 
     async fn attendance(&self, asked: AttendanceAsked) -> Answer {

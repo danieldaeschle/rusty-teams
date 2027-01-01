@@ -18,6 +18,4 @@ serde_json.workspace = true
 store.workspace = true
 teams-core.workspace = true
 tokio = { workspace = true, features = ["signal"] }
-
-[dev-dependencies]
 tempfile.workspace = true

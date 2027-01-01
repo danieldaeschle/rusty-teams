@@ -228,6 +228,17 @@ impl AgentPolicy {
                 };
                 self.can_write(kind, conversation_id)
             }
+            ReviewedChange::DeleteRecording {
+                conversation_id,
+                channel,
+                ..
+            } => {
+                let kind = match channel {
+                    Some(_) => ConversationKind::Channel,
+                    None => ConversationKind::Chat,
+                };
+                self.can_organize_meetings() && self.can_read(kind, conversation_id)
+            }
             ReviewedChange::NewChat { .. } => self.enabled && self.manage,
             change if change.is_personal() => self.enabled && self.status,
             _ => self.can_manage(ConversationKind::Chat, conversation_id),

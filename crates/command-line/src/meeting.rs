@@ -1,13 +1,15 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use chrono::{DateTime, Local, NaiveTime, Utc};
 use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 use crate::arguments::{Extents, Off, Switch, asked, list, word};
-use crate::client::Client;
+use crate::client::{Client, Extent};
 use crate::failure::Failure;
 use crate::output::{Printer, fields, moment, text_of};
+use crate::save;
 use crate::time;
 use crate::write::{self, Review};
 
@@ -302,6 +304,23 @@ pub enum RecordingVerb {
         conversation: String,
         #[command(flatten)]
         extents: Extents,
+    },
+    /// Saves the video of one.
+    Get {
+        conversation: String,
+        /// The id from `recording list`.
+        recording: String,
+        /// A file, a folder (ends with /) or - for the output. Nothing is overwritten.
+        #[arg(long, value_name = "PATH")]
+        to: String,
+    },
+    /// Deletes one of a meeting you organized, for everybody. You confirm it in the app.
+    Delete {
+        conversation: String,
+        /// The id from `recording list`.
+        recording: String,
+        #[command(flatten)]
+        review: Review,
     },
 }
 
@@ -734,11 +753,56 @@ async fn calls(
 }
 
 pub async fn recording(verb: RecordingVerb, printer: &mut Printer) -> Result<(), Failure> {
-    let RecordingVerb::List {
-        conversation,
-        extents,
-    } = verb;
     let client = Client::new()?;
+    let (conversation, extents) = match verb {
+        RecordingVerb::List {
+            conversation,
+            extents,
+        } => (conversation, extents),
+        RecordingVerb::Get {
+            conversation,
+            recording,
+            to,
+        } => {
+            // A recording loads for minutes, so a target that is taken is said first.
+            let named = asked([("conversation", json!(conversation))]);
+            let mut name = None;
+            client
+                .list("recording", "list", named, &Extent::default(), |items| {
+                    let found = items.iter().find(|item| item["id"] == json!(recording));
+                    name = name
+                        .take()
+                        .or_else(|| found?["name"].as_str().map(str::to_owned));
+                    Ok(())
+                })
+                .await?;
+            if let Some(name) = name {
+                save::prepare(&to, &name)?;
+            }
+            let asked = json!({"conversation": conversation, "recording": recording});
+            let saved = client.ask("recording", "get", &asked).await?;
+            let part = |field: &str| saved[field].as_str().unwrap_or_default();
+            return match save::take(Path::new(part("path")), &to, part("name"))? {
+                Some(path) => {
+                    let item = json!({
+                        "id": saved["id"],
+                        "path": path.to_string_lossy(),
+                        "size": saved["size"],
+                    });
+                    printer.single(&item, |item| text_of(item, "path"))
+                }
+                None => Ok(()),
+            };
+        }
+        RecordingVerb::Delete {
+            conversation,
+            recording,
+            review,
+        } => {
+            let asked = json!({"conversation": conversation, "recording": recording});
+            return write::run(&client, ["recording", "delete"], &asked, &review, printer).await;
+        }
+    };
     let asked = asked([("conversation", json!(conversation))]);
     list(
         &client,

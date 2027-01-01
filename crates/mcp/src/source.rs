@@ -636,6 +636,11 @@ pub trait TeamsSource: Send + Sync + 'static {
         Box::pin(async { Err(SourceError::Unsupported("translating messages")) })
     }
 
+    /// Saves a recording in a folder of the app. Whoever asked for it removes it.
+    fn recording_file(&self, _recording: SavedRecording) -> SourceFuture<'_, SavedFile> {
+        Box::pin(async { Err(SourceError::Unsupported("saving recordings")) })
+    }
+
     /// The link that opens this message in Teams.
     fn message_link<'a>(
         &'a self,
