@@ -900,6 +900,7 @@ calls:
     transferring: "Переключение звонка на пользователя %{detail}..."
     whiteboards_meetings_only: Whiteboard доступен только для собраний
     whiteboard_open_failed: Не удалось открыть Whiteboard
+    app_share_failed: "Не удалось поделиться содержимым из этого приложения"
     reaction_failed: Не удалось отправить реакцию
     recording_not_started: Запись не началась
     recording_start_failed: Не удалось начать запись
@@ -1093,6 +1094,8 @@ calls:
     on_hold: На удержании
     you_on_hold: "Вы на удержании"
     open_in_browser: Открыть в браузере
+    shares_app: "Вы будете делиться содержимым из %{app}"
+    start_sharing: "Начать общий доступ"
     recording_notice: "Это собрание записывается"
     recording_accept_hint: Ваш микрофон и камера останутся выключенными, пока вы не согласитесь.
     transfer: Перевести
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "%{name} демонстрирует экран"
     is_sharing_whiteboard: "%{name} демонстрирует Whiteboard"
     is_sharing_document: "%{name} демонстрирует документ"
+    is_sharing_content: "%{name} демонстрирует содержимое"
     ringing: "Идет звонок"
     calling: "Звонок..."
     left: "Покинул(а)"

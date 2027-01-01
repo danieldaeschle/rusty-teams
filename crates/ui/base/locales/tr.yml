@@ -900,6 +900,7 @@ calls:
     transferring: "%{detail} adlı kullanıcıya aktarılıyor..."
     whiteboards_meetings_only: "Beyaz tahta yalnızca toplantılarda kullanılabilir"
     whiteboard_open_failed: Beyaz tahta açılamadı
+    app_share_failed: "Bu uygulamadaki içerik paylaşılamadı"
     reaction_failed: Tepki gönderilemedi
     recording_not_started: Kayıt başlamadı
     recording_start_failed: Kayıt başlatılamadı
@@ -1093,6 +1094,8 @@ calls:
     on_hold: Beklemede
     you_on_hold: Beklemedesiniz
     open_in_browser: Tarayıcıda aç
+    shares_app: "%{app} uygulamasından içerik paylaşacaksınız"
+    start_sharing: "Paylaşımı başlat"
     recording_notice: Bu toplantı kaydediliyor
     recording_accept_hint: Kabul edene kadar mikrofonunuz ve kameranız kapalı kalır.
     transfer: Aktar
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "%{name} paylaşıyor"
     is_sharing_whiteboard: "%{name} bir beyaz tahta paylaşıyor"
     is_sharing_document: "%{name} bir belge paylaşıyor"
+    is_sharing_content: "%{name} içerik paylaşıyor"
     ringing: Çalıyor
     calling: Aranıyor...
     left: Ayrıldı

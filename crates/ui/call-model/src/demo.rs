@@ -720,6 +720,7 @@ fn scene_tick(control: &CallControl, scene: DemoScene, ticks: u32, people: &[Per
                 subject: "Whiteboard".to_owned(),
                 url: Some(DEMO_BOARD_URL.to_owned()),
                 whiteboard: true,
+                app_id: None,
                 pass_through: None,
             })))
         }
@@ -730,6 +731,7 @@ fn scene_tick(control: &CallControl, scene: DemoScene, ticks: u32, people: &[Per
                 subject: "Q3 Roadmap.pptx".to_owned(),
                 url: Some(DEMO_DOCUMENT_URL.to_owned()),
                 whiteboard: false,
+                app_id: None,
                 pass_through: None,
             })))
         }
@@ -1058,6 +1060,16 @@ async fn speak_until_hangup(
                     subject: String::new(),
                     url: Some(DEMO_BOARD_URL.to_owned()),
                     whiteboard: true,
+                    app_id: None,
+                    pass_through: None,
+                }))),
+                Some(CallCommand::ShareApp(app)) => control.send(CallUpdate::OwnBoard(Some(ContentShare {
+                    session_id: "own-app".into(),
+                    presenter: None,
+                    subject: app.name,
+                    url: Some(app.url),
+                    whiteboard: false,
+                    app_id: Some(app.app_id),
                     pass_through: None,
                 }))),
                 Some(CallCommand::StopBoard) => control.send(CallUpdate::OwnBoard(None)),

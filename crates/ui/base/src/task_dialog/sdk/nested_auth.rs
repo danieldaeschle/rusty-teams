@@ -127,6 +127,7 @@ mod tests {
             tab: Some("home".into()),
             sub_entity_id: None,
             in_meeting: false,
+            on_stage: false,
             sets_up_tab: false,
         }
     }

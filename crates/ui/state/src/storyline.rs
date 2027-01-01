@@ -161,6 +161,7 @@ pub async fn storyline_page(
         tab: Some(STORYLINE_ENTITY_ID.to_owned()),
         sub_entity_id,
         in_meeting: false,
+        on_stage: false,
         sets_up_tab: false,
     };
     let html = HostPage {

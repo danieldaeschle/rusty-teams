@@ -9,6 +9,7 @@ const SDK_VERSION: &str = "2.0.0";
 const DIALOG_FRAME: &str = "task";
 const TAB_FRAME: &str = "content";
 const PANEL_FRAME: &str = "sidePanel";
+const STAGE_FRAME: &str = "meetingStage";
 const SETUP_FRAME: &str = "settings";
 const CLIENT_TYPE: &str = "web";
 pub const HOST_NAME: &str = "TeamsModern";
@@ -63,6 +64,8 @@ pub struct HostContext {
     pub sub_entity_id: Option<String>,
     /// The page stands beside the meeting of `conversation_id`.
     pub in_meeting: bool,
+    /// The page stands in front of everybody in the meeting.
+    pub on_stage: bool,
     /// The page asks what a new tab of the app shows.
     pub sets_up_tab: bool,
 }
@@ -71,6 +74,8 @@ impl HostContext {
     fn frame(&self) -> &'static str {
         if self.sets_up_tab {
             SETUP_FRAME
+        } else if self.on_stage {
+            STAGE_FRAME
         } else if self.in_meeting {
             PANEL_FRAME
         } else if self.tab.is_some() {
@@ -594,6 +599,7 @@ mod tests {
             tab: None,
             sub_entity_id: None,
             in_meeting: false,
+            on_stage: false,
             sets_up_tab: false,
         }
     }
@@ -647,6 +653,12 @@ mod tests {
         panel.in_meeting = true;
         let args = reply_args(&handle(&call("initialize", json!([])), &panel));
         assert_eq!(args[0], "sidePanel");
+        let stage = HostContext {
+            on_stage: true,
+            ..panel.clone()
+        };
+        let args = reply_args(&handle(&call("initialize", json!([])), &stage));
+        assert_eq!(args[0], "meetingStage");
         let legacy = legacy_context(&panel);
         assert_eq!(legacy["frameContext"], "sidePanel");
         assert_eq!(legacy["meetingId"], "MCMxOTpjaGF0QHRocmVhZC52MiMw");

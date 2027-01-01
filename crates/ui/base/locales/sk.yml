@@ -900,6 +900,7 @@ calls:
     transferring: "Prebieha prenášanie na účastníka %{detail}..."
     whiteboards_meetings_only: Tabule sú dostupné v rámci schôdzok
     whiteboard_open_failed: Tabuľu sa nepodarilo otvoriť
+    app_share_failed: "Nepodarilo sa zdieľať obsah z tejto aplikácie"
     reaction_failed: Reakciu sa nepodarilo odoslať
     recording_not_started: Nahrávanie sa nespustilo
     recording_start_failed: Nahrávanie sa nepodarilo spustiť
@@ -1093,6 +1094,8 @@ calls:
     on_hold: Podržané
     you_on_hold: "Váš hovor je podržaný"
     open_in_browser: Otvoriť v prehliadači
+    shares_app: "Budete zdieľať obsah z %{app}"
+    start_sharing: "Začať zdieľať"
     recording_notice: "Táto schôdza sa nahráva"
     recording_accept_hint: Mikrofón a kamera zostanú vypnuté, kým to neprijmete.
     transfer: Presmerovať
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "Používateľ %{name} zdieľa obsah"
     is_sharing_whiteboard: "Používateľ %{name} zdieľa tabuľu"
     is_sharing_document: "Používateľ %{name} zdieľa dokument"
+    is_sharing_content: "Používateľ %{name} zdieľa obsah"
     ringing: "Vyzváňa"
     calling: "Volá sa..."
     left: "Odišiel"

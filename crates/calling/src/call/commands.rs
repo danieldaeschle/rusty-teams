@@ -3,6 +3,7 @@ use std::sync::Arc;
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt as _;
 use tokio::sync::Mutex;
 
+use super::own_board::OnStage;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
@@ -1909,7 +1910,14 @@ pub(super) async fn on_command(
             if s.local_video.share_live() {
                 stop_mixer_share(s, options, live, control, timeline, ShareEnd::Stop);
             }
-            super::own_board::start(s, inner.session.clone(), title, control);
+            let board = OnStage::Board { title };
+            super::own_board::start(s, inner.session.clone(), board, control);
+        }
+        Some(CallCommand::ShareApp(app)) => {
+            if s.local_video.share_live() {
+                stop_mixer_share(s, options, live, control, timeline, ShareEnd::Stop);
+            }
+            super::own_board::start(s, inner.session.clone(), OnStage::App(app), control);
         }
         Some(CallCommand::BoardAddress(address)) => super::own_board::change_address(s, address),
         Some(CallCommand::StopBoard) => super::own_board::stop(s),

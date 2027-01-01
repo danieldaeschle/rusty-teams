@@ -900,6 +900,7 @@ calls:
     transferring: "Transfert vers %{detail}…"
     whiteboards_meetings_only: Les tableaux blancs appartiennent aux réunions
     whiteboard_open_failed: "Impossible d'ouvrir le tableau blanc"
+    app_share_failed: "Impossible de partager du contenu à partir de cette application"
     reaction_failed: "Impossible d'envoyer la réaction"
     recording_not_started: "L'enregistrement n'a pas démarré"
     recording_start_failed: "Impossible de démarrer l'enregistrement"
@@ -1093,6 +1094,8 @@ calls:
     on_hold: En attente
     you_on_hold: Vous êtes en attente
     open_in_browser: Ouvrir dans le navigateur
+    shares_app: "Vous allez partager du contenu à partir de %{app}"
+    start_sharing: "Commencer le partage"
     recording_notice: "Cette réunion est en cours d'enregistrement"
     recording_accept_hint: "Votre microphone et votre caméra restent éteints jusqu'à ce que vous acceptiez."
     transfer: Transférer
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "%{name} partage du contenu"
     is_sharing_whiteboard: "%{name} partage un tableau blanc"
     is_sharing_document: "%{name} partage un document"
+    is_sharing_content: "%{name} partage du contenu"
     ringing: "Sonnerie"
     calling: "Appel…"
     left: "A quitté"

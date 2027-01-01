@@ -900,6 +900,7 @@ calls:
     transferring: "Es wird an %{detail} durchgestellt..."
     whiteboards_meetings_only: Whiteboards gehören zu Besprechungen
     whiteboard_open_failed: Das Whiteboard konnte nicht geöffnet werden
+    app_share_failed: "Inhalte aus dieser App konnten nicht freigegeben werden"
     reaction_failed: Reaktion konnte nicht gesendet werden
     recording_not_started: Die Aufzeichnung hat nicht gestartet
     recording_start_failed: Die Aufzeichnung konnte nicht starten
@@ -1093,6 +1094,8 @@ calls:
     on_hold: Gehalten
     you_on_hold: Sie sind in der Warteschleife
     open_in_browser: Im Browser öffnen
+    shares_app: "Sie teilen Inhalte von %{app}"
+    start_sharing: "Freigabe beginnen"
     recording_notice: Diese Besprechung wird aufgezeichnet
     recording_accept_hint: "Mikrofon und Kamera bleiben aus, bis Sie zustimmen."
     transfer: "Durchstellen"
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "%{name} gibt den Bildschirm frei"
     is_sharing_whiteboard: "%{name} teilt ein Whiteboard"
     is_sharing_document: "%{name} teilt ein Dokument"
+    is_sharing_content: "%{name} teilt Inhalte"
     ringing: "Es klingelt"
     calling: "Anruf wird aufgebaut..."
     left: "Hat verlassen"

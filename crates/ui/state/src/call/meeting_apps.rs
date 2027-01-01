@@ -3,6 +3,7 @@
 use app_base::open_link::open_url;
 use app_base::task_dialog::sdk::TabSetup;
 use app_base::ui_locale::tr_with;
+use calling::{CallCommand, StageApp};
 use gpui_kit::Context;
 use teams_core::{AppTab, AppsInMeeting, TabApp};
 pub use teams_core::{MeetingApp, OfferedApp};
@@ -197,6 +198,7 @@ impl AppState {
                 content_url: setup.content_url.clone(),
                 scopes: Vec::new(),
             },
+            goes_on_stage: false,
             to_add: None,
         };
         self.note_app_use(&found.app.app_id);
@@ -238,6 +240,40 @@ impl AppState {
         }
         self.note_app_use(&app.app.app_id);
         self.show_meeting_app(app, chat_id, cx);
+    }
+
+    /// The app in the side panel, when it can be shown to everybody.
+    pub fn app_for_stage(&self) -> Option<StageApp> {
+        let call = self.call.as_ref()?;
+        let open = &self.meeting_apps.open.as_ref()?.app;
+        // A tab that was just added is known to the list only.
+        let same = |app: &&MeetingApp| {
+            app.app.app_id.eq_ignore_ascii_case(&open.app.app_id)
+                && app.page.content_url == open.page.content_url
+        };
+        let listed = self.meeting_apps.found.iter().find(same);
+        let fits = open.goes_on_stage || listed.is_some_and(|app| app.goes_on_stage);
+        (fits && call.model.can_share_app()).then(|| StageApp {
+            app_id: open.app.app_id.clone(),
+            name: open.name.clone(),
+            url: open.page.content_url.clone(),
+        })
+    }
+
+    pub fn is_on_stage(&self, app: &StageApp) -> bool {
+        let own = self
+            .call
+            .as_ref()
+            .and_then(|call| call.model.own_board.as_ref());
+        own.is_some_and(|own| {
+            own.app_id.as_ref() == Some(&app.app_id) && own.url.as_ref() == Some(&app.url)
+        })
+    }
+
+    pub fn share_meeting_app(&mut self, _cx: &mut Context<Self>) {
+        if let Some(app) = self.app_for_stage() {
+            self.send_call_command(CallCommand::ShareApp(app));
+        }
     }
 
     fn show_meeting_app(&mut self, app: MeetingApp, chat_id: String, cx: &mut Context<Self>) {

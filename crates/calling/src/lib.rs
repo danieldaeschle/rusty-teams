@@ -176,4 +176,4 @@ pub use video_frame::{
 pub use video_layout::{TileDetail, VideoWant};
 pub use video_quality::VideoQuality;
 pub use video_send::VideoMode;
-pub use whiteboard::ContentShare;
+pub use whiteboard::{ContentShare, StageApp};

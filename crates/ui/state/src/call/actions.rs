@@ -5430,6 +5430,7 @@ mod tests {
                         subject: "Whiteboard".into(),
                         url: Some("https://app.whiteboard.microsoft.com/x".into()),
                         whiteboard: true,
+                        app_id: None,
                         pass_through: None,
                     })),
                     cx,
@@ -5456,6 +5457,7 @@ mod tests {
                 subject: "Whiteboard".into(),
                 url: Some(url.into()),
                 whiteboard: true,
+                app_id: None,
                 pass_through: Some("{}".into()),
             }))
         };
@@ -5482,6 +5484,55 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_app_goes_on_the_stage_unless_it_or_the_role_does_not_allow_it(cx: &mut TestAppContext) {
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.mode.demo = true;
+                state.call.as_mut().unwrap().conversation_id = Some("19:a@thread.v2".into());
+                state.refresh_meeting_apps(cx);
+                state.open_meeting_app("demo-app-agenda", cx);
+                assert_eq!(state.app_for_stage(), None, "not made for the stage");
+
+                state.open_meeting_app("demo-app-polls", cx);
+                let polls = state.app_for_stage().unwrap();
+                assert_eq!(polls.name, "Polls");
+                let role = |state: &mut AppState, role| {
+                    state.call.as_mut().unwrap().model.own_role = Some(role);
+                };
+                role(state, calling::MeetingRole::Attendee);
+                assert_eq!(state.app_for_stage(), None);
+                state.share_meeting_app(cx);
+                role(state, calling::MeetingRole::Presenter);
+                state.share_meeting_app(cx);
+                let told = std::iter::from_fn(|| control.try_recv_command());
+                let told: Vec<_> = told
+                    .filter(|command| matches!(command, CallCommand::ShareApp(_)))
+                    .collect();
+                assert_eq!(told, [CallCommand::ShareApp(polls.clone())]);
+
+                let share = calling::ContentShare {
+                    session_id: "s".into(),
+                    presenter: None,
+                    subject: polls.name.clone(),
+                    url: Some(polls.url.clone()),
+                    whiteboard: false,
+                    app_id: Some(polls.app_id.clone()),
+                    pass_through: None,
+                };
+                state.apply_call_update(7, CallUpdate::OwnBoard(Some(share)), cx);
+                assert!(state.is_on_stage(&polls));
+                assert_eq!(state.shared_board(), None);
+                state.web_pages = Some(crate::app_state::WebViewProfile {
+                    user_data_folder: Default::default(),
+                    os_sso: false,
+                });
+                assert!(state.shared_board().unwrap().is_own);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
     fn the_whiteboard_menu_still_opens_a_whiteboard_while_a_document_is_shared(
         cx: &mut TestAppContext,
     ) {
@@ -5496,6 +5547,7 @@ mod tests {
                         subject: "Quarterly slides.pptx".into(),
                         url: Some("https://contoso.sharepoint.com/slides.pptx".into()),
                         whiteboard: false,
+                        app_id: None,
                         pass_through: None,
                     })),
                     cx,

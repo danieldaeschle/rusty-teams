@@ -900,6 +900,7 @@ calls:
     transferring: "Transferindo para %{detail}..."
     whiteboards_meetings_only: Os quadros pertencem a reuniões
     whiteboard_open_failed: Não foi possível abrir o quadro
+    app_share_failed: "Não foi possível compartilhar o conteúdo deste aplicativo"
     reaction_failed: Não foi possível enviar a reação
     recording_not_started: A gravação não foi iniciada
     recording_start_failed: Não foi possível iniciar a gravação
@@ -1093,6 +1094,8 @@ calls:
     on_hold: Em espera
     you_on_hold: "Você está em espera"
     open_in_browser: Abrir no navegador
+    shares_app: "Você compartilhará conteúdo de %{app}"
+    start_sharing: "Iniciar compartilhamento"
     recording_notice: Esta reunião está sendo gravada
     recording_accept_hint: Seu microfone e câmera permanecem desligados até você aceitar.
     transfer: Transferir
@@ -1344,6 +1347,7 @@ calls:
     is_sharing: "%{name} está compartilhando"
     is_sharing_whiteboard: "%{name} está compartilhando um quadro de comunicações"
     is_sharing_document: "%{name} está compartilhando um documento"
+    is_sharing_content: "%{name} está compartilhando conteúdo"
     ringing: "Tocando"
     calling: "Chamando..."
     left: "Saiu"

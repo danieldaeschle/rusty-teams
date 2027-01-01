@@ -11,6 +11,15 @@ use crate::messages::encode;
 const CHAT_SCOPE: &str = "GroupChat";
 const PANEL: &str = "MeetingSidePanel";
 const CHAT_TAB: &str = "MeetingChatTab";
+const STAGE: &str = "MeetingStage";
+/// `extensibleAppShareButtonBlacklist` of Teams web.
+const NEVER_ON_STAGE: [&str; 5] = [
+    "1517b59d-6d65-4316-a708-035adc659394",
+    "67d5fafa-1382-4359-9327-50a1861d04ff",
+    "76903584-359f-4e1e-9f6e-741f48322709",
+    "4e3f4cce-24da-4291-9b70-1621b53c7e90",
+    "c92c289e-ceb4-4755-819d-0d1dffdab6fa",
+];
 const PANEL_SURFACE: &str = "SidePanel";
 /// Allowed in the chat, and Teams adds it with the first click.
 const ALLOWED: &str = "PreConsented";
@@ -30,6 +39,10 @@ pub struct PanelApp {
     pub shows_added_tabs: bool,
     /// The app's own pages for the panel, which nobody has to add.
     pub own_pages: Vec<AppTab>,
+    /// The added tabs may be shown to everybody in the meeting.
+    pub added_tabs_on_stage: bool,
+    /// The entity ids of the own pages that may be shown to everybody.
+    pub own_pages_on_stage: Vec<String>,
     /// The page that asks what an added tab shows.
     pub setup_url: Option<String>,
     /// What adds the app to the chat, which its pages need. `None` when it is there already.
@@ -86,14 +99,25 @@ fn panel_app(definition: &Value, entitlements: &[Value]) -> Option<PanelApp> {
         Standing::Missing => return None,
     };
     let shows_added_tabs = stands_in_panel(definition);
+    let app = parse_app(definition)?;
+    let on_stage = !NEVER_ON_STAGE
+        .iter()
+        .any(|id| app.app_id.eq_ignore_ascii_case(id));
+    // Teams looks at the first page for tabs, whatever its scopes.
+    let first_tab = definition.pointer("/galleryTabs/0");
+    let own_pages_on_stage = tabs_in_chats(definition, "staticTabs")
+        .filter(|tab| on_stage && names(tab, "context", STAGE))
+        .filter_map(|tab| tab["entityId"].as_str().map(str::to_owned));
     let own_pages: Vec<AppTab> = tabs_in_chats(definition, "staticTabs")
         .filter(|tab| names(tab, "context", PANEL) && names(tab, "context", CHAT_TAB))
         .filter_map(parse_tab)
         .collect();
     (shows_added_tabs || !own_pages.is_empty()).then_some(PanelApp {
-        app: parse_app(definition)?,
+        app,
         shows_added_tabs,
         own_pages,
+        added_tabs_on_stage: on_stage && first_tab.is_some_and(|tab| names(tab, "context", STAGE)),
+        own_pages_on_stage: own_pages_on_stage.collect(),
         setup_url: setup_url(definition),
         to_add,
     })
@@ -200,6 +224,36 @@ mod tests {
             ("polls", true, vec![]),
             ("older", true, vec![]),
             ("agenda", false, vec!["panel"]),
+        ];
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn only_pages_for_the_stage_are_shown_to_everybody() {
+        let tab = |id: &str, stage: bool| {
+            let context = ["MeetingSidePanel", "MeetingChatTab", "MeetingStage"];
+            json!({
+                "entityId": id, "contentUrl": "https://app.example/", "scopes": ["GroupChat"],
+                "context": context[..if stage { 3 } else { 2 }],
+            })
+        };
+        let app = |id: &str, stage: bool| {
+            json!({
+                "id": id, "name": id,
+                "galleryTabs": [tab("", stage), tab("", true)],
+                "staticTabs": [tab("for all", stage), tab("mine", false)],
+            })
+        };
+        let never = super::NEVER_ON_STAGE[0].to_uppercase();
+        let definitions = [app("a", true), app("b", false), app(&never, true)];
+        let found = parse_panel_apps(&json!({"value": {"definitions": definitions}})).unwrap();
+        let found: Vec<(bool, Vec<String>)> = (found.into_iter())
+            .map(|found| (found.added_tabs_on_stage, found.own_pages_on_stage))
+            .collect();
+        let expected = [
+            (true, vec!["for all".to_owned()]),
+            (false, vec![]),
+            (false, vec![]),
         ];
         assert_eq!(found, expected);
     }

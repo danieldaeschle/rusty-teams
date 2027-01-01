@@ -292,7 +292,7 @@
       }
     },
     "share a whiteboard": {
-      "source": "calling-pluginless `ADD_CONTENT_SHARING_MODALITY`, identifier from `stringifySharingContent`",
+      "source": "calling-pluginless `ADD_CONTENT_SHARING_MODALITY`, identifier from `stringifySharingContent`; the page of an app goes the same way, `platform-app-rail` `share-extensible-app-button`",
       "method": "POST",
       "link": "addModality",
       "body": {
