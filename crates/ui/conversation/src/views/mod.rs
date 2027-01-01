@@ -19,6 +19,7 @@ pub mod group_name;
 pub mod group_picture;
 pub mod jumbo_emoji;
 pub mod jump_highlight;
+pub mod meeting_picker;
 pub mod message_actions;
 pub mod message_appear;
 pub mod message_context_menu;

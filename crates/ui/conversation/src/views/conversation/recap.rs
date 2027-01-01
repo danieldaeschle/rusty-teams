@@ -3,6 +3,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::counted;
 use chatsvc::{
     Attendance, AttendanceReport, Occurrence, Recap, RecordingDetails, TranscriptError,
     TranscriptFormat, TranscriptTurn, days_until_expiry,
@@ -16,6 +17,7 @@ use gpui_kit::*;
 
 use super::ConversationView;
 use super::header::drag_area;
+use super::paging::MessageScroll;
 use super::render_env::recap_share;
 use crate::active_locale::localized_input;
 use crate::app_state::{AppState, Selection, selection_title};
@@ -33,8 +35,11 @@ use crate::theme;
 use crate::views::call_notice::RecapShare;
 use crate::views::channel_tabs::{ChannelPane, TITLE_TEXT_SIZE, render_chat_bar};
 use crate::views::chat_pop_out;
-use crate::views::recap_tab::{RecapCommand, RecapDownload, RecapRun, RecapView, render_recap};
-use crate::views::shared_tab::{SharedCommand, SharedRun};
+use crate::views::meeting_picker::MeetingStops;
+use crate::views::recap_tab::{
+    RecapCommand, RecapDownload, RecapRun, RecapView, download_name, render_recap,
+};
+use crate::views::shared_tab::{SharedCommand, SharedRun, download_label};
 use state::app_page::RecapLink;
 
 const SEARCH_PLACEHOLDER: &str = "conversation.recap.search_transcript";
@@ -105,6 +110,8 @@ pub(super) struct RecapState {
     expiry_days: HashMap<String, i64>,
     /// The recap that a click in Activity asked for, until the occurrences are listed.
     asked: Option<RecapLink>,
+    meetings: MeetingStops,
+    scroll: ScrollHandle,
 }
 
 impl Default for RecapState {
@@ -123,6 +130,8 @@ impl Default for RecapState {
             generation: 0,
             expiry_days: HashMap::new(),
             asked: None,
+            meetings: MeetingStops::default(),
+            scroll: ScrollHandle::new(),
         }
     }
 }
@@ -509,6 +518,7 @@ impl ConversationView {
     }
 
     pub(super) fn open_recap_pane(&mut self, cx: &mut Context<Self>) {
+        self.recap.scroll.set_offset(Point::default());
         self.refresh_shared_items(cx);
         if self.recap.access != RecordingAccess::Open {
             self.select_occurrence(self.recap.selected, cx);
@@ -643,7 +653,36 @@ impl ConversationView {
         ))
     }
 
-    pub(super) fn render_recap(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The keys that scroll the messages.
+    pub(super) fn scroll_recap(
+        &self,
+        scroll: MessageScroll,
+        overlap: Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        let page = &self.recap.scroll;
+        let (shown, end) = (-page.offset().y, page.max_offset().y);
+        let step = page.bounds().size.height - overlap;
+        let to = match scroll {
+            MessageScroll::PageUp => shown - step,
+            MessageScroll::PageDown => shown + step,
+            MessageScroll::Top => px(0.),
+            MessageScroll::Bottom => end,
+        };
+        page.set_offset(point(px(0.), -to.min(end).max(px(0.))));
+        cx.notify();
+    }
+
+    pub(super) fn shows_recap(&self) -> bool {
+        self.recap_only || self.recap_active()
+    }
+
+    pub(super) fn render_recap(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let occurrences = self.recap.listing.ready().map_or(&[][..], Vec::as_slice);
+        let ids = occurrences
+            .iter()
+            .map(|meeting| meeting.message_id.as_str());
+        self.recap.meetings.follow(ids, cx);
         let view = cx.weak_entity();
         let run: RecapRun = Rc::new(move |command, window, cx| {
             view.update(cx, |this, cx| this.run_recap(command, window, cx))
@@ -667,11 +706,7 @@ impl ConversationView {
             .collect::<Vec<_>>();
         let file_labels = file_indices
             .iter()
-            .map(|index| {
-                crate::views::shared_tab::download_label(
-                    file_states.get(*index).and_then(Option::as_ref),
-                )
-            })
+            .map(|index| download_label(file_states.get(*index).and_then(Option::as_ref)))
             .collect();
         let file_run: SharedRun = {
             let view = cx.weak_entity();
@@ -708,6 +743,9 @@ impl ConversationView {
             RecapView {
                 occurrences: self.occurrences(),
                 selected: self.recap.selected,
+                meetings: &self.recap.meetings,
+                scroll: &self.recap.scroll,
+                window,
                 access: self.recap.access,
                 details: &self.recap.details,
                 transcript: &self.recap.transcript,
@@ -1009,10 +1047,7 @@ impl ConversationView {
                     Some(report) => {
                         let outcome = write_attendance(&occurrence, &report, target);
                         if generation == this.recap.generation {
-                            this.recap
-                                .downloads
-                                .insert(download, finished_state(outcome));
-                            cx.notify();
+                            this.finish_download(download, outcome, cx);
                         }
                     }
                     None => this.save_to(download, occurrence, target, cx),
@@ -1021,6 +1056,20 @@ impl ConversationView {
             }
         })
         .detach();
+    }
+
+    /// The button shows how it ended, and a screen reader says it.
+    fn finish_download(
+        &mut self,
+        download: RecapDownload,
+        outcome: Result<PathBuf, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let state = finished_state(outcome);
+        let result = download_label(Some(&state)).unwrap_or_default();
+        self.say(counted(&download_name(download), result), cx);
+        self.recap.downloads.insert(download, state);
+        cx.notify();
     }
 
     fn save_to(
@@ -1046,16 +1095,12 @@ impl ConversationView {
                     target
                 })
                 .map_err(|error| short_error(&error));
-            self.recap
-                .downloads
-                .insert(download, finished_state(outcome));
+            self.finish_download(download, outcome, cx);
             return;
         }
         let (Some(engine), Some(details)) = (engine, details) else {
-            self.recap.downloads.insert(
-                download,
-                DownloadState::Failed(crate::i18n::tr("conversation.notice.not_connected")),
-            );
+            let reason = tr("conversation.notice.not_connected");
+            self.finish_download(download, Err(reason), cx);
             return;
         };
         drop(runtime::spawn(async move {
@@ -1074,9 +1119,7 @@ impl ConversationView {
                                     .insert(download, DownloadState::Saving(percent));
                             }
                             SaveEvent::Finished(outcome) => {
-                                this.recap
-                                    .downloads
-                                    .insert(download, finished_state(outcome));
+                                this.finish_download(download, outcome, cx);
                             }
                         }
                     }
