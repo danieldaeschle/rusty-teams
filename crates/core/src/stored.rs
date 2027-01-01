@@ -1091,12 +1091,7 @@ pub fn linked_message_spans_with(
     forward_header: &dyn Fn(&ForwardInfo) -> ForwardHeader,
 ) -> Vec<Span> {
     let infos = mentions(record);
-    let html = inline_forwards(
-        record,
-        with_inline_quotes(record, quoted_text),
-        forward_header,
-    );
-    let mut spans = html_to_spans(&html);
+    let mut spans = html_to_spans(&message_html(record, quoted_text, forward_header));
     merge_split_mentions(&mut spans, &infos);
     link_user_mentions(&mut spans, &infos);
     spans
@@ -1202,6 +1197,19 @@ fn spans_with_mentions(record: &MessageRecord, infos: &[MentionInfo]) -> Vec<Spa
     let mut spans = html_to_spans(&with_inline_quotes(record, &|_| None));
     merge_split_mentions(&mut spans, infos);
     spans
+}
+
+/// The body with its quotes and forwards in place of their attachment tags.
+pub fn message_html(
+    record: &MessageRecord,
+    quoted_text: &dyn Fn(&str) -> Option<String>,
+    forward_header: &dyn Fn(&ForwardInfo) -> ForwardHeader,
+) -> String {
+    inline_forwards(
+        record,
+        with_inline_quotes(record, quoted_text),
+        forward_header,
+    )
 }
 
 fn has_inline_reply_quote(html: &str, message_id: &str) -> bool {

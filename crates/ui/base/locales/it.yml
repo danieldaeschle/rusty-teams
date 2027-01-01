@@ -3286,6 +3286,10 @@ state:
     picture_changed: "%{initiator} ha modificato l'immagine del profilo del gruppo."
     retention_deleted: "I messaggi meno recenti sono stati eliminati in conformità ai criteri di conservazione dell'organizzazione."
     earlier_hidden: "Non vedrai i messaggi inviati prima della partecipazione alla chat."
+    name_changed: "%{name} ha modificato il nome visualizzato in %{new_name}."
+    names_changed_two: "%{name} e 1 altra persona hanno modificato i nomi visualizzati."
+    names_changed: "%{name} e %{count} altre persone hanno modificato i nomi visualizzati."
+    names_restored: "I nomi originali sono stati ripristinati."
     added: "%{initiator} ha aggiunto %{targets} alla chat."
     added_all_history: "%{initiator} ha aggiunto %{targets} alla chat e ha condiviso tutta la cronologia della chat."
     added_history_day: "%{initiator} ha aggiunto %{targets} alla chat e ha condiviso la cronologia della chat dell'ultimo giorno."
@@ -3563,6 +3567,7 @@ message_menu:
   reply: Rispondi
   save: "Salva il messaggio"
   translation: Traduzione
+  immersive_reader: "Strumento di lettura immersiva"
   unpin: Non fissare più
   unsave: Rimuovi dai salvati
 message_row:

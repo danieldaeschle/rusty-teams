@@ -1587,3 +1587,5 @@ custom_emoji:
   deleted: "%{name} se ha eliminado para su organización."
   delete_failed: "No se puede eliminar. Vuelva a intentarlo."
   created_by: "Creado por %{person} el %{date}"
+message_menu:
+  immersive_reader: Lector inmersivo

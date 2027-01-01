@@ -3286,6 +3286,10 @@ state:
     picture_changed: "%{initiator} changed the group profile picture."
     retention_deleted: "We've deleted older messages due to your org's retention policy."
     earlier_hidden: "You won't see messages that were sent before you joined the chat."
+    name_changed: "%{name} changed their display name to %{new_name}."
+    names_changed_two: "%{name} and 1 other changed their display names."
+    names_changed: "%{name} and %{count} others changed their display names."
+    names_restored: "Original display names have been restored."
     added: "%{initiator} added %{targets} to the chat."
     added_all_history: "%{initiator} added %{targets} to the chat and shared all chat history."
     added_history_day: "%{initiator} added %{targets} to the chat and shared chat history from the past day."
@@ -3563,6 +3567,7 @@ message_menu:
   reply: "Reply"
   save: "Save this message"
   translation: "Translation"
+  immersive_reader: "Immersive Reader"
   unpin: "Unpin"
   unsave: "Unsave this message"
 message_row:

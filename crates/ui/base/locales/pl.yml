@@ -3286,6 +3286,10 @@ state:
     picture_changed: "Użytkownik %{initiator} zmienił obrazek profilu grupy."
     retention_deleted: "Usunięto starsze wiadomości ze względu na zasady przechowywania Twojej organizacji."
     earlier_hidden: "Nie będziesz widzieć wiadomości wysłanych przed dołączeniem do czatu."
+    name_changed: "Użytkownik %{name} zmienił nazwę wyświetlaną na %{new_name}."
+    names_changed_two: "Użytkownik %{name} i 1 inna osoba zmienili nazwy wyświetlane."
+    names_changed: "Użytkownik %{name} i %{count} innych zmienili nazwy wyświetlane."
+    names_restored: "Przywrócono oryginalne nazwy wyświetlane."
     added: "Użytkownik %{initiator} dodał użytkownika %{targets} do czatu."
     added_all_history: "Użytkownik %{initiator} dodał do czatu: %{targets} i udostępnił całą historię czatu."
     added_history_day: "Użytkownik %{initiator} dodał do czatu: %{targets} i udostępnił historię czatu z ostatniego dnia."
@@ -3563,6 +3567,7 @@ message_menu:
   reply: "Odpowiedz"
   save: "Zapisz tę wiadomość"
   translation: "Tłumaczenie"
+  immersive_reader: "Czytnik immersyjny"
   unpin: "Odepnij"
   unsave: "Usuń wiadomość z zapisanych"
 message_row:

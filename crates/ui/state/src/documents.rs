@@ -1,5 +1,7 @@
 //! The Office file or PDF that is open inside the main window.
 
+use std::sync::Arc;
+
 use app_base::open_link::{
     OfficeOpen, desktop_app_opens_links, file_target, load_office_open, office_kind_letter,
     open_url, url_file_name,
@@ -23,6 +25,14 @@ pub struct OpenDocument {
     /// The page that shows the file.
     pub page_url: String,
     pub web_url: String,
+}
+
+/// What a web view shows in place of the chat list and the conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenPage {
+    File(OpenDocument),
+    /// The page around Immersive Reader, with the message in it.
+    Reader(Arc<str>),
 }
 
 impl OpenDocument {
@@ -100,10 +110,14 @@ pub fn open_link_in_app(url: &str, cx: &mut App) {
 
 impl AppState {
     pub fn open_document(&mut self, document: OpenDocument, cx: &mut Context<Self>) {
+        self.open_page(OpenPage::File(document), cx);
+    }
+
+    pub(crate) fn open_page(&mut self, page: OpenPage, cx: &mut Context<Self>) {
         self.organization = None;
         self.all_teams = None;
         self.contacts.open = false;
-        self.document = Some(document);
+        self.document = Some(page);
         cx.emit(AppEvent::Document);
         cx.notify();
     }

@@ -3286,6 +3286,10 @@ state:
     picture_changed: "قام %{initiator} بتغيير صورة ملف تعريف المجموعة."
     retention_deleted: "تم حذف الرسائل القديمة بسبب نهج الاستبقاء الخاص بمؤسستك."
     earlier_hidden: "لن تتمكن من رؤية الرسائل التي تم إرسالها قبل الانضمام إلى الدردشة."
+    name_changed: "قام %{name} بتغيير الاسم المعروض إلى %{new_name}."
+    names_changed_two: "قام %{name} و1 غير ذلك بتغيير الأسماء المعروضة الخاصة بهم."
+    names_changed: "قام %{name} و%{count} غير ذلك بتغيير الأسماء المعروضة الخاصة بهم."
+    names_restored: "تمت استعادة الأسماء المعروضة الأصلية."
     added: "قام %{initiator} بإضافة %{targets} إلى الدردشة."
     added_all_history: "أضاف %{initiator} %{targets} إلى الدردشة وشارك كل سجل الدردشة."
     added_history_day: "أضاف %{initiator} %{targets} إلى الدردشة وشارك سجل الدردشة من اليوم الماضي."
@@ -3563,6 +3567,7 @@ message_menu:
   reply: "رد"
   save: "حفظ هذه الرسالة"
   translation: "ترجمة"
+  immersive_reader: "القارئ الشامل"
   unpin: "إلغاء التثبيت"
   unsave: "عدم حفظ هذه الرسالة"
 message_row:

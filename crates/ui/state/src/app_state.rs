@@ -480,7 +480,7 @@ pub struct AppState {
     pub quick_view: Option<QuickView>,
     /// The main window can show Office files and PDFs itself.
     pub shows_documents: bool,
-    pub document: Option<crate::documents::OpenDocument>,
+    pub document: Option<crate::documents::OpenPage>,
     pub app_page: Option<crate::app_page::AppPage>,
     pub(crate) app_pages_opened: u64,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
@@ -602,6 +602,7 @@ pub struct AppState {
     pub workplace: crate::workplace_link::Workplace,
     pub allow_priority_messages: bool,
     pub allow_video_messages: bool,
+    pub allow_immersive_reader: bool,
     pub(crate) allow_channel_email: bool,
     pub(crate) suggests_replies: bool,
     /// By chat, what Teams last suggested there.
@@ -1196,6 +1197,7 @@ impl AppState {
             workplace: Default::default(),
             allow_priority_messages: true,
             allow_video_messages: false,
+            allow_immersive_reader: true,
             allow_channel_email: false,
             suggests_replies: false,
             suggested_replies: HashMap::new(),

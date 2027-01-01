@@ -322,9 +322,9 @@ pub use stored::{
     MentionInfo, PROFILE_LINK_PREFIX, QuoteInfo, ReactionInfo, ReactionSummary, adaptive_cards,
     adaptive_cards_from_attachments, add_files, attachments, can_delete, can_edit, card_texts,
     copy_text, edit_preserved, editable_mention_inputs, files, files_from_attachments, images,
-    linked_message_spans, linked_message_spans_with, mentions, mentions_whole_chat, message_quote,
-    message_spans, preview_language, quote_html, quotes, reaction_summaries, reactions,
-    readable_text, rename_quoted_senders, set_quote_time_formatter, translated_spans,
+    linked_message_spans, linked_message_spans_with, mentions, mentions_whole_chat, message_html,
+    message_quote, message_spans, preview_language, quote_html, quotes, reaction_summaries,
+    reactions, readable_text, rename_quoted_senders, set_quote_time_formatter, translated_spans,
 };
 pub use suggested_replies::{SuggestedReplies, Suggestion};
 pub use table::{

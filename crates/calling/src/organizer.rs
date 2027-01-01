@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use serde_json::{Value, json};
 
 use crate::meeting_timer::transaction_failed;
@@ -7,6 +9,8 @@ use crate::together::{TOGETHER_BOT_MRI, TOGETHER_STATE};
 use crate::transfer::Replacement;
 use crate::trouter_events::{CallbackLinks, find_key};
 
+/// Teams: `updateParticipantsPropertiesCompletionTimeoutSec`.
+const RENAME_TIMEOUT: Duration = Duration::from_secs(45);
 const SPOTLIGHT: &str = "spotlight";
 const AUDIO: &str = "audio";
 const SPECIFIED: &str = "specified";
@@ -266,6 +270,19 @@ pub fn rename_body(
         "links": {"updateParticipantPropertiesStatus": status_url},
         "operationId": operation,
     })
+}
+
+/// A name you gave yourself and the server has not answered yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameRequest {
+    pub name: String,
+    pub sent: Instant,
+}
+
+impl RenameRequest {
+    pub fn is_overdue(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.sent) >= RENAME_TIMEOUT
+    }
 }
 
 /// Whether the answer to a changed name says that the server did not take it.
@@ -812,6 +829,16 @@ mod tests {
         assert!(capability.renaming);
         capability.apply(&json!({"meetingCapability": {}}));
         assert!(capability.renaming);
+    }
+
+    #[test]
+    fn a_name_without_an_answer_is_given_up_after_45_seconds() {
+        let request = RenameRequest {
+            name: "Annie".into(),
+            sent: Instant::now(),
+        };
+        assert!(!request.is_overdue(request.sent + Duration::from_secs(44)));
+        assert!(request.is_overdue(request.sent + Duration::from_secs(45)));
     }
 
     #[test]
