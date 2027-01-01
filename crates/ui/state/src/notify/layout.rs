@@ -224,6 +224,7 @@ mod tests {
             os_sound: false,
             org: None,
             source: None,
+            watched_by: None,
         };
         assert_eq!(toast_height(&model("Hi"), 1, ToastSize::Comfy), 112.);
         assert_eq!(toast_height(&model("Hi"), 2, ToastSize::Comfy), 130.);
