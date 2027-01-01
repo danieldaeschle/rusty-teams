@@ -823,6 +823,7 @@ impl CallModel {
             CallUpdate::Interpretation(interpretation) => self.interpretation = interpretation,
             CallUpdate::Capability(capability) => self.capability = capability,
             CallUpdate::BreakoutRooms(result) => self.breakout_board.settle(result),
+            CallUpdate::BreakoutManagers(managers) => self.breakout_board.managers = managers,
             CallUpdate::OpenBreakoutRooms(threads) => self.breakout_board.set_open(threads),
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
@@ -1248,6 +1249,16 @@ impl CallModel {
             self.own_limits = entry.limits.clone();
         }
         self.follow_together_bot(entries);
+        let controlled = self.controls_rooms();
+        // Whoever took over last controls the rooms, should an older state still be there.
+        self.breakout_board.controller = entries
+            .iter()
+            .filter_map(|entry| Some((entry.manages_rooms.as_ref()?.rank, &entry.mri)))
+            .max()
+            .map(|(_, mri)| mri.clone());
+        if !controlled && self.controls_rooms() {
+            self.breakout_board.outdate();
+        }
         let own_mri = self.own_mri.clone();
         for entry in entries
             .iter()
@@ -1987,6 +1998,7 @@ mod tests {
             sharing: false,
             hand: None,
             spotlight: None,
+            manages_rooms: None,
             organizer: false,
             role: None,
             limits: AttendeeLimits::default(),

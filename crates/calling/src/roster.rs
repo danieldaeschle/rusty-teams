@@ -17,6 +17,7 @@ const RECVONLY: &str = "recvonly";
 const SENDING_DIRECTIONS: [&str; 2] = ["sendonly", "sendrecv"];
 const RAISE_HANDS: &str = "raiseHands";
 const SPOTLIGHT: &str = "spotlight";
+const MANAGE_ROOMS: &str = "manageBreakoutRooms";
 const ROLE_KEYS: [&str; 2] = ["meetingRole", "role"];
 /// Most peers the call report describes one by one. With more, only the count
 /// is written: a meeting with hundreds of members would otherwise write one huge
@@ -235,6 +236,8 @@ pub struct Member {
     pub streams: Vec<String>,
     pub hand: Option<RaisedHand>,
     pub spotlight: Option<Spotlight>,
+    /// Set while this person controls the breakout rooms.
+    pub manages_rooms: Option<PublishedState>,
     pub consented_to_recording: bool,
     pub organizer: bool,
     pub role: Option<MeetingRole>,
@@ -268,6 +271,8 @@ pub struct RosterEntry {
     pub sharing: bool,
     pub hand: Option<RaisedHand>,
     pub spotlight: Option<Spotlight>,
+    /// Set while this person controls the breakout rooms.
+    pub manages_rooms: Option<PublishedState>,
     pub organizer: bool,
     pub role: Option<MeetingRole>,
     pub limits: AttendeeLimits,
@@ -329,6 +334,7 @@ impl Roster {
                 sharing: member.screen_source.is_some(),
                 hand: member.hand.clone(),
                 spotlight: member.spotlight.clone(),
+                manages_rooms: member.manages_rooms.clone(),
                 organizer: member.organizer,
                 role: member.role,
                 limits: member.limits.clone(),
@@ -1344,6 +1350,12 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             previous.and_then(|member| member.spotlight.clone())
         } else {
             published_state(participant, &endpoints, SPOTLIGHT)
+        },
+        // This state is on an endpoint, so only an update with endpoints can end it.
+        manages_rooms: if has_endpoints {
+            published_state(participant, &endpoints, MANAGE_ROOMS)
+        } else {
+            previous.and_then(|member| member.manages_rooms.clone())
         },
         consented_to_recording: if omits_states {
             previous.is_some_and(|member| member.consented_to_recording)
@@ -2582,6 +2594,24 @@ mod tests {
         let without = participant("", 3, "active", false, 426);
         roster.apply(&delta(json!({TOGETHER_BOT_MRI: without})));
         assert_eq!(roster.together_bot().unwrap().together_for_all, None);
+    }
+
+    #[test]
+    fn who_controls_the_breakout_rooms_is_read_from_the_endpoint() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        let mut person = participant("Ana", 1, "active", false, 201);
+        person["endpoints"]["ep"]["publishedStates"] =
+            json!([{"stateType": "manageBreakoutRooms", "stateId": "rooms-1", "typeRank": 1}]);
+        let controls = |roster: &Roster| roster.entries()[0].manages_rooms.is_some();
+        roster.apply(&delta(json!({"8:orgid:a": person})));
+        assert!(controls(&roster));
+        roster.apply(&delta(
+            json!({"8:orgid:a": {"version": 2, "state": "active"}}),
+        ));
+        assert!(controls(&roster));
+        let released = participant("Ana", 3, "active", false, 201);
+        roster.apply(&delta(json!({"8:orgid:a": released})));
+        assert!(!controls(&roster));
     }
 
     #[test]

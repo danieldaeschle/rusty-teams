@@ -127,6 +127,8 @@ pub enum CallCommand {
         group_thread: Option<String>,
     },
     BreakoutRooms(RoomsRequest),
+    /// Takes over the breakout rooms from whoever manages them now.
+    ManageBreakoutRooms,
     LoadMeetingOptions,
     SaveMeetingOptions(Vec<OptionWrite>),
     SetCaptions(bool),
@@ -268,7 +270,9 @@ pub enum CallUpdate {
     BreakoutRoom {
         main: MeetingTarget,
     },
-    /// What the service has after a request of the organizer.
+    /// The people who manage the rooms beside the organizer.
+    BreakoutManagers(Vec<String>),
+    /// What the service has after a request about the rooms.
     BreakoutRooms(std::result::Result<MeetingRooms, String>),
     /// The threads of the rooms that are open now.
     OpenBreakoutRooms(Vec<String>),

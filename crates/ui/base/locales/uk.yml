@@ -931,6 +931,7 @@ calls:
     room_invite_failed: "Не вдалося додати %{room} до наради"
     spotlight_failed: Не вдалося виділити цю людину
     stop_spotlight_failed: Не вдалося зняти виділення
+    manage_rooms_failed: "Не вдалося взяти керування кімнатами"
     meeting_timer_failed: "Не вдалося оновити таймер наради"
     listen_to_failed: "Не вдалося змінити мову усного перекладу"
     no_chat: "Чату з цією людиною ще немає"
@@ -997,6 +998,11 @@ calls:
     whiteboard: "Microsoft Whiteboard"
     whiteboard_detail: "Співпрацюйте на дошці."
   breakout:
+    assign_managers: "Призначити доповідачів для керування кімнатами"
+    no_presenters: "Тут більше немає доповідачів. Керувати кімнатами можуть лише доповідачі."
+    manage: "Керувати кімнатами"
+    in_control: "Зараз кімнатами керує %{name}."
+    one_at_a_time: "Керувати кімнатами може лише одна людина одночасно."
     action_failed: "Не вдалося виконати."
     add: "Додати кімнату"
     announce: "Введіть оголошення"
@@ -2353,6 +2359,8 @@ video_viewer:
   replay: "Відтворити знову (Space)"
   mute: "Вимкнути звук (M)"
   unmute: "Увімкнути звук (M)"
+  speed: "Швидкість відтворення (Alt+Z повільніше, Alt+X швидше)"
+  speed_now: "Швидкість відтворення: %{speed}"
   failed: "Не вдалося відтворити відео: %{detail}"
 group_picture:
   change_picture: Змінити зображення

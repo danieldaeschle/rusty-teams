@@ -598,6 +598,123 @@
         "spaceAdminSettings": "{\"userSettings\":{\"giphyRating\":0}}"
       }
     },
+    "live share: servers": {
+      "source": "web chunk 909466 module 478322, body module 110200; path in services-io-browser-collab-cloud `getFluidTenantInfo` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "fluid/tenantInfo/get",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "MeetingJoinUrl",
+        "teamsContext": {
+          "meetingJoinUrl": "https://teams.example/join",
+          "conversationId": "19:chat@thread.v2",
+          "skypeMri": "8:orgid:00000000-0000-0000-0000-0000000000aa"
+        },
+        "expiresAt": 0
+      }
+    },
+    "live share: container": {
+      "source": "web chunk 909466 module 318135, body module 110200; path in services-io-browser-collab-cloud `getFluidContainerId` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "fluid/container/get",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "MeetingJoinUrl",
+        "teamsContext": {
+          "meetingJoinUrl": "https://teams.example/join",
+          "conversationId": "19:chat@thread.v2",
+          "skypeMri": "8:orgid:00000000-0000-0000-0000-0000000000aa"
+        }
+      }
+    },
+    "live share: keep the container": {
+      "source": "web chunk 909466 module 578839, body module 110200; path in services-io-browser-collab-cloud `setFluidContainerId` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "fluid/container/set",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "MeetingJoinUrl",
+        "teamsContext": {
+          "meetingJoinUrl": "https://teams.example/join",
+          "conversationId": "19:chat@thread.v2",
+          "skypeMri": "8:orgid:00000000-0000-0000-0000-0000000000aa"
+        },
+        "containerId": "container"
+      }
+    },
+    "live share: token": {
+      "source": "web chunk 909466 module 524290, body module 110200; path in services-io-browser-collab-cloud `getFluidToken` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "fluid/token/get",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "MeetingJoinUrl",
+        "teamsContext": {
+          "meetingJoinUrl": "https://teams.example/join",
+          "conversationId": "19:chat@thread.v2",
+          "skypeMri": "8:orgid:00000000-0000-0000-0000-0000000000aa"
+        },
+        "containerId": "container",
+        "userId": "8:orgid:00000000-0000-0000-0000-0000000000aa",
+        "userName": "Ada"
+      }
+    },
+    "live share: register a client": {
+      "source": "web chunk 909466 module 31360, body module 110200; path in services-io-browser-collab-cloud `registerClientId` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "client/register",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "MeetingJoinUrl",
+        "teamsContext": {
+          "meetingJoinUrl": "https://teams.example/join",
+          "conversationId": "19:chat@thread.v2",
+          "skypeMri": "8:orgid:00000000-0000-0000-0000-0000000000aa"
+        },
+        "clientId": "client"
+      }
+    },
+    "live share: user of a client": {
+      "source": "web chunk 909466 module 297749, body module 110200; path in services-io-browser-collab-cloud `getClientUserId` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "user/get",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "MeetingJoinUrl",
+        "teamsContext": {
+          "meetingJoinUrl": "https://teams.example/join",
+          "conversationId": "19:chat@thread.v2",
+          "skypeMri": "8:orgid:00000000-0000-0000-0000-0000000000aa"
+        },
+        "clientId": "client"
+      }
+    },
+    "live share: container without a join link": {
+      "source": "web chunk 909466 module 318135, body module 110200; path in services-io-browser-collab-cloud `getFluidContainerId` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "fluid/container/get",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "GroupChatId",
+        "teamsContext": {
+          "conversationId": "19:chat@thread.v2"
+        }
+      }
+    },
     "make a team code": {
       "source": "web worker inner~4 `resetTeamJoinCode`",
       "service": "middle tier",

@@ -931,6 +931,7 @@ calls:
     room_invite_failed: "Nie udało się dodać %{room} do spotkania"
     spotlight_failed: Nie udało się wyróżnić tej osoby
     stop_spotlight_failed: Nie udało się zakończyć wyróżnienia
+    manage_rooms_failed: "Nie można przejąć zarządzania pokojami"
     meeting_timer_failed: "Nie udało się zaktualizować timera spotkania"
     listen_to_failed: "Nie można przełączyć języka interpretacji"
     no_chat: "Nie masz jeszcze czatu z tą osobą"
@@ -997,6 +998,11 @@ calls:
     whiteboard: "Microsoft Whiteboard"
     whiteboard_detail: "Wspólnie pracujcie na tablicy."
   breakout:
+    assign_managers: "Przypisz prezenterów do zarządzania pokojami"
+    no_presenters: "Nikt inny tutaj nie jest prezenterem. Tylko prezenterzy mogą zarządzać pokojami."
+    manage: "Zarządzaj pokojami"
+    in_control: "Pokojami zarządza teraz %{name}."
+    one_at_a_time: "Pokojami może zarządzać tylko jedna osoba naraz."
     action_failed: "Nie udało się."
     add: "Dodaj pokój"
     announce: "Utwórz ogłoszenie"
@@ -2353,6 +2359,8 @@ video_viewer:
   replay: "Odtwórz ponownie (Spacja)"
   mute: "Wycisz (M)"
   unmute: "Wyłącz wyciszenie (M)"
+  speed: "Szybkość odtwarzania (Alt+Z wolniej, Alt+X szybciej)"
+  speed_now: "Szybkość odtwarzania: %{speed}"
   failed: "Nie udało się odtworzyć wideo: %{detail}"
 group_picture:
   change_picture: Zmień obraz

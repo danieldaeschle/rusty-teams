@@ -62,6 +62,10 @@ fn a_call_says_what_teams_says() {
         "spotlight yourself",
         organizer::spotlight_body(from(), 5, &me.mri, &me.mri),
     );
+    check(
+        "take control of the breakout rooms",
+        organizer::manage_rooms_body(from(), 6),
+    );
     let everyone = [bo.clone()];
     check(
         "mute somebody",
@@ -218,8 +222,14 @@ fn an_organizer_manages_rooms_as_teams_does() {
     check("close breakout rooms", breakout_rooms::close_body(&rooms));
     let announce = breakout_rooms::announce_body(&rooms, "Five minutes left");
     check("announce to breakout rooms", announce);
-    let settings = RoomSettings::default().body();
-    check("save the breakout room settings", settings);
+    let mut settings = RoomSettings::default();
+    check("save the breakout room settings", settings.body());
+    let bo = RoomPerson {
+        mri: "8:orgid:bo".into(),
+        upn: Some("bo@example.com".into()),
+    };
+    settings.set_manager(&bo, true);
+    check("choose who manages the breakout rooms", settings.body());
 }
 
 #[test]

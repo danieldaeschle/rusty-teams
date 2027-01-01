@@ -205,6 +205,16 @@ pub fn is_team_thread(aggregator_chat: &Value) -> bool {
     )
 }
 
+/// In the order of their numbers in Teams web.
+const MEETING_TYPES: [&str; 6] = [
+    "None",
+    "Adhoc",
+    "Scheduled",
+    "Recurring",
+    "Broadcast",
+    "MeetNow",
+];
+
 pub fn graph_chat_from_aggregator(
     chat: &Value,
     members: Vec<Value>,
@@ -240,9 +250,19 @@ pub fn graph_chat_from_aggregator(
             "joinWebUrl": chat.pointer("/meetingInformation/meetingJoinUrl"),
             "tenantId": meeting_info_text(chat, "tenantId"),
             "organizerId": meeting_info_text(chat, "organizerId"),
+            "meetingType": meeting_type(&chat["meetingInformation"]["meetingType"]),
         },
     }))
     .ok()
+}
+
+fn meeting_type(value: &Value) -> Option<&str> {
+    let numbered = value
+        .as_u64()
+        .and_then(|number| MEETING_TYPES.get(usize::try_from(number).ok()?).copied());
+    numbered
+        .or_else(|| value.as_str())
+        .filter(|name| MEETING_TYPES.contains(name) && *name != "None")
 }
 
 fn meeting_info_text<'a>(chat: &'a Value, key: &str) -> Option<&'a str> {
@@ -664,6 +684,23 @@ mod tests {
         assert_eq!(info.join_web_url, None);
         assert_eq!(info.tenant_id.as_deref(), Some("tenant-1"));
         assert_eq!(info.organizer_id.as_deref(), Some("organizer-1"));
+    }
+
+    #[test]
+    fn a_meeting_says_its_type_by_name_or_number() {
+        let found = [
+            json!("Recurring"),
+            json!(2),
+            json!(0),
+            json!(9),
+            json!(null),
+        ]
+        .map(|value| meeting_type(&value).map(str::to_owned));
+        let named = |name: &str| Some(name.to_owned());
+        assert_eq!(
+            found,
+            [named("Recurring"), named("Scheduled"), None, None, None]
+        );
     }
 
     #[test]

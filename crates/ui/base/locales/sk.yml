@@ -931,6 +931,7 @@ calls:
     room_invite_failed: "Nepodarilo sa pridať %{room} do schôdze"
     spotlight_failed: Túto osobu sa nepodarilo zvýrazniť
     stop_spotlight_failed: Zvýraznenie sa nepodarilo vypnúť
+    manage_rooms_failed: "Správu miestností sa nepodarilo prevziať"
     meeting_timer_failed: "Časovač schôdze sa nepodarilo aktualizovať"
     listen_to_failed: "Nepodarilo sa prepnúť jazyk interpretácie"
     no_chat: "S touto osobou zatiaľ nemáte chat"
@@ -997,6 +998,11 @@ calls:
     whiteboard: "Microsoft Whiteboard"
     whiteboard_detail: "Spolupracujte na tabuli."
   breakout:
+    assign_managers: "Priradiť prezentujúcich na správu miestností"
+    no_presenters: "Nikto ďalší tu nie je prezentujúci. Miestnosti môžu spravovať len prezentujúci."
+    manage: "Spravovať miestnosti"
+    in_control: "Miestnosti teraz spravuje %{name}."
+    one_at_a_time: "Miestnosti môže naraz spravovať len jedna osoba."
     action_failed: "Nepodarilo sa to."
     add: "Pridať miestnosť"
     announce: "Vykonať oznámenie"
@@ -2353,6 +2359,8 @@ video_viewer:
   replay: "Prehrať znova (medzerník)"
   mute: "Stlmiť (M)"
   unmute: "Zapnúť zvuk (M)"
+  speed: "Rýchlosť prehrávania (Alt+Z pomalšie, Alt+X rýchlejšie)"
+  speed_now: "Rýchlosť prehrávania: %{speed}"
   failed: "Video sa nepodarilo prehrať: %{detail}"
 group_picture:
   change_picture: Zmeniť obrázok

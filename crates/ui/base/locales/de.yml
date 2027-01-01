@@ -931,6 +931,7 @@ calls:
     room_invite_failed: "%{room} konnte nicht zur Besprechung hinzugefügt werden"
     spotlight_failed: Diese Person konnte nicht hervorgehoben werden
     stop_spotlight_failed: Hervorhebung konnte nicht beendet werden
+    manage_rooms_failed: "Die Gruppenräume konnten nicht übernommen werden"
     meeting_timer_failed: "Besprechungs-Timer konnte nicht aktualisiert werden"
     listen_to_failed: "Dolmetschersprache konnte nicht gewechselt werden"
     no_chat: "Noch kein Chat mit dieser Person"
@@ -997,6 +998,11 @@ calls:
     whiteboard: "Microsoft Whiteboard"
     whiteboard_detail: "Gemeinsam an einem Whiteboard arbeiten."
   breakout:
+    assign_managers: "Referenten zum Verwalten der Räume zuweisen"
+    no_presenters: "Niemand sonst hier ist Referent. Nur Referenten können Räume verwalten."
+    manage: "Räume verwalten"
+    in_control: "%{name} verwaltet die Räume gerade."
+    one_at_a_time: "Nur eine Person kann die Räume gleichzeitig verwalten."
     action_failed: "Das hat nicht geklappt."
     add: "Raum hinzufügen"
     announce: "Eine Ankündigung machen"
@@ -2353,6 +2359,8 @@ video_viewer:
   replay: "Erneut wiedergeben (Leertaste)"
   mute: "Stummschalten (M)"
   unmute: "Stummschaltung aufheben (M)"
+  speed: "Wiedergabegeschwindigkeit (Alt+Z langsamer, Alt+X schneller)"
+  speed_now: "Wiedergabegeschwindigkeit: %{speed}"
   failed: "Das Video konnte nicht wiedergegeben werden: %{detail}"
 group_picture:
   change_picture: Bild ändern

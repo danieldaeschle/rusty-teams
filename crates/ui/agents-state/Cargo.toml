@@ -16,6 +16,7 @@ app-state = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 
 [dependencies]
+agent-source.workspace = true
 app-base.workspace = true
 app-state.workspace = true
 app-ui-kit.workspace = true
@@ -23,7 +24,7 @@ calling.workspace = true
 chatsvc.workspace = true
 agents.workspace = true
 chrono.workspace = true
-futures-util.workspace = true
+graph.workspace = true
 gpui-kit.workspace = true
 log = "0.4"
 mcp.workspace = true

@@ -4,10 +4,11 @@ use gpui_kit::*;
 use crate::app_state::{AppEvent, AppState};
 
 impl AppState {
-    /// Only the organizer manages the rooms, and only from the main meeting.
+    /// The organizer and the presenters they chose manage the rooms, and only from the main
+    /// meeting.
     pub fn can_manage_breakout_rooms(&self) -> bool {
         self.call.as_ref().is_some_and(|call| {
-            call.model.organizes_meeting() && call.model.is_live() && call.model.breakout.is_none()
+            call.model.may_manage_rooms() && call.model.is_live() && call.model.breakout.is_none()
         })
     }
 
@@ -35,6 +36,15 @@ impl AppState {
         cx.notify();
     }
 
+    /// Takes the rooms over. They are read again when the service says that we control them.
+    pub fn control_breakout_rooms(&mut self, cx: &mut Context<Self>) {
+        if !self.can_manage_breakout_rooms() {
+            return;
+        }
+        self.send_call_command(CallCommand::ManageBreakoutRooms);
+        cx.notify();
+    }
+
     pub fn request_breakout_rooms(&mut self, request: RoomsRequest, cx: &mut Context<Self>) {
         if !self.can_manage_breakout_rooms() {
             return;
@@ -42,6 +52,9 @@ impl AppState {
         let Some(call) = self.call.as_mut() else {
             return;
         };
+        if request != RoomsRequest::Load && !call.model.controls_rooms() {
+            return;
+        }
         if call.model.breakout_board.start(&request) {
             self.send_call_command(CallCommand::BreakoutRooms(request));
         }

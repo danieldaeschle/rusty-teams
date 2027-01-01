@@ -18,6 +18,7 @@ const SHARED: &[&str] = &[
 
 /// `app-base` is what every app crate builds on, so it knows nothing of Teams or of agents.
 const NOT_IN_BASE: &[&str] = &[
+    "agent-source",
     "agents",
     "browser",
     "calling",
@@ -136,6 +137,40 @@ fn the_base_knows_no_service() {
         })
         .collect();
     assert!(found.is_empty(), "app-base must not depend on {found:?}");
+}
+
+/// What lives directly in `crates/`, except `app`, also works without a window, so it does not build GPUI.
+#[test]
+fn only_the_app_crates_know_gpui() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .expect("read crates directory")
+        .map(|entry| entry.expect("directory entry"))
+        .filter(|entry| entry.path().join("Cargo.toml").is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name != "app")
+        .collect();
+    names.sort();
+    assert!(names.iter().any(|name| name == "agent-source"));
+    let problems: Vec<String> = names
+        .iter()
+        .flat_map(|name| {
+            dependencies(name)
+                .into_iter()
+                .filter(|dependency| {
+                    // `reqwest_client` is GPUI's under another name.
+                    dependency.starts_with("gpui")
+                        || dependency.starts_with("app-")
+                        || dependency == "reqwest_client"
+                })
+                .map(move |dependency| format!("{name} must not depend on {dependency}"))
+        })
+        .collect();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(
+        !dependencies("agent-source").contains("calling"),
+        "calling brings libwebrtc: ask the app through AppParts"
+    );
 }
 
 /// A glob hides what a crate needs from the ones below it.

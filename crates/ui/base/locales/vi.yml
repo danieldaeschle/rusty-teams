@@ -931,6 +931,7 @@ calls:
     room_invite_failed: "Không thể thêm %{room} vào cuộc họp"
     spotlight_failed: "Không đưa được người đó vào tiêu điểm"
     stop_spotlight_failed: "Không bỏ được người đó khỏi tiêu điểm"
+    manage_rooms_failed: "Không thể tiếp quản các phòng chia theo nhóm"
     meeting_timer_failed: "Không thể cập nhật bộ hẹn giờ cuộc họp"
     listen_to_failed: "Không thể chuyển đổi ngôn ngữ phiên dịch"
     no_chat: "Chưa có cuộc trò chuyện với người này"
@@ -997,6 +998,11 @@ calls:
     whiteboard: "Microsoft Whiteboard"
     whiteboard_detail: "Làm việc cùng nhau trên bảng trắng."
   breakout:
+    assign_managers: "Chỉ định diễn giả quản lý phòng"
+    no_presenters: "Không có ai khác ở đây là diễn giả. Chỉ diễn giả mới có thể quản lý phòng."
+    manage: "Quản lý phòng"
+    in_control: "%{name} đang quản lý các phòng."
+    one_at_a_time: "Mỗi lần chỉ một người có thể quản lý các phòng."
     action_failed: "Không thực hiện được."
     add: "Thêm phòng"
     announce: "Đưa ra thông báo"
@@ -2353,6 +2359,8 @@ video_viewer:
   replay: "Phát lại (Phím cách)"
   mute: "Tắt tiếng (M)"
   unmute: "Bật tiếng (M)"
+  speed: "Tốc độ phát (Alt+Z chậm hơn, Alt+X nhanh hơn)"
+  speed_now: "Tốc độ phát: %{speed}"
   failed: "Không phát được video: %{detail}"
 group_picture:
   change_picture: "Đổi ảnh"
