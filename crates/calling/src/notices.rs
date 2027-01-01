@@ -62,6 +62,7 @@ pub const TOGETHER_FOR_ALL_FAILED_NOTICE: &str = "calls.together.for_all_failed"
 pub const STOP_TOGETHER_FOR_ALL_FAILED_NOTICE: &str = "calls.together.stop_for_all_failed";
 pub const SPOTLIGHT_FAILED_NOTICE: &str = "calls.notice.spotlight_failed";
 pub const STOP_SPOTLIGHT_FAILED_NOTICE: &str = "calls.notice.stop_spotlight_failed";
+pub const MANAGE_ROOMS_FAILED_NOTICE: &str = "calls.notice.manage_rooms_failed";
 pub const LISTEN_TO_FAILED_NOTICE: &str = "calls.notice.listen_to_failed";
 pub const MEETING_TIMER_FAILED_NOTICE: &str = "calls.notice.meeting_timer_failed";
 

@@ -1597,6 +1597,17 @@ pub(super) async fn on_command(
                 let _ = updates.send(CallUpdate::BreakoutRooms(rooms));
             });
         }
+        Some(CallCommand::ManageBreakoutRooms) => {
+            let (conversation, own) = (&s.remote.conversation, &s.remote.participant);
+            let result = on_heap(|| s.remote.signaling.manage_rooms(conversation, own)).await;
+            report_organizer_result(
+                result,
+                "manage breakout rooms",
+                MANAGE_ROOMS_FAILED_NOTICE,
+                control,
+                timeline,
+            );
+        }
         Some(CallCommand::LoadMeetingOptions) => {
             let update = match &s.meeting_target {
                 Some(target) => on_heap(|| meeting_options::fetch(&inner.session, target))

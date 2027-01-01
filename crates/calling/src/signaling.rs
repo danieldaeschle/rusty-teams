@@ -1056,6 +1056,22 @@ impl Signaling {
         .map(|response| response.status)
     }
 
+    pub async fn manage_rooms(
+        &self,
+        conversation: &Conversation,
+        from: &Participant,
+    ) -> Result<u16> {
+        let body = organizer::manage_rooms_body(from.wire(), self.next_state_sequence());
+        self.send(
+            "POST publishState (manage breakout rooms)",
+            Method::Post,
+            conversation.link("publishState")?,
+            Some(body),
+        )
+        .await
+        .map(|response| response.status)
+    }
+
     pub async fn spotlight(
         &self,
         conversation: &Conversation,
