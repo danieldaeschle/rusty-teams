@@ -209,18 +209,14 @@ impl AppState {
             return Task::ready(false);
         };
         let Some(engine) = engine else {
-            let open = self.all_teams.as_mut();
-            if let Some(invite) = open.and_then(|open| open.invite_mut(id)) {
-                invite.state = InvitationState::Pending;
-                invite.team_name = Some(team.name.clone());
-            }
-            self.changed(cx);
+            self.invite_accepted(id, &team.name, cx);
             return Task::ready(true);
         };
-        let (id, thread_id) = (id.to_owned(), team.thread_id.clone());
+        let (id, team) = (id.to_owned(), team.clone());
+        let (invite, thread_id) = (id.clone(), team.thread_id.clone());
         let write =
             runtime::spawn(
-                async move { (engine.accept_channel_invitation(&id, &thread_id)).await },
+                async move { (engine.accept_channel_invitation(&invite, &thread_id)).await },
             );
         let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
@@ -233,11 +229,21 @@ impl AppState {
                 Err(_) => false,
             };
             if done {
-                this.update(cx, |state, cx| state.load_channel_invites(cx))
+                this.update(cx, |state, cx| state.invite_accepted(&id, &team.name, cx))
                     .ok();
             }
             done
         })
+    }
+
+    /// Reading the invites again can fail, so the row moves on before that.
+    fn invite_accepted(&mut self, id: &str, team_name: &str, cx: &mut Context<Self>) {
+        let open = self.all_teams.as_mut();
+        if let Some(invite) = open.and_then(|open| open.invite_mut(id)) {
+            invite.state = InvitationState::Pending;
+            invite.team_name = Some(team_name.to_owned());
+        }
+        self.load_channel_invites(cx);
     }
 
     /// The row says so right away, as in Teams.
@@ -318,7 +324,31 @@ mod tests {
     use store::Store;
 
     use super::*;
-    use crate::app_state::Mode;
+    use crate::app_state::{Mode, test_engine};
+
+    #[gpui_kit::test]
+    async fn an_accepted_invite_is_not_asked_again_when_reading_fails(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+        let (id, read) = app.update(cx, |state, cx| {
+            state.open_all_teams(cx);
+            state.engine = Some(test_engine(store));
+            let invites = crate::demo::channel_invites();
+            let asked = (invites.iter()).find(|it| it.state == InvitationState::Sent);
+            let id = asked.unwrap().id.clone();
+            state.all_teams.as_mut().unwrap().invites = TabLoad::Loaded(invites);
+            state.invite_accepted(&id, "Platform", cx);
+            let open = state.all_teams.as_mut().unwrap();
+            (id, open.invites_read.take().unwrap())
+        });
+        read.await;
+        app.update(cx, |state, _| {
+            let invite = state.all_teams.as_mut().unwrap().invite_mut(&id).unwrap();
+            assert_eq!(InviteGroup::of(invite), InviteGroup::OwnerApproval);
+            assert_eq!(invite.team_name.as_deref(), Some("Platform"));
+        });
+    }
 
     #[gpui_kit::test]
     fn an_answered_invite_moves_on(cx: &mut TestAppContext) {
