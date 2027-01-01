@@ -8,6 +8,7 @@ use teams_core::{CITATION_LINK_PREFIX, PROFILE_LINK_PREFIX};
 use super::blocks::{Block, CODE_PADDING, IMAGE_PLACEHOLDER, Inline, inlines};
 use super::hooks::{is_openable_link, open_link, open_profile_link};
 use crate::key_stops::{key_stop, key_stops_wanted};
+use crate::list_cursor::TabStop as _;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpokenLink {
@@ -188,6 +189,10 @@ fn link_with_keys(
     anchor: Point<Pixels>,
 ) -> Stateful<Div> {
     let url = link.url.clone();
+    let control = match is_openable_link(&url) {
+        true => control.menu_key_as_right_click(),
+        false => control,
+    };
     key_stop(control).on_key_down(move |event, _, cx| {
         let keys = &event.keystroke;
         let is_press = matches!(keys.key.as_str(), "enter" | "space") && !keys.modifiers.modified();

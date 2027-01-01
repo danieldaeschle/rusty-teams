@@ -69,7 +69,7 @@ enum Keyboard {
     Inside(FocusHandle),
     /// Nowhere, because the control that had it is gone.
     Lost,
-    /// In a dialog or a picture, which gives it back.
+    /// In a dialog, a picture or the menu of the message, which gives it back.
     InOverlay,
     /// The user took it somewhere else, for example with a click in the message box.
     Away,
@@ -85,6 +85,12 @@ impl ConversationView {
     ) {
         let inside = &mut self.message_cursor.inside;
         if !inside.is_entering && self.message_cursor.list.has_focus(window) {
+            if let Some(message) = inside.message.clone() {
+                // Not while the messages are drawn.
+                cx.defer_in(window, move |this, _, cx| {
+                    this.close_reaction_details_of(&message, cx)
+                });
+            }
             inside.leave();
         }
         if inside.message.is_none() {
@@ -135,6 +141,9 @@ impl ConversationView {
             Keyboard::Lost => self.leave_message(window, cx),
             Keyboard::InOverlay => self.message_cursor.inside.was_covered = true,
             Keyboard::Away => {
+                if let Some(message) = self.message_cursor.inside.message.clone() {
+                    self.close_reaction_details_of(&message, cx);
+                }
                 self.message_cursor.inside.leave();
                 cx.notify();
             }
@@ -145,7 +154,14 @@ impl ConversationView {
         let (inside, page) = (&self.message_cursor.inside, &self.focus_handle);
         let is_lost = inside.lost_its_control(window);
         match window.focused(cx) {
-            Some(focused) if inside.parts.contains(&focused, window) => Keyboard::Inside(focused),
+            // A menu that a file or a link opened lies in the message too, and is no Tab stop.
+            Some(focused) if inside.parts.contains(&focused, window) => {
+                match focused.tab_stop || inside.shown.as_ref() == Some(&focused) {
+                    true => Keyboard::Inside(focused),
+                    false => Keyboard::InOverlay,
+                }
+            }
+            Some(_) if self.is_in_menu_of(inside.message(), window, cx) => Keyboard::InOverlay,
             Some(focused) if page.contains(&focused, window) => Keyboard::Away,
             // The main window gives it to its frame, which holds the page.
             Some(focused) if focused.contains(page, window) => match is_lost {
@@ -160,13 +176,18 @@ impl ConversationView {
     /// Scrolls to the control that the Tab key went to.
     fn show_control(&mut self, control: FocusHandle, window: &Window, cx: &mut Context<Self>) {
         let inside = &mut self.message_cursor.inside;
-        if inside.shown.as_ref() == Some(&control) && !inside.was_covered {
+        let is_new = inside.shown.as_ref() != Some(&control);
+        if !is_new && !inside.was_covered {
             return;
         }
         if let Some(place) = inside.parts.stop_with_keyboard(window, cx) {
             inside.shown = Some(control);
             inside.was_covered = false;
             self.scroll_to_show(place.dilate(px(RING_WIDTH)), cx);
+            if is_new {
+                // The list of who reacted can lie over this control.
+                self.close_reaction_details(cx);
+            }
         }
     }
 
@@ -182,9 +203,16 @@ impl ConversationView {
             parts: self.message_cursor.inside.parts.clone(),
             page: self.focus_handle.clone(),
             leave: Rc::new(move |window, cx| {
-                view.update(cx, |this, cx| this.leave_message(window, cx))
-                    .ok();
+                view.update(cx, |this, cx| {
+                    // The list of who reacted closes first.
+                    match this.reaction_details.is_some() {
+                        true => this.close_reaction_details(cx),
+                        false => this.leave_message(window, cx),
+                    }
+                })
+                .ok();
             }),
+            open_menu: None,
         }
     }
 }

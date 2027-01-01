@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use teams_core::CoreEvent;
 
 use super::calls_page_key_tests::{focused_name, press_key};
-use super::chat_list_menu_key_tests::{menu, pick};
+use super::chat_list_menu_key_tests::{menu, menu_of_key, pick};
 use super::chat_list_speech_tests::{change, nodes};
 use super::message_key_tests::{MESSAGES, POSTS, RELEASE, message, messages_of, press, scroll};
 use super::shell::AppShell;
@@ -81,6 +81,24 @@ fn enter(visual: &mut VisualTestContext, words: &str) -> String {
         press(visual, "up");
     }
     panic!("no message {words}");
+}
+
+/// A frame in which only something else changed: the window doesn't know the control in it.
+fn draw_from_the_cache(visual: &mut VisualTestContext) {
+    visual.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        assert_eq!(window.focused_bounds(), None);
+    });
+}
+
+fn go_to_control(visual: &mut VisualTestContext, name: &str) {
+    for _ in 0..30 {
+        if focused_name(visual).starts_with(name) {
+            return;
+        }
+        press(visual, "tab");
+    }
+    panic!("no control {name}");
 }
 
 /// Goes into the message with these words, whose first controls have these names.
@@ -936,4 +954,135 @@ fn a_click_in_the_message_gives_the_page_the_keyboard(cx: &mut TestAppContext) {
     visual.simulate_click(beside, Modifiers::default());
     press(&mut visual, "up");
     assert_eq!(message(&mut visual), name);
+}
+
+/// The Menu key on a control of a message opens the menu of that control, or that of the message.
+#[gpui_kit::test]
+fn the_menu_key_opens_the_menu_of_the_control(cx: &mut TestAppContext) {
+    const LINK: &[&str] = &["Copy link", "Open link"];
+    const FILE: &[&str] = &["Add a tab", "Copy link", "Download", "Open link"];
+    let _english = locale_test_lock();
+    for (words, control, entries) in [
+        ("Build 42", "pipeline", LINK),
+        ("Notes are in", "Release notes 0.2", LINK),
+        ("Checklist and rollout plan", "Release-Checklist", FILE),
+        ("Checklist and rollout plan", "Download", FILE),
+        ("Party", "Party", &["Copy image", "Download", "Share"]),
+    ] {
+        let mut visual = release_chat(cx, 700.);
+        take_lost_keyboard_as_the_main_window(&mut visual);
+        enter(&mut visual, words);
+        go_to_control(&mut visual, control);
+        for key in ["menu", "shift-f10"] {
+            let found = menu_of_key(&mut visual, key);
+            let wanted: Vec<_> = entries.iter().map(|entry| format!("{entry:?}")).collect();
+            assert_eq!(found, wanted, "{control}");
+            assert_eq!(menu_of_key(&mut visual, key), wanted, "{control} again");
+            press(&mut visual, "escape");
+            assert!(menu(&mut visual).is_empty());
+            assert!(focused_name(&mut visual).starts_with(control));
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_control_without_a_menu_opens_that_of_the_message(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    for (selection, words, control) in [
+        (Selection::Chat(RELEASE.into()), "Bonjour", "Translate"),
+        (
+            Selection::Channel(POSTS.into()),
+            "Release build 42",
+            "10 replies",
+        ),
+        (
+            Selection::Channel(POSTS.into()),
+            "Release build 42",
+            "Reply in thread",
+        ),
+    ] {
+        let (mut visual, _) = messages_of(cx, selection, 700.);
+        take_lost_keyboard_as_the_main_window(&mut visual);
+        let name = enter(&mut visual, words);
+        go_to_control(&mut visual, control);
+        for goes_to_reactions in [false, true] {
+            draw_from_the_cache(&mut visual);
+            let entries = menu_of_key(&mut visual, "menu");
+            assert!(entries.contains(&"\"Reply\"".to_owned()), "{entries:?}");
+            if goes_to_reactions {
+                press(&mut visual, "tab");
+                assert_eq!(focused_name(&mut visual), "👍");
+            }
+            press(&mut visual, "escape");
+            assert!(menu(&mut visual).is_empty());
+            assert!(focused_name(&mut visual).starts_with(control));
+        }
+        press(&mut visual, "escape");
+        assert_eq!(message(&mut visual), name);
+    }
+}
+
+/// Escape closes the list first, and then goes out of the message.
+#[gpui_kit::test]
+fn the_menu_key_shows_who_reacted(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut visual = release_chat(cx, 700.);
+    take_lost_keyboard_as_the_main_window(&mut visual);
+    enter(&mut visual, "Build 42");
+    go_to_control(&mut visual, "👍: 5");
+    let is_open = |visual: &mut VisualTestContext| {
+        collect(visual, None);
+        visual.debug_bounds("reaction-popover").is_some()
+    };
+    for key in ["menu", "menu", "menu", "escape", "menu"] {
+        let before = is_open(&mut visual);
+        press(&mut visual, key);
+        assert_ne!(is_open(&mut visual), before);
+        assert!(focused_name(&mut visual).starts_with("👍: 5"));
+    }
+    press(&mut visual, "tab");
+    assert!(!is_open(&mut visual), "the keyboard left the reaction");
+    press(&mut visual, "shift-tab");
+    press(&mut visual, "menu");
+    assert!(is_open(&mut visual));
+    let to_messages = if cfg!(target_os = "macos") {
+        "cmd-p"
+    } else {
+        "ctrl-m"
+    };
+    press(&mut visual, to_messages);
+    assert_eq!(focused_name(&mut visual), MESSAGES);
+    assert!(!is_open(&mut visual), "the keyboard left the message");
+}
+
+/// The press of the picture lies around it, and its menu on the picture itself.
+#[gpui_kit::test]
+fn a_card_picture_that_can_be_pressed_opens_its_menu(cx: &mut TestAppContext) {
+    const ADDRESS: &str = "https://example.com/plan.png";
+    let _english = locale_test_lock();
+    for is_loaded in [true, false] {
+        let (mut visual, app) = messages_of(cx, Selection::Chat(RELEASE.into()), 700.);
+        take_lost_keyboard_as_the_main_window(&mut visual);
+        if is_loaded {
+            change(&mut visual, &app, |state, _| {
+                let images = &mut state.directory.images;
+                let any = images.values().next().expect("a demo picture").clone();
+                images.insert(ADDRESS.into(), any);
+            });
+        }
+        let action = json!({"type": "Action.OpenUrl", "title": "Floor plan", "url": "https://example.com/plan"});
+        let picture = json!({"type": "Image", "url": ADDRESS, "selectAction": action});
+        let words = json!({"type": "TextBlock", "text": "Plan of the office"});
+        let card = json!({"type": "AdaptiveCard", "body": [words, picture]});
+        receive_card(&mut visual, &app, CARD_MESSAGE, card);
+        enter(&mut visual, "Plan of the office");
+        go_to_control(&mut visual, "Floor plan");
+        let entries = menu_of_key(&mut visual, "menu");
+        let has = |name: &str| entries.contains(&format!("{name:?}"));
+        assert_eq!(has("Copy image"), is_loaded, "{entries:?}");
+        assert_eq!(has("Reply"), !is_loaded, "{entries:?}");
+        press(&mut visual, "escape");
+        assert!(menu(&mut visual).is_empty());
+        assert!(focused_name(&mut visual).starts_with("Floor plan"));
+    }
 }

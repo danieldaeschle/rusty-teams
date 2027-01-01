@@ -529,7 +529,7 @@ pub fn with_mouse_press(
 }
 
 /// For a control that Tab stops at.
-pub trait TabStop: StatefulInteractiveElement + Styled + ElementExt {
+pub trait TabStop: StatefulInteractiveElement + Styled + ParentElement {
     /// A click leaves the keyboard where it is. The ring takes its room from the padding.
     fn tab_stop_with_ring(self) -> Self {
         self.tab_stop_that_takes_clicks()
@@ -552,7 +552,14 @@ pub trait TabStop: StatefulInteractiveElement + Styled + ElementExt {
     fn menu_key_as_right_click(self) -> Self {
         let place = Rc::new(Cell::new(Bounds::default()));
         let shown_at = place.clone();
-        self.on_prepaint(move |bounds, _, _| shown_at.set(bounds))
+        // `on_prepaint` gives a place below the content here, for example below a picture.
+        let place_of_control = canvas(
+            move |bounds, window, _| {
+                shown_at.set(bounds.intersect(&window.content_mask().bounds));
+            },
+            |_, _, _, _| {},
+        );
+        self.child(place_of_control.absolute().inset_0())
             // Enter in the menu gives the keyboard back, and would press the control if it is held.
             .capture_key_down(|_, window, _| {
                 if window.key_is_held() {
@@ -560,9 +567,10 @@ pub trait TabStop: StatefulInteractiveElement + Styled + ElementExt {
                 }
             })
             .on_key_down(move |event, window, cx| {
-                if opens_a_menu(&event.keystroke) {
+                let place = place.get();
+                let is_shown = !place.is_empty();
+                if opens_a_menu(&event.keystroke) && !window.key_is_held() && is_shown {
                     cx.stop_propagation();
-                    let place = place.get();
                     window.defer(cx, move |window, cx| open_menu_in(place, window, cx));
                 }
             })
