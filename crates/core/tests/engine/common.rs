@@ -245,6 +245,12 @@ pub(crate) struct Fake {
     pub(crate) chat_pictures: Mutex<Vec<SentPicture>>,
     pub(crate) allow_paste_internet_image: Mutex<Option<bool>>,
     pub(crate) next_post_error: Mutex<Option<Error>>,
+    /// Every `set_read_bookmark` fails while it is set.
+    pub(crate) read_bookmark_fails: Mutex<bool>,
+    /// The next `set_thread_read` fails with it.
+    pub(crate) next_thread_read_error: Mutex<Option<Error>>,
+    /// The client message id of each chatsvc post, in order.
+    pub(crate) chatsvc_client_ids: Mutex<Vec<Option<String>>>,
     pub(crate) created_one_on_one_id: Mutex<Option<String>>,
     /// Optional `(entered, release)` gates to pause specific async remote calls deterministically.
     pub(crate) pause_newest_chat_fetch:
@@ -949,12 +955,16 @@ impl Remote for Handle {
 
     async fn post_chatsvc_message(
         &self,
-        _client_message_id: Option<&str>,
+        client_message_id: Option<&str>,
         conversation: &chatsvc::ConversationRef,
         html: &str,
         display_name: &str,
         properties: &serde_json::Value,
     ) -> Result<String> {
+        self.chatsvc_client_ids
+            .lock()
+            .unwrap()
+            .push(client_message_id.map(str::to_owned));
         let conversation_id = conversation.conversation_id();
         self.record(format!("chatsvc post {conversation_id}"));
         if let Some(error) = self.next_post_error.lock().unwrap().take() {
@@ -1177,6 +1187,9 @@ impl Remote for Handle {
     }
 
     async fn set_read_bookmark(&self, conversation_id: &str, bookmark: &str) -> Result<()> {
+        if *self.read_bookmark_fails.lock().unwrap() {
+            return Err(Error::Unsupported("a bookmark that the test refuses"));
+        }
         self.record(format!("read bookmark {conversation_id} {bookmark}"));
         Ok(())
     }
@@ -1562,6 +1575,28 @@ impl Remote for Handle {
             "follow {user_id} {channel_id} {root_id} {followed}"
         ));
         Ok(None)
+    }
+
+    async fn set_thread_read(
+        &self,
+        channel_id: &str,
+        root_id: &str,
+        mark: chatsvc::ThreadReadMark,
+    ) -> Result<()> {
+        if let Some(error) = self.next_thread_read_error.lock().unwrap().take() {
+            return Err(error);
+        }
+        let mark = match mark {
+            chatsvc::ThreadReadMark::Newest(ch) => format!("ch {ch}"),
+            chatsvc::ThreadReadMark::ClearUnread => "chb 0".to_owned(),
+        };
+        self.record(format!("thread read {channel_id} {root_id} {mark}"));
+        Ok(())
+    }
+
+    async fn set_reply_chain_horizon(&self, channel_id: &str, horizon: &str) -> Result<()> {
+        self.record(format!("rclch {channel_id} {horizon}"));
+        Ok(())
     }
 
     async fn add_channel_tab(

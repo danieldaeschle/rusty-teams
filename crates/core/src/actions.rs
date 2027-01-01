@@ -158,9 +158,25 @@ impl<R: Remote> SyncEngine<R> {
                         "a picture or file in a channel reply for thread and channel",
                     ));
                 }
-                return self
-                    .send_reply_via_chatsvc(conversation_id, root_id, &html, &mentions, extras)
-                    .await;
+                // Teams web writes the id the reply is sent with into `rclch`: send it with one
+                // of ours when the caller has none.
+                let client_message_id = (extras.client_message_id.clone())
+                    .unwrap_or_else(chatsvc::new_client_message_id);
+                let extras = MessageExtras {
+                    client_message_id: Some(client_message_id.clone()),
+                    ..extras.clone()
+                };
+                let sent = self
+                    .send_reply_via_chatsvc(conversation_id, root_id, &html, &mentions, &extras)
+                    .await?;
+                self.mark_sent_reply_read(
+                    conversation_id,
+                    root_id,
+                    &sent.record,
+                    Some(&client_message_id),
+                )
+                .await;
+                return Ok(sent);
             }
             (Conversation::Channel { team_id }, Some(root_id)) => {
                 self.remote
@@ -181,6 +197,12 @@ impl<R: Remote> SyncEngine<R> {
             }
         };
         let record = self.cache_sent(conversation_id, &sent, &html, extras)?;
+        // Only a reply in a thread of a channel that went through Graph gets here: the other
+        // sends returned above. Graph has no client message id to give `rclch`.
+        if let Some(root_id) = thread_root_id {
+            self.mark_sent_reply_read(conversation_id, root_id, &record, None)
+                .await;
+        }
         Ok(SentMessage {
             record,
             kept_target_draft: false,
@@ -930,6 +952,16 @@ impl<R: Remote> SyncEngine<R> {
             "channel read mark accepted in {} ms, {ahead}",
             accepted.duration_since(started).as_millis()
         );
+        // Always, as for a chat: a root post marked unread in Teams keeps the channel unread
+        // until its bookmark is cleared, and another device can have set it since the last
+        // listing. The read itself is done, so a failure is only logged.
+        if let Err(error) = self
+            .remote
+            .set_read_bookmark(channel_id, &read_horizon::cleared_bookmark(now))
+            .await
+        {
+            log::warn!("the unread bookmark of a channel was not cleared: {error}");
+        }
         {
             // Held until the store has it: a refresh with older states must not write in between.
             let mut confirmed = self.confirmed_channel_reads.lock().unwrap();

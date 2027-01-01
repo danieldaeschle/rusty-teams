@@ -1002,7 +1002,15 @@ async fn channel_sends_post_and_reply_through_graph() {
         .into_iter()
         .filter(|call| !call.starts_with("channel_delta"))
         .collect();
-    assert_eq!(sends, ["post subject=Some(\"Topic\")", "reply to m0030"]);
+    assert_eq!(sends.len(), 4, "{sends:?}");
+    assert_eq!(
+        sends[..2],
+        ["post subject=Some(\"Topic\")", "reply to m0030"]
+    );
+    // Then the read markers of the thread, as Teams web writes them after a reply; a Graph reply
+    // has no client message id for the end of `rclch`.
+    assert!(sends[2].starts_with(&format!("thread read {CHANNEL} m0030 ch ")));
+    assert!(sends[3].starts_with(&format!("rclch {CHANNEL} ")) && sends[3].ends_with(";0"));
     assert!(engine.post_to_channel(CHAT, "x", None).await.is_err());
 }
 #[tokio::test]

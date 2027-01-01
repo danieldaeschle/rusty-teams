@@ -2888,6 +2888,211 @@ async fn post_follow_writes_as_the_signed_in_user() {
         "a thread the lists never told of keeps the change made here"
     );
 }
+fn thread_state(
+    root: &str,
+    seen: Option<i64>,
+    unread_after: Option<i64>,
+) -> store::ThreadStateRecord {
+    store::ThreadStateRecord {
+        root_id: root.into(),
+        follow: Some(2),
+        seen_reply_id: seen,
+        unread_after,
+    }
+}
+
+fn thread_calls(fake: &Fake) -> Vec<String> {
+    fake.calls()
+        .into_iter()
+        .filter(|call| call.starts_with("thread read ") || call.starts_with("rclch "))
+        .collect()
+}
+
+#[tokio::test]
+async fn opening_a_thread_writes_what_teams_web_writes_and_stores_it() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let states = [
+        thread_state("1", Some(9), Some(40)),
+        thread_state("2", Some(50), Some(40)),
+        thread_state("3", Some(50), None),
+        thread_state("4", Some(9), None),
+    ];
+    engine
+        .store()
+        .upsert_thread_states(CHANNEL, &states)
+        .unwrap();
+
+    // Marked unread and a newer reply: `{chb: 0}` alone, then `{ch}`; no `rclch`.
+    engine.mark_thread_read(CHANNEL, "1", 50).await.unwrap();
+    assert_eq!(
+        thread_calls(&fake),
+        [
+            format!("thread read {CHANNEL} 1 chb 0"),
+            format!("thread read {CHANNEL} 1 ch 50")
+        ]
+    );
+    let kept = engine.store().thread_state(CHANNEL, "1").unwrap().unwrap();
+    assert_eq!(
+        (kept.seen_reply_id, kept.unread_after, kept.follow),
+        (Some(50), None, Some(2))
+    );
+
+    // Marked unread and nothing newer: `{chb: 0}` alone.
+    engine.mark_thread_read(CHANNEL, "2", 50).await.unwrap();
+    assert_eq!(thread_calls(&fake).len(), 3);
+    assert_eq!(
+        thread_calls(&fake)[2],
+        format!("thread read {CHANNEL} 2 chb 0")
+    );
+    assert_eq!(
+        engine
+            .store()
+            .thread_state(CHANNEL, "2")
+            .unwrap()
+            .unwrap()
+            .unread_after,
+        None
+    );
+
+    // Read already: Teams web sends nothing.
+    engine.mark_thread_read(CHANNEL, "3", 50).await.unwrap();
+    assert_eq!(thread_calls(&fake).len(), 3);
+
+    // A newer reply and no mark: `{ch}` alone.
+    engine.mark_thread_read(CHANNEL, "4", 60).await.unwrap();
+    assert_eq!(
+        thread_calls(&fake)[3],
+        format!("thread read {CHANNEL} 4 ch 60")
+    );
+    assert!(
+        thread_calls(&fake)
+            .iter()
+            .all(|call| !call.starts_with("rclch "))
+    );
+}
+
+#[tokio::test]
+async fn a_failed_thread_read_write_stores_nothing_and_the_next_open_tries_again() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine
+        .store()
+        .upsert_thread_states(CHANNEL, &[thread_state("1", Some(9), Some(40))])
+        .unwrap();
+    *fake.next_thread_read_error.lock().unwrap() = Some(Error::Unsupported("refused"));
+    assert!(engine.mark_thread_read(CHANNEL, "1", 50).await.is_err());
+    let stored = engine.store().thread_state(CHANNEL, "1").unwrap().unwrap();
+    assert_eq!(
+        (stored.seen_reply_id, stored.unread_after),
+        (Some(9), Some(40))
+    );
+
+    engine.mark_thread_read(CHANNEL, "1", 50).await.unwrap();
+    let stored = engine.store().thread_state(CHANNEL, "1").unwrap().unwrap();
+    assert_eq!(
+        (stored.seen_reply_id, stored.unread_after),
+        (Some(50), None)
+    );
+}
+
+#[tokio::test]
+async fn a_reply_sent_to_a_thread_of_a_channel_moves_its_markers_like_teams_web() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    // For the thread and the channel: through chatsvc, `rclch` ends with the id it was sent with.
+    let shared = MessageExtras {
+        share_in_main: true,
+        ..Default::default()
+    };
+    let sent = engine
+        .send_message_with_extras(CHANNEL, "<p>yes</p>", Some("m0030"), &[], &shared)
+        .await
+        .unwrap();
+    let sent_with = fake.chatsvc_client_ids.lock().unwrap()[0].clone().unwrap();
+    let calls = thread_calls(&fake);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[0].starts_with(&format!("thread read {CHANNEL} m0030 ch ")));
+    let horizon = calls[1].strip_prefix(&format!("rclch {CHANNEL} ")).unwrap();
+    assert_eq!(horizon.split(';').nth(2), Some(sent_with.as_str()));
+    let stored = engine
+        .store()
+        .thread_state(CHANNEL, "m0030")
+        .unwrap()
+        .unwrap();
+    assert!(stored.seen_reply_id.is_some() && stored.unread_after.is_none());
+    assert_eq!(
+        sent.message_id.parse::<i64>().ok().or(stored.seen_reply_id),
+        stored.seen_reply_id
+    );
+
+    // A caller's own client message id is the one Teams gets.
+    let own = MessageExtras {
+        share_in_main: true,
+        client_message_id: Some("own-id".into()),
+        ..Default::default()
+    };
+    engine
+        .send_message_with_extras(CHANNEL, "<p>again</p>", Some("m0030"), &[], &own)
+        .await
+        .unwrap();
+    assert!(thread_calls(&fake).last().unwrap().ends_with(";own-id"));
+
+    // For the thread only: through Graph, which has no id for the third part.
+    engine
+        .send_message_with_extras(
+            CHANNEL,
+            "<p>no</p>",
+            Some("m0030"),
+            &[],
+            &MessageExtras::default(),
+        )
+        .await
+        .unwrap();
+    assert!(fake.calls().contains(&"reply to m0030".to_owned()));
+    assert!(thread_calls(&fake).last().unwrap().ends_with(";0"));
+}
+
+#[tokio::test]
+async fn a_failed_marker_write_after_a_reply_keeps_the_send_successful() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    *fake.next_thread_read_error.lock().unwrap() = Some(Error::Unsupported("refused"));
+    let sent = engine
+        .send_message_with_extras(
+            CHANNEL,
+            "<p>yes</p>",
+            Some("m0030"),
+            &[],
+            &MessageExtras::default(),
+        )
+        .await;
+    assert!(sent.is_ok(), "{sent:?}");
+    assert!(thread_calls(&fake).is_empty());
+    assert_eq!(engine.store().thread_state(CHANNEL, "m0030").unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_reply_in_a_chat_thread_writes_no_read_marker() {
+    let fake = Arc::new(Fake::default());
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine
+        .send_message(CHAT, "yes", Some("1700"))
+        .await
+        .unwrap();
+    let shared = MessageExtras {
+        share_in_main: true,
+        ..Default::default()
+    };
+    engine
+        .send_message_with_extras(CHAT, "<p>yes</p>", Some("1700"), &[], &shared)
+        .await
+        .unwrap();
+    assert!(thread_calls(&fake).is_empty(), "{:?}", fake.calls());
+}
 #[tokio::test]
 async fn pinning_announces_in_chats() {
     let fake = Arc::new(Fake::default());
