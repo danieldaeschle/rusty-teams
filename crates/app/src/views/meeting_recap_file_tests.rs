@@ -57,7 +57,11 @@ fn the_menu_key_goes_from_a_file_of_a_recap_to_its_message(cx: &mut TestAppConte
     let _english = locale_test_lock();
     let mut visual = files(cx);
     visual.simulate_keystrokes("down");
-    menu_of_key(&mut visual, "menu");
+    let entries = menu_of_key(&mut visual, "menu");
+    assert!(
+        entries.contains(&"\"Go to message\"".to_owned()),
+        "{entries:?}"
+    );
     close_menu(&mut visual);
     assert_eq!(file(&mut visual), NOTES);
     menu_of_key(&mut visual, "shift-f10");
