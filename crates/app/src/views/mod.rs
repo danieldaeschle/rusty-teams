@@ -68,6 +68,8 @@ mod manage_team_tags_tests;
 #[cfg(test)]
 mod meeting_card_speech_tests;
 #[cfg(test)]
+mod meeting_recap_file_tests;
+#[cfg(test)]
 mod meeting_recap_save_tests;
 #[cfg(test)]
 mod meeting_recap_speech_tests;

@@ -121,8 +121,6 @@ pub enum SharedCommand {
     UploadFiles,
     UploadFolder,
     OpenSharePoint,
-    OpenItem(usize),
-    JumpToPost(usize),
     MessageItem(usize, u64, MessageItemAction),
     RecapItem(usize, u64, MessageItemAction),
 }
@@ -145,16 +143,17 @@ pub struct RowPlace {
 pub type KeyedRows = Rc<Vec<(SharedString, RowPlace)>>;
 
 type GoToRow = dyn Fn(SharedString, &mut App);
-type OnListEvent<E> = dyn Fn(&E, &mut Window, &mut App);
+type OnKey = dyn Fn(&KeyDownEvent, &mut Window, &mut App);
 
-/// The keyboard in the files of this tab.
+/// The keyboard in the files of this tab, or of a recap.
 #[derive(Clone)]
 pub struct RowKeys {
     pub marks: ListMarks,
     /// A press with the mouse moves the cursor too.
     pub go_to: Rc<GoToRow>,
-    pub on_key: Rc<OnListEvent<KeyDownEvent>>,
-    pub on_mouse_down: Rc<OnListEvent<MouseDownEvent>>,
+    pub on_key: Rc<OnKey>,
+    /// A click takes the keyboard here from a field above the files, or a control in another row.
+    pub page: FocusHandle,
 }
 
 /// What the keyboard does in one row.
@@ -166,7 +165,7 @@ pub struct RowFocus {
 }
 
 impl RowKeys {
-    fn row(&self, key: &SharedString, draw: impl FnOnce(RowFocus) -> AnyElement) -> AnyElement {
+    pub fn row(&self, key: &SharedString, draw: impl FnOnce(RowFocus) -> AnyElement) -> AnyElement {
         let drawn = draw(RowFocus {
             has_keys: self.marks.is_on(key),
             is_chosen: self.marks.is_chosen(key),
@@ -176,20 +175,23 @@ impl RowKeys {
         self.marks.mark(key, pressable).into_any_element()
     }
 
-    fn hold(&self, body: AnyElement, name: String, has_rows: bool) -> Stateful<Div> {
+    pub fn hold(&self, list: Div, name: String, has_rows: bool) -> Stateful<Div> {
         let on_key = self.on_key.clone();
-        let on_mouse_down = self.on_mouse_down.clone();
-        let list = v_flex().w_full().flex_1().min_h_0().child(body);
+        let (marks, page) = (self.marks.clone(), self.page.clone());
         self.marks
-            .hold(list, ("shared-files", name), has_rows)
+            .hold(list, ("files", name), has_rows)
             .on_key_down(move |event, window, cx| on_key(event, window, cx))
-            .on_any_mouse_down(move |event, window, cx| {
+            .on_any_mouse_down(move |_, window, cx| {
                 // A button in the list leaves the keyboard where it is.
-                if !window.default_prevented() {
-                    on_mouse_down(event, window, cx);
+                if !window.default_prevented() && !marks.has_focus(window) {
+                    window.focus(&page, cx);
                 }
             })
     }
+}
+
+fn filling(body: AnyElement) -> Div {
+    v_flex().w_full().flex_1().min_h_0().child(body)
 }
 
 pub fn library_rows(entries: &[DriveEntry], query: &str, sort: LibrarySort) -> KeyedRows {
@@ -252,11 +254,8 @@ struct MessageRows {
     end: Option<MessageRow>,
 }
 
-/// The id of the message and the address of the file, which also stay when an edit takes away
-/// another file of the message. Only files with the same address are counted.
 fn keyed_message_rows(rows: &[MessageRow], source: &[SharedItem]) -> KeyedRows {
-    let mut copies = HashMap::<(&str, &str), usize>::new();
-    let items = rows
+    let places = rows
         .iter()
         .enumerate()
         .filter_map(|(row, kind)| match kind {
@@ -266,7 +265,25 @@ fn keyed_message_rows(rows: &[MessageRow], source: &[SharedItem]) -> KeyedRows {
             }),
             _ => None,
         });
-    let keyed = items.map(|place| {
+    keyed_rows(places, source)
+}
+
+/// The files without the links.
+pub fn file_rows(source: &[SharedItem]) -> KeyedRows {
+    let items = source.iter().enumerate();
+    let files = items.filter(|(_, item)| matches!(item.content, SharedContent::File(_)));
+    let places = files.enumerate();
+    keyed_rows(
+        places.map(|(row, (source, _))| RowPlace { row, source }),
+        source,
+    )
+}
+
+/// The id of the message and the address of the file, which also stay when an edit takes away
+/// another file of the message. Only files with the same address are counted.
+fn keyed_rows(places: impl Iterator<Item = RowPlace>, source: &[SharedItem]) -> KeyedRows {
+    let mut copies = HashMap::<(&str, &str), usize>::new();
+    let keyed = places.map(|place| {
         let item = &source[place.source];
         let (message_id, address) = (item.message_id.as_str(), item.address());
         let nth = copies.entry((message_id, address)).or_default();
@@ -2340,7 +2357,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
         ))
         .child(
             view.keys
-                .hold(body, tr("shared_tab.in_library"), !rows.is_empty()),
+                .hold(filling(body), tr("shared_tab.in_library"), !rows.is_empty()),
         )
         .into_any_element()
 }
@@ -2488,18 +2505,14 @@ pub fn item_row(
     index: usize,
     item: &SharedItem,
     download: Option<String>,
-    generation: Option<u64>,
+    generation: u64,
     can_add_tab: bool,
     focus: RowFocus,
     run: &SharedRun,
 ) -> AnyElement {
     let (open_run, press_run, post_run) = (run.clone(), run.clone(), run.clone());
-    let open = generation.map_or(SharedCommand::OpenItem(index), |generation| {
-        SharedCommand::MessageItem(index, generation, MessageItemAction::Open)
-    });
-    let jump = generation.map_or(SharedCommand::JumpToPost(index), |generation| {
-        SharedCommand::MessageItem(index, generation, MessageItemAction::JumpToPost)
-    });
+    let open = SharedCommand::MessageItem(index, generation, MessageItemAction::Open);
+    let jump = SharedCommand::MessageItem(index, generation, MessageItemAction::JumpToPost);
     let (menu_run, more_run) = (run.clone(), run.clone());
     let can_copy = item.copy_url().is_some();
     let can_add_tab = can_add_tab && can_copy;
@@ -2578,53 +2591,45 @@ pub fn item_row(
                 .text_color(theme::accent_text())
                 .child(label)
         }));
-    if let Some(generation) = generation {
-        row.child(
-            div()
-                .id(("shared-item-more-cell", index))
-                .flex_none()
-                .on_click(|_, _, cx| cx.stop_propagation())
-                .child(
-                    Button::new(("shared-item-more", index))
-                        .icon(IconName::Ellipsis)
-                        .ghost()
-                        .size(px(28.))
-                        .rounded(px(7.))
-                        .tooltip(tr("card.more_actions"))
-                        .accessibility_label(format!(
-                            "{}: {}",
-                            tr("card.more_actions"),
-                            item.name()
-                        ))
-                        .tab_stop(focus.is_chosen)
-                        .dropdown_menu(move |popup, _, _| {
-                            message_row_menu(
-                                popup,
-                                index,
-                                generation,
-                                is_file,
-                                can_copy,
-                                can_add_tab,
-                                &more_run,
-                            )
-                        }),
-                ),
+    row.child(
+        div()
+            .id(("shared-item-more-cell", index))
+            .flex_none()
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(
+                Button::new(("shared-item-more", index))
+                    .icon(IconName::Ellipsis)
+                    .ghost()
+                    .size(px(28.))
+                    .rounded(px(7.))
+                    .tooltip(tr("card.more_actions"))
+                    .accessibility_label(format!("{}: {}", tr("card.more_actions"), item.name()))
+                    .tab_stop(focus.is_chosen)
+                    .dropdown_menu(move |popup, _, _| {
+                        message_row_menu(
+                            popup,
+                            index,
+                            generation,
+                            is_file,
+                            can_copy,
+                            can_add_tab,
+                            &more_run,
+                        )
+                    }),
+            ),
+    )
+    .context_menu(move |popup, _, _| {
+        message_row_menu(
+            popup,
+            index,
+            generation,
+            is_file,
+            can_copy,
+            can_add_tab,
+            &menu_run,
         )
-        .context_menu(move |popup, _, _| {
-            message_row_menu(
-                popup,
-                index,
-                generation,
-                is_file,
-                can_copy,
-                can_add_tab,
-                &menu_run,
-            )
-        })
-        .into_any_element()
-    } else {
-        row.into_any_element()
-    }
+    })
+    .into_any_element()
 }
 
 pub fn render_messages(view: MessagesView, run: &SharedRun, cx: &App) -> AnyElement {
@@ -2676,7 +2681,7 @@ pub fn render_messages(view: MessagesView, run: &SharedRun, cx: &App) -> AnyElem
                             index,
                             item,
                             download(item, cx),
-                            Some(generation),
+                            generation,
                             can_add_tab,
                             focus,
                             &row_run,
@@ -2882,7 +2887,7 @@ fn messages_page(
         )
         .child(
             view.keys
-                .hold(body, tr("shared_tab.in_messages"), has_files),
+                .hold(filling(body), tr("shared_tab.in_messages"), has_files),
         )
         .into_any_element()
 }
@@ -3558,15 +3563,10 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let commands = self.commands.clone();
             let run: SharedRun = Rc::new(move |command, _, _| commands.borrow_mut().push(command));
-            div().size_full().tab_group().child(super::item_row(
-                0,
-                &self.item,
-                None,
-                Some(42),
-                true,
-                CHOSEN,
-                &run,
-            ))
+            div()
+                .size_full()
+                .tab_group()
+                .child(super::item_row(0, &self.item, None, 42, true, CHOSEN, &run))
         }
     }
 

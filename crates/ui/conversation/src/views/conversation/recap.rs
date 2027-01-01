@@ -22,7 +22,6 @@ use super::render_env::recap_share;
 use crate::active_locale::localized_input;
 use crate::app_state::{AppState, Selection, selection_title};
 use crate::attendance_report::attendance_file;
-use crate::channel_files::SharedContent;
 use crate::demo_recap;
 use crate::downloads::{self, DownloadState};
 use crate::i18n::tr;
@@ -39,7 +38,7 @@ use crate::views::meeting_picker::MeetingStops;
 use crate::views::recap_tab::{
     RecapCommand, RecapDownload, RecapRun, RecapView, download_name, render_recap,
 };
-use crate::views::shared_tab::{SharedCommand, SharedRun, download_label};
+use crate::views::shared_tab::download_label;
 use state::app_page::RecapLink;
 
 const SEARCH_PLACEHOLDER: &str = "conversation.recap.search_transcript";
@@ -568,6 +567,7 @@ impl ConversationView {
 
     pub(super) fn open_recap_pane(&mut self, cx: &mut Context<Self>) {
         self.recap.scroll.set_offset(Point::default());
+        self.recap_cursor.reset();
         self.refresh_shared_items(cx);
         if self.recap.access != RecordingAccess::Open {
             self.select_occurrence(self.recap.selected, cx);
@@ -724,6 +724,10 @@ impl ConversationView {
         cx.notify();
     }
 
+    pub(super) fn recap_scroll(&self) -> &ScrollHandle {
+        &self.recap.scroll
+    }
+
     pub(super) fn shows_recap(&self) -> bool {
         self.recap_only || self.recap_active()
     }
@@ -739,56 +743,7 @@ impl ConversationView {
             view.update(cx, |this, cx| this.run_recap(command, window, cx))
                 .ok();
         });
-        let initial_items = self.initial_shared_items(cx);
-        let initial_generation = self.initial_shared_generation();
-        let file_indices: Rc<Vec<usize>> = Rc::new(
-            initial_items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| matches!(item.content, SharedContent::File(_)))
-                .map(|(index, _)| index)
-                .collect(),
-        );
-        let state = self.app.read(cx);
-        let file_states = self.item_download_states(&state.downloads);
-        let files = file_indices
-            .iter()
-            .map(|index| initial_items[*index].clone())
-            .collect::<Vec<_>>();
-        let file_labels = file_indices
-            .iter()
-            .map(|index| download_label(file_states.get(*index).and_then(Option::as_ref)))
-            .collect();
-        let file_run: SharedRun = {
-            let view = cx.weak_entity();
-            Rc::new(move |command, window, cx| {
-                let command = match command {
-                    SharedCommand::OpenItem(index) => {
-                        let Some(&original) = file_indices.get(index) else {
-                            return;
-                        };
-                        SharedCommand::RecapItem(
-                            original,
-                            initial_generation,
-                            crate::views::shared_tab::MessageItemAction::Open,
-                        )
-                    }
-                    SharedCommand::JumpToPost(index) => {
-                        let Some(&original) = file_indices.get(index) else {
-                            return;
-                        };
-                        SharedCommand::RecapItem(
-                            original,
-                            initial_generation,
-                            crate::views::shared_tab::MessageItemAction::JumpToPost,
-                        )
-                    }
-                    _ => return,
-                };
-                view.update(cx, |this, cx| this.run_shared(command, window, cx))
-                    .ok();
-            })
-        };
+        let files = self.recap_files(window, cx);
         let can_delete = self.can_delete_recording(cx);
         render_recap(
             RecapView {
@@ -809,9 +764,7 @@ impl ConversationView {
                 vtt_state: self.download_state(RecapDownload::Transcript(TranscriptFormat::Vtt)),
                 docx_state: self.download_state(RecapDownload::Transcript(TranscriptFormat::Docx)),
                 attendance_state: self.download_state(RecapDownload::Attendance),
-                files: &files,
-                file_labels,
-                file_run,
+                files,
                 now: Utc::now(),
             },
             &run,
