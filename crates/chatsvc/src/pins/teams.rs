@@ -164,8 +164,14 @@ impl ChannelModerationSettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelManageSettings {
+    Standard(ChannelModerationSettings),
+    General(crate::GeneralChannelPosting),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChannelSettingsSnapshot {
-    pub settings: ChannelModerationSettings,
+    pub settings: ChannelManageSettings,
     pub can_manage: bool,
     pub is_general: bool,
 }
@@ -550,6 +556,30 @@ fn parse_channel_settings_snapshot(
                     .as_str()
                     .is_some_and(|id| !id.is_empty() && channel["id"] == id)
             });
+            let archived =
+                flag(team, "isArchived") == Some(true) || flag(channel, "isArchived") == Some(true);
+            let owns_team = team.get("memberRole").and_then(Value::as_i64) == Some(OWNER_ROLE);
+
+            if general {
+                let raw_general = team
+                    .get("teamSettings")
+                    .and_then(|ts| ts.get("generalChannelPosting"));
+                let posting = match raw_general {
+                    None | Some(Value::Null) => crate::GeneralChannelPosting::AnyonePost,
+                    Some(value) => match value.as_i64()? {
+                        0 => crate::GeneralChannelPosting::AnyonePost,
+                        1 => crate::GeneralChannelPosting::AnyoneWithWarning,
+                        OWNERS_POST => crate::GeneralChannelPosting::OwnersPost,
+                        _ => return None,
+                    },
+                };
+                return Some(ChannelSettingsSnapshot {
+                    settings: ChannelManageSettings::General(posting),
+                    can_manage: !archived && owns_team,
+                    is_general: true,
+                });
+            }
+
             let settings = match channel.get("channelSettings") {
                 None | Some(Value::Null) => ChannelModerationSettings {
                     post_permissions: ChannelPostPermission::Everyone,
@@ -606,14 +636,11 @@ fn parse_channel_settings_snapshot(
                 }
             };
 
-            let archived =
-                flag(team, "isArchived") == Some(true) || flag(channel, "isArchived") == Some(true);
             let shared = flag(channel, "isShared") == Some(true);
             let private = !shared
                 && channel.get("channelType").and_then(Value::as_i64) == Some(PRIVATE_CHANNEL);
             let owns_channel =
                 channel.get("memberRole").and_then(Value::as_i64) == Some(OWNER_ROLE);
-            let owns_team = team.get("memberRole").and_then(Value::as_i64) == Some(OWNER_ROLE);
             let owns = if shared || private {
                 owns_channel
             } else {
@@ -626,9 +653,9 @@ fn parse_channel_settings_snapshot(
                         && settings.post_permissions == ChannelPostPermission::Moderators));
 
             return Some(ChannelSettingsSnapshot {
-                settings,
+                settings: ChannelManageSettings::Standard(settings),
                 can_manage,
-                is_general: general,
+                is_general: false,
             });
         }
     }
@@ -1175,13 +1202,13 @@ mod tests {
         let snapshot = parse_channel_settings_snapshot(&body, "19:chan@thread.tacv2").unwrap();
         assert_eq!(
             snapshot.settings,
-            ChannelModerationSettings {
+            super::ChannelManageSettings::Standard(ChannelModerationSettings {
                 post_permissions: ChannelPostPermission::Moderators,
                 allow_replies: ChannelModerationChoice::Moderators,
                 allow_pin_posts: ChannelModerationChoice::Moderators,
                 allow_bots_post: false,
                 allow_connectors_post: false,
-            }
+            })
         );
         assert!(snapshot.can_manage);
     }
@@ -1198,13 +1225,13 @@ mod tests {
         let snapshot = parse_channel_settings_snapshot(&missing, "19:chan@thread.tacv2").unwrap();
         assert_eq!(
             snapshot.settings,
-            ChannelModerationSettings {
+            super::ChannelManageSettings::Standard(ChannelModerationSettings {
                 post_permissions: ChannelPostPermission::Everyone,
                 allow_replies: ChannelModerationChoice::Everyone,
                 allow_pin_posts: ChannelModerationChoice::Everyone,
                 allow_bots_post: true,
                 allow_connectors_post: true,
-            }
+            })
         );
         assert!(snapshot.can_manage);
 
@@ -1222,12 +1249,15 @@ mod tests {
         ]});
         let shared =
             parse_channel_settings_snapshot(&omitted_bots, "19:chan@thread.tacv2").unwrap();
+        let super::ChannelManageSettings::Standard(shared_settings) = shared.settings else {
+            panic!("expected standard channel settings");
+        };
         assert_eq!(
-            shared.settings.post_permissions,
+            shared_settings.post_permissions,
             ChannelPostPermission::EveryoneExceptGuests
         );
-        assert!(!shared.settings.allow_bots_post);
-        assert!(!shared.settings.allow_connectors_post);
+        assert!(!shared_settings.allow_bots_post);
+        assert!(!shared_settings.allow_connectors_post);
         // Shared channel ownership requires channel owner role, not host team owner role.
         assert!(!shared.can_manage);
 
@@ -1241,5 +1271,39 @@ mod tests {
             }
         ]});
         assert!(parse_channel_settings_snapshot(&unknown, "19:chan@thread.tacv2").is_none());
+    }
+
+    #[test]
+    fn general_channel_reads_posting_setting_and_owner_rights() {
+        let body = json!({"teams": [
+            {
+                "id": "19:general@thread.tacv2",
+                "memberRole": 2,
+                "teamSettings": {"generalChannelPosting": 2},
+                "channels": [{"id": "19:general@thread.tacv2", "isGeneral": true}]
+            }
+        ]});
+        let owner = parse_channel_settings_snapshot(&body, "19:general@thread.tacv2").unwrap();
+        assert_eq!(
+            owner.settings,
+            super::ChannelManageSettings::General(crate::GeneralChannelPosting::OwnersPost)
+        );
+        assert!(owner.is_general);
+        assert!(owner.can_manage);
+
+        let member_body = json!({"teams": [
+            {
+                "id": "19:general@thread.tacv2",
+                "memberRole": 1,
+                "channels": [{"id": "19:general@thread.tacv2", "isGeneral": true}]
+            }
+        ]});
+        let member =
+            parse_channel_settings_snapshot(&member_body, "19:general@thread.tacv2").unwrap();
+        assert_eq!(
+            member.settings,
+            super::ChannelManageSettings::General(crate::GeneralChannelPosting::AnyonePost)
+        );
+        assert!(!member.can_manage);
     }
 }

@@ -2,7 +2,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use app_base::ui_locale::tr;
 use gpui_kit::*;
-use teams_core::{ChannelModerationChoice, ChannelModerationSettings, ChannelPostPermission};
+use teams_core::{
+    ChannelManageSettings, ChannelModerationChoice, ChannelModerationSettings,
+    ChannelPostPermission, GeneralChannelPosting,
+};
 
 use crate::app_state::AppState;
 use crate::notice::short_error;
@@ -13,7 +16,7 @@ static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelSettingsLoad {
     Loading,
-    Ready(ChannelModerationSettings),
+    Ready(ChannelManageSettings),
     Failed(String),
 }
 
@@ -67,23 +70,22 @@ impl AppState {
             return;
         };
 
-        if is_general {
-            self.manage_channel_in_browser(channel_id, cx);
-            return;
-        }
-
         self.close_pages();
 
         let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
         let save_pending = self.manage_channel_saving.contains(channel_id);
 
         if self.mode.demo {
-            let demo_settings = ChannelModerationSettings {
-                post_permissions: ChannelPostPermission::Everyone,
-                allow_replies: ChannelModerationChoice::Everyone,
-                allow_pin_posts: ChannelModerationChoice::Everyone,
-                allow_bots_post: true,
-                allow_connectors_post: true,
+            let demo_settings = if is_general {
+                ChannelManageSettings::General(GeneralChannelPosting::AnyonePost)
+            } else {
+                ChannelManageSettings::Standard(ChannelModerationSettings {
+                    post_permissions: ChannelPostPermission::Everyone,
+                    allow_replies: ChannelModerationChoice::Everyone,
+                    allow_pin_posts: ChannelModerationChoice::Everyone,
+                    allow_bots_post: true,
+                    allow_connectors_post: true,
+                })
             };
             self.manage_channel = Some(ManageChannel {
                 generation,
@@ -172,12 +174,7 @@ impl AppState {
                 };
                 match result {
                     Ok(Ok(snapshot)) => {
-                        if snapshot.is_general {
-                            state.manage_channel = None;
-                            state.manage_channel_in_browser(&owned_id, cx);
-                            return;
-                        }
-                        open.is_general = false;
+                        open.is_general = snapshot.is_general;
                         open.can_moderate = open.can_moderate && snapshot.can_manage;
                         open.load = ChannelSettingsLoad::Ready(snapshot.settings);
                     }
@@ -203,7 +200,7 @@ impl AppState {
 
     pub fn update_channel_moderation(
         &mut self,
-        next: ChannelModerationSettings,
+        next: ChannelManageSettings,
         cx: &mut Context<Self>,
     ) {
         let Some(open) = self.manage_channel.as_mut() else {
@@ -244,8 +241,18 @@ impl AppState {
 
         let epoch = self.org_visibility_epoch();
         let owned_id = channel_id.clone();
-        let receiver =
-            runtime::spawn(async move { engine.update_channel_settings(&owned_id, &next).await });
+        let receiver = runtime::spawn(async move {
+            match next {
+                ChannelManageSettings::Standard(ref settings) => {
+                    engine.update_channel_settings(&owned_id, settings).await
+                }
+                ChannelManageSettings::General(posting) => {
+                    engine
+                        .update_general_channel_posting(&owned_id, posting)
+                        .await
+                }
+            }
+        });
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
             this.update(cx, |state, cx| {

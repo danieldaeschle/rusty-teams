@@ -33,6 +33,7 @@ pub enum TeamSettingKey {
     Members(TeamPermission),
     Guests(TeamPermission),
     GiphyRating,
+    GeneralChannelPosting,
 }
 
 impl From<TeamSettingChange> for TeamSettingKey {
@@ -41,6 +42,7 @@ impl From<TeamSettingChange> for TeamSettingKey {
             TeamSettingChange::Members(permission, _) => TeamSettingKey::Members(permission),
             TeamSettingChange::Guests(permission, _) => TeamSettingKey::Guests(permission),
             TeamSettingChange::GiphyRating(_) => TeamSettingKey::GiphyRating,
+            TeamSettingChange::GeneralChannelPosting(_) => TeamSettingKey::GeneralChannelPosting,
         }
     }
 }

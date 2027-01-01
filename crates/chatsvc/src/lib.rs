@@ -178,12 +178,12 @@ pub use messages::{
 pub use messaging_policy::{MessagingPolicy, StorylinePolicy};
 pub use name_details::{NameAnswers, NameDetails, NameRules, PRONOUNS_LENGTH};
 pub use pins::{
-    ChannelAccess, ChannelFeed, ChannelLayout, ChannelLock, ChannelModerationChoice,
-    ChannelModerationSettings, ChannelPostPermission, ChannelSettingsSnapshot, ChannelTab,
-    ChatPinbar, FeedFollow, Folder, FolderKind, Folders, ListedChannel, ListedTeam, NewTab,
-    PinnedChannels, PinnedChats, PinnedMessage, Pins, TabTarget, TeamAbout, TeamLayout, TeamRights,
-    TeamRole, ThreadState, entity_tab_link, entity_tab_link_with_sub_entity, file_site_url,
-    file_tab_viewer,
+    ChannelAccess, ChannelFeed, ChannelLayout, ChannelLock, ChannelManageSettings,
+    ChannelModerationChoice, ChannelModerationSettings, ChannelPostPermission,
+    ChannelSettingsSnapshot, ChannelTab, ChatPinbar, FeedFollow, Folder, FolderKind, Folders,
+    ListedChannel, ListedTeam, NewTab, PinnedChannels, PinnedChats, PinnedMessage, Pins, TabTarget,
+    TeamAbout, TeamLayout, TeamRights, TeamRole, ThreadState, entity_tab_link,
+    entity_tab_link_with_sub_entity, file_site_url, file_tab_viewer,
 };
 pub use post_follow::PostFollowState;
 pub use presence::{
@@ -225,7 +225,8 @@ pub use team_admin::{
     TeamAdmin, TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy,
 };
 pub use team_settings::{
-    GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange, TeamSettings,
+    GeneralChannelPosting, GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange,
+    TeamSettings,
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
