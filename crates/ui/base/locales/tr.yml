@@ -1044,6 +1044,12 @@ calls:
     title: "Tartışma odaları"
     tool: "Odalar"
     unassigned: "Atanmamış"
+  presenter_mode:
+    title: "Sunucu modu"
+    content_only: "Yalnızca içerik"
+    standout: "Öne çıkan"
+    side_by_side: "Yan yana"
+    reporter: "Muhabir"
   chrome:
     group_too_big: "%{count} kişiden fazla kişiyle yapılan sohbetlerde arama yapılamaz"
     ring_group_question: "Gruptaki herkesi aramak istediğinizden emin misiniz?"
@@ -1077,7 +1083,6 @@ calls:
     lobby_waiting: "Lobide bekliyor..."
     include_computer_sound: "Bilgisayarın sesini dahil et"
     optimize_motion: "Videoyu yürütmek için iyileştir"
-    show_me_over_content: Beni içeriğimin üzerinde göster
     camera_on_first: Önce kameranızı açın
     noise_suppression: Gürültü engelleme
     music_mode: Müzik modu

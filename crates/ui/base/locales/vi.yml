@@ -1044,6 +1044,12 @@ calls:
     title: "Phòng chia theo nhóm"
     tool: "Phòng"
     unassigned: "Chưa được gán"
+  presenter_mode:
+    title: "Chế độ diễn giả"
+    content_only: "Chỉ nội dung"
+    standout: "Nổi bật"
+    side_by_side: "Cạnh nhau"
+    reporter: "Phóng viên"
   chrome:
     group_too_big: "Cuộc gọi không khả dụng trong các cuộc trò chuyện với nhiều hơn %{count} người"
     ring_group_question: "Bạn có chắc chắn muốn gọi điện cho mọi người trong nhóm không?"
@@ -1077,7 +1083,6 @@ calls:
     lobby_waiting: "Đang chờ trong phòng đợi..."
     include_computer_sound: "Bao gồm âm thanh máy tính"
     optimize_motion: "Tối ưu hóa để phát video"
-    show_me_over_content: "Hiển thị tôi trên nội dung của tôi"
     camera_on_first: "Hãy bật camera trước"
     noise_suppression: "Khử tiếng ồn"
     music_mode: "Chế độ âm nhạc"

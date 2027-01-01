@@ -8637,7 +8637,7 @@ pub(crate) mod frames {
     }
 
     const SHARE_SOUND_ROW: &str = "popup-menu/item-0/label";
-    const SHARE_STANDOUT_ROW: &str = "popup-menu/item-2/label";
+    const SHARE_STANDOUT_ROW: &str = "call-menu/presenter-standout";
 
     /// Opens the Share menu of a call that uses the portal picker and
     /// returns the call window.
@@ -8656,7 +8656,7 @@ pub(crate) mod frames {
                 call.model.camera_on = camera_on;
                 state.call = Some(call);
                 state.call_share_sound = false;
-                state.call_share_standout = false;
+                state.call_presenter_mode = Default::default();
                 cx.notify();
             })
         });
@@ -8666,7 +8666,11 @@ pub(crate) mod frames {
         (call_window, app)
     }
 
-    const SHARE_ENTIRE_SCREEN_ROW: &str = "popup-menu/item-4/label";
+    fn standout_chosen(window: &mut VisualTestContext, app: &Entity<AppState>) -> bool {
+        window.update(|_, cx| app.read(cx).call_presenter_mode == calling::PresenterMode::Standout)
+    }
+
+    const SHARE_ENTIRE_SCREEN_ROW: &str = "popup-menu/item-8/label";
 
     /// How the user answers whether to present in place of somebody else.
     #[derive(Clone, Copy, PartialEq)]
@@ -8889,6 +8893,60 @@ pub(crate) mod frames {
         assert!(!open);
     }
 
+    /// The keys on a mode choose a mode. They neither share nor pick another window.
+    #[gpui_kit::test]
+    fn the_presenter_modes_in_the_share_panel_need_the_camera_and_keep_the_keys(
+        cx: &mut TestAppContext,
+    ) {
+        use calling::PresenterMode::{ContentOnly, Reporter, SideBySide};
+        let (mut call_window, app, mut control) = open_share_panel(cx);
+        let camera = |window: &mut VisualTestContext, on: bool| {
+            window.update(|_, cx| {
+                app.update(cx, |state, cx| {
+                    state.call.as_mut().unwrap().model.camera_on = on;
+                    cx.notify();
+                })
+            });
+            collect(window, Some(SHARE_CONFIRM_TAG));
+        };
+        let click = |window: &mut VisualTestContext, tag: &'static str| {
+            let tile = row(window, tag);
+            window.simulate_click(tile.center(), Default::default());
+            collect(window, Some(SHARE_CONFIRM_TAG));
+        };
+        let chosen = |window: &mut VisualTestContext| {
+            window.update(|_, cx| app.read(cx).call_presenter_mode)
+        };
+        camera(&mut call_window, false);
+        click(&mut call_window, "call-presenter-mode/reporter");
+        assert_eq!(chosen(&mut call_window), ContentOnly, "no camera");
+
+        camera(&mut call_window, true);
+        click(&mut call_window, "call-presenter-mode/reporter");
+        assert_eq!(chosen(&mut call_window), Reporter);
+        call_window.simulate_keystrokes("left");
+        assert_eq!(chosen(&mut call_window), SideBySide);
+        call_window.simulate_keystrokes("right right enter");
+        assert_eq!(chosen(&mut call_window), Reporter);
+        let sent: Vec<_> = std::iter::from_fn(|| control.try_recv_command()).collect();
+        assert!(sent.contains(&calling::CallCommand::SetPresenterMode(Reporter)));
+        assert!(
+            !(sent.iter()).any(|sent| matches!(sent, calling::CallCommand::StartShare(_))),
+            "Enter on a mode shared"
+        );
+        call_window.update(|_, cx| {
+            assert_eq!(
+                crate::call::load_presenter_mode(&app.read(cx).store),
+                Reporter
+            )
+        });
+
+        camera(&mut call_window, false);
+        call_window.simulate_keystrokes("escape");
+        let open = call_window.update(|_, cx| app.read(cx).call.as_ref().unwrap().share_menu_open);
+        assert!(!open, "the panel lost the keys with the camera");
+    }
+
     /// A window that was closed after it was picked must not turn into the screen.
     #[gpui_kit::test]
     fn the_share_panel_shares_nothing_when_the_picked_window_is_gone(cx: &mut TestAppContext) {
@@ -8926,6 +8984,8 @@ pub(crate) mod frames {
                 SHARE_PREVIEW_TAG,
                 SHARE_WINDOW_CARD,
                 SHARE_LIST_VIEW_TAG,
+                "call-presenter-mode/content_only",
+                "call-presenter-mode/reporter",
             ] {
                 let part = row(&mut call_window, tag);
                 assert!(
@@ -8968,6 +9028,10 @@ pub(crate) mod frames {
         use crate::views::call_view::{SHARING_BANNER_TAG, SHARING_STOP_TAG};
         for (banner, button) in [
             (SHARING_BANNER_TAG, SHARING_STOP_TAG),
+            (
+                SHARING_BANNER_TAG,
+                crate::views::presenter_mode::SHARING_MODE_TAG,
+            ),
             (HEALTH_BANNER_TAG, HEALTH_ACTION_TAG),
             (HEALTH_BANNER_TAG, HEALTH_CLOSE_TAG),
         ] {
@@ -8978,6 +9042,36 @@ pub(crate) mod frames {
                 "{case} {button}: {bounds:?} in {banner:?}"
             );
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_presenter_mode_changes_from_the_banner_while_sharing(cx: &mut TestAppContext) {
+        use crate::views::presenter_mode::SHARING_MODE_TAG;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.update(|_, cx| {
+            app.update(cx, |state, _| {
+                let mut call = gallery_call();
+                call.model.camera_on = true;
+                state.call = Some(call);
+            });
+            warn_and_share_a_long_title(&app, cx);
+        });
+        let mut call_window = call_window_context(&mut visual);
+        call_window.simulate_resize(size(px(1180.), px(800.)));
+        let button = row(&mut call_window, SHARING_MODE_TAG);
+        call_window.simulate_click(button.center(), Default::default());
+        collect(&mut call_window, None);
+        let reporter = row(&mut call_window, "call-menu/presenter-reporter");
+        call_window.simulate_click(reporter.center(), Default::default());
+        collect(&mut call_window, None);
+        call_window.update(|_, cx| {
+            let state = app.read(cx);
+            assert_eq!(state.call_presenter_mode, calling::PresenterMode::Reporter);
+            let call = state.call.as_ref().unwrap();
+            assert!(call.model.local_share_source.is_some(), "the share ended");
+        });
+        end_guard_call(&mut visual, &app);
     }
 
     #[gpui_kit::test]
@@ -9244,7 +9338,7 @@ pub(crate) mod frames {
         );
     }
 
-    /// "Show me over my content" needs the camera. When the camera goes off
+    /// Standout needs the camera. When the camera goes off
     /// while the menu is open, the row must not toggle, by pointer or by a
     /// hover followed by Enter.
     #[gpui_kit::test]
@@ -9263,7 +9357,7 @@ pub(crate) mod frames {
         call_window.simulate_click(bounds.center(), Default::default());
         collect(&mut call_window, None);
         assert!(
-            !call_window.update(|_, cx| app.read(cx).call_share_standout),
+            !standout_chosen(&mut call_window, &app),
             "the standout switch toggled with the camera off"
         );
     }
@@ -9278,7 +9372,7 @@ pub(crate) mod frames {
         call_window.simulate_keystrokes("enter");
         collect(&mut call_window, None);
         assert!(
-            !call_window.update(|_, cx| app.read(cx).call_share_standout),
+            !standout_chosen(&mut call_window, &app),
             "Enter toggled the inactive standout row"
         );
         assert!(
@@ -9305,7 +9399,7 @@ pub(crate) mod frames {
         call_window.simulate_click(bounds.center(), Default::default());
         collect(&mut call_window, None);
         assert!(
-            call_window.update(|_, cx| app.read(cx).call_share_standout),
+            standout_chosen(&mut call_window, &app),
             "the standout switch stayed blocked after the camera came on"
         );
         assert!(
@@ -9578,8 +9672,7 @@ pub(crate) mod frames {
             Some(true),
             "the row still reads off"
         );
-        let standout =
-            menu_item(&mut call_window, "Show me over my content").expect("standout row missing");
+        let standout = menu_item(&mut call_window, "Standout").expect("standout row missing");
         assert_eq!(standout.checked(), Some(false));
     }
 
@@ -9590,13 +9683,12 @@ pub(crate) mod frames {
         let (mut call_window, app) = open_share_menu(cx, false);
         call_window.update(|_, cx| {
             app.update(cx, |state, cx| {
-                state.call_share_standout = true;
+                state.call_presenter_mode = calling::PresenterMode::Standout;
                 cx.notify();
             })
         });
         collect(&mut call_window, None);
-        let standout =
-            menu_item(&mut call_window, "Show me over my content").expect("standout row missing");
+        let standout = menu_item(&mut call_window, "Standout").expect("standout row missing");
         assert_eq!(standout.checked(), Some(false));
     }
 
@@ -9771,14 +9863,17 @@ pub(crate) mod frames {
     #[gpui_kit::test]
     fn share_menu_switch_rows_have_accessible_names(cx: &mut TestAppContext) {
         let _english = english_ui();
-        // Camera off: the standout row is inactive and shows its hint.
+        // Camera off: all but the first mode are inactive.
         let (mut call_window, _app) = open_share_menu(cx, false);
         assert_switch_rows_named(
             &mut call_window,
             &[
                 "Include computer sound".into(),
                 "Optimize for playing video".into(),
-                "Show me over my content".into(),
+                "Content only".into(),
+                "Standout".into(),
+                "Side-by-side".into(),
+                "Reporter".into(),
             ],
         );
     }

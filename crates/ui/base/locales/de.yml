@@ -1044,6 +1044,12 @@ calls:
     title: "Gruppenräume"
     tool: "Räume"
     unassigned: "Nicht zugeordnet"
+  presenter_mode:
+    title: "Referentenmodus"
+    content_only: "Nur Inhalt"
+    standout: "Herausragend"
+    side_by_side: "Nebeneinander"
+    reporter: "Reporter"
   chrome:
     group_too_big: "Anrufe sind in Chats mit mehr als %{count} Personen nicht verfügbar"
     ring_group_question: "Möchten Sie alle Mitglieder der Gruppe anrufen?"
@@ -1077,7 +1083,6 @@ calls:
     lobby_waiting: "Im Wartebereich..."
     include_computer_sound: "Computersound einschliessen"
     optimize_motion: "Optimieren für die Wiedergabe von Videos"
-    show_me_over_content: Mich über meinen Inhalt anzeigen
     camera_on_first: Kamera zuerst einschalten
     noise_suppression: Rauschunterdrückung
     music_mode: Musikmodus

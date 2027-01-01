@@ -563,6 +563,12 @@ calls:
     speed_dial_empty: "Voeg personen toe aan snelkeuze voor snelle toegang."
     speed_dial_add: "Toevoegen aan snelkeuze"
     pick_one: Kies één persoon om te bellen
+  presenter_mode:
+    title: "Modus voor presentator"
+    content_only: "Alleen inhoud"
+    standout: "Uitgelicht"
+    side_by_side: "Naast elkaar"
+    reporter: "Verslaggever"
   chrome:
     video_call: Videogesprek
     audio_call: Audiogesprek
@@ -594,7 +600,6 @@ calls:
     lobby_waiting: "Wacht in de lobby..."
     include_computer_sound: "Met computergeluid"
     optimize_motion: "Optimaliseren voor het afspelen van video"
-    show_me_over_content: Mij boven mijn inhoud tonen
     camera_on_first: Zet eerst je camera aan
     noise_suppression: Ruisonderdrukking
     music_mode: Muziekmodus

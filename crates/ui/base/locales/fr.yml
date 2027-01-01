@@ -1044,6 +1044,12 @@ calls:
     title: "Salles pour petit groupe"
     tool: "Salles"
     unassigned: "Non affecté(e)"
+  presenter_mode:
+    title: "Mode Présentateur"
+    content_only: "Contenu uniquement"
+    standout: "En avant-plan"
+    side_by_side: "Côte à côte"
+    reporter: "Reporter"
   chrome:
     group_too_big: "Les appels ne sont pas disponibles dans les conversations avec plus de %{count} personnes"
     ring_group_question: "Voulez-vous vraiment appeler tous les membres du groupe ?"
@@ -1077,7 +1083,6 @@ calls:
     lobby_waiting: "Dans la salle d'attente..."
     include_computer_sound: "Inclure le son de l'ordinateur"
     optimize_motion: "Optimiser pour la lecture vidéo"
-    show_me_over_content: "Afficher ma vidéo par-dessus mon contenu"
     camera_on_first: "Allumez d'abord votre caméra"
     noise_suppression: Suppression du bruit
     music_mode: Mode musique

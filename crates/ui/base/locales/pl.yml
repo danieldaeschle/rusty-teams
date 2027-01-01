@@ -1044,6 +1044,12 @@ calls:
     title: "Osobne pokoje"
     tool: "Pokoje"
     unassigned: "Nieprzypisany"
+  presenter_mode:
+    title: "Tryb prezentera"
+    content_only: "Tylko zawartość"
+    standout: "Wyróżnienie"
+    side_by_side: "Obok siebie"
+    reporter: "Reporter"
   chrome:
     group_too_big: "Rozmowy nie są dostępne na czatach z więcej niż %{count} osobami"
     ring_group_question: "Czy na pewno chcesz zadzwonić do wszystkich z tej grupy?"
@@ -1077,7 +1083,6 @@ calls:
     lobby_waiting: Oczekiwanie w poczekalni...
     include_computer_sound: "Uwzględnij dźwięk z komputera"
     optimize_motion: "Optymalizuj pod kątem odtwarzania wideo"
-    show_me_over_content: Pokaż mnie na mojej zawartości
     camera_on_first: Najpierw włącz kamerę
     noise_suppression: Tłumienie szumów
     music_mode: Tryb muzyki

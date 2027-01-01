@@ -574,6 +574,12 @@ calls:
     speed_dial_empty: "Agregue personas a la marcación rápida para obtener acceso rápido."
     speed_dial_add: "Agregar a marcación rápida"
     pick_one: Elige una persona a la que llamar
+  presenter_mode:
+    title: "Modo moderador"
+    content_only: "Solo contenido"
+    standout: "Destacado"
+    side_by_side: "En paralelo"
+    reporter: "Reportero"
   chrome:
     video_call: Videollamada
     audio_call: Llamada de audio
@@ -605,7 +611,6 @@ calls:
     lobby_waiting: Esperando en la sala de espera...
     include_computer_sound: "Incluir sonido del equipo"
     optimize_motion: "Optimizar para la reproducción de vídeo"
-    show_me_over_content: Mostrarme sobre mi contenido
     camera_on_first: Enciende primero la cámara
     noise_suppression: Supresión de ruido
     music_mode: Modo música

@@ -1044,6 +1044,12 @@ calls:
     title: "Переговорные комнаты"
     tool: "Комнаты"
     unassigned: "Не назначен"
+  presenter_mode:
+    title: "Режим выступающего"
+    content_only: "Только содержимое"
+    standout: "Выделение"
+    side_by_side: "Рядом"
+    reporter: "Репортер"
   chrome:
     group_too_big: "Звонки недоступны в чатах с количеством участников более %{count}"
     ring_group_question: "Действительно позвонить всем в группе?"
@@ -1077,7 +1083,6 @@ calls:
     lobby_waiting: "Находится в \"зале ожидания\"..."
     include_computer_sound: "Добавить звук компьютера"
     optimize_motion: "Оптимизировать для воспроизведения видео"
-    show_me_over_content: Показывать меня поверх содержимого
     camera_on_first: Сначала включите камеру
     noise_suppression: Подавление шума
     music_mode: Режим музыки
