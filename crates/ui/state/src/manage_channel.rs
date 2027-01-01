@@ -329,6 +329,9 @@ impl AppState {
                     open.channel_id == channel_id && open.generation != generation
                 });
                 if reopened_same_channel {
+                    if let Some(open) = state.manage_channel.as_mut() {
+                        open.saving = false;
+                    }
                     state.open_manage_channel(&channel_id, cx);
                     return;
                 }
@@ -442,6 +445,9 @@ impl AppState {
                     open.channel_id == channel_id && open.generation != generation
                 });
                 if reopened_same_channel {
+                    if let Some(open) = state.manage_channel.as_mut() {
+                        open.saving = false;
+                    }
                     state.open_manage_channel(&channel_id, cx);
                     return;
                 }

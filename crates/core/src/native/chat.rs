@@ -16,6 +16,8 @@ const PICTURE_PREFIX: &str = "URL@";
 pub struct NativeMember {
     pub user_id: String,
     pub owner: bool,
+    #[serde(default)]
+    pub guest: bool,
     pub name: Option<String>,
 }
 
@@ -83,6 +85,9 @@ pub fn roster_members(rows: &[Value]) -> Vec<NativeMember> {
                 owner: member["role"]
                     .as_str()
                     .is_some_and(|role| role.eq_ignore_ascii_case(OWNER_ROLE)),
+                guest: member["role"]
+                    .as_str()
+                    .is_some_and(|role| role.eq_ignore_ascii_case("guest")),
                 name: None,
             })
         })
@@ -98,6 +103,7 @@ pub fn roster_bots(rows: &[Value]) -> Vec<NativeMember> {
             store::is_bot_id(user_id).then(|| NativeMember {
                 user_id: user_id.to_owned(),
                 owner: false,
+                guest: false,
                 name: None,
             })
         })
@@ -110,7 +116,13 @@ pub fn graph_member(member: &NativeMember, email: Option<&str>) -> Value {
         "userId": member.user_id,
         "displayName": member.name,
         "email": email,
-        "roles": if member.owner { vec!["owner"] } else { Vec::new() },
+        "roles": if member.owner {
+            vec!["owner"]
+        } else if member.guest {
+            vec!["guest"]
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -274,6 +286,9 @@ pub fn aggregator_members(chat: &Value) -> Vec<NativeMember> {
                 owner: member["role"]
                     .as_str()
                     .is_some_and(|role| role.eq_ignore_ascii_case(OWNER_ROLE)),
+                guest: member["role"]
+                    .as_str()
+                    .is_some_and(|role| role.eq_ignore_ascii_case("guest")),
                 // Personal CSA members often omit both; sync fills names from messages.
                 name: member["friendlyName"]
                     .as_str()
@@ -539,6 +554,7 @@ mod tests {
                 &NativeMember {
                     user_id: "me".into(),
                     owner: true,
+                    guest: false,
                     name: Some("Me".into()),
                 },
                 None,
@@ -547,6 +563,7 @@ mod tests {
                 &NativeMember {
                     user_id: "ann".into(),
                     owner: false,
+                    guest: false,
                     name: Some("Ann Example".into()),
                 },
                 None,
