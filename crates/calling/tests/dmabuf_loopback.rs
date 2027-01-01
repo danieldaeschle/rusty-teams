@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use calling::blur::BlurSettings;
 use calling::mask::Mask;
+use calling::presenter_mode::{Cutout, PresenterMode};
 use calling::screen::{ScreenFrame, fit_share_size};
-use calling::standout::Cutout;
 use calling::video_frame::{VideoHub, VideoKey, VideoPicture};
 use calling::video_layout::VideoRouter;
 use calling::video_receive::{VideoCounters, spawn_video_pump};
@@ -582,7 +582,7 @@ async fn standout_overlay_converts_native_only_when_cutout_is_active_and_skips_l
     let blur = Arc::new(BlurSettings::default());
     let size_slot = Arc::new(AtomicU64::new(0));
     let mut sink = LocalSink::new(source, None)
-        .with_standout(blur.clone())
+        .with_presenter(blur.clone())
         .reporting_size(size_slot.clone());
 
     // Inactive standout: native buffer passes straight through and reports size without publishing to hub.
@@ -592,10 +592,16 @@ async fn standout_overlay_converts_native_only_when_cutout_is_active_and_skips_l
     assert!(hub.drain().is_empty());
 
     // Active standout with a cutout converts native to I420 and blends without panicking.
-    blur.set_standout(true);
+    blur.set_sent_camera(Some(Arc::default()));
+    blur.set_presenter_mode(PresenterMode::Standout);
     let mut cam = I420Buffer::new_black(320, 180);
     cam.data_mut().0.fill(235);
-    let cutout = Cutout::from_camera(&mut cam, &Mask::filled(160, 90, 1.0)).map(Arc::new);
+    let cutout = Cutout::from_camera(
+        &mut cam,
+        &Mask::filled(160, 90, 1.0),
+        PresenterMode::Standout,
+    )
+    .map(Arc::new);
     blur.set_cutout(cutout);
     sink.push_screen(ScreenFrame::Native(make_buf()));
 

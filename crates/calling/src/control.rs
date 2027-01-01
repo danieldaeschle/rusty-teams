@@ -20,6 +20,7 @@ use crate::meeting_timer::{MeetingTimerAction, MeetingTimerState};
 use crate::mic_processing::MicSettings;
 use crate::mute::MuteCommand;
 use crate::organizer::{MeetingCapability, Modality};
+use crate::presenter_mode::PresenterMode;
 use crate::reaction::Reaction;
 use crate::recording::{CaptureStart, RecordingKind, StopScope};
 use crate::roster::{MeetingRole, RosterEntry};
@@ -63,7 +64,7 @@ pub enum CallCommand {
     /// The others keep the last picture of the share and no computer sound.
     PauseShare(bool),
     SetShareMotion(bool),
-    SetShareStandout(bool),
+    SetPresenterMode(PresenterMode),
     /// Lists the screens and windows and takes a thumbnail of each.
     RefreshShareSources,
     /// Lists the screens and windows without capturing them.
