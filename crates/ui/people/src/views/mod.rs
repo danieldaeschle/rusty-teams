@@ -11,6 +11,8 @@ pub mod contact_dialog;
 pub mod contacts_view;
 mod meeting_option_picks;
 pub mod meeting_print;
+mod name_dialogs;
+mod name_voice;
 pub mod new_chat;
 pub mod new_meeting_dialog;
 pub mod notifications_dialog;

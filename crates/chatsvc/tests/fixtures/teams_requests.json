@@ -1398,6 +1398,66 @@
         "pinbarItemPosition": 0,
         "pinbarOperation": "remove"
       }
+    },
+    "change my pronouns": {
+      "source": "Microsoft's profile card script in Teams (livepersonacard, postExtendeduserinfopronouns), static trace, 2027-01-01",
+      "service": "profile card",
+      "method": "POST",
+      "path": "api/v2/extendeduserinfo/pronouns",
+      "body": {
+        "entitiesToAdd": [
+          {
+            "id": "2",
+            "displayName": "they / them",
+            "allowedAudiences": "organization"
+          }
+        ]
+      }
+    },
+    "add my pronouns": {
+      "source": "Microsoft's profile card script in Teams (livepersonacard, postExtendeduserinfopronouns), static trace, 2027-01-01",
+      "service": "profile card",
+      "method": "POST",
+      "path": "api/v2/extendeduserinfo/pronouns",
+      "body": {
+        "entitiesToAdd": [
+          {
+            "displayName": "She/Her",
+            "allowedAudiences": "organization"
+          }
+        ]
+      }
+    },
+    "remove my pronouns": {
+      "source": "Microsoft's profile card script in Teams (livepersonacard, postExtendeduserinfopronouns), static trace, 2027-01-01",
+      "service": "profile card",
+      "method": "POST",
+      "path": "api/v2/extendeduserinfo/pronouns",
+      "body": {
+        "entitiesToDelete": [
+          {
+            "id": "2"
+          }
+        ]
+      }
+    },
+    "record my name": {
+      "source": "Microsoft's profile card script in Teams (livepersonacard, post_namepronunciation), static trace, 2027-01-01",
+      "service": "profile card",
+      "method": "POST",
+      "path": "api/v1/namepronunciation",
+      "body": {
+        "AudioBlob": "UklGRg==",
+        "Id": "AadSource",
+        "AllowedAudiences": "organization"
+      }
+    },
+    "remove my recorded name": {
+      "source": "Microsoft's profile card script in Teams (livepersonacard, delete_namepronunciation), static trace, 2027-01-01",
+      "service": "profile card",
+      "method": "DELETE",
+      "path": "api/v1/namepronunciation",
+      "body": null
     }
   }
 }

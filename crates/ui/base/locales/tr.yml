@@ -3712,17 +3712,42 @@ org_view:
   show_more_reports: "Daha fazla rapor göster"
   view_profile: "Profili görüntüle"
 profile_card:
+  add_pronouns: "Zamir ekle"
   audio_call_with: "%{name} adlı kullanıcı ile sesli arama başlat"
+  card_updated: "Profil kartınız güncellendi"
   contact: İletişim
   copy_email: E-postayı kopyala
   direct_reports: "%{count} doğrudan bağlı"
+  edit_pronouns: "Zamirleri düzenle"
+  edit_recording: "Adın telaffuzunu düzenle"
   email: E-posta
   load_failed: Profil ayrıntıları yüklenemedi.
   manager: Yönetici
   mobile_phone: "Cep telefonu"
+  name_not_played: "Adın telaffuzu çalınamıyor"
   office: "Ofis"
   one_direct_report: 1 doğrudan bağlı
   organization: Kuruluş
+  pronouns: "Zamirler"
+  pronouns_examples: "Örnekler:"
+  pronouns_field: "Zamirlerinizi girin"
+  pronouns_hint: "Zamirler isteğe bağlıdır. Kuruluşunuzdaki herkes bunları profil kartınızda görebilir."
+  pronouns_learn_more: "Zamirler hakkında daha fazla bilgi"
+  pronouns_not_saved: "Zamirleriniz kaydedilmedi"
+  pronouns_too_long: "En fazla %{count} karakter kullanın."
+  record_name: "Adın telaffuzunu kaydet"
+  recording_again: "Yeniden kaydet"
+  recording_delete: "Kaydı sil"
+  recording_delete_text: "Adınızın telaffuzu profil kartınızdan kaldırılacak."
+  recording_failed: "Adınız kaydedilemedi: %{detail}"
+  recording_hint: "Adınızı en fazla 10 saniyede net bir şekilde söyleyin. Kuruluşunuzdaki herkes bunu profil kartınızda dinleyebilir."
+  recording_not_deleted: "Adınızın telaffuzu silinmedi"
+  recording_not_saved: "Adınızın telaffuzu kaydedilmedi"
+  recording_start: "Kaydı başlat"
+  recording_stop: "Kaydı durdur"
+  recording_unsaved: "Kaydetmeden kapatılsın mı?"
+  recording_unsaved_text: "Ses kaydınız henüz kaydedilmedi. Kaybolacak."
+  say_name: "Adın telaffuzunu çal"
   schedule_meeting: "Toplantı zamanla"
   unknown_person: Bilinmeyen kişi
   video_call_with: "%{name} adlı kullanıcı ile görüntülü arama başlat"

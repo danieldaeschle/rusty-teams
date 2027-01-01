@@ -1970,7 +1970,8 @@ pub(crate) mod frames {
                 app.update(cx, |state, cx| {
                     let entry = state.profiles.entry(PERSON.to_owned()).or_default();
                     entry.fetching = true;
-                    let profile = crate::demo_profiles::profile(PERSON).unwrap();
+                    let mut profile = crate::demo_profiles::profile(PERSON).unwrap();
+                    profile.display_name = Some("Mara Lindqvist-Oyelaran de la Fuente".to_owned());
                     entry.profile = Some(Arc::new(profile));
                     state.open_profile_card(PERSON, point(px(600.), px(200.)), cx);
                 })
@@ -1981,6 +1982,8 @@ pub(crate) mod frames {
                 "profile-follow-presence",
                 "profile-email",
                 "profile-copy-email",
+                "profile-say-name",
+                "profile-pronouns",
             ] {
                 let button = row(&mut visual, button);
                 assert!(
@@ -1989,6 +1992,55 @@ pub(crate) mod frames {
                 );
             }
             visual.simulate_keystrokes("escape");
+        }
+    }
+
+    /// The own card has one more button beside the name, and both dialogs hold long texts.
+    #[gpui_kit::test]
+    fn changing_the_own_name_details_fits_in_every_language(cx: &mut TestAppContext) {
+        const ME: &str = crate::demo::DEMO_USER_ID;
+        let _lock = crate::i18n::locale_test_lock();
+        let _reset = LocaleReset;
+        let (handle, app) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        for locale in app_base::ui_locale::available_locales() {
+            app_base::ui_locale::apply_locale(locale);
+            for (button, form, last) in [
+                ("profile-pronouns", "pronouns-form", "pronouns-save"),
+                (
+                    "profile-record-name",
+                    "recorded-name-form",
+                    "recorded-name-save",
+                ),
+            ] {
+                visual.update(|_, cx| {
+                    app.update(cx, |state, cx| {
+                        let entry = state.profiles.entry(ME.to_owned()).or_default();
+                        entry.fetching = true;
+                        entry.profile = crate::demo_profiles::profile(ME).map(Arc::new);
+                        state.open_profile_card(ME, point(px(600.), px(200.)), cx);
+                    })
+                });
+                collect(&mut visual, Some(button));
+                let card = row(&mut visual, "profile-card");
+                let place = row(&mut visual, button);
+                assert!(
+                    place.right() < card.right() && place.bottom() < card.bottom(),
+                    "{locale}: {button} {place:?} in {card:?}"
+                );
+                visual.simulate_click(place.center(), Default::default());
+                collect(&mut visual, Some(last));
+                let form = row(&mut visual, form);
+                let save = row(&mut visual, last);
+                assert!(
+                    form.bottom() <= save.top() && save.bottom() < px(800.),
+                    "{locale}: {form:?} above {save:?}"
+                );
+                visual.simulate_keystrokes("escape");
+                collect(&mut visual, None);
+                assert!(visual.debug_bounds(last).is_none(), "{locale}: {last}");
+            }
         }
     }
 

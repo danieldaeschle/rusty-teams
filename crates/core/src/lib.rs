@@ -217,6 +217,7 @@ pub use chatsvc::{
     TranslationStatus, TranslationTrigger, authoring_patch, behavior_patch, language_code,
     parse_language_settings, target_patch,
 };
+pub use chatsvc::{NameAnswers, NameDetails, NameRules, PRONOUNS_LENGTH};
 pub use chatsvc::{
     NewTab, TabTarget, entity_tab_link, entity_tab_link_with_sub_entity, file_site_url,
     file_tab_viewer,

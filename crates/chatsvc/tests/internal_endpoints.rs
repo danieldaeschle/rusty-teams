@@ -85,6 +85,10 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
         "ui/conversation/src/views/message_row.rs",
         "help pages about blocked messages",
     ),
+    (
+        "ui/people/src/views/name_dialogs.rs",
+        "help page about pronouns",
+    ),
     ("app/src/views/app_page_tests.rs", "test fixture"),
     ("app/src/views/calls_page_speech_tests.rs", "test fixture"),
     ("app/src/views/chat_list_menu_tests.rs", "test fixture"),

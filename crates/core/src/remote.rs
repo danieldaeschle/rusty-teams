@@ -43,6 +43,7 @@ use crate::library::FolderDownloadApiError;
 use crate::native::{NativeCache, NativeChats};
 use crate::profile::PersonProfile;
 use crate::send_suggestion::SendSuggestionAnswer;
+use chatsvc::NameAnswers;
 
 pub const CHATSVC_CHAT_WRITES: bool = true;
 const URGENT_ACK_EMOTION: &str = "acks";
@@ -680,6 +681,18 @@ pub trait Remote {
 
     async fn person_profile(&self, _user_id: &str) -> Result<PersonProfile> {
         Err(Error::Unsupported("profile cards"))
+    }
+
+    async fn name_details(&self, _user_id: &str) -> Result<NameAnswers> {
+        Err(Error::Unsupported("pronouns"))
+    }
+
+    async fn save_pronouns(&self, _my_id: &str, _pronouns: &str) -> Result<()> {
+        Err(Error::Unsupported("pronouns"))
+    }
+
+    async fn save_recorded_name(&self, _recording: Option<&[u8]>) -> Result<()> {
+        Err(Error::Unsupported("recorded names"))
     }
 
     async fn send_suggestion(
@@ -2283,6 +2296,18 @@ impl Remote for Graph {
 
     async fn person_profile(&self, user_id: &str) -> Result<PersonProfile> {
         crate::profile::load_profile(self, user_id).await
+    }
+
+    async fn name_details(&self, user_id: &str) -> Result<NameAnswers> {
+        Ok(chatsvc::name_details::name_details(self.session(), user_id).await?)
+    }
+
+    async fn save_pronouns(&self, my_id: &str, pronouns: &str) -> Result<()> {
+        Ok(chatsvc::name_details::save_pronouns(self.session(), my_id, pronouns).await?)
+    }
+
+    async fn save_recorded_name(&self, recording: Option<&[u8]>) -> Result<()> {
+        Ok(chatsvc::name_details::save_recording(self.session(), recording).await?)
     }
 
     async fn send_suggestion(&self, chat_id: &str, user_id: &str) -> Result<SendSuggestionAnswer> {

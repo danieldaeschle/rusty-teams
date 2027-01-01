@@ -52,6 +52,7 @@ pub mod message_extensions;
 pub mod message_reminders;
 pub mod messages;
 pub mod messaging_policy;
+pub mod name_details;
 pub mod outlook_cloud_settings;
 pub mod outlook_people_calendars;
 pub mod personal;
@@ -173,6 +174,7 @@ pub use messages::{
     new_client_message_id,
 };
 pub use messaging_policy::{MessagingPolicy, StorylinePolicy};
+pub use name_details::{NameAnswers, NameDetails, NameRules, PRONOUNS_LENGTH};
 pub use pins::{
     ChannelAccess, ChannelFeed, ChannelLayout, ChannelLock, ChannelTab, ChatPinbar, FeedFollow,
     Folder, FolderKind, Folders, ListedChannel, ListedTeam, NewTab, PinnedChannels, PinnedChats,
