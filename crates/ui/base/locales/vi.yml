@@ -627,7 +627,7 @@ settings:
     server: "Truy cập cục bộ"
     token: "Token"
     transcripts: "Bản chép lời cuộc họp"
-    transcripts_detail: "Nội dung lời nói được gửi đến nhà cung cấp của trợ lý AI"
+    transcripts_detail: "Nội dung lời nói được gửi đến nhà cung cấp của trợ lý AI. Cũng có thể lưu bản ghi cuộc họp"
     update: "Cập nhật"
     updating: "Đang cập nhật..."
     write: "Viết tin nhắn và bày tỏ cảm xúc"

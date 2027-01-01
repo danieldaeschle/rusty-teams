@@ -627,7 +627,7 @@ settings:
     server: "本地访问"
     token: "令牌"
     transcripts: "会议文字记录"
-    transcripts_detail: "会议发言文本将发送给智能体服务提供商"
+    transcripts_detail: "会议发言文本将发送给智能体服务提供商。也可以保存会议录制内容"
     update: "更新"
     updating: "正在更新…"
     write: "撰写消息和添加表情回应"

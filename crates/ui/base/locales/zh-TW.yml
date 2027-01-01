@@ -627,7 +627,7 @@ settings:
     server: "本機存取"
     token: "權杖"
     transcripts: "會議逐字稿"
-    transcripts_detail: "語音轉錄文字會傳送給代理程式的服務供應商"
+    transcripts_detail: "語音轉錄文字會傳送給代理程式的服務供應商。也可以儲存會議錄製內容"
     update: "更新"
     updating: "正在更新..."
     write: "撰寫訊息與心情回應"

@@ -627,7 +627,7 @@ settings:
     server: "Lokaler Zugriff"
     token: "Token"
     transcripts: "Besprechungsprotokolle"
-    transcripts_detail: "Gesprochener Text geht an den Anbieter des Agenten"
+    transcripts_detail: "Gesprochener Text geht an den Anbieter des Agenten. Besprechungsaufzeichnungen können ebenfalls gespeichert werden"
     update: "Aktualisieren"
     updating: "Wird aktualisiert..."
     write: "Nachrichten und Reaktionen schreiben"

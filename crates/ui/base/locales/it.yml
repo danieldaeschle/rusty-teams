@@ -627,7 +627,7 @@ settings:
     server: "Accesso locale"
     token: Token
     transcripts: Trascrizioni delle riunioni
-    transcripts_detail: "Il testo pronunciato viene inviato al provider dell'agente"
+    transcripts_detail: "Il testo pronunciato viene inviato al provider dell'agente. È possibile salvare anche le registrazioni delle riunioni"
     update: Aggiorna
     updating: Aggiornamento...
     write: Scrivi messaggi e reazioni

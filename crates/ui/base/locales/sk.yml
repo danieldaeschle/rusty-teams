@@ -627,7 +627,7 @@ settings:
     server: "Lokálny prístup"
     token: "Token"
     transcripts: "Prepisy schôdzok"
-    transcripts_detail: "Prevedený hovorený text sa odosiela poskytovateľovi agenta"
+    transcripts_detail: "Prevedený hovorený text sa odosiela poskytovateľovi agenta. Uložiť možno aj nahrávky schôdzí"
     update: "Aktualizovať"
     updating: "Aktualizuje sa..."
     write: "Zapisovať správy a reakcie"

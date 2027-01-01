@@ -627,7 +627,7 @@ settings:
     server: "Local access"
     token: "Token"
     transcripts: "Meeting transcripts"
-    transcripts_detail: "Spoken text goes to the agent's provider"
+    transcripts_detail: "Spoken text goes to the agent's provider. Meeting recordings can be saved too"
     update: "Update"
     updating: "Updating..."
     write: "Write messages and reactions"

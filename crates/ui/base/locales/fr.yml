@@ -627,7 +627,7 @@ settings:
     server: "Accès local"
     token: "Jeton"
     transcripts: "Transcriptions de réunion"
-    transcripts_detail: "Le texte prononcé est transmis au fournisseur de l'agent"
+    transcripts_detail: "Le texte prononcé est transmis au fournisseur de l'agent. Les enregistrements de réunion peuvent aussi être sauvegardés"
     update: "Mettre à jour"
     updating: "Mise à jour..."
     write: "Écrire des messages et des réactions"

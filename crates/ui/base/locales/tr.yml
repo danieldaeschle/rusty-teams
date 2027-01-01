@@ -627,7 +627,7 @@ settings:
     server: "Yerel erişim"
     token: Belirteç
     transcripts: Toplantı dökümleri
-    transcripts_detail: Konuşulan metin agent'ın sağlayıcısına gider
+    transcripts_detail: "Konuşulan metin agent'ın sağlayıcısına gider. Toplantı kayıtları da kaydedilebilir"
     update: Güncelle
     updating: "Güncelleştiriliyor..."
     write: İleti ve tepki yaz

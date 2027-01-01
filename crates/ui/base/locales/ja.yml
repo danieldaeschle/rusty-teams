@@ -534,7 +534,7 @@ settings:
     server: "ローカルアクセス"
     token: "トークン"
     transcripts: "会議の文字起こし"
-    transcripts_detail: "話した内容がエージェントのプロバイダーに送られます"
+    transcripts_detail: "話した内容がエージェントのプロバイダーに送られます。会議の録画も保存できます"
     update: "更新"
     updating: "更新しています..."
     write: "メッセージとリアクションを送信する"

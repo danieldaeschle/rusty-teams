@@ -627,7 +627,7 @@ settings:
     server: "Dostęp lokalny"
     token: "Token"
     transcripts: "Transkrypcje spotkań"
-    transcripts_detail: "Wypowiedziany tekst trafia do dostawcy agenta"
+    transcripts_detail: "Wypowiedziany tekst trafia do dostawcy agenta. Można też zapisywać nagrania spotkań"
     update: "Aktualizuj"
     updating: "Aktualizowanie..."
     write: "Pisanie wiadomości i reakcji"
