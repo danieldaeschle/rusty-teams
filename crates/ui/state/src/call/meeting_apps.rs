@@ -4,7 +4,9 @@ use app_base::open_link::open_url;
 use app_base::task_dialog::sdk::TabSetup;
 use app_base::ui_locale::tr_with;
 use calling::{CallCommand, StageApp};
+use chrono::{DateTime, SecondsFormat, Utc};
 use gpui_kit::Context;
+use serde_json::{Value, json};
 use teams_core::{AppTab, AppsInMeeting, TabApp};
 pub use teams_core::{MeetingApp, OfferedApp};
 
@@ -52,6 +54,38 @@ impl AppState {
             .then(|| call.chat_thread().map(str::to_owned))
             .flatten()
             .filter(|id| !id.contains(CHANNEL_THREAD))
+    }
+
+    /// What Teams tells an app in the running meeting of this chat, if the app may know it.
+    pub fn meeting_for_apps(&self, chat_id: &str) -> Option<Value> {
+        let call = self.call.as_ref()?;
+        if self.meeting_apps_chat().as_deref() != Some(chat_id) {
+            return None;
+        }
+        let target = call.meeting_target.as_ref();
+        let link = call.explicit_join_url.as_deref();
+        let info = self.build_meeting_info(link, target, Some(chat_id));
+        let time = |at: DateTime<Utc>| at.to_rfc3339_opts(SecondsFormat::Secs, true);
+        let mut details = json!({"id": "", "title": call.model.title});
+        let known = [
+            ("scheduledStartTime", info.start.map(time)),
+            ("scheduledEndTime", info.end.map(time)),
+            ("joinUrl", info.join_url),
+        ];
+        for (name, value) in known {
+            if let Some(value) = value {
+                details[name] = value.into();
+            }
+        }
+        let organizer = target.map_or_else(
+            || json!({}),
+            |target| json!({"id": target.organizer_id, "tenantId": target.tenant_id}),
+        );
+        Some(json!({
+            "details": details,
+            "conversation": {"id": chat_id},
+            "organizer": organizer,
+        }))
     }
 
     /// The chat of the running meeting, when the user can manage its apps.
@@ -303,6 +337,7 @@ impl AppState {
         };
         let to_add = app.to_add.clone().filter(|_| !self.mode.read_only);
         let name = app.name.clone();
+        let meeting = self.meeting_for_apps(&chat_id);
         let preparing = runtime::spawn(async move {
             if let Some(definition) = to_add {
                 engine.add_app_to_chat(&chat_id, &definition).await?;
@@ -311,6 +346,7 @@ impl AppState {
                 tab: &app.page,
                 sub_entity_id: None,
                 place: Place::Meeting(&chat_id),
+                meeting,
             };
             teams_core::Result::Ok(page_of(engine, &app.app, place).await)
         });

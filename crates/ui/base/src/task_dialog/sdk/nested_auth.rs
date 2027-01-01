@@ -128,6 +128,7 @@ mod tests {
             sub_entity_id: None,
             in_meeting: false,
             on_stage: false,
+            meeting: Default::default(),
             sets_up_tab: false,
         }
     }

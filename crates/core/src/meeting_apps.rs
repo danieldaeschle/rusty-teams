@@ -9,6 +9,10 @@ use crate::engine::SyncEngine;
 use crate::error::Result;
 use crate::remote::Remote;
 
+/// Teams gives the details of a meeting to Mesh without a permission.
+const MESH_APP_ID: &str = "3506a23b-b01e-4748-a19f-e80f0522838f";
+const READ_MEETING: &str = "OnlineMeeting.ReadBasic.Chat";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetingApp {
     /// Stays the same while the meeting's chat keeps the tab.
@@ -127,6 +131,27 @@ impl<R: Remote> SyncEngine<R> {
         }
         let mine = self.user_apps().await?;
         Ok(mine.iter().find(|app| wanted(app)).cloned())
+    }
+
+    /// Whether the app may learn when the meeting of this chat is and who organizes it.
+    pub async fn app_may_read_meeting(&self, chat_id: &str, app_id: &str) -> bool {
+        if app_id.eq_ignore_ascii_case(MESH_APP_ID) {
+            return true;
+        }
+        let allowed = self
+            .remote
+            .app_has_permission(chat_id, app_id, READ_MEETING);
+        allowed.await.unwrap_or_else(|error| {
+            log::warn!("the permission of a meeting app: {error}");
+            false
+        })
+    }
+
+    /// `Scheduled`, `Recurring`, `MeetNow` and so on, as apps know it.
+    pub async fn meeting_type(&self, chat_id: &str) -> Option<String> {
+        let chat = self.remote.chat(chat_id).await;
+        let chat = chat.inspect_err(|error| log::warn!("the type of a meeting: {error}"));
+        chat.ok()?.online_meeting_info?.meeting_type
     }
 
     /// The apps that can become a tab of the chat.

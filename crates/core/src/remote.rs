@@ -973,6 +973,11 @@ pub trait Remote {
         Err(Error::Unsupported("apps of a chat"))
     }
 
+    /// Whether the chat gave the app this permission.
+    async fn app_has_permission(&self, _chat_id: &str, _app_id: &str, _name: &str) -> Result<bool> {
+        Err(Error::Unsupported("permissions of an app"))
+    }
+
     async fn remove_app(&self, _chat_id: &str, _app_id: &str) -> Result<()> {
         Err(Error::Unsupported("removing an app"))
     }
@@ -2704,6 +2709,12 @@ impl Remote for Graph {
     async fn installed_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
         Ok(CardActions::new(self.session())
             .installed_apps(chat_id)
+            .await?)
+    }
+
+    async fn app_has_permission(&self, chat_id: &str, app_id: &str, name: &str) -> Result<bool> {
+        Ok(CardActions::new(self.session())
+            .has_permission(chat_id, app_id, name)
             .await?)
     }
 

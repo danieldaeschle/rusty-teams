@@ -268,6 +268,13 @@ impl<T: CardTransport> CardActions<T> {
         parse_installed_apps(&self.read_apps(request, "chatentitlements").await?)
     }
 
+    /// Whether the chat gave the app this resource-specific permission.
+    pub async fn has_permission(&self, chat_id: &str, app_id: &str, name: &str) -> Result<bool> {
+        let request = Request::get(self.entitlements_url(chat_id));
+        let body = self.read_apps(request, "chatentitlements").await?;
+        Ok(permission_given(&body, app_id, name))
+    }
+
     /// Removes a bot's app from the chat, the way Teams web does when an agent is removed from
     /// the members list: a capture shows `DELETE .../apps/entitlements/{id}` with no body, where
     /// the id is the app's entry in the chat's entitlements. An agent without an app entitlement
@@ -621,6 +628,17 @@ pub fn parse_installed_apps(body: &Value) -> Result<Vec<ChatApp>> {
     apps.retain(|app| (listed.iter()).any(|id| id.eq_ignore_ascii_case(&app.app_id)));
     apps.sort_by_cached_key(|app| app.name.to_lowercase());
     Ok(apps)
+}
+
+fn permission_given(body: &Value, app_id: &str, name: &str) -> bool {
+    let entitlements = body["value"]["entitlements"].as_array();
+    let entry = entitlements.into_iter().flatten().find(|entry| {
+        (entry["id"].as_str()).is_some_and(|id| id.eq_ignore_ascii_case(app_id))
+            && (entry["state"].as_str()).is_some_and(|it| INSTALLED_IN_CHAT.contains(&it))
+    });
+    let given = entry
+        .and_then(|entry| entry["authorization"]["permissions"]["resourceSpecific"].as_array());
+    (given.into_iter().flatten()).any(|it| it["name"] == name && it["type"] == "Delegated")
 }
 
 /// The user's apps arrive keyed by app id instead of as a list.
@@ -1277,6 +1295,25 @@ mod tests {
         let found = parse_installed_apps(&body).unwrap();
         let names: Vec<_> = found.iter().map(|app| app.name.as_str()).collect();
         assert_eq!(names, ["Agenda", "polls"]);
+    }
+
+    #[test]
+    fn a_permission_counts_when_the_chat_gave_it_to_the_app() {
+        let name = "OnlineMeeting.ReadBasic.Chat";
+        let entry = |id: &str, state: &str, kind: &str| {
+            json!({"id": id, "state": state, "authorization": {"permissions": {
+                "resourceSpecific": [{"name": name, "type": kind}]}}})
+        };
+        let body = json!({"value": {"entitlements": [
+            entry("agenda", "Installed", "Delegated"),
+            entry("bot", "Installed", "Application"),
+            entry("offered", "PreConsented", "Delegated"),
+            {"id": "plain", "state": "Installed"},
+        ]}});
+        let given = |app_id| permission_given(&body, app_id, name);
+        assert!(given("AGENDA"));
+        assert!(!given("bot") && !given("offered") && !given("plain") && !given("other"));
+        assert!(!permission_given(&body, "agenda", "ChatMessage.Read.Chat"));
     }
 
     #[test]
