@@ -807,6 +807,26 @@ fn the_meeting_options_say_what_they_set(cx: &mut TestAppContext) {
     window.button("Who can bypass the lobby, ");
     let microphones = node(&mut window.visual, "Switch", "Allow mic for attendees");
     assert_eq!(microphones["toggled"], "True");
+
+    let first_presenters = "First set \"Who can present\" to \"Only me\"";
+    let waiting = "Attendees wait until";
+    let mut green_room = |presenters: &str, on: bool| {
+        window.change(|call| {
+            let options = call.options_dialog.as_mut().and_then(|d| d.draft.as_mut());
+            let options = options.expect("the options");
+            options.presenters = presenters.into();
+            options.green_room = Some(on);
+        });
+        let texts = read_texts(&mut window);
+        let says = |start: &str| texts.iter().any(|text| text.starts_with(start));
+        (says(first_presenters), says(waiting))
+    };
+    assert_eq!(green_room("Everyone", true), (true, false));
+    assert_eq!(green_room("OrganizerOnly", false), (false, false));
+    assert_eq!(green_room("SpecifiedPeople", true), (false, true));
+    let green_room = node(&mut window.visual, "Switch", "Enable Green room");
+    assert_eq!(green_room["toggled"], "True");
+    // Not while the green room is off limits: a switch cannot say that it is disabled.
     assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
 }
 

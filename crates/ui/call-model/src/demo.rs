@@ -1209,6 +1209,7 @@ pub fn demo_options() -> MeetingOptions {
         option("WhoCanAccessTranscriptAndRecording", serde_json::json!("Default")),
         option("YammerQNAEnabled", serde_json::json!(false)),
         option("AttendanceReportEnabled", serde_json::json!(true)),
+        option("StagingRoomEnabled", serde_json::json!(false)),
         option("IsGroupCopilotEnabled", serde_json::json!(false)),
         serde_json::json!({
             "name": "CoOrganizers",
