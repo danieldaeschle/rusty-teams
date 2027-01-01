@@ -1,17 +1,53 @@
 //! A thread of a channel that is read here is read in Teams too (`rcmetadata` of its root), and
 //! a reply sent from here moves the same markers, as Teams web does.
 
+use std::collections::HashMap;
+use std::sync::Mutex;
+
 use chatsvc::{ThreadReadMark, read_horizon};
 use chrono::Utc;
 use store::MessageRecord;
 
 use crate::engine::SyncEngine;
 use crate::error::Result;
-use crate::rc_sync::ReadingChannel;
 use crate::remote::Remote;
 
 /// How long the writes after a sent reply may take before the reply shows as sent.
 const MARKER_WRITES_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The threads whose marker is being written, with the newest reply read meanwhile.
+pub(crate) type ThreadReads = Mutex<HashMap<String, Option<i64>>>;
+
+struct WritingThread<'a> {
+    threads: &'a ThreadReads,
+    key: String,
+    done: bool,
+}
+
+impl WritingThread<'_> {
+    /// The newer reply to write next. Without one the thread is free again in the same step, so a
+    /// read that comes now starts its own write.
+    fn next(&mut self, written: i64) -> Option<i64> {
+        let mut threads = self.threads.lock().ok()?;
+        let wanted = threads.get_mut(&self.key)?.take();
+        let newer = wanted.filter(|newer| *newer > written);
+        if newer.is_none() {
+            threads.remove(&self.key);
+            self.done = true;
+        }
+        newer
+    }
+}
+
+impl Drop for WritingThread<'_> {
+    fn drop(&mut self) {
+        if !self.done
+            && let Ok(mut threads) = self.threads.lock()
+        {
+            threads.remove(&self.key);
+        }
+    }
+}
 
 impl<R: Remote> SyncEngine<R> {
     /// The thread is shown and its replies up to `newest_reply_id` were seen. Teams gets what its
@@ -28,27 +64,28 @@ impl<R: Remote> SyncEngine<R> {
         newest_reply_id: i64,
     ) -> Result<()> {
         let key = format!("{channel_id}\n{root_id}");
-        let Some(_writing) = ReadingChannel::start(&self.thread_reads_in_flight, &key) else {
-            if let Ok(mut wanted) = self.thread_reads_wanted.lock() {
-                let newest = wanted.entry(key).or_insert(newest_reply_id);
-                *newest = (*newest).max(newest_reply_id);
+        {
+            let Ok(mut writing) = self.thread_reads.lock() else {
+                return Ok(());
+            };
+            if let Some(wanted) = writing.get_mut(&key) {
+                *wanted = (*wanted).max(Some(newest_reply_id));
+                return Ok(());
             }
-            return Ok(());
+            writing.insert(key.clone(), None);
+        }
+        let mut writing = WritingThread {
+            threads: &self.thread_reads,
+            key,
+            done: false,
         };
         let mut newest_reply_id = newest_reply_id;
         loop {
-            let written = self
-                .write_thread_read(channel_id, root_id, newest_reply_id)
-                .await;
-            let wanted = self
-                .thread_reads_wanted
-                .lock()
-                .ok()
-                .and_then(|mut wanted| wanted.remove(&key));
-            written?;
-            match wanted {
-                Some(newer) if newer > newest_reply_id => newest_reply_id = newer,
-                _ => return Ok(()),
+            self.write_thread_read(channel_id, root_id, newest_reply_id)
+                .await?;
+            match writing.next(newest_reply_id) {
+                Some(newer) => newest_reply_id = newer,
+                None => return Ok(()),
             }
         }
     }
