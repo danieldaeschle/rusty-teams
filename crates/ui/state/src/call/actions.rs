@@ -8,8 +8,8 @@ use calling::camera::CameraStart;
 use calling::meeting::LiveMeeting;
 use calling::{
     AcceptMode, CallCommand, CallHandle, CallSpec, CallState, CallUpdate, Callee, CameraEffects,
-    DeviceChoice, EndReason, EngineEvent, MeetingTarget, MicSettings, MuteCommand, Reaction,
-    RingSignal, ShareKind, ShareSource, VideoKey,
+    DeviceChoice, EndReason, EngineEvent, MeetingTarget, MicSettings, MuteCommand, PresenterMode,
+    Reaction, RingSignal, ShareKind, ShareSource, VideoKey,
 };
 use gpui_kit::*;
 
@@ -692,8 +692,8 @@ impl AppState {
         if self.call_share_motion {
             self.send_call_command(CallCommand::SetShareMotion(true));
         }
-        if self.call_share_standout {
-            self.send_call_command(CallCommand::SetShareStandout(true));
+        if self.call_presenter_mode != PresenterMode::default() {
+            self.send_call_command(CallCommand::SetPresenterMode(self.call_presenter_mode));
         }
         if self.call_mic != MicSettings::default() {
             self.send_call_command(CallCommand::SetMicSettings(self.call_mic));

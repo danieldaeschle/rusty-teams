@@ -640,7 +640,7 @@ pub struct AppState {
     app_bar_save_pending: Option<(String, Vec<String>)>,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
-    pub call_share_standout: bool,
+    pub call_presenter_mode: calling::PresenterMode,
     pub call_report_enabled: bool,
     pub call_report_dir: std::path::PathBuf,
     /// Call reports a quit may still have to write.
@@ -1240,7 +1240,7 @@ impl AppState {
             app_bar_auto_collapse,
             demo_chat_desktop: HashMap::new(),
             call_share_motion: false,
-            call_share_standout: false,
+            call_presenter_mode: Default::default(),
             call_report_enabled: true,
             call_report_dir: crate::call::actions::default_report_directory(),
             call_reports: Vec::new(),
@@ -1313,8 +1313,7 @@ impl AppState {
         state.call_share_sound = crate::call::load_share_sound(&state.store);
         state.call_share_motion =
             crate::call::load_flag(&state.store, crate::call::SHARE_MOTION_META_KEY);
-        state.call_share_standout =
-            crate::call::load_flag(&state.store, crate::call::SHARE_STANDOUT_META_KEY);
+        state.call_presenter_mode = crate::call::load_presenter_mode(&state.store);
         state.call_report_enabled = crate::call::load_report_enabled(&state.store);
         state.call_view = crate::call::ViewSettings::load(&state.store);
         state.call_background = crate::call::load_background(&state.store);

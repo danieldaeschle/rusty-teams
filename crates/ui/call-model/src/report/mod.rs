@@ -335,7 +335,7 @@ fn describe(command: &CallCommand) -> Option<(&'static str, String)> {
         PauseShare(on) => ("share", (if *on { "pause" } else { "resume" }).to_owned()),
         SetShareSound(on) => ("share", format!("sound {}", on_off(*on))),
         SetShareMotion(on) => ("share", format!("motion {}", on_off(*on))),
-        SetShareStandout(on) => ("share", format!("standout {}", on_off(*on))),
+        SetPresenterMode(mode) => ("share", format!("presenter mode {}", mode.name())),
         HoldForSwitch => ("hold", "hold for meeting switch".to_owned()),
         Hold(on) => ("hold", (if *on { "hold" } else { "resume" }).to_owned()),
         Transfer { target, replaces } => {
