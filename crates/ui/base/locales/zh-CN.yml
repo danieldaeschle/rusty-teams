@@ -931,6 +931,7 @@ calls:
     room_invite_failed: "无法将 %{room} 添加到会议"
     spotlight_failed: 无法聚焦此人
     stop_spotlight_failed: 无法停止聚焦
+    manage_rooms_failed: "无法接管分组讨论室"
     meeting_timer_failed: "无法更新会议计时器"
     listen_to_failed: "无法切换解释语言"
     no_chat: "尚未与此人聊天"
@@ -997,6 +998,11 @@ calls:
     whiteboard: "Microsoft Whiteboard"
     whiteboard_detail: "在白板上协同工作。"
   breakout:
+    assign_managers: "分配演示者管理会议室"
+    no_presenters: "这里没有其他演示者。只有演示者可以管理会议室。"
+    manage: "管理会议室"
+    in_control: "%{name} 正在管理会议室。"
+    one_at_a_time: "一次只能由一个人管理会议室。"
     action_failed: "操作未成功。"
     add: "添加会议室"
     announce: "宣布"

@@ -931,6 +931,7 @@ calls:
     room_invite_failed: "Impossibile aggiungere %{room} alla riunione"
     spotlight_failed: Impossibile mettere in evidenza questa persona
     stop_spotlight_failed: Impossibile interrompere la messa in evidenza
+    manage_rooms_failed: "Impossibile assumere la gestione delle stanze"
     meeting_timer_failed: "Impossibile aggiornare il timer della riunione"
     listen_to_failed: "Non è stato possibile cambiare la lingua di interpretazione"
     no_chat: Ancora nessuna chat con questa persona
@@ -997,6 +998,11 @@ calls:
     whiteboard: "Microsoft Whiteboard"
     whiteboard_detail: "Lavora insieme su una lavagna."
   breakout:
+    assign_managers: "Assegna relatori per gestire le stanze"
+    no_presenters: "Nessun altro qui è relatore. Solo i relatori possono gestire le stanze."
+    manage: "Gestisci stanze"
+    in_control: "%{name} sta gestendo le stanze."
+    one_at_a_time: "Solo una persona alla volta può gestire le stanze."
     action_failed: "Operazione non riuscita."
     add: "Aggiungi gruppo di lavoro"
     announce: "Fai un annuncio"

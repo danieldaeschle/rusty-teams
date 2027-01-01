@@ -931,6 +931,7 @@ calls:
     room_invite_failed: "Could not add %{room} to the meeting"
     spotlight_failed: Could not spotlight that person
     stop_spotlight_failed: Could not stop the spotlight
+    manage_rooms_failed: "Could not take over the breakout rooms"
     meeting_timer_failed: "Could not update the meeting timer"
     listen_to_failed: "Couldn't switch interpretation language"
     no_chat: "No chat with this person yet"
@@ -997,6 +998,11 @@ calls:
     whiteboard: "Microsoft Whiteboard"
     whiteboard_detail: "Work together on a whiteboard."
   breakout:
+    assign_managers: "Assign presenters to manage rooms"
+    no_presenters: "Nobody else here is a presenter. Only presenters can manage rooms."
+    manage: "Manage rooms"
+    in_control: "%{name} is managing the rooms now."
+    one_at_a_time: "Only one person can manage the rooms at a time."
     action_failed: "That did not work."
     add: "Add room"
     announce: "Make an announcement"

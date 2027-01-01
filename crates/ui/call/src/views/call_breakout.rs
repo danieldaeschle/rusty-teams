@@ -1,4 +1,4 @@
-//! The breakout rooms panel of the organizer: create, fill, open and close the rooms.
+//! The breakout rooms panel of the organizer and the managers of the rooms: create, fill, open and close the rooms.
 
 use app_call_model::breakout_board::{assignable, random_groups};
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_heading, read_text};
@@ -9,6 +9,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
@@ -26,6 +27,7 @@ use super::camera_menu::MENU_WIDTH;
 use super::scroll_edge::with_top_edge;
 use super::widgets::icon;
 use crate::app_state::AppState;
+use crate::call::TileState;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 
@@ -52,6 +54,8 @@ pub struct BreakoutPanel {
     page: Page,
     count: usize,
     automatic: bool,
+    /// Whether the settings page offers the presenters who can manage the rooms.
+    with_managers: bool,
     text: Entity<InputState>,
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -139,7 +143,7 @@ impl BreakoutPanel {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = vec![
-            cx.observe(&app, |_, _, cx| cx.notify()),
+            cx.observe(&app, |this, _, cx| this.follow_control(cx)),
             cx.subscribe_in(
                 &text,
                 window,
@@ -155,9 +159,27 @@ impl BreakoutPanel {
             page: Page::Rooms,
             count: FIRST_COUNT,
             automatic: true,
+            with_managers: false,
             text,
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// A page that was open before somebody else took over shows their rooms wrong.
+    fn follow_control(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let state = self.app.read(cx);
+        let Some(call) = state.call.as_ref() else {
+            return;
+        };
+        let controls = call.model.controls_rooms();
+        let board = &call.model.breakout_board;
+        if !controls || board.outdated {
+            self.page = Page::Rooms;
+        }
+        if controls && board.outdated && board.running.is_none() {
+            self.request(RoomsRequest::Load, cx);
         }
     }
 
@@ -172,6 +194,9 @@ impl BreakoutPanel {
                 input.set_value(start, window, cx);
                 input.focus(window, cx);
             });
+        }
+        if let Page::Settings(settings) = &page {
+            self.with_managers = !settings.managers().is_empty();
         }
         self.page = page;
         cx.notify();
@@ -423,8 +448,10 @@ impl BreakoutPanel {
                 popup
             });
         let saved = settings.clone();
+        let managers = self.managers_section(settings, cx);
         page_body()
             .child(heading(tr("calls.breakout.settings")))
+            .children(managers)
             .child(toggle(
                 "rooms-choose-own",
                 "calls.breakout.choose_own",
@@ -472,6 +499,93 @@ impl BreakoutPanel {
             .into_any_element()
     }
 
+    /// Only the organizer chooses who else manages the rooms.
+    fn managers_section(&self, settings: &RoomSettings, cx: &Context<Self>) -> Option<Div> {
+        let call = self.app.read(cx).call.as_ref()?;
+        if !call.model.organizes_meeting() {
+            return None;
+        }
+        let managers = settings.managers();
+        let label = tr("calls.breakout.assign_managers");
+        let section = v_flex().w_full().gap(px(8.)).child(
+            h_flex()
+                .w_full()
+                .gap(px(12.))
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(theme::text_label())
+                        .child(label.clone()),
+                )
+                .child(
+                    Switch::new("rooms-managers")
+                        .checked(self.with_managers)
+                        .accessibility_label(label)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.with_managers = *checked;
+                            if let (false, Page::Settings(settings)) = (*checked, &mut this.page) {
+                                settings.clear_managers();
+                            }
+                            cx.notify();
+                        })),
+                ),
+        );
+        if !self.with_managers {
+            return Some(section);
+        }
+        let choices = call.model.manager_choices(&managers);
+        if choices.is_empty() {
+            return Some(section.child(muted(tr("calls.breakout.no_presenters"))));
+        }
+        let boxes = choices.into_iter().map(|(person, name)| {
+            let name = name.unwrap_or_else(|| tr("calls.model.someone"));
+            let manages = managers.iter().any(|manager| manager.mri == person.mri);
+            let tag = format!("rooms-manager-{}", person.mri);
+            div()
+                .debug_selector({
+                    let tag = tag.clone();
+                    move || tag
+                })
+                .child(
+                    Checkbox::new(SharedString::from(tag))
+                        .label(name)
+                        .checked(manages)
+                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                            if let Page::Settings(settings) = &mut this.page {
+                                settings.set_manager(&person, *checked);
+                            }
+                            cx.notify();
+                        })),
+                )
+        });
+        Some(section.children(boxes))
+    }
+
+    /// Shown while somebody else controls the rooms, and to a manager before they take over.
+    fn control_page(&self, controller: Option<String>, cx: &Context<Self>) -> AnyElement {
+        page_body()
+            .children(
+                controller
+                    .map(|name| heading(tr_with("calls.breakout.in_control", &[("name", &name)]))),
+            )
+            .child(muted(tr("calls.breakout.one_at_a_time")))
+            .child(
+                Button::new("rooms-manage")
+                    .label(tr("calls.breakout.manage"))
+                    .primary()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.page = Page::Rooms;
+                        this.app
+                            .update(cx, |state, cx| state.control_breakout_rooms(cx));
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
     fn rooms_page(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let app = self.app.clone();
         let state = app.read(cx);
@@ -488,6 +602,9 @@ impl BreakoutPanel {
             .map(|room| room.target.clone())
             .collect();
         let name_of = |mri: &str| {
+            if call.model.own_mri.as_deref() == Some(mri) {
+                return tr("common.you");
+            }
             let tile = call.model.tiles.iter().find(|tile| tile.mri == mri);
             tile.map_or_else(|| tr("calls.model.someone"), |tile| tile.name.clone())
         };
@@ -501,10 +618,14 @@ impl BreakoutPanel {
             .map(|(person, name)| self.person_row(state, person, name, None, cx))
             .collect();
         let everybody: Vec<RoomPerson> = people.iter().map(|(person, _)| person.clone()).collect();
-        let shuffled = board.shuffled(everybody);
+        let shuffled = board.shuffled(everybody, |mri| {
+            let mut tiles = call.model.tiles.iter();
+            call.model.own_mri.as_deref() == Some(mri)
+                || tiles.any(|tile| tile.mri == mri && tile.state == TileState::Present)
+        });
         let next_name = room_names(loaded.rooms.len() + 1..=loaded.rooms.len() + 1).remove(0);
         let full = loaded.rooms.len() >= MOST_ROOMS;
-        let more = self.more_button(loaded.settings.clone(), any_open, cx);
+        let more = self.more_button(loaded.settings.clone(), any_open, busy, cx);
         let rooms: Vec<AnyElement> = loaded
             .rooms
             .iter()
@@ -630,10 +751,12 @@ impl BreakoutPanel {
         &self,
         settings: RoomSettings,
         any_open: bool,
+        busy: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let panel = cx.entity();
         Button::new("rooms-menu")
+            .disabled(busy)
             .icon(IconName::Ellipsis)
             .ghost()
             .small()
@@ -875,11 +998,25 @@ impl Render for BreakoutPanel {
                     creating,
                 )
             });
+        let waiting = model.filter(|model| !model.controls_rooms()).map(|model| {
+            let controller = model.breakout_board.controller.as_ref();
+            controller.map(|mri| {
+                let tile = model.tiles.iter().find(|tile| tile.mri == *mri);
+                tile.map_or_else(|| tr("calls.model.someone"), |tile| tile.name.clone())
+            })
+        });
         let content = match self.page.clone() {
+            _ if waiting.is_some() => self.control_page(waiting.flatten(), cx),
             _ if creating => page_body()
                 .child(muted(tr("calls.breakout.creating")))
                 .into_any_element(),
-            Page::Settings(settings) => self.settings_page(&settings, cx),
+            Page::Settings(settings) => div()
+                .id("call-breakout-settings")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .child(self.settings_page(&settings, cx))
+                .into_any_element(),
             Page::Rename(_) => self.text_page(tr("calls.breakout.rename"), tr("common.save"), cx),
             Page::Announce => self.text_page(tr("calls.breakout.announce"), tr("common.send"), cx),
             Page::Delete(room) => self.delete_page(

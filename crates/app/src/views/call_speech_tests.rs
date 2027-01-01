@@ -9,8 +9,8 @@ use app_call_model::demo::{demo_options, demo_rooms};
 use calling::captions::{CaptionEntry, CaptionIdSource, CaptionState};
 use calling::together::{Seat, Seats, TOGETHER_BOT_MRI, TOGETHER_PANORAMA};
 use calling::{
-    CallCommand, CallUpdate, MeetingCapability, MeetingRole, RaisedHand, Replacement, RosterEntry,
-    VideoKey, VideoPicture,
+    CallCommand, CallUpdate, MeetingCapability, MeetingRole, RaisedHand, Replacement, RoomsRequest,
+    RosterEntry, VideoKey, VideoPicture,
 };
 use gpui_kit::{
     AccessibleAction, AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point,
@@ -482,6 +482,184 @@ fn the_breakout_rooms_are_read_and_set_up_by_a_press(cx: &mut TestAppContext) {
     window.click("Rooms settings");
     assert!(!nodes(&mut window.visual, "Switch", "").is_empty());
     assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
+}
+
+#[gpui_kit::test]
+fn the_organizer_chooses_managers_and_takes_the_rooms_back(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, organized_meeting(), 1700.);
+    let app = window.app.clone();
+    let roster = |controller: Option<&str>| {
+        let role = |mri: &str, name: &str, role| RosterEntry {
+            organizer: role == MeetingRole::Organizer,
+            role: Some(role),
+            manages_rooms: (controller == Some(mri)).then(|| RaisedHand {
+                state_id: "rooms".into(),
+                rank: 1,
+            }),
+            ..person(mri, name)
+        };
+        CallUpdate::Roster(vec![
+            role(ME, "Me", MeetingRole::Organizer),
+            role("8:orgid:mara", "Mara Lindqvist", MeetingRole::Presenter),
+            role("8:orgid:jonas", "Jonas Ortega", MeetingRole::Attendee),
+        ])
+    };
+    window.apply(roster(None));
+    window
+        .visual
+        .update(|gpui_window, cx| toggle_breakout_panel(&app, gpui_window, cx));
+    window.answer_rooms();
+    window.click("Create rooms");
+    window.answer_rooms();
+
+    window.click("More, Breakout rooms");
+    window.click("Rooms settings");
+    assert!(nodes(&mut window.visual, "CheckBox", "").is_empty());
+    press(
+        &mut window.visual,
+        "Assign presenters to manage rooms",
+        AccessibleAction::Click,
+    );
+    assert_eq!(nodes(&mut window.visual, "CheckBox", "").len(), 1);
+    assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
+    // The tile of the person has the same name, so this one is pressed by its place.
+    let mara = window.visual.debug_bounds("rooms-manager-8:orgid:mara");
+    (window.visual).simulate_click(mara.expect("a presenter").center(), Modifiers::default());
+    collect(&mut window.visual, None);
+    window.commands();
+    window.click("Save");
+    let saved = window
+        .commands()
+        .into_iter()
+        .find_map(|command| match command {
+            CallCommand::BreakoutRooms(RoomsRequest::SaveSettings(settings)) => {
+                Some(settings.managers())
+            }
+            _ => None,
+        });
+    let saved = saved.expect("the settings are sent");
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].mri, "8:orgid:mara");
+    window.answer_rooms();
+    let mut known = None;
+    window.change(|call| known = call.model.breakout_board.loaded.clone());
+    let known = known.expect("the rooms");
+
+    window.apply(roster(Some("8:orgid:mara")));
+    let texts = read_texts(&mut window);
+    assert!(
+        nodes(&mut window.visual, "Button", "Open Rooms").is_empty(),
+        "{texts:?}"
+    );
+    window.click("Manage rooms");
+    assert!(matches!(
+        window.commands()[..],
+        [CallCommand::ManageBreakoutRooms]
+    ));
+    let reads_again = |window: &mut CallWindow| {
+        assert!(nodes(&mut window.visual, "Button", "Open Rooms").is_empty());
+        assert!(matches!(
+            window.commands()[..],
+            [CallCommand::BreakoutRooms(RoomsRequest::Load)]
+        ));
+        window.change(|call| {
+            let rooms = known.clone();
+            call.model.apply(CallUpdate::BreakoutRooms(Ok(rooms)));
+        });
+        window.button("Open Rooms");
+    };
+    window.apply(roster(Some(ME)));
+    reads_again(&mut window);
+
+    // The manager takes over while the settings are open, and leaves.
+    window.click("More, Breakout rooms");
+    window.click("Rooms settings");
+    window.apply(roster(Some("8:orgid:mara")));
+    window.button("Manage rooms");
+    window.apply(roster(None));
+    reads_again(&mut window);
+
+    window.click("More, Breakout rooms");
+    window.click("Rooms settings");
+    window.click("Assign presenters to manage rooms");
+    window.click("Save");
+    assert!(matches!(
+        &window.commands()[..],
+        [CallCommand::BreakoutRooms(RoomsRequest::SaveSettings(settings))]
+            if settings.managers().is_empty()
+    ));
+    window.answer_rooms();
+
+    // The state of the one before can still be in the roster.
+    window.change(|call| {
+        let entries = [(ME, 1), ("8:orgid:mara", 2)].map(|(mri, rank)| RosterEntry {
+            manages_rooms: Some(RaisedHand {
+                state_id: "rooms".into(),
+                rank,
+            }),
+            ..person(mri, mri)
+        });
+        call.model.apply(CallUpdate::Roster(entries.into()));
+        let controller = call.model.breakout_board.controller.as_deref();
+        assert_eq!(controller, Some("8:orgid:mara"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_manager_takes_over_before_they_change_rooms(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut call = organized_meeting();
+    call.model.can_end_meeting = false;
+    let mut window = CallWindow::open(cx, call, 1700.);
+    let app = window.app.clone();
+    let me = |controls: bool| {
+        CallUpdate::Roster(vec![
+            RosterEntry {
+                role: Some(MeetingRole::Presenter),
+                manages_rooms: controls.then(|| RaisedHand {
+                    state_id: "rooms".into(),
+                    rank: 1,
+                }),
+                ..person(ME, "Me")
+            },
+            person("8:orgid:jonas", "Jonas Ortega"),
+        ])
+    };
+    window.apply(me(false));
+    let may_manage = |window: &mut CallWindow| {
+        let app = window.app.clone();
+        window
+            .visual
+            .update(|_, cx| app.read(cx).can_manage_breakout_rooms())
+    };
+    assert!(!may_manage(&mut window));
+    window.apply(CallUpdate::BreakoutManagers(vec![ME.into()]));
+    assert!(may_manage(&mut window));
+    window
+        .visual
+        .update(|gpui_window, cx| toggle_breakout_panel(&app, gpui_window, cx));
+    window.answer_rooms();
+    window.visual.update(|_, cx| {
+        app.update(cx, |state, cx| {
+            state.request_breakout_rooms(RoomsRequest::DeleteAll, cx)
+        })
+    });
+    assert!(
+        !window
+            .commands()
+            .iter()
+            .any(|command| matches!(command, CallCommand::BreakoutRooms(RoomsRequest::DeleteAll)))
+    );
+    window.button("Manage rooms");
+    window.apply(me(true));
+    window.answer_rooms();
+    window.click("Create rooms");
+    window.answer_rooms();
+    window.click("More, Breakout rooms");
+    window.click("Rooms settings");
+    assert!(!nodes(&mut window.visual, "Switch", "").is_empty());
+    assert!(nodes(&mut window.visual, "Switch", "Assign presenters").is_empty());
 }
 
 #[gpui_kit::test]
