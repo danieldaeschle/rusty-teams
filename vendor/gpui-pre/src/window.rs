@@ -1234,6 +1234,7 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
+    key_is_held: bool,
     touch_gestures: TouchGestureRecognizer,
     pub(crate) wheel_glides: WheelGlides,
     touch_prediction_enabled: bool,
@@ -2142,6 +2143,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            key_is_held: false,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -3323,6 +3325,12 @@ impl Window {
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
         self.last_input_modality == InputModality::Keyboard
+    }
+
+    /// Whether the last key event was the repeat of a key that is held. An action has no other
+    /// way to know that its key did not go down just now.
+    pub fn key_is_held(&self) -> bool {
+        self.key_is_held
     }
 
     pub(crate) fn last_input_was_touch(&self) -> bool {
@@ -5581,6 +5589,7 @@ impl Window {
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
+        self.key_is_held = matches!(&event, PlatformInput::KeyDown(key) if key.is_held);
         if self.last_input_modality != old_modality {
             self.refresh();
         }

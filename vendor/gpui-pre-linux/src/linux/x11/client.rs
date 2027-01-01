@@ -229,6 +229,7 @@ pub struct X11ClientState {
     pub(crate) pre_edit_text: Option<String>,
     pub(crate) composing: bool,
     pub(crate) pre_key_char_down: Option<Keystroke>,
+    pub(crate) keys: Keys,
     pub(crate) cursor_handle: cursor::Handle,
     pub(crate) cursor_styles: HashMap<xproto::Window, CursorStyle>,
     pub(crate) cursor_cache: HashMap<CursorStyle, Option<xproto::Cursor>>,
@@ -575,6 +576,7 @@ impl X11Connection {
                 compose_state,
                 pre_edit_text: None,
                 pre_key_char_down: None,
+                keys: Keys::default(),
                 composing: false,
 
                 cursor_handle,
@@ -782,6 +784,7 @@ impl X11Client {
 
             for event in events.into_iter() {
                 let mut state = self.0.borrow_mut();
+                state.keys.follow(&event);
                 if !state.has_xim() {
                     drop(state);
                     self.handle_event(event);
@@ -1193,6 +1196,7 @@ impl X11Client {
                 let modifiers = modifiers_from_state(event.state);
                 state.modifiers = modifiers;
                 state.pre_key_char_down.take();
+                let is_held = state.keys.is_repeating(event.detail);
                 let key_event_state = xkb_state_for_key_event(&state.xkb, event.state);
 
                 let keystroke = {
@@ -1246,7 +1250,7 @@ impl X11Client {
                 drop(state);
                 window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
                     keystroke,
-                    is_held: false,
+                    is_held,
                     prefer_character_input: false,
                 }));
             }
@@ -2938,9 +2942,90 @@ fn xkb_state_for_key_event(xkb: &xkbc::State, event_state: xproto::KeyButMask) -
     key_event_state
 }
 
+/// The keys that are down, and which of them have repeated since. One bit for every key, the lowest
+/// key code first, as the X server sends them.
+#[derive(Default)]
+pub(crate) struct Keys {
+    down: [u8; 32],
+    repeating: [u8; 32],
+}
+
+impl Keys {
+    /// Runs for every event before the input method, which can keep a key press for itself.
+    fn follow(&mut self, event: &Event) {
+        match event {
+            Event::KeyPress(key) => self.press(key.detail),
+            Event::KeyRelease(key) => self.release(key.detail),
+            // Comes right after the focus: a key can go down or up while another program has it.
+            Event::KeymapNotify(keymap) => self.read(&keymap.keys),
+            _ => {}
+        }
+    }
+
+    fn press(&mut self, key: xproto::Keycode) {
+        let (byte, bit) = Self::place(key);
+        self.repeating[byte] |= self.down[byte] & bit;
+        self.down[byte] |= bit;
+    }
+
+    fn release(&mut self, key: xproto::Keycode) {
+        let (byte, bit) = Self::place(key);
+        self.repeating[byte] &= !bit;
+        self.down[byte] &= !bit;
+    }
+
+    /// The server leaves out the first byte: no key has those codes.
+    fn read(&mut self, keymap: &[u8; 31]) {
+        self.down[1..].copy_from_slice(keymap);
+        for (repeating, down) in self.repeating.iter_mut().zip(self.down) {
+            *repeating &= down;
+        }
+    }
+
+    fn is_repeating(&self, key: xproto::Keycode) -> bool {
+        let (byte, bit) = Self::place(key);
+        self.repeating[byte] & bit != 0
+    }
+
+    fn place(key: xproto::Keycode) -> (usize, u8) {
+        (usize::from(key / 8), 1 << (key % 8))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ENTER: xproto::Keycode = 36;
+    const SHIFT: xproto::Keycode = 50;
+
+    #[test]
+    fn a_key_repeats_until_it_comes_up() {
+        let mut keys = Keys::default();
+        keys.press(ENTER);
+        assert!(!keys.is_repeating(ENTER));
+        keys.press(ENTER);
+        assert!(keys.is_repeating(ENTER));
+        keys.press(SHIFT);
+        assert!(keys.is_repeating(ENTER) && !keys.is_repeating(SHIFT));
+        keys.release(SHIFT);
+        keys.release(ENTER);
+        keys.press(ENTER);
+        assert!(!keys.is_repeating(ENTER));
+    }
+
+    #[test]
+    fn the_keys_are_read_when_the_window_gets_the_focus() {
+        let mut enter_is_down = [0; 31];
+        enter_is_down[3] = 0b0001_0000;
+        let mut keys = Keys::default();
+        keys.read(&enter_is_down);
+        keys.press(ENTER);
+        assert!(keys.is_repeating(ENTER));
+        keys.read(&[0; 31]);
+        keys.press(ENTER);
+        assert!(!keys.is_repeating(ENTER));
+    }
 
     fn test_keymap(layouts: &str) -> xkbc::Keymap {
         test_keymap_with_variant(layouts, "")

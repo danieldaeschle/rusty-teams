@@ -107,10 +107,11 @@ impl ForwardDialog {
         &mut self,
         _: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event, InputEvent::PressEnter { .. }) {
+        // Enter can still be held from picking the chat.
+        if matches!(event, InputEvent::PressEnter { .. }) && !window.key_is_held() {
             self.send(cx);
         }
     }
