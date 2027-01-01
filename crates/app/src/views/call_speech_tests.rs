@@ -485,6 +485,70 @@ fn the_breakout_rooms_are_read_and_set_up_by_a_press(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_app_on_offer_asks_before_the_meeting_gets_it(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    cx.executor().allow_parking();
+    let mut call = organized_meeting();
+    call.model.meeting_chat = Some("demo-chat-meeting-standup".into());
+    let mut window = CallWindow::open(cx, call, 1700.);
+    let app = window.app.clone();
+    window.visual.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        app.update(cx, |state, _| {
+            state.web_pages = Some(state::app_state::WebViewProfile {
+                user_data_folder: Default::default(),
+                os_sso: false,
+            })
+        })
+    });
+    window.click("Apps");
+    let names = |window: &mut CallWindow| {
+        let top = |tag: &'static str, window: &mut CallWindow| {
+            window.visual.debug_bounds(tag).map(|tile| tile.top())
+        };
+        let mine = top("call-apps/demo-app-offer-0", window);
+        (top("call-apps/demo-app-polls", window), mine)
+    };
+    assert!(matches!(names(&mut window), (Some(polls), Some(mine)) if polls == mine));
+    node(&mut window.visual, "Heading", "Recent");
+    node(&mut window.visual, "Heading", "Optimized for meetings");
+
+    window.click("Retro board");
+    collect(&mut window.visual, None);
+    assert!(nodes(&mut window.visual, "Button", "Workshop timer").is_empty());
+    assert_eq!(nodes(&mut window.visual, "Button", "Add").len(), 1);
+
+    let opened = window.visual.update(|_, cx| {
+        app.update(cx, |state, cx| {
+            let found = state.meeting_apps.offers[1].found.clone();
+            let setup = app_base::task_dialog::sdk::TabSetup {
+                name: Some("Retro 12".into()),
+                entity_id: None,
+                content_url: "https://example.com/retro".into(),
+                website_url: None,
+                remove_url: None,
+            };
+            state.add_meeting_app_tab("demo-chat-meeting-standup", &found, setup, cx);
+            (state.meeting_apps.open.as_ref()).map(|open| open.app.name.clone())
+        })
+    });
+    assert_eq!(opened.as_deref(), Some("Retro 12"));
+
+    let stays_open = window.visual.update(|_, cx| {
+        app.update(cx, |state, cx| {
+            let open = state.meeting_apps.open.as_ref().expect("an open app");
+            let (id, mut listed) = (open.id, open.app.clone());
+            listed.id = "tab-of-the-chat".into();
+            listed.app.short_description = None;
+            state.meeting_apps.found.push(listed);
+            state.open_meeting_app("tab-of-the-chat", cx);
+            (state.meeting_apps.open.as_ref()).is_some_and(|open| open.id == id)
+        })
+    });
+    assert!(stays_open);
+}
+
+#[gpui_kit::test]
 fn an_app_of_the_meeting_opens_beside_the_stage(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let mut call = organized_meeting();

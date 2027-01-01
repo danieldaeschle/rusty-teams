@@ -18,7 +18,10 @@ use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::*;
 use state::app_page::HostedPage;
 use state::call::board::BoardPage;
-use state::call::meeting_apps::MeetingApp;
+use state::call::meeting_apps::{MeetingApp, MeetingApps, OfferedApp};
+use state::tab_apps::{ChatApp, TabApp};
+
+use app_conversation::views::tab_app_dialog::{TabPlace, open_setup};
 
 use super::call_toolbar::{tool_face, tool_trigger};
 use super::call_view::side_panel;
@@ -36,6 +39,9 @@ const COLUMNS: usize = 3;
 const TILE_WIDTH: f32 = 100.;
 const TILE_HEIGHT: f32 = 92.;
 const TILE_ICON: f32 = 36.;
+/// An organization can offer hundreds of apps: more rows follow when the list is scrolled.
+const OFFERS_AT_ONCE: usize = 30;
+const GROWS_BEFORE_END: f32 = 300.;
 
 #[derive(IntoElement)]
 pub struct AppsButton {
@@ -51,6 +57,8 @@ impl RenderOnce for AppsButton {
         window.use_keyed_state("call-apps-flyout", cx, |_, _| AppsFlyout {
             app: self.app,
             search: None,
+            scroll: ScrollHandle::new(),
+            offers_shown: OFFERS_AT_ONCE,
         })
     }
 }
@@ -59,11 +67,72 @@ struct AppsFlyout {
     app: Entity<AppState>,
     /// The field is there while the flyout is open.
     search: Option<(Entity<InputState>, Subscription)>,
+    scroll: ScrollHandle,
+    offers_shown: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Entry<'a> {
+    Ready(&'a MeetingApp),
+    /// It asks first what it shows.
+    SetUp(&'a TabApp),
+}
+
+impl Entry<'_> {
+    fn app(&self) -> &ChatApp {
+        match self {
+            Entry::Ready(app) => &app.app,
+            Entry::SetUp(found) => &found.app,
+        }
+    }
+
+    fn id(&self) -> &str {
+        match self {
+            Entry::Ready(app) => &app.id,
+            Entry::SetUp(found) => &found.app.app_id,
+        }
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Entry::Ready(app) => &app.name,
+            Entry::SetUp(found) => &found.app.name,
+        }
+    }
+}
+
+/// As in Teams: the apps of the meeting and the user's own come first, then the other offers.
+fn sections<'a>(apps: &'a MeetingApps, typed: &str) -> (Vec<Entry<'a>>, Vec<Entry<'a>>) {
+    let matches = |entry: &Entry| entry.name().to_lowercase().contains(typed);
+    let in_chat: Vec<Entry> = (apps.found.iter().map(Entry::Ready))
+        .chain(apps.to_set_up.iter().map(Entry::SetUp))
+        .collect();
+    let is_in_chat = |app: &ChatApp| {
+        let mut known = in_chat.iter().map(|entry| &entry.app().app_id);
+        known.any(|id| id.eq_ignore_ascii_case(&app.app_id))
+    };
+    let offers = (apps.offers.iter()).filter(|offer| !is_in_chat(&offer.found.app));
+    let (mine, others): (Vec<_>, Vec<_>) = offers.partition(|offer| offer.is_mine);
+    let entry = |offer: &'a OfferedApp| Entry::SetUp(&offer.found);
+    let others = others.into_iter().map(entry).filter(matches).collect();
+    let mine = mine.into_iter().map(entry);
+    let first = in_chat
+        .iter()
+        .copied()
+        .chain(mine)
+        .filter(matches)
+        .collect();
+    (first, others)
 }
 
 impl AppsFlyout {
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.app).update(cx, |state, cx| state.refresh_meeting_apps(cx));
+        (self.app).update(cx, |state, cx| {
+            state.refresh_meeting_apps(cx);
+            state.load_meeting_offers(cx);
+        });
+        self.scroll = ScrollHandle::new();
+        self.offers_shown = OFFERS_AT_ONCE;
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("rail.search_apps")));
         let typed = cx.observe(&search, |_, _, cx| cx.notify());
         search.update(cx, |search, cx| search.focus(window, cx));
@@ -81,36 +150,70 @@ impl AppsFlyout {
         (self.app).update(cx, |state, cx| state.open_meeting_app(id, cx));
     }
 
+    fn set_up(&mut self, found: TabApp, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(cx);
+        let Some(chat_id) = self.app.read(cx).meeting_to_add_apps_to() else {
+            return;
+        };
+        let app = self.app.clone();
+        window.defer(cx, move |window, cx| {
+            open_setup(app, chat_id, found, TabPlace::Meeting, window, cx)
+        });
+    }
+
+    fn grow_near_the_end(&mut self) {
+        let left = self.scroll.max_offset().y + self.scroll.offset().y;
+        if self.scroll.offset().y < px(0.) && left < px(GROWS_BEFORE_END) {
+            self.offers_shown += OFFERS_AT_ONCE;
+        }
+    }
+
     fn panel(&self, this: &Entity<Self>, cx: &App) -> AnyElement {
         let state = self.app.read(cx);
         let search = self.search.as_ref().map(|(search, _)| search);
         let typed = search.map(|search| search.read(cx).value().trim().to_lowercase());
         let typed = typed.unwrap_or_default();
-        let apps: Vec<&MeetingApp> = (state.meeting_apps.found.iter())
-            .filter(|app| app.name.to_lowercase().contains(&typed))
-            .collect();
+        let (first, others) = sections(&state.meeting_apps, &typed);
+        let apps = &state.meeting_apps;
+        let is_empty = first.is_empty() && others.is_empty();
+        let loading = apps.loading_offers || (apps.loading && is_empty);
+        let has_sections = !first.is_empty() && !others.is_empty();
+        let rows = |entries: &[Entry]| {
+            let rows = entries.chunks(COLUMNS).map(|row| {
+                let tiles = row.iter().map(|entry| tile(this, state, *entry));
+                h_flex().gap(px(4.)).children(tiles)
+            });
+            v_flex().flex_none().gap(px(4.)).children(rows)
+        };
+        let others_shown = &others[..others.len().min(self.offers_shown)];
         let list = v_flex()
             .id("call-apps-list")
             .max_h(px(LIST_MAX_HEIGHT))
-            .overflow_y_scrollbar()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .px(px(PADDING))
             .gap(px(4.));
-        let list = if !apps.is_empty() {
-            list.children(apps.chunks(COLUMNS).map(|row| {
-                let tiles = row.iter().map(|app| tile(this, state, app));
-                h_flex().gap(px(4.)).children(tiles)
-            }))
-        } else if state.meeting_apps.loading {
-            list.child(h_flex().py(px(24.)).justify_center().child(spinner(28.)))
-        } else {
-            list.child(
-                read_text("call-apps-none", tr("rail.no_apps"))
-                    .py(px(24.))
-                    .text_center()
-                    .text_size(theme::text_label())
-                    .text_color(theme::text_muted()),
-            )
-        };
+        let list =
+            if !is_empty || loading {
+                let recent = tr("rail.recent_apps");
+                list.children(has_sections.then(|| section_title("call-apps-recent", recent)))
+                    .child(rows(&first))
+                    .children((!others.is_empty()).then(|| {
+                        section_title("call-apps-offers", tr("rail.optimized_for_meetings"))
+                    }))
+                    .child(rows(others_shown))
+                    .children(loading.then(|| {
+                        (h_flex().flex_none().py(px(24.)).justify_center()).child(spinner(28.))
+                    }))
+            } else {
+                list.child(
+                    read_text("call-apps-none", tr("rail.no_apps"))
+                        .py(px(24.))
+                        .text_center()
+                        .text_size(theme::text_label())
+                        .text_color(theme::text_muted()),
+                )
+            };
         let closes = this.clone();
         v_flex()
             .debug_selector(|| "call-apps-panel".into())
@@ -132,7 +235,12 @@ impl AppsFlyout {
                         .prefix(icon(IconName::Search, 14., theme::text_muted())),
                 )
             }))
-            .child(list)
+            .child(
+                div()
+                    .relative()
+                    .child(list)
+                    .vertical_scrollbar(&self.scroll),
+            )
             .child(
                 h_flex().p(px(PADDING)).pt(px(10.)).child(
                     Button::new("call-apps-store")
@@ -150,15 +258,24 @@ impl AppsFlyout {
     }
 }
 
-fn tile(this: &Entity<AppsFlyout>, state: &AppState, app: &MeetingApp) -> impl IntoElement + use<> {
-    let (this, id, name) = (this.clone(), app.id.clone(), app.name.clone());
+fn section_title(id: &'static str, title: String) -> impl IntoElement {
+    read_heading(id, title)
+        .flex_none()
+        .py(px(6.))
+        .text_size(theme::text_small())
+        .text_color(theme::text_muted())
+}
+
+fn tile(this: &Entity<AppsFlyout>, state: &AppState, entry: Entry) -> impl IntoElement + use<> {
+    let (this, id, app) = (this.clone(), entry.id().to_owned(), entry.app());
+    let name = entry.name().to_owned();
+    let to_set_up = match entry {
+        Entry::Ready(_) => None,
+        Entry::SetUp(found) => Some(found.clone()),
+    };
     let selector = format!("call-apps/{id}");
-    let picture = app_picture(
-        &state.directory,
-        &app.app.name,
-        app.app.icon_url.as_deref(),
-        TILE_ICON,
-    );
+    let icon = app.icon_url.as_deref();
+    let picture = app_picture(&state.directory, &app.name, icon, TILE_ICON);
     v_flex()
         .id(SharedString::from(format!("call-app-{id}")))
         .debug_selector(move || selector)
@@ -177,13 +294,19 @@ fn tile(this: &Entity<AppsFlyout>, state: &AppState, app: &MeetingApp) -> impl I
             div()
                 .w_full()
                 .line_clamp(2)
+                .text_ellipsis()
                 .text_center()
                 .text_size(theme::text_small())
                 .line_height(px(15.))
                 .text_color(theme::text())
                 .child(name),
         )
-        .on_press(move |_, _, cx| this.update(cx, |this, cx| this.pick(&id, cx)))
+        .on_press(move |_, window, cx| {
+            this.update(cx, |this, cx| match to_set_up.clone() {
+                Some(found) => this.set_up(found, window, cx),
+                None => this.pick(&id, cx),
+            })
+        })
 }
 
 impl Render for AppsFlyout {
@@ -206,7 +329,10 @@ impl Render for AppsFlyout {
                     false => this.close(cx),
                 })
             })
-            .content(move |_, _, cx| this.read(cx).panel(&this, cx))
+            .content(move |_, _, cx| {
+                this.update(cx, |this, _| this.grow_near_the_end());
+                this.read(cx).panel(&this, cx)
+            })
     }
 }
 

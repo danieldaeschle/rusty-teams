@@ -16,10 +16,12 @@ Teams has "Apps" in the toolbar of a meeting. An app opens in the side panel, su
 - **On Windows the page opens in the side panel**, where the chat and the list of people stand too, and only one of them is open. On Linux, on macOS and in a guest organization the tab opens in the browser.
 - **The page learns that it stands beside a meeting, and which one.** It signs in to its services as itself, as the apps in the app bar do (ADR 0148).
 - **An app that the organization allows but nobody added yet is added with the first click**, without a question, as in Teams. Everybody in the meeting has it then. Before that, Polls only shows an error.
-- **Without room in the toolbar the apps are in "More".**
+- **Without room in the toolbar the apps are in "More".** Only those that open at once are there.
+- **Below them stand the other apps that the organization offers for meetings**, as in Teams, under "Optimized for meetings". The ones that you have yourself stand above, with those of the chat. An app on offer first shows what it is, and is added with "Add". Then its own page asks what the tab shows (ADR 0150), and the tab opens in the side panel. Only on Windows, like the page itself.
+- **The list of offers is read once, when somebody first opens the menu.** An organization can have thousands of apps: the one where this was measured has 4631, which are 42 MB and take about 6 seconds. Only the ones for meetings are kept.
 
 ## Consequences
 
-- Adding any other app still happens in Teams: "Get more apps" opens the store in the browser.
-- Left out for now: an app on the stage for everybody, the recent apps and the recommended ones in the list, and "Manage apps".
+- An app that is not for meetings is still added in Teams: "Get more apps" opens the store in the browser.
+- Left out for now: an app on the stage for everybody, the order by last use, and "Manage apps".
 - A personal account has no "Apps", and neither does a meeting in a channel: its apps belong to the channel, which these requests do not know.

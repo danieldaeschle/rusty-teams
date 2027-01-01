@@ -943,6 +943,11 @@ pub trait Remote {
         Err(Error::Unsupported("meeting apps"))
     }
 
+    /// Every app of the organization that can be added for the side panel of a meeting.
+    async fn meeting_catalog(&self) -> Result<Vec<TabApp>> {
+        Err(Error::Unsupported("the apps for meetings"))
+    }
+
     async fn tab_apps(&self, _chat_id: &str) -> Result<Vec<TabApp>> {
         Err(Error::Unsupported("apps for a tab"))
     }
@@ -2634,6 +2639,10 @@ impl Remote for Graph {
 
     async fn panel_apps(&self, chat_id: &str) -> Result<Vec<PanelApp>> {
         Ok(CardActions::new(self.session()).panel_apps(chat_id).await?)
+    }
+
+    async fn meeting_catalog(&self) -> Result<Vec<TabApp>> {
+        Ok(CardActions::new(self.session()).meeting_catalog().await?)
     }
 
     async fn tab_apps(&self, chat_id: &str) -> Result<Vec<TabApp>> {

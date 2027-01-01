@@ -17,13 +17,17 @@ pub struct TabApp {
     pub to_add: Option<Value>,
 }
 
-fn tab_app(definition: &Value, to_add: Option<Value>) -> Option<TabApp> {
-    let setup_url = tabs_in_chats(definition, "galleryTabs")
+pub(super) fn setup_url(definition: &Value) -> Option<String> {
+    tabs_in_chats(definition, "galleryTabs")
         .find_map(|tab| tab["configurationUrl"].as_str())
-        .filter(|url| url.starts_with("https://"))?;
+        .filter(|url| url.starts_with("https://"))
+        .map(str::to_owned)
+}
+
+pub(super) fn tab_app(definition: &Value, to_add: Option<Value>) -> Option<TabApp> {
     Some(TabApp {
         app: parse_app(definition)?,
-        setup_url: setup_url.to_owned(),
+        setup_url: setup_url(definition)?,
         to_add,
     })
 }

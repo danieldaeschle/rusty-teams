@@ -4,8 +4,9 @@ use std::future::Future;
 
 use app_base::task_dialog::sdk::TabSetup;
 use gpui_kit::Context;
-pub use teams_core::TabApp;
 use teams_core::{AppTab, NewTab, TabTarget};
+
+pub use teams_core::{ChatApp, TabApp};
 
 use crate::app_page::{Opened, Place, page_of};
 use crate::app_state::{AppState, Selection};
@@ -83,6 +84,17 @@ impl AppState {
         setup: TabSetup,
         cx: &mut Context<Self>,
     ) {
+        self.add_app_tab_then(chat_id, app, setup, cx, |_, _| {});
+    }
+
+    pub(crate) fn add_app_tab_then(
+        &mut self,
+        chat_id: &str,
+        app: &TabApp,
+        setup: TabSetup,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
         let name = setup.name.unwrap_or_else(|| app.app.name.clone());
         let tab = NewTab {
             name: self.free_tab_name(chat_id, &name),
@@ -94,6 +106,6 @@ impl AppState {
                 remove_url: setup.remove_url,
             },
         };
-        self.add_tab(chat_id, tab, cx);
+        self.add_tab_then(chat_id, tab, cx, then);
     }
 }

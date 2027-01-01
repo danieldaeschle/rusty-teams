@@ -654,6 +654,8 @@ rail:
   pin_app: "Sabitle"
   unpin_app: "Sabitlemeyi kaldır"
   get_more_apps: "Daha fazla uygulama edin"
+  recent_apps: "Son"
+  optimized_for_meetings: "Toplantılar için iyileştirildi"
   app_not_added: "Bir sorun oluştuğundan %{app} eklenemedi."
   other_orgs: "Diğer hesaplardaki ve kuruluşlardaki etkinlikler"
   unread_chats: "Cevapsız sohbet mesajları"

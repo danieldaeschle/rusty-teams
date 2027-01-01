@@ -7,9 +7,11 @@ use crate::message_extensions::{AppCommand, ExtensionAnswer, app_commands, parse
 use crate::messages::{encode, messages_scope};
 use crate::pins::DEFAULT_REGION;
 
+mod app_catalog;
 mod meeting;
 mod tab_apps;
 
+pub use app_catalog::parse_catalog_page;
 pub use meeting::{PanelApp, parse_panel_apps};
 pub use tab_apps::{TabApp, parse_tab_apps};
 

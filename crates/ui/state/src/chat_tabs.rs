@@ -134,6 +134,16 @@ impl AppState {
     }
 
     pub fn add_tab(&mut self, conversation_id: &str, tab: NewTab, cx: &mut Context<Self>) {
+        self.add_tab_then(conversation_id, tab, cx, |_, _| {});
+    }
+
+    pub(crate) fn add_tab_then(
+        &mut self,
+        conversation_id: &str,
+        tab: NewTab,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
         if self.tab_name_taken(conversation_id, &tab.name, None) {
             return self.raise_notice(tr("chat_tabs.name_taken"), None, cx);
         }
@@ -150,14 +160,18 @@ impl AppState {
                 definition_id: String::new(),
                 open_url: Some(url),
             });
-            return self.set_tabs(&conversation_id, tabs, cx);
+            self.set_tabs(&conversation_id, tabs, cx);
+            return then(self, cx);
         };
         let id = conversation_id.clone();
         self.run_chat_action(
             tr("chat_tabs.add"),
             async move { engine.add_tab(&id, &tab).await },
             |_, _| {},
-            move |_, cx| cx.emit(AppEvent::Pins(conversation_id)),
+            move |state, cx| {
+                cx.emit(AppEvent::Pins(conversation_id));
+                then(state, cx);
+            },
             cx,
         );
     }

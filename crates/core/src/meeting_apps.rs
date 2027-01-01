@@ -20,8 +20,24 @@ pub struct MeetingApp {
     pub to_add: Option<Value>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppsInMeeting {
+    /// Their page can open at once.
+    pub ready: Vec<MeetingApp>,
+    /// Nobody has added a tab with them yet.
+    pub to_set_up: Vec<TabApp>,
+}
+
+/// An app that the organization offers for meetings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferedApp {
+    pub found: TabApp,
+    /// The user has it, for example in the app bar.
+    pub is_mine: bool,
+}
+
 /// The tabs that people added come first, in their order, then the pages that apps bring along.
-fn meeting_apps(apps: Vec<PanelApp>, tabs: Vec<AppTabPage>) -> Vec<MeetingApp> {
+fn meeting_apps(apps: Vec<PanelApp>, tabs: Vec<AppTabPage>) -> AppsInMeeting {
     let added = tabs.into_iter().filter_map(|tab| {
         let found = apps.iter().find(|found| {
             found.shows_added_tabs && found.app.app_id.eq_ignore_ascii_case(&tab.app_id)
@@ -55,11 +71,41 @@ fn meeting_apps(apps: Vec<PanelApp>, tabs: Vec<AppTabPage>) -> Vec<MeetingApp> {
             }
         }
     }
-    found
+    let to_set_up = apps.into_iter().filter_map(|app| {
+        let is_ready = found.iter().any(|ready| ready.app == app.app);
+        Some(TabApp {
+            setup_url: app.setup_url.filter(|_| !is_ready)?,
+            app: app.app,
+            to_add: app.to_add,
+        })
+    });
+    AppsInMeeting {
+        to_set_up: to_set_up.collect(),
+        ready: found,
+    }
 }
 
 impl<R: Remote> SyncEngine<R> {
-    pub async fn meeting_apps(&self, chat_id: &str) -> Result<Vec<MeetingApp>> {
+    /// What the organization offers for meetings. It is read once: the list has thousands of
+    /// apps, of which only the ones for meetings are kept.
+    pub async fn meeting_catalog(&self) -> Result<&[OfferedApp]> {
+        let offers = (self.meeting_catalog).get_or_try_init(|| async {
+            let (found, mine) = tokio::join!(self.remote.meeting_catalog(), self.user_apps());
+            let mine = mine.unwrap_or_else(|error| {
+                log::warn!("the user's apps for a meeting: {error}");
+                &[]
+            });
+            let offers = found?.into_iter().map(|found| OfferedApp {
+                is_mine: (mine.iter())
+                    .any(|app| app.app_id.eq_ignore_ascii_case(&found.app.app_id)),
+                found,
+            });
+            Result::Ok(offers.collect())
+        });
+        Ok(offers.await?)
+    }
+
+    pub async fn meeting_apps(&self, chat_id: &str) -> Result<AppsInMeeting> {
         let (apps, tabs) = tokio::try_join!(
             self.remote.panel_apps(chat_id),
             self.remote.app_tabs(chat_id)
@@ -93,6 +139,9 @@ mod tests {
             {"id": "polls", "name": "Polls", "galleryTabs": [
                 {"scopes": ["GroupChat"], "context": ["MeetingSidePanel"]}]},
             {"id": "agenda", "name": "Agenda", "staticTabs": [page]},
+            {"id": "quiz", "name": "Quiz", "galleryTabs": [{
+                "scopes": ["GroupChat"], "context": ["MeetingSidePanel"],
+                "configurationUrl": "https://quiz.example/setup"}]},
         ]);
         parse_panel_apps(&json!({"value": {"definitions": definitions}})).unwrap()
     }
@@ -111,7 +160,11 @@ mod tests {
     fn added_tabs_come_before_the_pages_an_app_brings_along() {
         let tabs = vec![tab("t1", "polls"), tab("t2", "wiki"), tab("t3", "POLLS")];
         let found = super::meeting_apps(apps(), tabs);
-        let found: Vec<(&str, &str)> = (found.iter())
+        let to_set_up: Vec<&str> = (found.to_set_up.iter())
+            .map(|found| found.app.name.as_str())
+            .collect();
+        assert_eq!(to_set_up, ["Quiz"]);
+        let found: Vec<(&str, &str)> = (found.ready.iter())
             .map(|app| (app.id.as_str(), app.name.as_str()))
             .collect();
         let expected = [

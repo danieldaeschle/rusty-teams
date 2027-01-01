@@ -124,6 +124,7 @@ fn tile<A: Fn(&mut Window, &mut App) + 'static>(
             div()
                 .w_full()
                 .line_clamp(2)
+                .text_ellipsis()
                 .text_center()
                 .text_size(theme::text_small())
                 .line_height(px(15.))
@@ -166,7 +167,8 @@ impl Render for TabPicker {
             );
             tile(&tag, found.app.name.clone(), picture, move |window, cx| {
                 window.close_dialog(cx);
-                open_setup(app.clone(), id.clone(), found.clone(), window, cx);
+                let (app, id, found) = (app.clone(), id.clone(), found.clone());
+                open_setup(app, id, found, TabPlace::Chat, window, cx);
             })
         });
         v_flex()
@@ -199,15 +201,24 @@ fn problem_line(id: &'static str, problem: String) -> impl IntoElement {
         .text_color(theme::red_soft())
 }
 
-fn open_setup(
+/// What gets the new tab.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TabPlace {
+    Chat,
+    /// The tab also opens beside the running meeting of the chat.
+    Meeting,
+}
+
+pub fn open_setup(
     app: Entity<AppState>,
     conversation_id: String,
     found: TabApp,
+    place: TabPlace,
     window: &mut Window,
     cx: &mut App,
 ) {
     let title = found.app.name.clone();
-    let setup = cx.new(|cx| AppSetup::new(app, conversation_id, found, window, cx));
+    let setup = cx.new(|cx| AppSetup::new(app, conversation_id, found, place, window, cx));
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let (asks, can_save) = {
             let setup = setup.read(cx);
@@ -246,6 +257,7 @@ struct AppSetup {
     app: Entity<AppState>,
     conversation_id: String,
     found: TabApp,
+    place: TabPlace,
     adding: Option<Task<()>>,
     /// `None` until the chat has the app.
     page: Option<(Entity<WebBoard>, Subscription)>,
@@ -261,6 +273,7 @@ impl AppSetup {
         app: Entity<AppState>,
         conversation_id: String,
         found: TabApp,
+        place: TabPlace,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -269,6 +282,7 @@ impl AppSetup {
             app,
             conversation_id,
             found,
+            place,
             adding: None,
             page: None,
             valid: false,
@@ -348,8 +362,10 @@ impl AppSetup {
                     self.problem = Some(tr("chat_tabs.save_failed"));
                     return cx.notify();
                 };
-                self.app.update(cx, |state, cx| {
-                    state.add_app_tab(&self.conversation_id, &self.found, setup, cx)
+                let (chat_id, found) = (&self.conversation_id, &self.found);
+                self.app.update(cx, |state, cx| match self.place {
+                    TabPlace::Chat => state.add_app_tab(chat_id, found, setup, cx),
+                    TabPlace::Meeting => state.add_meeting_app_tab(chat_id, found, setup, cx),
                 });
                 window.close_dialog(cx);
             }

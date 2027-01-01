@@ -340,6 +340,8 @@ rail:
   pin_app: "Vastmaken"
   unpin_app: "Losmaken"
   get_more_apps: "Meer apps downloaden"
+  recent_apps: "Recent"
+  optimized_for_meetings: "Geoptimaliseerd voor vergaderingen"
   app_not_added: "Er is iets misgegaan en %{app} is niet toegevoegd."
   other_orgs: "Activiteit in andere accounts en organisaties"
   unread_chats: "Ongelezen chatberichten"

@@ -172,7 +172,7 @@ pub use channel_invitations::ReceivedInvitation;
 pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
 pub use chatsvc::cards::TabApp;
-pub use meeting_apps::MeetingApp;
+pub use meeting_apps::{AppsInMeeting, MeetingApp, OfferedApp};
 
 pub use chatsvc::DeletedChannel;
 pub use chatsvc::ams::ClipUpload;

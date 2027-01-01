@@ -654,6 +654,8 @@ rail:
   pin_app: "Przypnij"
   unpin_app: "Odepnij"
   get_more_apps: "Uzyskaj więcej aplikacji"
+  recent_apps: "Ostatnie"
+  optimized_for_meetings: "Zoptymalizowane pod kątem spotkań"
   app_not_added: "Wystąpił problem i nie można dodać %{app}."
   other_orgs: "Aktywność na innych kontach i w innych organizacjach"
   unread_chats: "Nieprzeczytane wiadomości czatu"

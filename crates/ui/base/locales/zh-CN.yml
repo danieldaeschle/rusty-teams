@@ -654,6 +654,8 @@ rail:
   pin_app: "固定"
   unpin_app: "取消固定"
   get_more_apps: "获取更多应用"
+  recent_apps: "最近"
+  optimized_for_meetings: "针对会议进行了优化"
   app_not_added: "出现问题，无法添加 %{app}。"
   other_orgs: "其他帐户和组织中的活动"
   unread_chats: "未读聊天消息"

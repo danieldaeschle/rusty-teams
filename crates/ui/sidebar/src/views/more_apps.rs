@@ -188,6 +188,7 @@ fn tile(this: &Entity<MoreApps>, state: &AppState, app: &BarApp) -> impl IntoEle
             div()
                 .w_full()
                 .line_clamp(2)
+                .text_ellipsis()
                 .text_center()
                 .text_size(theme::text_small())
                 .line_height(px(15.))

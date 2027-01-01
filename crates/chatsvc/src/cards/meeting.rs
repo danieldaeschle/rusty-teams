@@ -3,6 +3,7 @@
 use serde_json::Value;
 use session::{Method, Request};
 
+use super::tab_apps::setup_url;
 use super::{AppTab, CardActions, CardTransport, ChatApp, parse_app, parse_tab, spaces_scope};
 use crate::error::{Error, Result};
 use crate::messages::encode;
@@ -29,6 +30,8 @@ pub struct PanelApp {
     pub shows_added_tabs: bool,
     /// The app's own pages for the panel, which nobody has to add.
     pub own_pages: Vec<AppTab>,
+    /// The page that asks what an added tab shows.
+    pub setup_url: Option<String>,
     /// What adds the app to the chat, which its pages need. `None` when it is there already.
     pub to_add: Option<Value>,
 }
@@ -70,14 +73,19 @@ pub(super) fn standing(definition: &Value, entitlements: &[Value]) -> Standing {
     }
 }
 
+/// A tab that people add with this app may stand beside the meeting.
+pub(super) fn stands_in_panel(definition: &Value) -> bool {
+    tabs_in_chats(definition, "galleryTabs")
+        .any(|tab| names(tab, "context", PANEL) || names(tab, "meetingSurfaces", PANEL_SURFACE))
+}
+
 fn panel_app(definition: &Value, entitlements: &[Value]) -> Option<PanelApp> {
     let to_add = match standing(definition, entitlements) {
         Standing::Added => None,
         Standing::Allowed => Some(definition.clone()),
         Standing::Missing => return None,
     };
-    let shows_added_tabs = tabs_in_chats(definition, "galleryTabs")
-        .any(|tab| names(tab, "context", PANEL) || names(tab, "meetingSurfaces", PANEL_SURFACE));
+    let shows_added_tabs = stands_in_panel(definition);
     let own_pages: Vec<AppTab> = tabs_in_chats(definition, "staticTabs")
         .filter(|tab| names(tab, "context", PANEL) && names(tab, "context", CHAT_TAB))
         .filter_map(parse_tab)
@@ -86,6 +94,7 @@ fn panel_app(definition: &Value, entitlements: &[Value]) -> Option<PanelApp> {
         app: parse_app(definition)?,
         shows_added_tabs,
         own_pages,
+        setup_url: setup_url(definition),
         to_add,
     })
 }

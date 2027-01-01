@@ -1,9 +1,11 @@
 //! The apps of the meeting's chat that have a page for the side panel of the call.
 
 use app_base::open_link::open_url;
+use app_base::task_dialog::sdk::TabSetup;
 use app_base::ui_locale::tr_with;
 use gpui_kit::Context;
-pub use teams_core::MeetingApp;
+use teams_core::{AppTab, AppsInMeeting, TabApp};
+pub use teams_core::{MeetingApp, OfferedApp};
 
 use crate::account_context::TeamsContext;
 use crate::app_page::{HostedPage, Opened, Place, page_of};
@@ -18,7 +20,12 @@ pub struct MeetingApps {
     /// The chat that `found` is from.
     chat_id: Option<String>,
     pub found: Vec<MeetingApp>,
+    /// Apps of the chat that first ask what they show.
+    pub to_set_up: Vec<TabApp>,
     pub loading: bool,
+    /// What the organization offers for meetings, by name.
+    pub offers: Vec<OfferedApp>,
+    pub loading_offers: bool,
     pub open: Option<OpenMeetingApp>,
     opened: u64,
 }
@@ -69,6 +76,9 @@ impl AppState {
         let apps = &mut self.meeting_apps;
         if apps.chat_id.as_ref() != Some(&chat_id) {
             apps.found.clear();
+            apps.to_set_up.clear();
+            apps.offers.clear();
+            apps.loading_offers = false;
             apps.chat_id = Some(chat_id.clone());
             apps.loading = false;
         }
@@ -102,9 +112,93 @@ impl AppState {
         .detach();
     }
 
-    fn show_meeting_apps(&mut self, found: Vec<MeetingApp>, cx: &mut Context<Self>) {
-        self.request_app_icons(found.iter().map(|found| &found.app), cx);
-        self.meeting_apps.found = found;
+    fn show_meeting_apps(&mut self, found: AppsInMeeting, cx: &mut Context<Self>) {
+        let AppsInMeeting { ready, to_set_up } = found;
+        let ready_apps = ready.iter().map(|found| &found.app);
+        let apps = ready_apps.chain(to_set_up.iter().map(|found| &found.app));
+        self.request_app_icons(apps, cx);
+        self.meeting_apps.found = ready;
+        self.meeting_apps.to_set_up = match self.meeting_to_add_apps_to() {
+            Some(_) => to_set_up,
+            None => Vec::new(),
+        };
+    }
+
+    /// The chat of the running meeting, when the user can add an app to it here.
+    pub fn meeting_to_add_apps_to(&self) -> Option<String> {
+        self.meeting_apps_chat()
+            .filter(|chat_id| self.offers_tab_apps(chat_id))
+    }
+
+    /// The list is long, so it is read only when somebody opens the menu.
+    pub fn load_meeting_offers(&mut self, cx: &mut Context<Self>) {
+        let Some(chat_id) = self.meeting_to_add_apps_to() else {
+            return;
+        };
+        let apps = &mut self.meeting_apps;
+        if apps.loading_offers || !apps.offers.is_empty() {
+            return;
+        }
+        if self.mode.demo {
+            apps.offers = crate::demo::meeting_offers();
+            return cx.notify();
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        apps.loading_offers = true;
+        let loading = runtime::spawn(async move {
+            let offers = engine.meeting_catalog().await;
+            offers.map(<[OfferedApp]>::to_vec)
+        });
+        cx.spawn(async move |this, cx| {
+            let offers = loading.await;
+            this.update(cx, |state, cx| {
+                if state.meeting_apps.chat_id.as_ref() != Some(&chat_id) {
+                    return;
+                }
+                state.meeting_apps.loading_offers = false;
+                match offers {
+                    Ok(Ok(offers)) => {
+                        state.request_app_icons(offers.iter().map(|offer| &offer.found.app), cx);
+                        state.meeting_apps.offers = offers;
+                    }
+                    Ok(Err(error)) => log::warn!("the apps for meetings: {error}"),
+                    Err(error) => log::warn!("the apps for meetings: {error}"),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The app said what its tab shows: the chat gets the tab, and it opens beside the meeting.
+    pub fn add_meeting_app_tab(
+        &mut self,
+        chat_id: &str,
+        found: &TabApp,
+        setup: TabSetup,
+        cx: &mut Context<Self>,
+    ) {
+        let name = setup.name.clone().unwrap_or_else(|| found.app.name.clone());
+        let app = MeetingApp {
+            id: format!("{}/new", found.app.app_id),
+            name,
+            app: found.app.clone(),
+            page: AppTab {
+                entity_id: setup.entity_id.clone().unwrap_or_default(),
+                content_url: setup.content_url.clone(),
+                scopes: Vec::new(),
+            },
+            to_add: None,
+        };
+        let meeting = chat_id.to_owned();
+        self.add_app_tab_then(chat_id, found, setup, cx, move |state, cx| {
+            if state.meeting_apps_chat().as_ref() == Some(&meeting) {
+                state.show_meeting_app(app, meeting, cx);
+            }
+        });
     }
 
     pub fn request_app_icons<'a>(
@@ -122,13 +216,23 @@ impl AppState {
 
     /// The app that is open already stays as it is, with what was typed into it.
     pub fn open_meeting_app(&mut self, id: &str, cx: &mut Context<Self>) {
-        if (self.meeting_apps.open.as_ref()).is_some_and(|open| open.app.id == id) {
-            return;
-        }
         let app = self.meeting_apps.found.iter().find(|app| app.id == id);
         let Some((app, chat_id)) = app.cloned().zip(self.meeting_apps_chat()) else {
             return;
         };
+        let is_open = |open: &OpenMeetingApp| {
+            let (open, page) = (&open.app, &app.page);
+            open.app.app_id.eq_ignore_ascii_case(&app.app.app_id)
+                && open.page.entity_id == page.entity_id
+                && open.page.content_url == page.content_url
+        };
+        if self.meeting_apps.open.as_ref().is_some_and(is_open) {
+            return;
+        }
+        self.show_meeting_app(app, chat_id, cx);
+    }
+
+    fn show_meeting_app(&mut self, app: MeetingApp, chat_id: String, cx: &mut Context<Self>) {
         if !self.mode.demo && !self.hosts_app_pages() {
             return open_url(cx, &tab_link(&chat_id, &app));
         }

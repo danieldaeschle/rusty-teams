@@ -2600,6 +2600,24 @@ pub fn meeting_apps() -> Vec<teams_core::MeetingApp> {
     ]
 }
 
+pub fn meeting_offers() -> Vec<teams_core::OfferedApp> {
+    let names = ["Quiz", "Retro board", "Workshop timer"];
+    let offer = |(at, name): (usize, &str)| teams_core::OfferedApp {
+        is_mine: at == 0,
+        found: teams_core::TabApp {
+            app: ChatApp {
+                app_id: format!("demo-app-offer-{at}"),
+                name: name.to_owned(),
+                short_description: Some("Sample app for meetings".to_owned()),
+                ..bot_app()
+            },
+            setup_url: "https://example.com/".to_owned(),
+            to_add: Some(serde_json::json!({})),
+        },
+    };
+    names.into_iter().enumerate().map(offer).collect()
+}
+
 pub fn tab_apps() -> Vec<teams_core::TabApp> {
     let apps = meeting_apps().into_iter();
     apps.map(|found| teams_core::TabApp {

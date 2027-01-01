@@ -654,6 +654,8 @@ rail:
   pin_app: "釘選"
   unpin_app: "取消釘選"
   get_more_apps: "取得更多應用程式"
+  recent_apps: "最近"
+  optimized_for_meetings: "針對會議最佳化"
   app_not_added: "出了點問題，我們無法加進 %{app}。"
   other_orgs: "其他帳戶和組織中的活動"
   unread_chats: "未讀取的聊天訊息"
