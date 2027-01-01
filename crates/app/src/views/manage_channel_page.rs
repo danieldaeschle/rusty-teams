@@ -21,6 +21,7 @@ use teams_core::{
 
 use super::avatar::person_avatar;
 use crate::app_state::AppState;
+use crate::data::Directory;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 
@@ -469,11 +470,7 @@ impl ManageChannelPage {
                     .filter(|m| m.owner || m.moderator)
                     .map(|m| m.name.as_str())
                     .collect();
-                let summary = if names.is_empty() {
-                    tr("channel_page.no_moderator_candidates")
-                } else {
-                    names.join(", ")
-                };
+                let summary = names.join(", ");
                 let app = self.app.clone();
                 let list_for_dialog = list.clone();
                 let mut row = h_flex()
@@ -498,6 +495,7 @@ impl ManageChannelPage {
                             .ghost()
                             .small()
                             .label(tr("channel_page.manage_moderators"))
+                            .accessibility_label(tr("channel_page.moderators_title"))
                             .on_click(move |_, window, cx| {
                                 open_manage_moderators_dialog(
                                     app.clone(),
@@ -601,6 +599,7 @@ struct ManageModeratorsDialog {
     initial_moderators: HashSet<String>,
     draft_moderators: HashSet<String>,
     search: Entity<InputState>,
+    standard: bool,
     _subscription: Subscription,
 }
 
@@ -617,22 +616,62 @@ impl ManageModeratorsDialog {
             .map(|m| m.user_id.clone())
             .collect();
         let draft_moderators = initial_moderators.clone();
+        let standard = (app.read(cx).manage_channel.as_ref())
+            .and_then(|open| app.read(cx).store.channel(&open.channel_id).ok().flatten())
+            .and_then(|channel| channel.membership_type)
+            .is_none_or(|kind| kind.eq_ignore_ascii_case("standard"));
         let search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr("channel_page.moderators_search"))
         });
-        let subscription = cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
+        let subscription = cx.subscribe_in(
+            &search,
+            window,
+            |this: &mut Self, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => {
+                    let first = this.found(cx).first().map(|found| found.user_id.clone());
+                    if let Some(user_id) = first {
+                        this.add(user_id, window, cx);
+                    }
+                }
+                _ => {}
+            },
+        );
         ManageModeratorsDialog {
             app,
             members,
             initial_moderators,
             draft_moderators,
             search,
+            standard,
             _subscription: subscription,
         }
+    }
+
+    fn found(&self, cx: &App) -> Vec<&ChannelModerator> {
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        (self.members.iter())
+            .filter(|member| {
+                !member.guest
+                    && !member.owner
+                    && !self.draft_moderators.contains(&member.user_id)
+                    && member.name.to_lowercase().contains(&query)
+            })
+            .take(8)
+            .collect()
+    }
+
+    /// The search field takes the keys back, for the next person.
+    fn add(&mut self, user_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft_moderators.insert(user_id);
+        self.search.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
     }
 
     fn updates(&self) -> Vec<ModeratorUpdate> {
@@ -659,26 +698,12 @@ impl ManageModeratorsDialog {
 
 impl Render for ManageModeratorsDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let query = self.search.read(cx).value().trim().to_lowercase();
+        let searching = !self.search.read(cx).value().trim().is_empty();
         let state = self.app.read(cx);
         let directory = &state.directory;
         let owners_count = self.members.iter().filter(|m| m.owner).count();
 
-        let candidates: Vec<&ChannelModerator> = if query.is_empty() {
-            Vec::new()
-        } else {
-            self.members
-                .iter()
-                .filter(|m| {
-                    !m.guest
-                        && !m.owner
-                        && !self.draft_moderators.contains(&m.user_id)
-                        && m.name.to_lowercase().contains(&query)
-                })
-                .take(8)
-                .collect()
-        };
-
+        let candidates = self.found(cx);
         let moderators: Vec<&ChannelModerator> = self
             .members
             .iter()
@@ -695,7 +720,7 @@ impl Render for ManageModeratorsDialog {
                 .child(Input::new(&self.search).appearance(false).bordered(false)),
         );
 
-        if !candidates.is_empty() {
+        if searching {
             let mut results = v_flex()
                 .w_full()
                 .max_h(px(180.))
@@ -704,113 +729,96 @@ impl Render for ManageModeratorsDialog {
                 .bg(theme::surface())
                 .p(px(4.))
                 .gap(px(2.));
-            for candidate in candidates {
-                let user_id = candidate.user_id.clone();
+            if candidates.is_empty() {
                 results = results.child(
-                    h_flex()
-                        .id(SharedString::from(format!(
-                            "mod-candidate-{}",
-                            candidate.user_id
-                        )))
-                        .w_full()
+                    div()
                         .px(px(8.))
                         .py(px(6.))
-                        .gap(px(8.))
-                        .items_center()
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .hover(|row| row.bg(theme::popup_hover()))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.draft_moderators.insert(user_id.clone());
-                            this.search
-                                .update(cx, |input, cx| input.set_value("", window, cx));
-                            cx.notify();
-                        }))
-                        .child(person_avatar(
-                            &directory,
-                            Some(&candidate.user_id),
-                            &candidate.name,
-                            MODERATOR_AVATAR_SIZE,
-                        ))
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .text_size(theme::text_body())
-                                .text_color(theme::text())
-                                .truncate()
-                                .child(candidate.name.clone()),
-                        ),
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_muted())
+                        .child(tr("channel_page.moderators_no_match")),
+                );
+            }
+            for candidate in candidates {
+                let user_id = candidate.user_id.clone();
+                let tag = format!("mod-candidate/{user_id}");
+                results = results.child(
+                    div().w_full().debug_selector(move || tag).child(
+                        Button::new(SharedString::from(format!("mod-candidate-{user_id}")))
+                            .ghost()
+                            .w_full()
+                            .h(px(40.))
+                            .justify_start()
+                            .accessibility_label(candidate.name.clone())
+                            .child(person_row(directory, candidate))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.add(user_id.clone(), window, cx);
+                            })),
+                    ),
                 );
             }
             body = body.child(results);
         }
 
-        body = body.child(
-            div()
-                .px(px(4.))
-                .text_size(theme::text_small())
-                .text_color(theme::text_muted())
-                .child(tr_with(
-                    "channel_page.owners_count",
-                    &[("count", &owners_count.to_string())],
-                )),
-        );
-
+        let owners = if self.standard {
+            "channel_page.moderators_team_owners"
+        } else {
+            "channel_page.moderators_channel_owners"
+        };
         let mut mod_list = v_flex()
             .id("manage-moderators-list")
             .w_full()
-            .max_h(px(220.))
+            .max_h(px(260.))
             .overflow_y_scrollbar()
-            .gap(px(4.));
+            .gap(px(4.))
+            .child(
+                v_flex()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .child(
+                        div()
+                            .text_size(theme::text_body())
+                            .text_color(theme::text())
+                            .child(tr(owners)),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme::text_small())
+                            .text_color(theme::text_muted())
+                            .child(tr_with(
+                                "channel_page.moderators_owner_count",
+                                &[("count", &owners_count.to_string())],
+                            )),
+                    ),
+            );
 
         for person in moderators {
             let user_id = person.user_id.clone();
+            let tag = format!("mod-remove/{user_id}");
             mod_list = mod_list.child(
                 h_flex()
-                    .id(SharedString::from(format!("dialog-mod-{}", person.user_id)))
+                    .id(SharedString::from(format!("dialog-mod-{user_id}")))
                     .w_full()
                     .px(px(8.))
                     .py(px(6.))
                     .gap(px(8.))
                     .items_center()
-                    .justify_between()
-                    .rounded(px(6.))
+                    .child(person_row(directory, person))
                     .child(
-                        h_flex()
-                            .min_w_0()
-                            .flex_1()
-                            .gap(px(8.))
-                            .items_center()
-                            .child(person_avatar(
-                                &directory,
-                                Some(&person.user_id),
-                                &person.name,
-                                MODERATOR_AVATAR_SIZE,
-                            ))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .flex_1()
-                                    .text_size(theme::text_body())
-                                    .text_color(theme::text())
-                                    .truncate()
-                                    .child(person.name.clone()),
-                            ),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!(
-                            "dialog-remove-mod-{}",
-                            person.user_id
-                        )))
-                        .ghost()
-                        .small()
-                        .icon(IconName::Close)
-                        .accessibility_label(tr("channel_page.remove_moderator"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.draft_moderators.remove(&user_id);
-                            cx.notify();
-                        })),
+                        div().flex_none().debug_selector(move || tag).child(
+                            Button::new(SharedString::from(format!("dialog-remove-mod-{user_id}")))
+                                .ghost()
+                                .small()
+                                .icon(IconName::Close)
+                                .accessibility_label(tr_with(
+                                    "channel_page.remove_moderator",
+                                    &[("name", &person.name)],
+                                ))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.draft_moderators.remove(&user_id);
+                                    cx.notify();
+                                })),
+                        ),
                     ),
             );
         }
@@ -819,7 +827,30 @@ impl Render for ManageModeratorsDialog {
     }
 }
 
-fn open_manage_moderators_dialog(
+fn person_row(directory: &Directory, person: &ChannelModerator) -> Div {
+    h_flex()
+        .min_w_0()
+        .flex_1()
+        .gap(px(8.))
+        .items_center()
+        .child(person_avatar(
+            directory,
+            Some(&person.user_id),
+            &person.name,
+            MODERATOR_AVATAR_SIZE,
+        ))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .text_size(theme::text_body())
+                .text_color(theme::text())
+                .truncate()
+                .child(person.name.clone()),
+        )
+}
+
+pub(super) fn open_manage_moderators_dialog(
     app: Entity<AppState>,
     members: Vec<ChannelModerator>,
     window: &mut Window,
@@ -833,11 +864,12 @@ fn open_manage_moderators_dialog(
         let app_done = app.clone();
         let cancel = Button::new("manage-moderators-cancel")
             .ghost()
-            .label(tr("channel_page.cancel"))
+            .label(tr("common.cancel"))
             .on_click(|_, window, cx| window.close_dialog(cx));
         let done = Button::new("manage-moderators-done")
+            .debug_selector(|| "manage-moderators-done".into())
             .primary()
-            .label(tr("channel_page.done"))
+            .label(tr("common.done"))
             .on_click(move |_, window, cx| {
                 let updates = view_done.read(cx).updates();
                 window.close_dialog(cx);
@@ -846,11 +878,23 @@ fn open_manage_moderators_dialog(
                 });
             });
         dialog
-            .title(tr("channel_page.manage_moderators"))
+            .title(tr("channel_page.moderators_title"))
             .w(px(MODERATORS_DIALOG_WIDTH))
             .child((*view).clone())
             .on_ok(|_, _, _| false)
-            .footer(DialogFooter::new().child(cancel).child(done))
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(theme::text_small())
+                            .text_color(theme::text_muted())
+                            .child(tr("channel_page.moderators_not_audited")),
+                    )
+                    .child(cancel)
+                    .child(done),
+            )
     });
     window.defer(cx, move |window, cx| {
         search.update(cx, |search, cx| search.focus(window, cx));
