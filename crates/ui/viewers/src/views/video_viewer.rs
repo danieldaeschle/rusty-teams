@@ -6,15 +6,15 @@ use std::sync::Arc;
 use app_ui_kit::spinner::spinner;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use image::{Frame, RgbaImage};
 
 use super::image_memory::bounded;
 use super::image_viewer::{
-    BACKDROP, BUTTON_RADIUS, BUTTON_SIZE, HEADER_HEIGHT, SIDE_PADDING, control_button,
-    header_left_padding, sender_heading,
+    BACKDROP, BUTTON_RADIUS, BUTTON_SIZE, DISABLED_OPACITY, HEADER_HEIGHT, SIDE_PADDING,
+    control_button, header_left_padding, sender_heading,
 };
 use super::shortcuts::ToggleCallFullscreen;
 use super::widgets::symbol;
@@ -231,12 +231,16 @@ impl VideoViewer {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.speed_menu_open {
+        let in_menu = window
+            .context_stack()
+            .iter()
+            .any(|context| context.contains("PopupMenu"));
+        if in_menu {
             cx.stop_propagation();
             return;
         }
         let modifiers = event.keystroke.modifiers;
-        if modifiers.alt && modifiers.number_of_modifiers() == 1 {
+        if modifiers.alt && modifiers.number_of_modifiers() == 1 && !event.is_held {
             match event.keystroke.key.as_str() {
                 "x" => self.set_speed(next_speed(self.speed, true), cx),
                 "z" => self.set_speed(next_speed(self.speed, false), cx),
@@ -499,7 +503,18 @@ impl VideoViewer {
 
     fn speed_button(&self, enabled: bool, cx: &mut Context<Self>) -> Div {
         let speed = self.speed;
-        let (viewer, opened) = (cx.entity(), cx.entity());
+        if !enabled {
+            return h_flex()
+                .flex_none()
+                .justify_center()
+                .w(px(SPEED_WIDTH))
+                .text_color(white())
+                .opacity(DISABLED_OPACITY)
+                .child(speed_label(speed));
+        }
+        // Weak: the window keeps the menu's state, and the clip must stop with the viewer.
+        let viewer = cx.entity().downgrade();
+        let opened = viewer.clone();
         let button = Button::new("video-viewer-speed")
             .debug_selector(|| "video-viewer/speed".into())
             .accessibility_label(tr_with(
@@ -518,7 +533,6 @@ impl VideoViewer {
             .h(px(BUTTON_SIZE))
             .label(speed_label(speed))
             .tooltip(tr("video_viewer.speed"))
-            .disabled(!enabled)
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
                 SPEEDS.into_iter().fold(menu, |menu, choice| {
                     let viewer = viewer.clone();
@@ -526,16 +540,20 @@ impl VideoViewer {
                         PopupMenuItem::new(speed_label(choice))
                             .checked(choice == speed)
                             .on_click(move |_, _, cx| {
-                                viewer.update(cx, |this, cx| this.set_speed(choice, cx))
+                                viewer
+                                    .update(cx, |this, cx| this.set_speed(choice, cx))
+                                    .ok();
                             }),
                     )
                 })
             })
             .on_open_change(move |open, _, cx| {
-                opened.update(cx, |this, cx| {
-                    this.speed_menu_open = *open;
-                    cx.notify();
-                })
+                opened
+                    .update(cx, |this, cx| {
+                        this.speed_menu_open = *open;
+                        cx.notify();
+                    })
+                    .ok();
             });
         // The keys that press the focused button must not play or pause as well.
         div()
@@ -908,11 +926,47 @@ mod tests {
             "a click beside the menu only closes the menu"
         );
 
-        press(&mut visual);
-        visual.simulate_keystrokes("escape");
+        // Space presses the focused button. It must not start the clip again as well.
+        wait_until(&mut visual, &viewer, "the end", |viewer| {
+            viewer.snapshot.phase == PlaybackPhase::Ended
+        });
+        visual.update(|window, cx| window.focus_next(cx));
+        visual.simulate_keystrokes("space");
         visual.run_until_parked();
+        assert!(menu_open(&visual));
+        std::thread::sleep(Duration::from_millis(200));
+        visual.run_until_parked();
+        assert!(visual.read(|cx| viewer.read(cx).snapshot.phase == PlaybackPhase::Ended));
+        // An open menu without the focus leaves the keys to the viewer.
+        let focus_viewer = |visual: &mut VisualTestContext| {
+            visual.update(|window, cx| {
+                let focus = viewer.read(cx).focus_handle();
+                window.focus(&focus, cx);
+            })
+        };
+        let menu_focus = visual.update(|window, cx| window.focused(cx).unwrap());
+        focus_viewer(&mut visual);
+        visual.simulate_keystrokes("alt-z");
+        assert_eq!(speed(&visual), 1.8);
+        visual.update(|window, cx| window.focus(&menu_focus, cx));
+        visual.simulate_keystrokes("alt-z escape");
+        visual.run_until_parked();
+        assert_eq!(speed(&visual), 1.8, "the menu keeps its keys");
         assert!(!menu_open(&visual));
         assert!(!closed.get(), "escape closes the menu first");
+
+        // The player follows: the clip of 3 seconds takes longer at the slowest speed.
+        focus_viewer(&mut visual);
+        visual.simulate_keystrokes("alt-z alt-z alt-z alt-z alt-z alt-z space");
+        assert_eq!(speed(&visual), 0.8);
+        let started = Instant::now();
+        wait_until(&mut visual, &viewer, "the replay", |viewer| {
+            viewer.snapshot.phase == PlaybackPhase::Playing
+        });
+        wait_until(&mut visual, &viewer, "the end of the replay", |viewer| {
+            viewer.snapshot.phase == PlaybackPhase::Ended
+        });
+        assert!(started.elapsed() > Duration::from_millis(3300));
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
         assert!(closed.get());

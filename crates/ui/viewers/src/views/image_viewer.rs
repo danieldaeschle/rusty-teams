@@ -61,7 +61,7 @@ const STATUS_HEIGHT: f32 = 18.;
 const STRIP_HEIGHT: f32 = THUMBNAIL_SIZE + 2. * THUMBNAIL_BORDER;
 const WHEEL_LINE_HEIGHT: f32 = 20.;
 pub(super) const BACKDROP: u32 = 0x080809fc;
-const DISABLED_OPACITY: f32 = 0.35;
+pub(super) const DISABLED_OPACITY: f32 = 0.35;
 const NOTICE_DURATION: Duration = Duration::from_secs(2);
 
 const IMAGE_VIEWER_BROWSER_TAG: &str = "image-viewer/refusal/open";
