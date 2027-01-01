@@ -284,6 +284,18 @@ impl ConversationView {
             };
             let stored = state.thread_state(channel_id, key);
             let seen_here = current.threads_seen.get(key).copied();
+            // An unread mark of Teams (a reply marked unread, also one of my own) is the word of
+            // the server: every reply after it is unread, whoever wrote it.
+            if let Some(mark) = stored
+                .as_ref()
+                .and_then(|stored| stored.unread_after)
+                .filter(|mark| *mark > 0)
+                .and_then(DateTime::from_timestamp_millis)
+            {
+                let read_until = seen_here.map_or(mark, |seen| seen.max(mark));
+                summary.is_new = summary.last_reply_at.is_some_and(|at| at > read_until);
+                continue;
+            }
             let read_until = crate::rows::thread_read_until(stored.as_ref(), channel_read_until)
                 .into_iter()
                 .chain(seen_here)
@@ -1931,6 +1943,33 @@ mod tests {
             Some("i2r1"),
             "and the line stays"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_of_my_own_marked_unread_in_teams_shows_the_chip_and_the_line(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        // The user answered "i1" last, so it has no chip by itself.
+        assert!(!thread_is_new(&s, "i1", cx));
+        let mine = crate::demo::at(1, 14, 31).timestamp_millis();
+        s.store
+            .upsert_thread_states(
+                CHANNEL,
+                &[store::ThreadStateRecord {
+                    root_id: "i1".into(),
+                    follow: Some(1),
+                    seen_reply_id: Some(mine),
+                    unread_after: Some(mine - 1),
+                }],
+            )
+            .unwrap();
+        s.app
+            .update(cx, |_, cx| cx.emit(AppEvent::Messages(CHANNEL.into())));
+        cx.run_until_parked();
+        assert!(thread_is_new(&s, "i1", cx), "the mark is the server's word");
+        let pane = open_pane(&s, "i1", cx);
+        assert_eq!(pane_new_line(&pane, cx).as_deref(), Some("i1r3"));
     }
 
     #[gpui_kit::test]

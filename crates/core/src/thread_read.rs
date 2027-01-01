@@ -53,15 +53,18 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// After a reply in a thread of a channel was sent: what Teams web writes next, `{ch}` of the
-    /// reply and then `rclch`. `client_message_id` is the id the reply was sent with; a reply that
-    /// went through Graph has none, and `0` stands for it. A failure is only logged: the reply is
-    /// sent, and the next open of the thread writes the marker.
+    /// reply, `rclch` and, for a reply that goes to the channel as well, the channel's
+    /// `consumptionhorizon` (without it the channel stays unread on other devices, as the reply is
+    /// a post of it). `client_message_id` is the id the reply was sent with; a reply that went
+    /// through Graph has none, and `0` stands for it, and it is not in the channel. A failure is
+    /// only logged: the reply is sent, and the next open of the thread writes the marker.
     pub(crate) async fn mark_sent_reply_read(
         &self,
         channel_id: &str,
         root_id: &str,
         reply: &MessageRecord,
         client_message_id: Option<&str>,
+        to_channel: bool,
     ) {
         let reply_id = reply
             .message_id
@@ -72,13 +75,26 @@ impl<R: Remote> SyncEngine<R> {
             Utc::now(),
             client_message_id.unwrap_or("0"),
         );
+        let channel_horizon = to_channel.then(|| {
+            read_horizon::read_after_channel_reply(
+                reply.created_at,
+                Utc::now(),
+                client_message_id.unwrap_or("0"),
+            )
+        });
         let written = async {
             self.remote
                 .set_thread_read(channel_id, root_id, ThreadReadMark::Newest(reply_id))
                 .await?;
             self.remote
                 .set_reply_chain_horizon(channel_id, &horizon)
-                .await
+                .await?;
+            if let Some(channel_horizon) = &channel_horizon {
+                self.remote
+                    .set_read_horizon(channel_id, channel_horizon)
+                    .await?;
+            }
+            Ok::<(), crate::error::Error>(())
         };
         if let Err(error) = written.await {
             log::warn!("the read marker of a sent reply was not written: {error}");

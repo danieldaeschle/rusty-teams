@@ -1013,10 +1013,14 @@ impl ConversationView {
         {
             return None;
         }
-        let read_until = crate::rows::thread_read_until(
-            state.thread_state(channel_id, root_id).as_ref(),
-            self.read_until(selection, cx),
-        )?;
+        let stored = state.thread_state(channel_id, root_id);
+        // A reply marked unread in Teams, also one of my own, puts the line above itself.
+        let marked = stored
+            .as_ref()
+            .and_then(|stored| stored.unread_after)
+            .is_some_and(|mark| mark > 0);
+        let read_until =
+            crate::rows::thread_read_until(stored.as_ref(), self.read_until(selection, cx))?;
         let me = self.my_user_id(cx);
         let replies = state.store.thread_messages(channel_id, root_id).ok()?;
         replies
@@ -1026,7 +1030,7 @@ impl ConversationView {
                     && !reply.deleted
                     && reply.call_event_json.is_none()
                     && reply.created_at > read_until
-                    && !(reply.sender_id.is_some() && reply.sender_id == me)
+                    && (marked || !(reply.sender_id.is_some() && reply.sender_id == me))
             })
             .map(|reply| reply.message_id)
     }

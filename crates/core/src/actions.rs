@@ -174,6 +174,7 @@ impl<R: Remote> SyncEngine<R> {
                     root_id,
                     &sent.record,
                     Some(&client_message_id),
+                    true,
                 )
                 .await;
                 return Ok(sent);
@@ -200,7 +201,7 @@ impl<R: Remote> SyncEngine<R> {
         // Only a reply in a thread of a channel that went through Graph gets here: the other
         // sends returned above. Graph has no client message id to give `rclch`.
         if let Some(root_id) = thread_root_id {
-            self.mark_sent_reply_read(conversation_id, root_id, &record, None)
+            self.mark_sent_reply_read(conversation_id, root_id, &record, None, false)
                 .await;
         }
         Ok(SentMessage {
