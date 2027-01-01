@@ -1221,8 +1221,8 @@ impl ConversationView {
             limit,
             loaded_limit: current.loaded_limit,
             oldest_shown: current.oldest_shown.filter(|_| {
-                let in_chat = current.mode == ViewMode::Flat && current.detached.is_none();
-                in_chat && !reset && !current.opening
+                let in_list = thread_root.is_none() && current.detached.is_none();
+                in_list && !reset && !current.opening
             }),
             loading_post: thread_root.is_some() && thread_root == self.loading_post
                 || self.pinned_thread.is_some() && syncing_messages,
@@ -1242,6 +1242,13 @@ impl ConversationView {
             start: self.start_info(cx),
             channel_post_order: self.channel_post_order(cx),
             channel_kind: self.channel_kind(cx),
+            unsent_reply_roots: if current.mode == ViewMode::ThreadList {
+                let scheduled = self.scheduled_rows(None, cx);
+                let unsent = self.pending.iter().chain(&scheduled);
+                unsent.filter_map(|row| row.reply_root.clone()).collect()
+            } else {
+                HashSet::new()
+            },
         })
     }
     pub(super) fn complete_context(&self, records: &[MessageRecord], cx: &App) -> RowContext {
@@ -1290,15 +1297,15 @@ impl ConversationView {
         let first_unread = current.first_unread.clone();
         let new_after = current.new_after;
         let opened_at = current.opened_at;
-        if plan.mode == ViewMode::Flat && plan.window.is_none() {
-            current.loaded_limit = plan.loaded_limit.max(records.len());
-            let oldest = records.first().map(|record| record.created_at);
+        if plan.thread_root.is_none() && plan.window.is_none() {
+            current.loaded_limit = plan.loaded_limit.max(loaded.paged);
+            let oldest = loaded.oldest_paged;
             current.oldest_shown = [plan.oldest_shown, oldest].into_iter().flatten().min();
         } else if plan.thread_root.is_none() {
             current.loaded_limit = plan.limit;
         }
         if plan.thread_root.is_none() {
-            current.loaded_count = records.len();
+            current.loaded_count = loaded.paged;
         }
         current.has_older = built.has_older;
         self.last_feed_shape = (plan.channel_kind, plan.channel_post_order);

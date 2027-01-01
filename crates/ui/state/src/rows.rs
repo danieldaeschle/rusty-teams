@@ -1637,6 +1637,11 @@ fn shows_in_feed(record: &MessageRecord, event: Option<&CallEvent>) -> bool {
     }
 }
 
+/// Whether a channel shows `record` as a post or under one.
+pub fn shows_in_channel(record: &MessageRecord) -> bool {
+    shows_in_feed(record, call_event(record).as_ref())
+}
+
 fn is_blank_system_record(record: &MessageRecord) -> bool {
     record.sender_id.is_none()
         && record.call_event_json.is_none()

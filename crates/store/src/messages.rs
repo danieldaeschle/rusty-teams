@@ -583,6 +583,64 @@ impl Store {
         Ok(messages)
     }
 
+    /// A post and its newest `replies`, oldest first.
+    pub fn latest_thread_messages(
+        &self,
+        conversation_id: &str,
+        root_id: &str,
+        replies: usize,
+    ) -> Result<Vec<MessageRecord>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages
+             WHERE conversation_id = ?1 AND message_id = ?2
+             UNION ALL
+             SELECT * FROM (
+                 SELECT {MESSAGE_COLUMNS} FROM messages
+                 WHERE conversation_id = ?1 AND reply_to_id = ?2 AND message_id != ?2
+                 ORDER BY created_at DESC, message_id DESC LIMIT ?3
+             )
+             ORDER BY created_at ASC, message_id ASC"
+        ))?;
+        let limit = i64::try_from(replies).unwrap_or(i64::MAX);
+        let messages = statement
+            .query_map(params![conversation_id, root_id, limit], message_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(messages)
+    }
+
+    /// The notices of the calls in a thread, such as the one that a meeting ended.
+    pub fn thread_call_notices(
+        &self,
+        conversation_id: &str,
+        root_id: &str,
+    ) -> Result<Vec<MessageRecord>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages
+             WHERE conversation_id = ?1 AND reply_to_id = ?2 AND message_id != ?2
+               AND call_event_json IS NOT NULL
+             ORDER BY created_at ASC, message_id ASC"
+        ))?;
+        let notices = statement
+            .query_map(params![conversation_id, root_id], message_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(notices)
+    }
+
+    /// The replies people wrote to a post, without the deleted ones.
+    pub fn reply_count(&self, conversation_id: &str, root_id: &str) -> Result<usize> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT COUNT(*) FROM messages
+             WHERE conversation_id = ?1 AND reply_to_id = ?2 AND message_id != ?2
+               AND deleted = 0 AND call_event_json IS NULL",
+        )?;
+        let count: i64 =
+            statement.query_row(params![conversation_id, root_id], |row| row.get(0))?;
+        Ok(usize::try_from(count).unwrap_or_default())
+    }
+
     /// Deleted messages that have replies, which keep the way into their thread.
     pub fn answered_deletes(
         &self,
