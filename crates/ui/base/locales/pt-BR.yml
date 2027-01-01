@@ -594,6 +594,7 @@ settings:
     port_detail_proxy: "Este computador e o seu proxy podem se conectar"
     port_in_use: "A porta %{port} está em uso por outro programa. Escolha outra porta e pressione Instalar novamente para cada agente."
     port_invalid: "Insira uma porta de 1 a 65535. Nada foi salvo."
+    port_taken: "A porta %{port} pertence a outra conta. Nada foi salvo."
     proxy_host: "Host de proxy reverso"
     proxy_host_detail: "Opcional: o nome de host exato do seu próprio proxy, somente para MCP. Quem tiver o token poderá usar de fora tudo o que é permitido aqui"
     proxy_host_invalid: "Digite um único nome de host sem curingas, caminhos ou espaços. Nada foi salvo."

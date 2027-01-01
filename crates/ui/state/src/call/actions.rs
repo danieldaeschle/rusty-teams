@@ -1925,7 +1925,12 @@ impl AppState {
         let privacy = NoticeAction::new(&tr("calls.capture.privacy"), |_, cx| {
             app_base::open_link::open_url(cx, PRIVACY_URL)
         });
+        // The new one tells the present state, so the one before must not come back after it.
+        if let Some(outdated) = self.capture_notice.take() {
+            self.withdraw_notice(outdated, cx);
+        }
         self.raise_lasting_notice(CAPTURE_NOTICE, text, privacy, cx);
+        self.capture_notice = self.notice.as_ref().map(|notice| notice.id);
     }
 
     fn sync_conversation_start(&mut self) {
@@ -4821,6 +4826,24 @@ mod tests {
             Some(CallCommand::ConsentToRecording)
         );
         assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
+    fn only_the_last_capture_notice_stays(cx: &mut TestAppContext) {
+        let (app, _control) = app_with_commands(cx, live_meeting(true), None);
+        app.update(cx, |state, cx| {
+            for recording in [false, true] {
+                let start = calling::recording::CaptureStart {
+                    recording,
+                    transcription: true,
+                    by: None,
+                };
+                state.tell_capture_started(&start, false, None, cx);
+                assert!(state.notice.is_some());
+            }
+            state.dismiss_notice(cx);
+            assert!(state.notice.is_none());
+        });
     }
 
     #[gpui_kit::test]

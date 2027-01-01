@@ -594,6 +594,7 @@ settings:
     port_detail_proxy: "Mogą się łączyć ten komputer i Twoje proxy"
     port_in_use: "Port %{port} jest używany przez inny program. Wybierz inny port, a potem naciśnij Zainstaluj ponownie dla każdego agenta."
     port_invalid: "Wpisz port od 1 do 65535. Nic nie zostało zapisane."
+    port_taken: "Port %{port} należy do innego konta. Nic nie zostało zapisane."
     proxy_host: "Host odwrotnego proxy"
     proxy_host_detail: "Opcjonalnie: dokładna nazwa hosta własnego proxy, tylko dla MCP. Każdy, kto ma token, może wtedy z zewnątrz korzystać ze wszystkiego, co jest tu dozwolone"
     proxy_host_invalid: "Wpisz jedną nazwę hosta bez symboli wieloznacznych, ścieżek i spacji. Nic nie zostało zapisane."

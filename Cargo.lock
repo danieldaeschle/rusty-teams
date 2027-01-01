@@ -670,6 +670,7 @@ dependencies = [
  "chrono",
  "gpui-kit",
  "image",
+ "mcp",
  "store",
  "teams-core",
 ]

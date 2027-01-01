@@ -538,8 +538,10 @@ fn badge(badge: RailBadge) -> Option<Div> {
 impl Render for RailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.sidebar.read(cx).tab();
-        let activity_unread = self.activity.read(cx).feed().bell_count()
-            + crate::agent_api::unseen_proposal_count(cx);
+        let activity_unread = self.activity.read(cx).feed().bell_count() + {
+            let store = crate::agent_api::account_store(self.state.read(cx), cx);
+            crate::agent_api::unseen_proposal_count(&store, cx)
+        };
         let (unread_chats, channel_dot, calendar, show_channels, calls, show_agents) = {
             let state = self.state.read(cx);
             let caps = state.mode.capabilities();

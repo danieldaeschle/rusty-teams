@@ -801,8 +801,8 @@ impl SidebarView {
                 cx.notify();
             }
         });
-        let agent_observation =
-            crate::agent_api::handle(cx).map(|api| cx.observe(&api, |_, _, cx| cx.notify()));
+        let agent_observation = crate::agent_api::of_account(state.read(cx), cx)
+            .map(|api| cx.observe(&api, |_, _, cx| cx.notify()));
         let runs_observation = crate::agents::runs_handle(cx).map(|runs| {
             cx.observe(&runs, |view, _, cx| {
                 if view.tab == SidebarTab::Agents && !crate::agents::agents_enabled(cx) {
@@ -932,6 +932,18 @@ impl SidebarView {
         cx.notify();
     }
 
+    /// Closes the pages that stand over the one of the tab.
+    pub fn close_covering_pages(&self, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            state.close_search_page(cx);
+            state.close_organization(cx);
+            state.close_contacts(cx);
+            state.close_all_teams(cx);
+            state.close_document(cx);
+            state.close_app_page(cx);
+        });
+    }
+
     pub fn open_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
         let tab = if tab == SidebarTab::Channels && self.state.read(cx).combined_chat_view() {
             self.chat_filter.drop_chat_only_pills();
@@ -942,14 +954,7 @@ impl SidebarView {
         if !self.tab_available(tab, cx) {
             return;
         }
-        self.state.update(cx, |state, cx| {
-            state.close_search_page(cx);
-            state.close_organization(cx);
-            state.close_contacts(cx);
-            state.close_all_teams(cx);
-            state.close_document(cx);
-            state.close_app_page(cx);
-        });
+        self.close_covering_pages(cx);
         let changed = self.tab != tab;
         self.tab = tab;
         if changed {
@@ -2016,11 +2021,8 @@ impl SidebarView {
         cursor: Option<&Place>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let proposal_agents = if crate::agent_api::owns_store(&self.state.read(cx).store, cx) {
-            crate::agent_api::pending_agents(cx)
-        } else {
-            Default::default()
-        };
+        // Empty in a guest org, where agents do not write.
+        let proposal_agents = crate::agent_api::pending_agents(&self.state.read(cx).store, cx);
         let filtered_sections_buf: Option<(Vec<Section>, Vec<SectionMenuTarget>)>;
         let cached_guard: Option<std::cell::Ref<'_, Option<CachedChatSections>>>;
         let build = |cx: &App| {
@@ -3544,6 +3546,7 @@ impl Render for SidebarView {
             .overflow_hidden()
             .children(header)
             .children(app_widgets::views::change_card::change_cards(
+                &crate::agent_api::account_store(self.state.read(cx), cx),
                 OWN_STATUS,
                 (STATUS_CARD_MARGIN, STATUS_CARD_MARGIN),
                 cx,

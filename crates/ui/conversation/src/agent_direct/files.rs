@@ -25,11 +25,12 @@ pub(super) fn send(
     mut delivery: Delivery,
     cx: &mut App,
 ) {
-    if !agent_api::owns_store(engine.store(), cx) {
-        agent_api::hold_for_review(&proposal.conversation_id, cx);
+    let store = engine.store().clone();
+    if !agent_api::owns_store(&store, cx) {
+        agent_api::hold_for_review(&store, &proposal.conversation_id, cx);
         return;
     }
-    let Some(hub) = agent_api::begin_upload(&proposal, cx) else {
+    let Some(hub) = agent_api::begin_upload(&store, &proposal, cx) else {
         return;
     };
     let receiver = runtime::spawn({
@@ -58,14 +59,13 @@ pub(super) fn send(
             Ok((delivery, shared)) => {
                 if let Some(state) = state.upgrade() {
                     if !shared {
-                        state.update(cx, |state, cx| {
-                            state.raise_notice(tr("attachments.not_shared"), None, cx)
-                        });
+                        let text = tr("attachments.not_shared");
+                        agent_api::notices::raise(&state, text, None, None, cx);
                     }
                     super::deliver_queued(&state, engine, delivery, cx);
                 }
             }
-            Err(reason) => agent_api::upload_failed(&proposal, reason, cx),
+            Err(reason) => agent_api::upload_failed(&store, &proposal, reason, cx),
         });
     })
     .detach();

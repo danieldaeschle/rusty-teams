@@ -1411,7 +1411,7 @@ impl ConversationView {
                 this.refresh_copilot_button(cx);
             }));
         }
-        if let Some(api) = crate::agent_api::handle(cx) {
+        if let Some(api) = crate::agent_api::of_account(app.read(cx), cx) {
             subscriptions.push(cx.observe(&api, |this, _, cx| {
                 this.sync_reaction_pills(cx);
                 this.say_what_agents_ask(cx);
@@ -3349,6 +3349,7 @@ impl Render for ConversationView {
                                     .filter(|_| !self.in_pane && !self.draft_active)
                                     .map(|id| {
                                         super::change_card::change_cards(
+                                            &self.store(cx),
                                             &id,
                                             (
                                                 super::proposal_card::CARD_MARGIN_X,

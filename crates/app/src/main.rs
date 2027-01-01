@@ -348,7 +348,9 @@ fn main() {
         {
             let _ = store::account::select(&first);
         }
-        std::process::exit(command_line::run(std::env::args_os()));
+        std::process::exit(command_line::run(std::env::args_os(), || {
+            state::account_context::AccountContext::saved_database(store::account::process())
+        }));
     }
     let arguments = match parse_arguments(words) {
         Ok(arguments) => arguments,
@@ -719,8 +721,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             app_menu::install(state.clone(), cx);
             if mode.capabilities().mcp_agents {
-                agent_api::init(state.read(cx).store.clone(), arguments.demo, cx);
-                agent_api::follow_state(&state, cx);
+                agent_api::install(&state, cx);
                 agents::install(state.clone(), cx);
                 agent_direct::install(state.clone(), cx);
             }
