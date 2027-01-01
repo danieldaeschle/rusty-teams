@@ -19,6 +19,7 @@ The app bar of Teams shows the apps you pinned between Chat, Teams and Calendar,
 - **A page that cannot work in our window opens in the browser**, such as one where Microsoft has to ask you something first. Teams asks in a dialog of its own, which we do not have.
 - **In a guest organization app pages open in the browser**, because our page would sign in to the home organization.
 - **An app that only has a bot opens the chat with it.** Without such a chat it opens in the browser.
+- **An app looks like the other entries: as large as they are, one colour, and filled when it is open.** The picture of the app is an outline. We cut off its margin, make its lines as wide as those of our symbols, and fill the same shape, also where its lines have small gaps, as those of Copilot. Why: the coloured icon that we showed at first changed completely with a click, and was larger than the symbols around it, which only fill in (Daniel, 2027-01-01). Teams web has code for both, the coloured icon and a tinted outline (`useOutlineIcon` in its app bar). We did not find out which one is switched on.
 - **"Agents" stays ours.** It has no place in the account, so an app moves past it.
 
 ## Consequences

@@ -4,7 +4,7 @@ use gpui_kit::component::{tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::app_tile::{app_icon, app_outline};
+use super::app_tile::app_outline;
 use super::more_apps::{AppPicked, MoreApps};
 use super::org_activity::OrgActivityBar;
 use super::shortcuts::{keys_for_label, number_tabs};
@@ -25,7 +25,8 @@ use teams_core::BarApp;
 const ITEM_GAP: f32 = 2.;
 const ITEM_RADIUS: f32 = 8.;
 const ICON_SIZE: f32 = 20.;
-const APP_ICON_SIZE: f32 = 24.;
+/// What a symbol fills of its `ICON_SIZE`. App outlines come without that margin.
+const APP_ICON_SIZE: f32 = 17.;
 /// The bar beside the open entry, as in Teams.
 const OPEN_BAR: (f32, f32) = (4., 24.);
 pub const RAIL_OPEN_BAR_TAG: &str = "shell/islands/rail/open-bar";
@@ -572,11 +573,12 @@ impl RailView {
         let entry = Entry::App(app.app.app_id.clone());
         let state = self.state.read(cx);
         let can_pin = state.personal_apps.can_pin;
-        let picture = if active {
-            app_icon(&state.directory, app, APP_ICON_SIZE)
+        let color = if active {
+            theme::accent_text()
         } else {
-            app_outline(&state.directory, app, APP_ICON_SIZE, theme::text_muted())
+            theme::text_muted()
         };
+        let picture = app_outline(&state.directory, app, APP_ICON_SIZE, color, active);
         // Agents has no place in the account.
         let known = |entry: &&Entry| !entry.is_agents();
         let above = shown[..row].iter().rev().filter(known);
