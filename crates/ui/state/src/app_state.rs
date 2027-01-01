@@ -372,7 +372,7 @@ pub struct AppState {
     pub late_arrivals: LateArrivals,
     pub acked_urgent: std::collections::HashSet<String>,
     pub new_chat: bool,
-    /// A started new chat waits behind another one, so the list shows its row.
+    /// A new chat that was left waits, so the list shows its row.
     pub new_chat_kept: bool,
     /// The open new chat closes without being kept.
     pub new_chat_discarded: bool,
@@ -3631,7 +3631,7 @@ impl AppState {
         cx.emit(AppEvent::ShowConversation);
     }
 
-    /// Throws a started new chat away, open or waiting.
+    /// Throws one new chat away: the open one, or else the one that would open next.
     pub fn discard_new_chat(&mut self, cx: &mut Context<Self>) {
         self.new_chat_kept = false;
         if self.new_chat {

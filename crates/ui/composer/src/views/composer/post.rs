@@ -291,6 +291,11 @@ impl Composer {
         }
     }
 
+    /// The next new chat starts with an empty box, although it has no conversation id either.
+    pub fn leave_new_chat(&mut self) {
+        self.conversation_id.take_if(|id| id.is_empty());
+    }
+
     pub fn has_announcement(&self) -> bool {
         self.announcement.is_some()
     }

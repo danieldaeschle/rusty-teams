@@ -316,6 +316,8 @@ impl ConversationView {
             self.stop_typing(cx);
             self.leave_reply_editor(cx);
             self.leave_thread_pane(cx);
+            self.composer
+                .update(cx, |composer, _| composer.leave_new_chat());
             self.leave_composer_place("", None, window, cx);
             self.close_new_post(cx);
             self.restore_subject(None, window, cx);
@@ -385,8 +387,7 @@ impl ConversationView {
             return;
         }
         if plain {
-            self.show_started_new_chat(window, cx);
-            self.show_unsent_new_chat(window, cx);
+            self.show_kept_new_chat(window, cx);
         }
         self.draft
             .update(cx, |draft, cx| draft.focus_query(window, cx));
@@ -402,12 +403,11 @@ impl ConversationView {
         });
     }
     pub(super) fn leave_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.keep_unsent_new_chat(cx);
-        self.keep_started_new_chat(cx);
+        self.keep_new_chat(cx);
         self.end_draft(window, cx);
     }
 
-    /// Without the keep steps of `leave_draft`: they are for New chat of the main window.
+    /// Without the keep step of `leave_draft`: it is for New chat of the main window.
     pub(super) fn end_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.draft_active = false;
         self.draft_created = None;
@@ -457,6 +457,9 @@ impl ConversationView {
             return;
         }
         let target = self.draft_target_chat(cx);
+        if target.is_some() {
+            self.put_away_failed_of_others(cx);
+        }
         if target != self.conversation_id() {
             match target {
                 Some(chat_id) => {
@@ -471,6 +474,7 @@ impl ConversationView {
                     });
                     self.shared.cancel_bulk_delete();
                     self.current = None;
+                    self.reload_pending(cx);
                     self.sync_generation += 1;
                     self.rebuild(true, cx);
                 }
