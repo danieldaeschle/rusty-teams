@@ -278,6 +278,10 @@ impl SidebarView {
         self.list_focus.is_focused(window)
     }
 
+    pub(super) fn has_rows(&self, cx: &App) -> bool {
+        !self.key_rows(cx).is_empty()
+    }
+
     pub fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.key_rows(cx);
         let at = self.selected_row(&rows, cx).unwrap_or(0);

@@ -59,6 +59,16 @@ impl SidebarView {
         cx.notify();
     }
 
+    /// The list, or the filter text that leaves no row in it.
+    fn focus_what_is_left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.filter_input {
+            Some(input) if self.filter_box_open && !self.has_rows(cx) => {
+                input.update(cx, |input, cx| input.focus(window, cx))
+            }
+            _ => self.focus_list(window, cx),
+        }
+    }
+
     pub(super) fn mentioned_chats(&self, cx: &App) -> HashSet<String> {
         if !self.chat_filter.has(ChatFilterPill::Mentions) {
             return HashSet::new();
@@ -253,7 +263,7 @@ impl SidebarView {
                     this.toggle_pill(pill, cx);
                     let hides = pill.hides_when_off() && !this.chat_filter.has(pill);
                     if hides && press.is_keyboard() {
-                        this.focus_list(window, cx);
+                        this.focus_what_is_left(window, cx);
                     }
                 }))
             })

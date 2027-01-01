@@ -138,6 +138,20 @@ fn the_list_gets_the_keyboard_of_a_filter_that_goes(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui_kit::test]
+fn the_filter_text_gets_the_keyboard_when_no_chat_is_left(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = open(cx, Selection::Channel(CHANNEL.to_owned()));
+    visual.dispatch_action(FilterMutedChats);
+    visual.dispatch_action(OpenChatFilter);
+    visual.simulate_input("no chat is called this");
+    let filter_text = focused_name(&mut visual);
+    tab_to_name(&mut visual, "Muted");
+    press_key(&mut visual, "enter");
+    assert!(nodes(&mut visual, "Button", "Muted").is_empty());
+    assert_eq!(focused_name(&mut visual), filter_text);
+}
+
 /// "Shared" takes the message box away, which had the keyboard.
 #[gpui_kit::test]
 fn a_click_on_a_tab_keeps_the_keyboard_in_the_chat(cx: &mut TestAppContext) {
