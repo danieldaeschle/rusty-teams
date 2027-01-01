@@ -180,13 +180,45 @@ pub enum CallVerb {
         #[command(flatten)]
         review: Review,
     },
-    /// Turns the microphone or the camera off. On is only possible in the app.
+    /// Changes what you do in the call. You confirm in the app what the others notice.
     #[command(group = clap::ArgGroup::new("part").required(true).multiple(true))]
     Set {
-        #[arg(long, value_name = "off", group = "part")]
-        mic: Option<Off>,
-        #[arg(long, value_name = "off", group = "part")]
-        camera: Option<Off>,
+        #[arg(
+            long,
+            value_name = "on|off",
+            hide_possible_values = true,
+            group = "part"
+        )]
+        mic: Option<Switch>,
+        #[arg(
+            long,
+            value_name = "on|off",
+            hide_possible_values = true,
+            group = "part"
+        )]
+        camera: Option<Switch>,
+        /// Raises or lowers your hand.
+        #[arg(
+            long,
+            value_name = "on|off",
+            hide_possible_values = true,
+            group = "part"
+        )]
+        hand: Option<Switch>,
+        /// Live captions, for you only.
+        #[arg(
+            long,
+            value_name = "on|off",
+            hide_possible_values = true,
+            group = "part"
+        )]
+        captions: Option<Switch>,
+        /// Holds a call of two or goes on with it.
+        #[arg(long, value_name = "on|off", hide_possible_values = true, group = "part",
+              conflicts_with_all = ["mic", "camera", "hand", "captions"])]
+        hold: Option<Switch>,
+        #[command(flatten)]
+        review: Review,
     },
     /// Transfers the active call to another person. You confirm it in the app.
     Transfer {
@@ -539,9 +571,23 @@ pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> 
             let asked = json!({"conversation": conversation, "video": video});
             return write::run(&client, ["call", "start"], &asked, &review, printer).await;
         }
-        CallVerb::Set { mic, camera } => {
-            let off = |part: Option<Off>| part.map(|Off::Off| false);
-            ("set", json!({"mic": off(mic), "camera": off(camera)}))
+        CallVerb::Set {
+            mic,
+            camera,
+            hand,
+            captions,
+            hold,
+            review,
+        } => {
+            let on = |part: Option<Switch>| part.map(|part| part == Switch::On);
+            let asked = json!({
+                "mic": on(mic),
+                "camera": on(camera),
+                "hand": on(hand),
+                "captions": on(captions),
+                "hold": on(hold),
+            });
+            return write::run(&client, ["call", "set"], &asked, &review, printer).await;
         }
         CallVerb::Transfer { person, review } => {
             let asked = json!({"person": person});
