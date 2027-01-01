@@ -1,8 +1,10 @@
 use serde_json::{Map, Value, json};
 
+mod nested_auth;
+
 pub const HOST_ORIGIN: &str = "https://teams.cloud.microsoft";
 pub const HOST_PAGE_PATH: &str = "/__rusty/dialog";
-const SDK_VERSION: &str = "2.1.0";
+const SDK_VERSION: &str = "2.0.0";
 const DIALOG_FRAME: &str = "task";
 const TAB_FRAME: &str = "content";
 const CLIENT_TYPE: &str = "web";
@@ -104,6 +106,7 @@ struct Request {
     uuid: Value,
     func: String,
     args: Vec<Value>,
+    data: Option<String>,
 }
 
 impl Request {
@@ -118,6 +121,10 @@ impl Request {
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default(),
+            data: message
+                .get("data")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         })
     }
 
@@ -146,6 +153,10 @@ pub fn handle(raw: &str, context: &HostContext) -> Handled {
         Some("sdk") => Request::parse(&envelope)
             .map_or_else(Handled::default, |request| call(&request, context)),
         Some("newWindow") => new_window(&envelope),
+        Some("signInNeeded") => Handled {
+            directives: Vec::new(),
+            effect: Some(Effect::Failed),
+        },
         _ => Handled::default(),
     }
 }
@@ -290,8 +301,8 @@ fn call(request: &Request, context: &HostContext) -> Handled {
         "initialize" => answer(request.reply(vec![
             json!(context.frame()),
             json!(CLIENT_TYPE),
-            json!(runtime_config().to_string()),
             json!(SDK_VERSION),
+            json!(runtime_config(context).to_string()),
         ])),
         "getContext" => answer(request.reply(vec![legacy_context(context)])),
         "authentication.getAuthToken" => match context.web_application_resource.as_deref() {
@@ -303,6 +314,9 @@ fn call(request: &Request, context: &HostContext) -> Handled {
                 ..answer(request.reply(vec![json!(false), json!(NO_SSO_RESOURCE)]))
             },
         },
+        nested_auth::CALL if nested_auth::is_offered(context) => {
+            answer(nested_auth::respond(request, context))
+        }
         "appInitialization.failure" => Handled {
             directives: Vec::new(),
             effect: Some(Effect::Failed),
@@ -394,8 +408,8 @@ fn theme_name(dark: bool) -> &'static str {
     if dark { "dark" } else { "default" }
 }
 
-pub fn runtime_config() -> Value {
-    json!({
+pub fn runtime_config(context: &HostContext) -> Value {
+    let mut config = json!({
         "apiVersion": 4,
         "hostVersionsInfo": {"adaptiveCardSchemaVersion": {"major": 1, "minor": 5}},
         "isLegacyTeams": true,
@@ -408,7 +422,12 @@ pub fn runtime_config() -> Value {
             "logs": {},
             "teamsCore": {},
         },
-    })
+    });
+    if nested_auth::is_offered(context) {
+        config["isNAAChannelRecommended"] = json!(true);
+        config["supports"]["nestedAppAuth"] = json!({});
+    }
+    config
 }
 
 pub fn legacy_context(context: &HostContext) -> Value {
@@ -506,9 +525,9 @@ mod tests {
         let args = reply_args(&handled);
         assert_eq!(args[0], "task");
         assert_eq!(args[1], "web");
-        let runtime: Value = serde_json::from_str(args[2].as_str().unwrap()).unwrap();
-        assert_eq!(runtime, runtime_config());
-        assert_eq!(args[3], SDK_VERSION);
+        let runtime: Value = serde_json::from_str(args[3].as_str().unwrap()).unwrap();
+        assert_eq!(runtime, runtime_config(&context()));
+        assert_eq!(args[2], SDK_VERSION);
         assert!(handled.effect.is_none());
     }
 
@@ -526,7 +545,7 @@ mod tests {
 
     #[test]
     fn the_runtime_config_supports_bot_url_dialogs_and_resizing() {
-        let runtime = runtime_config();
+        let runtime = runtime_config(&context());
         assert_eq!(runtime["apiVersion"], 4);
         assert!(runtime["supports"]["dialog"]["url"]["bot"].is_object());
         assert!(runtime["supports"]["dialog"]["update"].is_object());

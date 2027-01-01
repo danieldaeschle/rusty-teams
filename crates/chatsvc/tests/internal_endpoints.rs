@@ -32,6 +32,10 @@ const ALLOWED_PATHS: &[(&str, &str)] = &[
     ("browser/", "headless browser page targets"),
     ("webview/", "WebView2 page hosts"),
     ("ui/base/src/task_dialog/sdk.rs", "task dialog host origin"),
+    (
+        "ui/base/src/task_dialog/sdk/nested_auth.rs",
+        "name of the sign-in service, told to app pages",
+    ),
     ("core/src/links.rs", "link classification"),
     ("ui/base/src/open_link.rs", "document links for Open in"),
     ("core/src/meeting_join.rs", "meeting join link parsing"),

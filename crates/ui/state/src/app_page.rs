@@ -302,11 +302,16 @@ async fn hosted_page(engine: Arc<Engine>, link: &AppLink) -> Option<HostedPage> 
 }
 
 impl AppState {
+    /// The page would sign in to the home organization while a guest organization is open.
+    fn hosts_app_pages(&self) -> bool {
+        self.web_pages.is_some() && self.orgs.active_guest().is_none()
+    }
+
     /// The page of an app beside the Activity list, or in the browser where no page can be shown.
     /// Gives whether it is in the window.
     pub fn open_app_link(&mut self, link: &str, cx: &mut Context<Self>) -> bool {
         let parsed = AppLink::parse(link);
-        let engine = self.engine.clone().filter(|_| self.web_pages.is_some());
+        let engine = self.engine.clone().filter(|_| self.hosts_app_pages());
         let Some((link, engine)) = parsed.zip(engine) else {
             open_url(cx, link);
             return false;
@@ -409,6 +414,24 @@ mod tests {
                     scopes: vec![scope.into()],
                 })
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn a_page_opens_in_the_browser_in_a_guest_organization() {
+        use crate::app_state::{Mode, TestAccount, WebViewProfile};
+
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, Mode::default());
+        assert!(!state.hosts_app_pages(), "no web view here");
+        state.web_pages = Some(WebViewProfile {
+            user_data_folder: Default::default(),
+            os_sso: false,
+        });
+        assert!(state.hosts_app_pages());
+        for account in [TestAccount::Guest, TestAccount::MemberOrg] {
+            state.set_test_account(account);
+            assert!(!state.hosts_app_pages());
         }
     }
 

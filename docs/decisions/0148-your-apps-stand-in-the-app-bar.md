@@ -15,7 +15,9 @@ The app bar of Teams shows the apps you pinned between Chat, Teams and Calendar,
 - **The bar shows the pinned apps in the order of the account.** Pinning, moving and unpinning is saved in the account, so Teams shows the same. It needs the permission of the admin, as in Teams.
 - **"More apps" lists the other installed apps** with a search field: the last used ones first, then by name. Which ones were used last is kept on this computer.
 - **On Windows the page of the app takes the place of the chats.** On Linux and macOS it opens in the browser.
-- **A page that cannot work in our window opens in the browser.** Planner and Copilot need it: they ask for a sign-in to other Microsoft services, which we give to no app but Microsoft's whiteboard ([ADR 0147](0147-the-whiteboard-opens-inside-the-app-on-windows.md)).
+- **An app signs in to its services as itself, as in Teams.** Planner and Copilot need it ("Nested App Auth"). The page names its app, and Microsoft only gives it a token when the address of the page is registered for that app. We take the address from the web view, never from the page, and refuse a page that names Teams itself.
+- **A page that cannot work in our window opens in the browser**, such as one where Microsoft has to ask you something first. Teams asks in a dialog of its own, which we do not have.
+- **In a guest organization app pages open in the browser**, because our page would sign in to the home organization.
 - **An app that only has a bot opens the chat with it.** Without such a chat it opens in the browser.
 - **"Agents" stays ours.** It has no place in the account, so an app moves past it.
 
