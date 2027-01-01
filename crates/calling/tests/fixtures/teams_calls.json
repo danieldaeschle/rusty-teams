@@ -805,6 +805,20 @@
         }
       }
     },
+    "turn the green room on or off in meeting options": {
+      "source": "Teams web script data-resolvers-browser-virtual-events.js (enableGreenRoom is StagingRoomEnabled, a boolean option); the request is the one of every other boolean option; not tried on a real account",
+      "method": "POST",
+      "body": {
+        "options": [
+          {
+            "name": "StagingRoomEnabled",
+            "type": "Boolean",
+            "currentValue": "<boolean>",
+            "isRecommended": null
+          }
+        ]
+      }
+    },
     "toggle Facilitator in meeting options": {
       "source": "live Teams web capture (teams.cloud.microsoft, 2026-12-29), Meeting options -> Facilitator",
       "method": "POST",
