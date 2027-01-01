@@ -2,7 +2,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::base::actions::Confirm;
 use gpui_kit::base::{GlobalState, POPUP_PRIORITY};
 use gpui_kit::component::h_flex;
 use gpui_kit::component::menu::PopupMenu;
@@ -212,12 +211,6 @@ pub fn message_context_menu(
                     .relative()
                     .occlude()
                     .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                    // The Enter that opened the menu doesn't pick an entry while it is held.
-                    .capture_action(|_: &Confirm, window, cx| {
-                        if window.key_is_held() {
-                            cx.stop_propagation();
-                        }
-                    })
                     .child(list)
                     .child(bar),
             ),

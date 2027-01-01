@@ -227,11 +227,6 @@ impl ListCursor {
         self.focus.clone().tab_stop(has_rows)
     }
 
-    /// Opens the menu of the row with the keys.
-    pub fn open_menu(&self) {
-        self.ring.open_menu();
-    }
-
     /// Whether the keyboard or a click chose a row.
     pub fn has_row(&self) -> bool {
         self.row.is_some()

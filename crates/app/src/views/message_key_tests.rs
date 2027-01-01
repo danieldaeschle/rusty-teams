@@ -118,7 +118,7 @@ fn the_menu_of_a_message_gives_the_keyboard_back(cx: &mut TestAppContext) {
         let (mut visual, _) = chat(cx, height);
         visual.simulate_keystrokes("up up");
         let chosen = message(&mut visual);
-        for key in ["menu", "shift-f10", "enter", "space"] {
+        for key in ["menu", "shift-f10"] {
             let entries = menu_of_key(&mut visual, key);
             assert!(
                 entries.contains(&"\"Copy text\"".to_owned()),
@@ -135,26 +135,26 @@ fn the_menu_of_a_message_gives_the_keyboard_back(cx: &mut TestAppContext) {
 fn reply_from_the_menu_goes_to_the_message_box(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let (mut visual, _) = chat(cx, 800.);
-    visual.simulate_keystrokes("up enter");
+    visual.simulate_keystrokes("up menu");
     pick(&mut visual, "Reply");
     visual.simulate_input("On it");
     let drafts = node(&mut visual, "MultilineTextInput", "")["value"].clone();
     assert_eq!(drafts, "On it");
 }
 
+/// In Teams these keys go into the message, and the menu has keys of its own.
 #[gpui_kit::test]
-fn a_held_enter_opens_the_menu_and_picks_nothing(cx: &mut TestAppContext) {
+fn enter_and_space_open_no_menu(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let (mut visual, _) = chat(cx, 800.);
-    let entries = menu_of_key(&mut visual, "enter");
-    visual.simulate_keystrokes("down");
-    let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
-    visual.simulate_event(gpui_kit::KeyDownEvent {
-        keystroke,
-        is_held: true,
-        prefer_character_input: false,
-    });
-    assert_eq!(menu(&mut visual), entries);
+    let newest = message(&mut visual);
+    let place = ring(&mut visual);
+    for key in ["enter", "space"] {
+        press(&mut visual, key);
+        assert!(menu(&mut visual).is_empty(), "{key}");
+        assert_eq!(message(&mut visual), newest, "{key}");
+        assert_eq!(ring(&mut visual), place, "{key}");
+    }
 }
 
 fn ring(visual: &mut VisualTestContext) -> Bounds<Pixels> {
@@ -299,13 +299,13 @@ fn the_shortcut_to_the_messages_gives_a_message_the_keyboard(cx: &mut TestAppCon
 
 /// A line about a call has no menu, and none opens later.
 #[gpui_kit::test]
-fn enter_on_a_message_without_a_menu_does_nothing(cx: &mut TestAppContext) {
+fn the_menu_key_on_a_message_without_a_menu_does_nothing(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let (mut visual, _) = messages_of(cx, Selection::Channel(POSTS.into()), 3000.);
     while !message(&mut visual).contains("Meeting ended") {
         visual.simulate_keystrokes("down");
     }
-    visual.simulate_keystrokes("enter");
+    visual.simulate_keystrokes("menu");
     assert!(menu(&mut visual).is_empty());
     visual.simulate_keystrokes("up");
     assert!(menu(&mut visual).is_empty());
@@ -341,7 +341,7 @@ fn the_keys_reach_each_reply_of_a_post(cx: &mut TestAppContext) {
             let mut up = messages_until_the_end(&mut visual, "up");
             up.reverse();
             assert!(up.len() > 1 && up.ends_with(&down), "{up:?} {down:?}");
-            let entries = menu_of_key(&mut visual, "enter");
+            let entries = menu_of_key(&mut visual, "menu");
             assert!(entries.contains(&"\"Copy text\"".to_owned()), "{entries:?}");
         }
     }
@@ -359,7 +359,7 @@ fn space_picks_the_messages_to_forward(cx: &mut TestAppContext) {
         })
     };
     let newest = message(&mut visual);
-    visual.simulate_keystrokes("enter");
+    visual.simulate_keystrokes("menu");
     while message(&mut visual) != "Forward" {
         visual.simulate_keystrokes("down");
     }

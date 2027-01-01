@@ -386,10 +386,9 @@ impl ConversationView {
         }
     }
 
-    /// Opens the menu of the message, or picks the message while the user picks some to forward.
+    /// Picks the message while the user picks some to forward.
     fn press_message(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(snapshot) = self.active_forward_selection(cx) else {
-            self.message_cursor.list.open_menu();
             return;
         };
         let can_be_picked = (self.rows.borrow().iter())
