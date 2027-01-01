@@ -2,6 +2,7 @@ pub mod activity_feed;
 pub mod activity_mentions;
 pub mod ams;
 pub mod app_bar;
+pub mod app_usage;
 mod authz;
 pub mod bot_profiles;
 pub mod busy_on_busy;

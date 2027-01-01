@@ -199,6 +199,7 @@ impl AppState {
             },
             to_add: None,
         };
+        self.note_app_use(&found.app.app_id);
         let meeting = chat_id.to_owned();
         self.add_app_tab_then(chat_id, found, setup, cx, move |state, cx| {
             if state.meeting_apps_chat().as_ref() == Some(&meeting) {
@@ -235,6 +236,7 @@ impl AppState {
         if self.meeting_apps.open.as_ref().is_some_and(is_open) {
             return;
         }
+        self.note_app_use(&app.app.app_id);
         self.show_meeting_app(app, chat_id, cx);
     }
 

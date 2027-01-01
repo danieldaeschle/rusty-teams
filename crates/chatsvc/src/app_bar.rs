@@ -29,8 +29,8 @@ pub struct PersonalApp {
 }
 
 pub struct AppBarClient<T: CardTransport = SessionCardTransport> {
-    transport: T,
-    mt_base: String,
+    pub(crate) transport: T,
+    pub(crate) mt_base: String,
 }
 
 impl AppBarClient<SessionCardTransport> {

@@ -485,6 +485,26 @@ fn the_breakout_rooms_are_read_and_set_up_by_a_press(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_last_used_app_stands_first_in_a_meeting(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    cx.executor().allow_parking();
+    let mut call = organized_meeting();
+    call.model.meeting_chat = Some("demo-chat-meeting-standup".into());
+    let mut window = CallWindow::open(cx, call, 1700.);
+    let left = |tag: &'static str, window: &mut CallWindow| {
+        window.visual.debug_bounds(tag).expect(tag).left()
+    };
+    let agenda_is_first = |window: &mut CallWindow| {
+        left("call-apps/demo-app-agenda", window) < left("call-apps/demo-app-polls", window)
+    };
+    window.click("Apps");
+    assert!(!agenda_is_first(&mut window));
+    window.click("Agenda");
+    window.click("Apps");
+    assert!(agenda_is_first(&mut window));
+}
+
+#[gpui_kit::test]
 fn an_app_on_offer_asks_before_the_meeting_gets_it(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     cx.executor().allow_parking();

@@ -12,7 +12,7 @@ use crate::data::{card_image, existing_one_on_one};
 use crate::runtime;
 
 const META_RECENT: &str = "app_bar.recent_apps";
-const MAX_RECENT: usize = 20;
+const MAX_RECENT: usize = 150;
 
 #[derive(Debug, Clone, Default)]
 pub struct PersonalApps {
@@ -21,6 +21,8 @@ pub struct PersonalApps {
     pub can_pin: bool,
     /// Ids, the last used one first.
     recent: Vec<String>,
+    /// Grows with each app that is opened. A list read before is old then.
+    uses: usize,
     /// Changes on their way. A list read before the last one is saved is old.
     saving: usize,
 }
@@ -36,11 +38,14 @@ impl PersonalApps {
         let mut apps: Vec<&BarApp> = (self.list.iter())
             .filter(|app| !app.pinned && app.app.name.to_lowercase().contains(&search))
             .collect();
-        apps.sort_by_key(|app| {
-            let place = self.recent.iter().position(|id| *id == app.app.app_id);
-            (place.unwrap_or(usize::MAX), app.app.name.to_lowercase())
-        });
+        apps.sort_by_key(|app| (self.use_rank(&app.app.app_id), app.app.name.to_lowercase()));
         apps
+    }
+
+    /// 0 for the last used app. An app that was not used comes last.
+    pub fn use_rank(&self, app_id: &str) -> usize {
+        let place = (self.recent.iter()).position(|id| id.eq_ignore_ascii_case(app_id));
+        place.unwrap_or(usize::MAX)
     }
 
     fn get(&self, app_id: &str) -> Option<&BarApp> {
@@ -91,7 +96,6 @@ impl AppState {
     }
 
     pub fn show_personal_apps(&mut self, list: Vec<BarApp>, can_pin: bool, cx: &mut Context<Self>) {
-        let saved = self.store.meta(META_RECENT).ok().flatten();
         let icons = list
             .iter()
             .flat_map(|app| [app.outline_url.as_deref(), app.app.icon_url.as_deref()])
@@ -102,14 +106,80 @@ impl AppState {
         self.personal_apps = PersonalApps {
             list,
             can_pin: can_pin && !self.mode.read_only,
-            recent: (saved.unwrap_or_default().lines())
-                .map(str::to_owned)
-                .collect(),
+            recent: self.saved_last_used_apps(),
+            uses: self.personal_apps.uses,
             saving: self.personal_apps.saving,
         };
         self.request_images(icons, cx);
         cx.emit(AppEvent::Sidebar);
         cx.notify();
+    }
+
+    /// The order of the last used apps, which Teams keeps for all devices.
+    pub(crate) fn refresh_last_used_apps(&mut self, cx: &mut Context<Self>) {
+        if self.orgs.active_guest().is_some() {
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let uses = self.personal_apps.uses;
+        let read = runtime::spawn(async move { engine.last_used_apps().await });
+        cx.spawn(async move |this, cx| {
+            let Ok(read) = read.await else {
+                return;
+            };
+            this.update(cx, |state, cx| match read {
+                Ok(_) if state.personal_apps.uses != uses => {}
+                Ok(recent) => {
+                    state.personal_apps.recent = recent;
+                    state.save_last_used_apps();
+                    cx.emit(AppEvent::Sidebar);
+                    cx.notify();
+                }
+                Err(error) => {
+                    (state.diagnostics).record_debug(format!("last used apps not read: {error}"));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The app stands first under "More apps" and in the apps of a meeting then, in Teams too.
+    pub(crate) fn note_app_use(&mut self, app_id: &str) {
+        if self.personal_apps.recent.is_empty() {
+            self.personal_apps.recent = self.saved_last_used_apps();
+        }
+        let apps = &mut self.personal_apps;
+        apps.uses += 1;
+        apps.recent.retain(|id| !id.eq_ignore_ascii_case(app_id));
+        apps.recent.insert(0, app_id.to_owned());
+        self.save_last_used_apps();
+        let may_write = !self.mode.read_only && self.orgs.active_guest().is_none();
+        let Some(engine) = self.engine.clone().filter(|_| may_write) else {
+            return;
+        };
+        let (app_id, log) = (app_id.to_owned(), self.diagnostics.clone());
+        drop(runtime::spawn(async move {
+            if let Err(error) = engine.note_app_use(&app_id).await {
+                log.record_debug(format!("use of an app not noted: {error}"));
+            }
+        }));
+    }
+
+    fn saved_last_used_apps(&self) -> Vec<String> {
+        let saved = self.store.meta(META_RECENT).ok().flatten();
+        let saved = saved.unwrap_or_default();
+        saved.lines().map(str::to_owned).collect()
+    }
+
+    fn save_last_used_apps(&mut self) {
+        let recent = &mut self.personal_apps.recent;
+        recent.truncate(MAX_RECENT);
+        if let Err(error) = self.store.set_meta(META_RECENT, &recent.join("\n")) {
+            (self.diagnostics).record_debug(format!("recent apps not saved: {error}"));
+        }
     }
 
     /// The page of the app in place of the chats. An app that only has a bot opens the chat with it.
@@ -124,14 +194,7 @@ impl AppState {
         let Some(app) = self.personal_apps.get(app_id).map(|app| app.app.clone()) else {
             return;
         };
-        let recent = &mut self.personal_apps.recent;
-        recent.retain(|id| id != app_id);
-        recent.insert(0, app_id.to_owned());
-        recent.truncate(MAX_RECENT);
-        let recent = recent.join("\n");
-        if let Err(error) = self.store.set_meta(META_RECENT, &recent) {
-            (self.diagnostics).record_debug(format!("recent apps not saved: {error}"));
-        }
+        self.note_app_use(app_id);
         if personal_tab(&app).is_none()
             && let Some(chat) = self.chat_with_bot(&app)
         {
@@ -292,6 +355,9 @@ mod tests {
             };
             assert_eq!(names(state, ""), ["Gamma", "Alpha", "beta"]);
             assert_eq!(names(state, " BE"), ["beta"]);
+            state.note_app_use("B");
+            assert_eq!(names(state, ""), ["beta", "Gamma", "Alpha"]);
+            assert_eq!(state.saved_last_used_apps(), ["B", "c"]);
 
             state.pin_app("b", true, cx);
             assert_eq!(names(state, ""), ["Gamma", "Alpha"]);

@@ -837,6 +837,7 @@ impl AppState {
         self.refresh_chat_settings(cx);
         self.refresh_app_bar_order(cx);
         self.refresh_personal_apps(cx);
+        self.refresh_last_used_apps(cx);
     }
 
     pub fn refresh_app_bar_order(&mut self, cx: &mut Context<Self>) {

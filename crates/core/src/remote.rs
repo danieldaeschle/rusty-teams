@@ -1167,6 +1167,15 @@ pub trait Remote {
         self.app_bar_pinned().await
     }
 
+    /// Ids, the last used one first.
+    async fn last_used_apps(&self) -> Result<Vec<String>> {
+        Err(Error::Unsupported("last used apps"))
+    }
+
+    async fn note_app_use(&self, _app_id: &str) -> Result<()> {
+        Err(Error::Unsupported("last used apps"))
+    }
+
     async fn personal_apps(&self) -> Result<(Vec<PersonalApp>, Vec<PinnedApp>)> {
         Err(Error::Unsupported("personal apps"))
     }
@@ -2928,6 +2937,18 @@ impl Remote for Graph {
         Ok(AppBarClient::new(self.session())
             .pinned_apps_strict()
             .await?)
+    }
+
+    async fn last_used_apps(&self) -> Result<Vec<String>> {
+        let usage = AppBarClient::new(self.session()).app_usage().await?;
+        Ok(usage.last_used())
+    }
+
+    async fn note_app_use(&self, app_id: &str) -> Result<()> {
+        AppBarClient::new(self.session())
+            .note_app_use(app_id, Utc::now())
+            .await?;
+        Ok(())
     }
 
     async fn personal_apps(&self) -> Result<(Vec<PersonalApp>, Vec<PinnedApp>)> {

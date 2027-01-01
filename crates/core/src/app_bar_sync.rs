@@ -203,6 +203,17 @@ impl<R: Remote> SyncEngine<R> {
         Ok((apps, can_pin))
     }
 
+    /// The ids of the apps that the user opened in Teams or here, the last used one first.
+    pub async fn last_used_apps(&self) -> Result<Vec<String>> {
+        let _turn = self.app_bar_lock.lock().await;
+        self.remote.last_used_apps().await
+    }
+
+    pub async fn note_app_use(&self, app_id: &str) -> Result<()> {
+        let _turn = self.app_bar_lock.lock().await;
+        self.remote.note_app_use(app_id).await
+    }
+
     /// Pins an app behind the others, as Teams does, or takes it off the bar.
     pub async fn pin_app(&self, app_id: &str, pinned: bool) -> Result<()> {
         let _turn = self.app_bar_lock.lock().await;

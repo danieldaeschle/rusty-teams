@@ -31,7 +31,7 @@ use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme;
-use state::personal_apps::APP_STORE_LINK;
+use state::personal_apps::{APP_STORE_LINK, PersonalApps};
 
 const ICON: IconName = IconName::Grid2x2Plus;
 const FLYOUT_WIDTH: f32 = 340.;
@@ -103,8 +103,13 @@ impl Entry<'_> {
     }
 }
 
-/// As in Teams: the apps of the meeting and the user's own come first, then the other offers.
-fn sections<'a>(apps: &'a MeetingApps, typed: &str) -> (Vec<Entry<'a>>, Vec<Entry<'a>>) {
+/// As in Teams: the apps of the meeting and the user's own come first, the last used ones in
+/// front, then the other offers.
+fn sections<'a>(
+    apps: &'a MeetingApps,
+    used: &PersonalApps,
+    typed: &str,
+) -> (Vec<Entry<'a>>, Vec<Entry<'a>>) {
     let matches = |entry: &Entry| entry.name().to_lowercase().contains(typed);
     let in_chat: Vec<Entry> = (apps.found.iter().map(Entry::Ready))
         .chain(apps.to_set_up.iter().map(Entry::SetUp))
@@ -118,12 +123,10 @@ fn sections<'a>(apps: &'a MeetingApps, typed: &str) -> (Vec<Entry<'a>>, Vec<Entr
     let entry = |offer: &'a OfferedApp| Entry::SetUp(&offer.found);
     let others = others.into_iter().map(entry).filter(matches).collect();
     let mine = mine.into_iter().map(entry);
-    let first = in_chat
-        .iter()
-        .copied()
-        .chain(mine)
+    let mut first: Vec<Entry> = (in_chat.iter().copied().chain(mine))
         .filter(matches)
         .collect();
+    first.sort_by_key(|entry| used.use_rank(&entry.app().app_id));
     (first, others)
 }
 
@@ -175,7 +178,7 @@ impl AppsFlyout {
         let search = self.search.as_ref().map(|(search, _)| search);
         let typed = search.map(|search| search.read(cx).value().trim().to_lowercase());
         let typed = typed.unwrap_or_default();
-        let (first, others) = sections(&state.meeting_apps, &typed);
+        let (first, others) = sections(&state.meeting_apps, &state.personal_apps, &typed);
         let apps = &state.meeting_apps;
         let is_empty = first.is_empty() && others.is_empty();
         let loading = apps.loading_offers || (apps.loading && is_empty);

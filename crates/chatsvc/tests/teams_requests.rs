@@ -198,6 +198,15 @@ async fn apps_are_pinned_as_teams_does() {
 }
 
 #[tokio::test]
+async fn the_use_of_an_app_is_noted_as_teams_does() {
+    let used = json!({"appId": "old", "lastUsedTimeStamp": "2026-12-01T08:00:00.000Z"});
+    let recorder = Recorder::answering(json!({"value": {"apps": ["old"], "appsMru": [used]}}));
+    let bar = AppBarClient::with_transport(&recorder, "emea");
+    bar.note_app_use("app", chrono::Utc::now()).await.unwrap();
+    check("note the use of an app", &recorder.write());
+}
+
+#[tokio::test]
 async fn messages_are_written_as_teams_does() {
     let chat = ConversationRef::chat(CHAT);
     macro_rules! sent {

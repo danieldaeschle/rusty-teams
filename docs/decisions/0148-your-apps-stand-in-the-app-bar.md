@@ -13,7 +13,7 @@ The app bar of Teams shows the apps you pinned between Chat, Teams and Calendar,
 ## Decision
 
 - **The bar shows the pinned apps in the order of the account.** Pinning, moving and unpinning is saved in the account, so Teams shows the same. It needs the permission of the admin, as in Teams.
-- **"More apps" lists the other installed apps** with a search field: the last used ones first, then by name. Which ones were used last is kept on this computer.
+- **"More apps" lists the other installed apps** with a search field: the last used ones first, then by name. Teams keeps which ones were used last for the account, so the order is the same on every device.
 - **On Windows the page of the app takes the place of the chats.** On Linux and macOS it opens in the browser.
 - **An app signs in to its services as itself, as in Teams.** Planner and Copilot need it ("Nested App Auth"). The page names its app, and Microsoft only gives it a token when the address of the page is registered for that app. We take the address from the web view, never from the page, and refuse a page that names Teams itself.
 - **A page that cannot work in our window opens in the browser**, such as one where Microsoft has to ask you something first. Teams asks in a dialog of its own, which we do not have.
