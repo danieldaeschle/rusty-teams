@@ -15,8 +15,9 @@ const MARKER_WRITES_WITHIN: std::time::Duration = std::time::Duration::from_secs
 
 impl<R: Remote> SyncEngine<R> {
     /// The thread is shown and its replies up to `newest_reply_id` were seen. Teams gets what its
-    /// own client writes when a thread is opened: `{chb: 0}` alone when the thread was marked
-    /// unread, nothing otherwise (`{ch}` is written after a reply is sent). The store follows only
+    /// own client writes when a thread is shown: `{ch}` of the newest reply when it is newer than
+    /// the marker, `{chb: 0}` when the thread was marked unread, both in one request when both
+    /// apply, and nothing when neither does. The store follows only
     /// after Teams accepted the write, so a failed write leaves the thread as it was and the next
     /// open tries again. A second read that comes while one is being written is not lost: the
     /// first one repeats for the newer reply when it is done.
@@ -65,14 +66,15 @@ impl<R: Remote> SyncEngine<R> {
         let behind = stored
             .and_then(|state| state.seen_reply_id)
             .is_none_or(|seen| seen < newest_reply_id);
-        if !unread && !behind {
-            return Ok(());
-        }
-        if unread {
-            self.remote
-                .set_thread_read(channel_id, root_id, ThreadReadMark::ClearUnread)
-                .await?;
-        }
+        let mark = match (behind, unread) {
+            (false, false) => return Ok(()),
+            (false, true) => ThreadReadMark::ClearUnread,
+            (true, false) => ThreadReadMark::Newest(newest_reply_id),
+            (true, true) => ThreadReadMark::NewestAndClearUnread(newest_reply_id),
+        };
+        self.remote
+            .set_thread_read(channel_id, root_id, mark)
+            .await?;
         self.store
             .set_thread_read(channel_id, root_id, newest_reply_id)?;
         self.announce(channel_id, true);

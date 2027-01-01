@@ -3644,6 +3644,7 @@ message_row:
   only_you: "Chỉ bạn mới có thể thấy tin nhắn này"
   forwarded: "Đã chuyển tiếp"
   new: "Mới"
+  last_read: "Tin nhắn đọc gần đây nhất"
   scheduled_change_failed: "Không thay đổi được tin nhắn đã lên lịch."
   scheduled_failed: "Không gửi được vào thời gian đã lên lịch."
   send_failed: "Không gửi được."

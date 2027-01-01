@@ -3211,6 +3211,7 @@ message_row:
   only_you: "このメッセージはあなただけに表示されます"
   forwarded: "転送済み"
   new: "新規"
+  last_read: "最後の既読"
   scheduled_change_failed: "スケジュール済みメッセージを変更できませんでした。"
   scheduled_failed: "スケジュールした時刻に送信できませんでした。"
   send_failed: "送信できませんでした。"

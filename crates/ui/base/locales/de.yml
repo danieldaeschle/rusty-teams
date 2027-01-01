@@ -3644,6 +3644,7 @@ message_row:
   only_you: "Nur Sie können diese Meldung sehen"
   forwarded: "Weitergeleitet"
   new: "Neu"
+  last_read: "Zuletzt gelesen"
   scheduled_change_failed: "Die geplante Nachricht konnte nicht geändert werden."
   scheduled_failed: "Senden zum geplanten Zeitpunkt nicht möglich."
   send_failed: "Fehler beim Senden."

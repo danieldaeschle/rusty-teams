@@ -3644,6 +3644,7 @@ message_row:
   only_you: "Túto správu vidíte iba vy"
   forwarded: "Preposlané"
   new: "Nové"
+  last_read: "Naposledy prečítané"
   scheduled_change_failed: "Naplánovanú správu sa nepodarilo zmeniť."
   scheduled_failed: "Správu sa nepodarilo odoslať v naplánovanom čase."
   send_failed: "Odoslanie zlyhalo."

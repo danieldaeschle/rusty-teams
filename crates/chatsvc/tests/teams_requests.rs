@@ -550,6 +550,14 @@ async fn the_replies_of_a_thread_are_marked_as_read_as_teams_does() {
         .await
         .unwrap();
     check("clear the unread mark of a thread", &recorder.only());
+    messages
+        .set_thread_read(CHAT, "42", ThreadReadMark::NewestAndClearUnread(1_000))
+        .await
+        .unwrap();
+    check(
+        "mark the new replies of a thread marked unread as read",
+        &recorder.only(),
+    );
 }
 
 #[tokio::test]

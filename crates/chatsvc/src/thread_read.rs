@@ -3,7 +3,8 @@
 //! Both writes go to the reply chain metadata of the thread's root, the resource that Follow and
 //! Save use: `PUT …/conversations/{channel}/rcmetadata/{root}`.
 //! - A reply you sent, or a reply newer than the marker you read: `{"ch": <time of that reply>}`.
-//! - A thread with an unread mark (`chb`) that you open: `{"chb": 0}`, nothing else.
+//! - A thread with an unread mark (`chb`) that you open: `{"chb": 0}`.
+//! - Both at once: `{"ch": <time of that reply>, "chb": 0}` in one request.
 //!
 //! The answer carries the whole metadata (`ch`, `chb`, `chbv`, `f`, `lu`, `sl2`); a write of `ch`
 //! keeps the follow state `f`.
@@ -20,6 +21,8 @@ pub enum ThreadReadMark {
     /// The newest reply seen, by its time in milliseconds (`ch`). Also the id of that reply: in a
     /// channel the id of a message is its arrival time.
     Newest(i64),
+    /// The newest reply seen in a thread that was marked unread: both in one request.
+    NewestAndClearUnread(i64),
     /// The thread's unread mark is gone (`chb` 0).
     ClearUnread,
 }
@@ -28,6 +31,7 @@ impl ThreadReadMark {
     fn body(self) -> Value {
         match self {
             ThreadReadMark::Newest(ch_ms) => json!({"ch": ch_ms}),
+            ThreadReadMark::NewestAndClearUnread(ch_ms) => json!({"ch": ch_ms, "chb": 0}),
             ThreadReadMark::ClearUnread => json!({"chb": 0}),
         }
     }
@@ -103,6 +107,7 @@ mod tests {
         for mark in [
             ThreadReadMark::Newest(1791368005000),
             ThreadReadMark::ClearUnread,
+            ThreadReadMark::NewestAndClearUnread(1791368005000),
         ] {
             messages
                 .set_thread_read("19:c@thread.tacv2", "1791368000000", mark)
@@ -110,14 +115,17 @@ mod tests {
                 .unwrap();
         }
         let requests = messages.transport.requests.lock().unwrap();
-        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), 3);
         for request in requests.iter() {
             assert_eq!(request.method, Method::Put);
             assert_eq!(request.url, URL);
         }
         assert_eq!(requests[0].body, Some(json!({"ch": 1791368005000_i64})));
-        // No `ch` next to it: the web client sends the bookmark alone.
         assert_eq!(requests[1].body, Some(json!({"chb": 0})));
+        assert_eq!(
+            requests[2].body,
+            Some(json!({"ch": 1791368005000_i64, "chb": 0}))
+        );
     }
 
     #[tokio::test]

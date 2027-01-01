@@ -3644,6 +3644,7 @@ message_row:
   only_you: "只有您可以查看此訊息"
   forwarded: "已轉寄"
   new: "新訊息"
+  last_read: "上一次的閱讀位置"
   scheduled_change_failed: "無法變更排程訊息。"
   scheduled_failed: "無法在排程時間傳送。"
   send_failed: "無法傳送。"

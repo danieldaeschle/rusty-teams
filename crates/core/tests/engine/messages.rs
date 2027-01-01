@@ -2923,11 +2923,11 @@ async fn opening_a_thread_writes_what_teams_web_writes_and_stores_it() {
         .upsert_thread_states(CHANNEL, &states)
         .unwrap();
 
-    // Marked unread and a newer reply: `{chb: 0}` alone, no `{ch}` and no `rclch`.
+    // Marked unread and a newer reply: both in one request, no `rclch`.
     engine.mark_thread_read(CHANNEL, "1", 50).await.unwrap();
     assert_eq!(
         thread_calls(&fake),
-        [format!("thread read {CHANNEL} 1 chb 0")]
+        [format!("thread read {CHANNEL} 1 ch 50 chb 0")]
     );
     let kept = engine.store().thread_state(CHANNEL, "1").unwrap().unwrap();
     assert_eq!(
@@ -2956,10 +2956,13 @@ async fn opening_a_thread_writes_what_teams_web_writes_and_stores_it() {
     engine.mark_thread_read(CHANNEL, "3", 50).await.unwrap();
     assert_eq!(thread_calls(&fake).len(), 2);
 
-    // A newer reply and no mark: nothing is captured for it, so nothing is written, and the
-    // store still follows so the thread does not show as new here.
+    // A newer reply and no mark: the marker moves to it.
     engine.mark_thread_read(CHANNEL, "4", 60).await.unwrap();
-    assert_eq!(thread_calls(&fake).len(), 2);
+    assert_eq!(thread_calls(&fake).len(), 3);
+    assert_eq!(
+        thread_calls(&fake)[2],
+        format!("thread read {CHANNEL} 4 ch 60")
+    );
     assert_eq!(
         engine
             .store()

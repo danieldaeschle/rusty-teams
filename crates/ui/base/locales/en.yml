@@ -3644,6 +3644,7 @@ message_row:
   only_you: "Only you can see this message"
   forwarded: "Forwarded"
   new: "New"
+  last_read: "Last read"
   scheduled_change_failed: "Couldn't change the scheduled message."
   scheduled_failed: "Couldn't send at the scheduled time."
   send_failed: "Failed to send."

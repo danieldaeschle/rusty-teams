@@ -3644,6 +3644,7 @@ message_row:
   only_you: "Bu iletiyi yalnızca siz görebilirsiniz"
   forwarded: İletildi
   new: Yeni
+  last_read: "Son okunan"
   scheduled_change_failed: Zamanlanmış ileti değiştirilemedi.
   scheduled_failed: Zamanlanan saatte gönderilemedi.
   send_failed: Gönderilemedi.

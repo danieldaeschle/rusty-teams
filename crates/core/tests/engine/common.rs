@@ -1597,6 +1597,7 @@ impl Remote for Handle {
         }
         let mark = match mark {
             chatsvc::ThreadReadMark::Newest(ch) => format!("ch {ch}"),
+            chatsvc::ThreadReadMark::NewestAndClearUnread(ch) => format!("ch {ch} chb 0"),
             chatsvc::ThreadReadMark::ClearUnread => "chb 0".to_owned(),
         };
         self.record(format!("thread read {channel_id} {root_id} {mark}"));
