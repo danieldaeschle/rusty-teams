@@ -171,8 +171,7 @@ where
                             builder(menu, window, cx)
                         });
                         menu.update(cx, |menu, cx| {
-                            menu.set_trigger_focus(Some(trigger_focus.clone()), cx);
-                            menu.set_previous_focus(popover.previous_focus(), cx);
+                            menu.set_trigger_focus(Some(trigger_focus.clone()), cx)
                         });
                         menu_state.update(cx, |state, _| {
                             state.menu = Some(menu.clone());
@@ -207,6 +206,10 @@ where
                         menu.clone()
                     }
                 };
+                // Also for a kept menu: it can open again from another element.
+                menu.update(cx, |menu, cx| {
+                    menu.set_previous_focus(popover.previous_focus(), cx)
+                });
 
                 menu.clone()
             })
