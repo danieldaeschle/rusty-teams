@@ -224,7 +224,8 @@ impl ActivityPanel {
         if let Some(id) = row.strip_prefix(ENTRY_ROW) {
             return self.open(id, cx);
         }
-        let mut proposals = agent_api::pending_proposals(cx).into_iter();
+        let account = agent_api::account_store(self.app.read(cx), cx);
+        let mut proposals = agent_api::pending_proposals(&account, cx).into_iter();
         if let Some(pending) = proposals.find(|pending| proposal_row_id(pending) == row) {
             self.open_proposal(&pending, cx);
         }
@@ -448,9 +449,11 @@ impl ActivityPanel {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn proposal_row(
         &self,
         pending: &PendingProposal,
+        account: std::sync::Arc<store::Store>,
         sidebar: &Sidebar,
         images: &mut ReactionImages<'_>,
         list: &RowList,
@@ -489,7 +492,7 @@ impl ActivityPanel {
             mark_read: Rc::new(move |cx| {
                 reader.update(cx, |this, cx| {
                     this.say_empty = true;
-                    agent_api::mark_proposal_seen(&proposal_id, cx);
+                    agent_api::mark_proposal_seen(&account, &proposal_id, cx);
                     cx.notify();
                 });
             }),
@@ -507,7 +510,8 @@ impl ActivityPanel {
     }
 
     fn open_proposal(&mut self, pending: &PendingProposal, cx: &mut Context<Self>) {
-        agent_api::mark_proposal_seen(&pending.id, cx);
+        let account = agent_api::account_store(self.app.read(cx), cx);
+        agent_api::mark_proposal_seen(&account, &pending.id, cx);
         if agent_api::open_in_home_org(
             &self.app,
             &pending.conversation_id,
@@ -1395,7 +1399,8 @@ impl Render for ActivityPanel {
             .shown(f32::from(window.viewport_size().width));
         let text_width = list_width - ROW_CHROME_WIDTH;
         let mut slots: Vec<Slot> = Vec::new();
-        let proposals: Vec<PendingProposal> = agent_api::pending_proposals(cx)
+        let account = agent_api::account_store(state, cx);
+        let proposals: Vec<PendingProposal> = agent_api::pending_proposals(&account, cx)
             .into_iter()
             .filter(|pending| admits_proposal(self.filter, pending))
             .collect();
@@ -1478,7 +1483,13 @@ impl Render for ActivityPanel {
                     .debug_selector(|| ACTIVITY_PROPOSALS_TAG.into())
                     .child(group_header(tr("activity.agent_proposals")))
                     .children(proposals.iter().map(|pending| {
-                        self.proposal_row(pending, &state.sidebar, &mut images, &list)
+                        self.proposal_row(
+                            pending,
+                            account.clone(),
+                            &state.sidebar,
+                            &mut images,
+                            &list,
+                        )
                     }))
                     .into_any_element(),
                 Slot::Header(label) => group_header(label).into_any_element(),

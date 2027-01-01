@@ -594,6 +594,7 @@ settings:
     port_detail_proxy: "This computer and your proxy can connect"
     port_in_use: "Port %{port} is in use by another program. Pick another port, then press Install again for each agent."
     port_invalid: "Enter a port from 1 to 65535. Nothing was saved."
+    port_taken: "Port %{port} belongs to another account. Nothing was saved."
     proxy_host: "Reverse proxy host"
     proxy_host_detail: "Optional: the exact hostname of your own proxy, for MCP only. Whoever has the token can then use everything allowed here from outside"
     proxy_host_invalid: "Enter one hostname without wildcards, paths, or spaces. Nothing was saved."
@@ -647,6 +648,12 @@ rail:
   calendar: Calendar
   calls: Calls
   agents: Agents
+  more_apps: "More apps"
+  search_apps: "Search for apps"
+  no_apps: "No results found"
+  pin_app: "Pin"
+  unpin_app: "Unpin"
+  get_more_apps: "Get more apps"
   other_orgs: "Activity in other accounts and orgs"
   unread_chats: "Unread chat messages"
   unread_channels: "Teams and channels"

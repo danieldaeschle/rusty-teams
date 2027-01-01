@@ -69,24 +69,26 @@ fn the_arrow_keys_go_through_the_app_bar(cx: &mut TestAppContext) {
     let down = names_of_key(&mut visual, "down");
     assert_eq!(
         entries(&down),
-        ["Chat", "Teams", "Calendar", "Calls", "Agents"]
+        ["Chat", "Teams", "Task Board", "Calendar", "Calls", "Agents"]
     );
     visual.simulate_keystrokes("home");
     assert!(focused_name(&mut visual).starts_with("Activity"));
     visual.simulate_keystrokes("end");
     assert!(focused_name(&mut visual).starts_with("Agents"));
-    assert_eq!(names_of_key(&mut visual, "up").len(), 6);
+    assert_eq!(names_of_key(&mut visual, "up").len(), 7);
 }
 
 #[gpui_kit::test]
 fn the_app_bar_is_one_stop_of_the_tab_key(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let mut visual = app_bar(cx);
-    visual.simulate_keystrokes("down down");
+    visual.simulate_keystrokes("down down down");
     assert!(focused_name(&mut visual).starts_with("Calendar"));
     visual.simulate_keystrokes("tab");
+    assert_eq!(focused_name(&mut visual), "More apps");
+    visual.simulate_keystrokes("tab");
     assert_eq!(focused_name(&mut visual), "More options");
-    visual.simulate_keystrokes("shift-tab");
+    visual.simulate_keystrokes("shift-tab shift-tab");
     assert!(
         focused_name(&mut visual).starts_with("Chat"),
         "the open one"
@@ -100,7 +102,7 @@ fn enter_opens_the_entry(cx: &mut TestAppContext) {
     for (keys, entry) in [
         ("up", "Activity"),
         ("down down", "Teams"),
-        ("down", "Calendar"),
+        ("down down", "Calendar"),
         ("down", "Calls"),
         ("down", "Agents"),
         ("home down", "Chat"),
@@ -123,7 +125,7 @@ fn the_menu_key_moves_an_entry(cx: &mut TestAppContext) {
     assert!(focused_name(&mut visual).starts_with("Chat"));
     let down = names_of_key(&mut visual, "down");
     assert_eq!(entries(&down)[..2], ["Chat", "Activity"]);
-    assert_eq!(down.len(), 6);
+    assert_eq!(down.len(), 7);
 }
 
 /// The keys that come while Enter is held, and its release.
@@ -142,7 +144,7 @@ fn hold_enter(visual: &mut VisualTestContext) {
 fn a_held_enter_in_the_menu_does_not_open_the_entry(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let mut visual = app_bar(cx);
-    visual.simulate_keystrokes("down down");
+    visual.simulate_keystrokes("down down down");
     let calendar = name_of(&mut visual, "Calendar");
     menu_of_key(&mut visual, "menu");
     pick(&mut visual, "Move up");

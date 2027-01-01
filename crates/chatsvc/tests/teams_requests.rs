@@ -25,9 +25,9 @@ use chatsvc::sound_settings::{PersonalSoundSettings, SoundSettings};
 use chatsvc::sounds::AlertSound;
 use chatsvc::workplace::{CheckIn, WifiNetwork, WorkplaceService};
 use chatsvc::{
-    ActivityFeed, ChatRequests, ChatSettingChange, ChatSettingsClient, Conversations,
-    CreateTeamOutcome, HistoryShare, MissedActivityEmails, NewTeam, Result, ScheduledDrafts,
-    TeamAdmin, TeamPrivacy, ThreadMembers, UserSettings,
+    ActivityFeed, AppBarClient, ChatRequests, ChatSettingChange, ChatSettingsClient, Conversations,
+    CreateTeamOutcome, HistoryShare, MissedActivityEmails, NewTeam, PinnedApp, Result,
+    ScheduledDrafts, TeamAdmin, TeamPrivacy, ThreadMembers, UserSettings,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -183,6 +183,18 @@ async fn a_call_is_deleted_as_teams_does() {
         written,
         json!({"callId": "call", "callState": "missed", "isDeleted": true})
     );
+}
+
+#[tokio::test]
+async fn apps_are_pinned_as_teams_does() {
+    let recorder = Recorder::default();
+    let pinned = PinnedApp {
+        app_id: "app".into(),
+        order: 1.,
+    };
+    let bar = AppBarClient::with_transport(&recorder, "emea");
+    bar.save_pinned_apps(&[pinned]).await.unwrap();
+    check("pin apps to the app bar", &recorder.only());
 }
 
 #[tokio::test]

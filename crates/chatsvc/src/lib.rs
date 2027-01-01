@@ -92,7 +92,7 @@ pub use activity_feed::{
     PendingActivityMarks,
 };
 pub use activity_mentions::{MentionActivity, MentionKind, mentions_of};
-pub use app_bar::{AppBarClient, PinnedApp};
+pub use app_bar::{AppBarClient, PersonalApp, PinnedApp};
 pub use bot_profiles::{BotProfile, BotProfiles, parse_bot_profiles};
 pub use caldav::{
     CalDavClient, CalDavEvent, ListedCalendar, discover as discover_caldav, href_from_object_id,

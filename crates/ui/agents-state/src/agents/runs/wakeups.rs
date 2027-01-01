@@ -481,10 +481,11 @@ impl AgentRuns {
         held: Vec<HeldRevision>,
         cx: &mut Context<Self>,
     ) {
+        let store = self.app.read(cx).store.clone();
         let outstanding: Vec<HeldRevision> = held
             .into_iter()
             .filter(|revision| {
-                crate::agent_api::revision(&revision.conversation_id, cx)
+                crate::agent_api::revision(&store, &revision.conversation_id, cx)
                     .is_some_and(|waiting| waiting.proposal_id == revision.proposal_id)
             })
             .collect();

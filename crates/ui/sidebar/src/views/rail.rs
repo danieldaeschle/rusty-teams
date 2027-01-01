@@ -1,9 +1,11 @@
 use gpui_kit::assets::IconName;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::app_tile::{app_icon, app_outline};
+use super::more_apps::{AppPicked, MoreApps};
 use super::org_activity::OrgActivityBar;
 use super::shortcuts::{keys_for_label, number_tabs};
 use super::sidebar::spoken::unread_words;
@@ -18,10 +20,12 @@ use crate::theme;
 use app_ui_kit::layout::{RAIL_ITEM_HEIGHT, RAIL_ITEM_WIDTH, RAIL_WIDTH};
 use app_ui_kit::list_cursor::{RING_WIDTH, TabStop as _};
 use app_ui_kit::spoken::{counted, joined};
+use teams_core::BarApp;
 
 const ITEM_GAP: f32 = 2.;
 const ITEM_RADIUS: f32 = 8.;
 const ICON_SIZE: f32 = 20.;
+const APP_ICON_SIZE: f32 = 24.;
 /// The bar beside the open entry, as in Teams.
 const OPEN_BAR: (f32, f32) = (4., 24.);
 pub const RAIL_OPEN_BAR_TAG: &str = "shell/islands/rail/open-bar";
@@ -180,6 +184,63 @@ fn moved(
     order
 }
 
+/// What stands in the bar, from top to bottom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Entry {
+    Tab(SidebarTab),
+    /// By the id of the app.
+    App(String),
+}
+
+impl Entry {
+    fn is_agents(&self) -> bool {
+        *self == Entry::Tab(SidebarTab::Agents)
+    }
+
+    /// Its name where the order is saved.
+    fn key(&self) -> String {
+        match self {
+            Entry::Tab(tab) => order_text(&[*tab]),
+            Entry::App(id) => id.clone(),
+        }
+    }
+}
+
+/// The pinned apps below the part of Teams that they follow.
+fn entries(
+    order: &[SidebarTab],
+    shown: &[SidebarTab],
+    apps: &[(String, Option<&str>)],
+) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    let below = |tab: Option<SidebarTab>, entries: &mut Vec<Entry>| {
+        let key = tab.map(|tab| order_text(&[tab]));
+        let apps = (apps.iter()).filter(|(_, after)| *after == key.as_deref());
+        entries.extend(apps.map(|(id, _)| Entry::App(id.clone())));
+    };
+    below(None, &mut entries);
+    for tab in order {
+        if shown.contains(tab) {
+            entries.push(Entry::Tab(*tab));
+        }
+        below(Some(*tab), &mut entries);
+    }
+    entries
+}
+
+/// The place among the parts of Teams for one that is dragged over `row`.
+fn place_at(rows: &[Entry], dragged: SidebarTab, row: usize) -> usize {
+    let from = rows.iter().position(|one| *one == Entry::Tab(dragged));
+    let passed = if from.is_some_and(|from| row < from) {
+        row
+    } else {
+        row + 1
+    };
+    let passed = rows.iter().take(passed);
+    let tabs = passed.filter(|one| matches!(one, Entry::Tab(tab) if *tab != dragged));
+    tabs.count()
+}
+
 /// An entry on its way to another place.
 struct DraggedTab(SidebarTab);
 
@@ -232,7 +293,9 @@ pub struct RailView {
     order: Vec<SidebarTab>,
     menu_open: bool,
     other_orgs: Entity<OrgActivityBar>,
-    focus: Vec<(SidebarTab, FocusHandle)>,
+    more_apps: Entity<MoreApps>,
+    focus: Vec<(Entry, FocusHandle)>,
+    rows: Vec<Entry>,
     _observations: Vec<Subscription>,
 }
 
@@ -244,12 +307,25 @@ fn item_element(item: &RailItem, active: bool, names: bool) -> Stateful<Div> {
     } else {
         theme::text_muted()
     };
-    div()
-        .id(SharedString::from(format!("rail-{}", item.label)))
-        .debug_selector({
-            let tab = item.tab;
-            move || format!("rail/{}", order_text(&[tab]))
+    let tag = format!("rail/{}", order_text(&[item.tab]));
+    frame(format!("rail-{}", item.label), tag)
+        .aria_label(spoken_label(item))
+        .aria_selected(active)
+        .child(if active {
+            filled_icon(item.icon, ICON_SIZE, color)
+        } else {
+            icon(item.icon, ICON_SIZE, color)
         })
+        .children(badge(item.badge))
+        .when(names, |button| {
+            button.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        })
+}
+
+fn frame(id: String, tag: String) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(id))
+        .debug_selector(move || tag)
         .relative()
         .w(px(RAIL_ITEM_WIDTH))
         .h(px(RAIL_ITEM_HEIGHT))
@@ -263,18 +339,7 @@ fn item_element(item: &RailItem, active: bool, names: bool) -> Stateful<Div> {
         .cursor_pointer()
         // Windows reports the selection of a tab, not that of a button.
         .role(Role::Tab)
-        .aria_label(spoken_label(item))
-        .aria_selected(active)
         .hover(|button| button.bg(theme::row_hover()))
-        .child(if active {
-            filled_icon(item.icon, ICON_SIZE, color)
-        } else {
-            icon(item.icon, ICON_SIZE, color)
-        })
-        .children(badge(item.badge))
-        .when(names, |button| {
-            button.tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        })
 }
 
 impl RailView {
@@ -302,6 +367,8 @@ impl RailView {
             cx.observe(&activity, |_, _, cx| cx.notify()),
             cx.observe(&sidebar, |_, _, cx| cx.notify()),
         ];
+        let more_apps = cx.new(|_| MoreApps::new(state.clone()));
+        observations.push(cx.subscribe(&more_apps, |_, _, _: &AppPicked, cx| cx.emit(EntryPicked)));
         let runs = runs_handle(cx);
         if let Some(runs) = &runs {
             observations.push(cx.observe(runs, |_, _, cx| cx.notify()));
@@ -316,9 +383,11 @@ impl RailView {
             order: order_from(&saved.unwrap_or_default()),
             menu_open: false,
             other_orgs: cx.new(|_| OrgActivityBar::new(state.clone())),
+            more_apps,
             focus: (order_from("").into_iter())
-                .map(|tab| (tab, cx.focus_handle().tab_index(0)))
+                .map(|tab| (Entry::Tab(tab), cx.focus_handle().tab_index(0)))
                 .collect(),
+            rows: Vec::new(),
             state,
             activity,
             sidebar,
@@ -356,32 +425,45 @@ impl RailView {
         cx.notify();
     }
 
-    fn focus_of(&self, tab: SidebarTab) -> Option<&FocusHandle> {
-        let found = self.focus.iter().find(|(one, _)| *one == tab);
+    fn focus_of(&self, entry: &Entry) -> Option<&FocusHandle> {
+        let found = self.focus.iter().find(|(one, _)| one == entry);
         found.map(|(_, focus)| focus)
     }
 
     pub fn focus_open_entry(&self, window: &mut Window, cx: &mut App) {
-        if let Some(focus) = self.focus_of(self.sidebar.read(cx).tab()) {
+        let entry = match self.state.read(cx).open_bar_app() {
+            Some(app) => Entry::App(app.to_owned()),
+            None => Entry::Tab(self.sidebar.read(cx).tab()),
+        };
+        if let Some(focus) = self.focus_of(&entry) {
             window.focus(focus, cx);
+        }
+    }
+
+    /// Opens the app at a place of the bar, counted from 0.
+    pub fn open_app_at(&mut self, place: usize, cx: &mut Context<Self>) {
+        if let Some(Entry::App(id)) = self.rows.get(place).cloned() {
+            (self.state).update(cx, |state, cx| state.open_personal_app(&id, cx));
+            cx.emit(EntryPicked);
         }
     }
 
     pub fn close_other_orgs(&self, cx: &mut App) {
         self.other_orgs.update(cx, |orgs, cx| orgs.close(cx));
+        self.more_apps.update(cx, |apps, cx| apps.close(cx));
     }
 
-    fn focused(&self, shown: &[SidebarTab], window: &Window) -> Option<usize> {
-        shown.iter().position(|tab| {
-            self.focus_of(*tab)
+    fn focused(&self, shown: &[Entry], window: &Window) -> Option<usize> {
+        shown.iter().position(|entry| {
+            self.focus_of(entry)
                 .is_some_and(|focus| focus.is_focused(window))
         })
     }
 
     /// The arrow keys go on from the entry that was clicked.
-    fn follow_click(&self, tab: SidebarTab, window: &mut Window, cx: &mut App) {
+    fn follow_click(&self, entry: &Entry, window: &mut Window, cx: &mut App) {
         let bar_has_keyboard = (self.focus.iter()).any(|(_, focus)| focus.is_focused(window));
-        if let Some(focus) = self.focus_of(tab).filter(|_| bar_has_keyboard) {
+        if let Some(focus) = self.focus_of(entry).filter(|_| bar_has_keyboard) {
             window.focus(focus, cx);
         }
     }
@@ -390,7 +472,7 @@ impl RailView {
     fn on_key(
         &self,
         event: &KeyDownEvent,
-        shown: &[SidebarTab],
+        shown: &[Entry],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -408,14 +490,16 @@ impl RailView {
             _ => return,
         };
         cx.stop_propagation();
-        if let Some(focus) = shown.get(to).and_then(|tab| self.focus_of(*tab)) {
+        if let Some(focus) = shown.get(to).and_then(|entry| self.focus_of(entry)) {
             window.focus(focus, cx);
             cx.notify();
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn item(
         &self,
+        row: usize,
         index: usize,
         item: &RailItem,
         shown: &[SidebarTab],
@@ -428,13 +512,13 @@ impl RailView {
         let rail = cx.weak_entity();
         let shown = shown.to_vec();
         let entry = item_element(item, active, !self.menu_open)
-            .when_some(self.focus_of(tab), |entry, focus| {
+            .when_some(self.focus_of(&Entry::Tab(tab)), |entry, focus| {
                 entry.track_focus(&focus.clone().tab_stop(is_stop))
             })
             // Counted from 0: the platform adapters add 1.
-            .aria_position_in_set(index)
+            .aria_position_in_set(row)
             .on_click(cx.listener(move |rail, _, window, cx| {
-                rail.follow_click(tab, window, cx);
+                rail.follow_click(&Entry::Tab(tab), window, cx);
                 sidebar.update(cx, |sidebar, cx| sidebar.open_tab(tab, cx));
                 cx.emit(EntryPicked);
             }))
@@ -442,20 +526,7 @@ impl RailView {
                 cx.new(|_| TabGhost(glyph))
             })
             .context_menu(move |menu, _, cx| {
-                let tell = |open: bool| {
-                    let rail = rail.clone();
-                    move |cx: &mut App| {
-                        rail.update(cx, |rail, cx| {
-                            rail.menu_open = open;
-                            cx.notify();
-                        })
-                        .ok();
-                    }
-                };
-                cx.defer(tell(true));
-                let closed = tell(false);
-                cx.subscribe(&cx.entity(), move |_, _, _: &DismissEvent, cx| closed(cx))
-                    .detach();
+                watch_menu(&rail, cx);
                 let entry = |label: &str, to: usize| {
                     let (rail, shown) = (rail.clone(), shown.clone());
                     PopupMenuItem::new(tr(label)).on_click(move |_, _, cx| {
@@ -473,20 +544,119 @@ impl RailView {
                     menu
                 }
             });
-        div()
-            .relative()
-            .w_full()
-            .flex()
-            .justify_center()
-            .children(active.then(open_bar))
-            .child(entry)
-            .into_any_element()
+        in_bar(active, entry)
+    }
+
+    /// An app of the user between the parts of Teams.
+    fn app_item(
+        &self,
+        row: usize,
+        app: &BarApp,
+        shown: &[Entry],
+        active: bool,
+        is_stop: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let entry = Entry::App(app.app.app_id.clone());
+        let state = self.state.read(cx);
+        let can_pin = state.personal_apps.can_pin;
+        let picture = if active {
+            app_icon(&state.directory, app, APP_ICON_SIZE)
+        } else {
+            app_outline(&state.directory, app, APP_ICON_SIZE, theme::text_muted())
+        };
+        // Agents has no place in the account.
+        let known = |entry: &&Entry| !entry.is_agents();
+        let above = shown[..row].iter().rev().filter(known);
+        let above: Vec<String> = above.map(Entry::key).collect();
+        let below = shown[row + 1..].iter().filter(known);
+        let below: Vec<String> = below.map(Entry::key).collect();
+        let (id, name) = (app.app.app_id.clone(), app.app.name.clone());
+        let (rail, state) = (cx.weak_entity(), self.state.clone());
+        let focus = self.focus_of(&entry).cloned();
+        let button = frame(format!("rail-app-{id}"), format!("rail/{id}"))
+            .aria_label(name.clone())
+            .aria_selected(active)
+            .child(picture)
+            .when(!self.menu_open, |button| {
+                button.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            })
+            .when_some(focus, |button, focus| {
+                button.track_focus(&focus.tab_stop(is_stop))
+            })
+            .aria_position_in_set(row)
+            .on_click(cx.listener({
+                let id = id.clone();
+                move |rail, _, window, cx| {
+                    rail.follow_click(&Entry::App(id.clone()), window, cx);
+                    (rail.state).update(cx, |state, cx| state.open_personal_app(&id, cx));
+                    cx.emit(EntryPicked);
+                }
+            }))
+            .context_menu(move |menu, _, cx| {
+                if !can_pin {
+                    return menu;
+                }
+                watch_menu(&rail, cx);
+                let step = |label: &str, beside: &[String], up: bool| {
+                    let (state, id, beside) = (state.clone(), id.clone(), beside.to_vec());
+                    (!beside.is_empty()).then(|| {
+                        PopupMenuItem::new(tr(label)).on_click(move |_, _, cx| {
+                            let beside = beside.clone();
+                            state.update(cx, |state, cx| state.move_bar_app(&id, beside, up, cx));
+                        })
+                    })
+                };
+                let (state, unpinned) = (state.clone(), id.clone());
+                let menu = menu.item(PopupMenuItem::new(tr("rail.unpin_app")).on_click(
+                    move |_, _, cx| {
+                        state.update(cx, |state, cx| state.pin_app(&unpinned, false, cx));
+                    },
+                ));
+                [
+                    step("sidebar.move_up", &above, true),
+                    step("sidebar.move_down", &below, false),
+                ]
+                .into_iter()
+                .flatten()
+                .fold(menu, |menu, item| menu.item(item))
+            });
+        in_bar(active, button)
     }
 
     fn agents_running(&self, cx: &App) -> Option<usize> {
         let runs = self.runs.as_ref()?;
         crate::agents::agents_enabled(cx).then(|| runs.read(cx).running_count())
     }
+}
+
+/// Names of entries do not cover an open menu.
+fn watch_menu(rail: &WeakEntity<RailView>, cx: &mut Context<PopupMenu>) {
+    let tell = |open: bool| {
+        let rail = rail.clone();
+        move |cx: &mut App| {
+            rail.update(cx, |rail, cx| {
+                rail.menu_open = open;
+                cx.notify();
+            })
+            .ok();
+        }
+    };
+    cx.defer(tell(true));
+    let closed = tell(false);
+    cx.subscribe(&cx.entity(), move |_, _, _: &DismissEvent, cx| closed(cx))
+        .detach();
+}
+
+fn in_bar(active: bool, entry: impl IntoElement) -> AnyElement {
+    div()
+        .relative()
+        .w_full()
+        .flex()
+        .justify_center()
+        .children(active.then(open_bar))
+        .child(entry)
+        .into_any_element()
 }
 
 fn rail_event(event: &AppEvent) -> bool {
@@ -538,8 +708,10 @@ fn badge(badge: RailBadge) -> Option<Div> {
 impl Render for RailView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.sidebar.read(cx).tab();
-        let activity_unread = self.activity.read(cx).feed().bell_count()
-            + crate::agent_api::unseen_proposal_count(cx);
+        let activity_unread = self.activity.read(cx).feed().bell_count() + {
+            let store = crate::agent_api::account_store(self.state.read(cx), cx);
+            crate::agent_api::unseen_proposal_count(&store, cx)
+        };
         let (unread_chats, channel_dot, calendar, show_channels, calls, show_agents) = {
             let state = self.state.read(cx);
             let caps = state.mode.capabilities();
@@ -569,25 +741,58 @@ impl Render for RailView {
         let place = |item: &RailItem| self.order.iter().position(|tab| *tab == item.tab);
         items.sort_by_key(place);
         let shown: Vec<SidebarTab> = items.iter().map(|item| item.tab).collect();
-        let labels: Vec<&'static str> = items.iter().map(|item| item.shortcut_label).collect();
+        let apps: Vec<BarApp> = (self.state.read(cx).personal_apps.pinned().cloned()).collect();
+        let places: Vec<(String, Option<&str>)> = (apps.iter())
+            .map(|app| (app.app.app_id.clone(), app.after))
+            .collect();
+        let rows = entries(&self.order, &shown, &places);
+        for row in &rows {
+            if self.focus_of(row).is_none() {
+                (self.focus).push((row.clone(), cx.focus_handle().tab_index(0)));
+            }
+        }
+        let labels: Vec<Option<&'static str>> = (rows.iter())
+            .map(|entry| {
+                let item = items.iter().find(|item| *entry == Entry::Tab(item.tab));
+                item.map(|item| item.shortcut_label)
+            })
+            .collect();
         // The keys belong to the whole app: two windows with different bars would redraw each other
         // without end.
         if window.is_window_active() {
             number_tabs(&labels, cx);
         }
+        let open_app = self.state.read(cx).open_bar_app().map(str::to_owned);
+        let is_open = |entry: &Entry| match (entry, &open_app) {
+            (Entry::App(id), Some(open)) => id == open,
+            (Entry::Tab(tab), None) => *tab == active,
+            _ => false,
+        };
         let stop = self
-            .focused(&shown, window)
-            .or_else(|| shown.iter().position(|tab| *tab == active))
+            .focused(&rows, window)
+            .or_else(|| rows.iter().position(is_open))
             .unwrap_or(0);
-        let entries: Vec<AnyElement> = items
+        let entries: Vec<AnyElement> = rows
             .iter()
             .enumerate()
-            .map(|(index, item)| {
-                let is_stop = index == stop;
-                self.item(index, item, &shown, item.tab == active, is_stop, cx)
+            .filter_map(|(row, entry)| {
+                let (is_stop, open) = (row == stop, is_open(entry));
+                Some(match entry {
+                    Entry::Tab(tab) => {
+                        let index = items.iter().position(|item| item.tab == *tab)?;
+                        self.item(row, index, &items[index], &shown, open, is_stop, cx)
+                    }
+                    Entry::App(id) => {
+                        let app = apps.iter().find(|app| app.app.app_id == *id)?;
+                        self.app_item(row, app, &rows, open, is_stop, cx)
+                    }
+                })
             })
             .collect();
-        let keys_go_to = shown.clone();
+        let more_apps =
+            (!self.state.read(cx).personal_apps.list.is_empty()).then(|| self.more_apps.clone());
+        let keys_go_to = rows.clone();
+        self.rows = rows.clone();
         let tabs = v_flex()
             .id("rail")
             .role(Role::TabList)
@@ -600,7 +805,8 @@ impl Render for RailView {
                 cx.listener(move |rail, event: &DragMoveEvent<DraggedTab>, _, cx| {
                     let tab = event.drag(cx).0;
                     let below = f32::from(event.event.position.y - event.bounds.top()).max(0.);
-                    let to = (below / (RAIL_ITEM_HEIGHT + ITEM_GAP)) as usize;
+                    let row = (below / (RAIL_ITEM_HEIGHT + ITEM_GAP)) as usize;
+                    let to = place_at(&rows, tab, row);
                     rail.move_tab(tab, &shown, to, cx);
                 }),
             )
@@ -614,7 +820,14 @@ impl Render for RailView {
             .h_full()
             .flex_none()
             .justify_between()
-            .child(tabs)
+            .child(
+                v_flex()
+                    .w_full()
+                    .items_center()
+                    .gap(px(ITEM_GAP))
+                    .child(tabs)
+                    .children(more_apps),
+            )
             .child(self.other_orgs.clone())
     }
 }
@@ -648,6 +861,39 @@ mod tests {
                 SidebarTab::Calls
             ]
         );
+    }
+
+    #[test]
+    fn a_pinned_app_stands_below_the_part_of_teams_it_follows() {
+        let order = order_from("");
+        let shown = [SidebarTab::Activity, SidebarTab::Chats, SidebarTab::Calls];
+        let apps = [
+            ("first".to_owned(), None),
+            // Teams is not shown, its place is kept.
+            ("tasks".to_owned(), Some("teams")),
+            ("polls".to_owned(), Some("teams")),
+        ];
+        let keys: Vec<String> = (super::entries(&order, &shown, &apps).iter())
+            .map(super::Entry::key)
+            .collect();
+        assert_eq!(
+            keys,
+            ["first", "activity", "chat", "tasks", "polls", "calls"]
+        );
+    }
+
+    #[test]
+    fn a_dragged_entry_passes_apps_in_both_directions() {
+        use super::Entry::{App, Tab};
+        let rows = [
+            Tab(SidebarTab::Chats),
+            App("tasks".into()),
+            Tab(SidebarTab::Calendar),
+            Tab(SidebarTab::Calls),
+        ];
+        let places = |tab| [0, 1, 2, 3].map(|row| super::place_at(&rows, tab, row));
+        assert_eq!(places(SidebarTab::Calls), [0, 1, 1, 2]);
+        assert_eq!(places(SidebarTab::Chats), [0, 0, 1, 2]);
     }
 
     #[test]
