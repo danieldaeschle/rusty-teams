@@ -73,6 +73,10 @@ impl ConversationView {
             scroller.remeasure_items(0..row_count, cx)
         });
         if self.active_forward_selection(cx).is_some() {
+            // The arrow keys pick the next message.
+            if self.message_cursor.list.has_focus(window) {
+                return cx.notify();
+            }
             window.focus(&self.focus_handle, cx);
         } else if !self.draft_active && !self.in_feed() {
             self.composer

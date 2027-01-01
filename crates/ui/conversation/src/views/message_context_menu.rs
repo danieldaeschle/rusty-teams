@@ -61,10 +61,18 @@ impl OpenContextMenu {
             return popup.clone();
         }
         let actions = MenuActions::for_context_menu(menu, self.selection.as_deref());
+        let before = window.focused(cx);
         let popup = PopupMenu::build(window, cx, move |popup, window, cx| {
+            // Gets the keyboard back when the menu closes.
+            let popup = match before {
+                Some(before) => popup.action_context(before),
+                None => popup,
+            };
             actions.fill(popup, true, window, cx)
         });
-        popup.focus_handle(cx).focus(window, cx);
+        // Not in the middle of a frame that already told a screen reader where the keyboard is.
+        let keyboard = popup.focus_handle(cx);
+        window.defer(cx, move |window, cx| keyboard.focus(window, cx));
         let bar_pressed = self.bar_pressed.clone();
         let subscription = cx.subscribe(&popup, move |_, _: &DismissEvent, cx| {
             if !bar_pressed.replace(false) {
