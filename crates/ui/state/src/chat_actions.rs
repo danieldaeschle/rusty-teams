@@ -27,7 +27,7 @@ pub(crate) struct UnreadMark {
     was_kept: bool,
     /// The read time the latest mark wrote.
     marked_at: DateTime<Utc>,
-    on_their_way: usize,
+    pub(crate) on_their_way: usize,
 }
 
 impl UnreadMark {

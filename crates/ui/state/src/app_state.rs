@@ -6408,6 +6408,8 @@ mod tests {
                 if let Some(sent) = sent {
                     let marked_at = sent - Duration::milliseconds(1);
                     store.mark_chat_unread("read", marked_at).unwrap();
+                    // A third request, so that the two failures are both waited for.
+                    state.unread_marks.get_mut("read").unwrap().on_their_way += 1;
                     state.unread_mark_sent("read", marked_at);
                 }
                 if read_meanwhile {
