@@ -1041,7 +1041,7 @@ calls:
     rename: "Renommer"
     settings: "Paramètres des salles"
     shuffle: "Aléatoire"
-    started: "La réunion a commencé. Rejoignez-la pour gérer les salles."
+    started: "Si une réunion est en cours ou si des salles pour petit groupe sont ouvertes, vous devez participer pour afficher ou modifier des salles."
     time_limit: "Définir une limite de temps"
     time_limit_detail: "Nous replacerons tout le monde à la réunion principale lorsque le temps sera écoulé."
     title: "Salles pour petit groupe"

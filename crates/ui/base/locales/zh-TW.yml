@@ -1041,7 +1041,7 @@ calls:
     rename: "重新命名"
     settings: "[會議室] 設定"
     shuffle: "洗牌"
-    started: "會議已開始。請加入會議以管理會議室。"
+    started: "如果會議正在進行中或已開啟分組討論區, 您必須加入才能檢視或編輯會議室。"
     time_limit: "設定時間限制"
     time_limit_detail: "時間到期時會將每個人移回主要會議。"
     title: "分組討論會議室"

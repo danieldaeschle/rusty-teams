@@ -1041,7 +1041,7 @@ calls:
     rename: "Rinomina"
     settings: "Impostazioni delle stanze"
     shuffle: "Riproduzione casuale"
-    started: "La riunione è iniziata. Partecipa per gestire le stanze."
+    started: "Se una riunione è in corso o le stanze di lavoro sono aperte, è necessario partecipare per visualizzare o modificare le stanze"
     time_limit: "Imposta un limite di tempo"
     time_limit_detail: "Tutti i partecipanti torneranno alla riunione principale alla scadenza dell'orario."
     title: "Stanze di lavoro"

@@ -1041,7 +1041,7 @@ calls:
     rename: "Rename"
     settings: "Rooms settings"
     shuffle: "Shuffle"
-    started: "The meeting has started. Join it to manage the rooms."
+    started: "If a meeting is in progress or breakout rooms are open, you need to join to view or edit rooms"
     time_limit: "Set a time limit"
     time_limit_detail: "We'll move everyone back to the main meeting when the time expires."
     title: "Breakout rooms"

@@ -1041,7 +1041,7 @@ calls:
     rename: "Đổi tên"
     settings: "Cài đặt phòng"
     shuffle: "Xáo trộn"
-    started: "Cuộc họp đã bắt đầu. Hãy tham gia để quản lý phòng."
+    started: "Nếu một cuộc họp đang diễn ra hoặc các phòng chia theo nhóm đang mở, bạn cần tham gia để xem hoặc chỉnh sửa phòng"
     time_limit: "Đặt giới hạn thời gian"
     time_limit_detail: "Chúng tôi sẽ chuyển mọi người trở lại cuộc họp chính khi hết thời gian."
     title: "Phòng chia theo nhóm"

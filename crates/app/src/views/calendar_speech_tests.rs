@@ -373,7 +373,7 @@ fn the_organizer_sets_up_rooms_before_the_meeting(cx: &mut TestAppContext) {
         cx.notify();
     });
     assert!(nodes(&mut visual, "Heading", "Unassigned").is_empty());
-    let started = "The meeting has started. Join it to manage the rooms.";
+    let started = "If a meeting is in progress or breakout rooms are open, you need to join to view or edit rooms";
     let read = tree(&mut visual).into_values();
     let read: Vec<Value> = read.map(|node| node["aria"]["value"].clone()).collect();
     assert!(read.contains(&started.into()), "{read:?}");

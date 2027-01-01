@@ -1041,7 +1041,7 @@ calls:
     rename: "Premenovať"
     settings: "Nastavenia miestností"
     shuffle: "Náhodný výber"
-    started: "Schôdza sa začala. Ak chcete spravovať miestnosti, pripojte sa k nej."
+    started: "Ak prebieha schôdza alebo sú otvorené súkromné miestnosti a chcete zobraziť alebo upraviť miestnosti, musíte sa pripojiť"
     time_limit: "Nastaviť časový limit"
     time_limit_detail: "Po uplynutí času premiestnime všetkých späť na hlavnú schôdzu."
     title: "Súkromné miestnosti"

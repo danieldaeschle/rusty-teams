@@ -1041,7 +1041,7 @@ calls:
     rename: "Yeniden adlandır"
     settings: "Oda ayarları"
     shuffle: "Karıştır"
-    started: "Toplantı başladı. Odaları yönetmek için katılın."
+    started: "Bir toplantı devam ediyorsa veya tartışma odaları açıksa, odaları görüntülemek veya düzenlemek için katılmanız gerekir"
     time_limit: "Zaman sınırı ayarla"
     time_limit_detail: "Süre dolduğunda herkes ana toplantıya geri taşınır."
     title: "Tartışma odaları"

@@ -1041,7 +1041,7 @@ calls:
     rename: "Renomear"
     settings: "Configurações das salas"
     shuffle: "Ordem aleatória"
-    started: "A reunião começou. Ingresse nela para gerenciar as salas."
+    started: "Se uma reunião estiver em andamento ou as salas de sessão de grupo estiverem abertas, você precisará ingressar para exibir ou editar salas"
     time_limit: "Definir um limite de tempo"
     time_limit_detail: "Moveremos todos de volta para a reunião principal quando o tempo expirar."
     title: "Salas para sessão de grupo"

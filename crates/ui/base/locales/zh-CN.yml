@@ -1041,7 +1041,7 @@ calls:
     rename: "重命名"
     settings: "会议室设置"
     shuffle: "随机排列"
-    started: "会议已开始。请加入会议以管理会议室。"
+    started: "如果会议正在进行或分组讨论室处于打开状态，则需要加入以查看或编辑会议室。"
     time_limit: "设置时间限制"
     time_limit_detail: "我们将在时间过期时将所有人移回主会议室。"
     title: "分组讨论室"

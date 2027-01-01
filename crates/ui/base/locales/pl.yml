@@ -1041,7 +1041,7 @@ calls:
     rename: "Zmień nazwę"
     settings: "Ustawienia pokoi"
     shuffle: "Losowo"
-    started: "Spotkanie się rozpoczęło. Dołącz do niego, aby zarządzać pokojami."
+    started: "Jeśli spotkanie jest w toku lub są otwarte osobne pokoje, musisz dołączyć, aby wyświetlić lub edytować pokoje."
     time_limit: "Ustaw limit czasu"
     time_limit_detail: "Gdy upłynie określony czas, przeniesiemy wszystkich z powrotem do spotkania głównego."
     title: "Osobne pokoje"
