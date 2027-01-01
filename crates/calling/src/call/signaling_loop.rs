@@ -2186,6 +2186,7 @@ pub(super) async fn on_callback(
             }
         }
         Ok(CallEvent::ParticipantPropertiesStatus(body)) => {
+            s.rename_request = None;
             if rename_refused(&body) {
                 timeline.record("rename refused", "");
                 control.send(CallUpdate::Notice(RENAME_FAILED_NOTICE.into()));
@@ -3309,7 +3310,9 @@ mod share_sync_tests {
             direct_share: Some(share_mid.clone()),
         }];
         let line = peer_transceiver(&session.peer, &share_mid).unwrap();
-        line.set_direction(RtpTransceiverDirection::SendOnly)
+        // As `LocalVideo::ensure_send_direction` does. `SendOnly` would offer every H264 profile WebRTC can send,
+        // but the local offer also receives during a takeover, and macOS cannot decode them all.
+        line.set_direction(RtpTransceiverDirection::SendRecv)
             .unwrap();
         let (browser_offer, signaled) = build_same_peer_offer(
             &session.peer,

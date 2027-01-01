@@ -114,6 +114,14 @@ pub(super) async fn on_stats(
         timeline.record("language group failed", "no answer");
         super::signaling_loop::take_language_back(s, control);
     }
+    if let Some(request) = s
+        .rename_request
+        .take_if(|request| request.is_overdue(std::time::Instant::now()))
+        && s.roster.chosen_name(&s.own_mri) != request.name
+    {
+        timeline.record("rename failed", "no answer");
+        control.send(CallUpdate::Notice(RENAME_FAILED_NOTICE.into()));
+    }
     if s.caption_deadline
         .is_some_and(|deadline| Instant::now() >= deadline)
     {

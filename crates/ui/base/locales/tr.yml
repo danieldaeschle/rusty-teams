@@ -3286,6 +3286,10 @@ state:
     picture_changed: "%{initiator} grup profil resmini değiştirdi."
     retention_deleted: "Kuruluşunuzun saklama ilkesi nedeniyle eski mesajlar silindi."
     earlier_hidden: "Sohbete katılmadan önce gönderilen iletileri göremezsiniz."
+    name_changed: "%{name} görünen adını %{new_name} olarak değiştirdi."
+    names_changed_two: "%{name} ve 1 kişi görünen adlarını değiştirdi."
+    names_changed: "%{name} ve %{count} kişi görünen adlarını değiştirdi."
+    names_restored: "Özgün görünen adlar geri yüklendi."
     added: "%{initiator}, %{targets} adlı kişiyi sohbete ekledi."
     added_all_history: "%{initiator}, %{targets} kişisini sohbete ekledi ve tüm sohbet geçmişini paylaştı."
     added_history_day: "%{initiator}, %{targets} kişisini sohbete ekledi ve son bir günün sohbet geçmişini paylaştı."
@@ -3563,6 +3567,7 @@ message_menu:
   reply: Yanıtla
   save: "Bu mesajı kaydet"
   translation: Çeviri
+  immersive_reader: "Tam Ekran Okuyucu"
   unpin: Sabitlemeyi kaldır
   unsave: "Bu mesajı kaydetme"
 message_row:

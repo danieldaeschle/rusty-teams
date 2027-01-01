@@ -30,6 +30,7 @@ pub mod gifs;
 pub mod google_calendar;
 pub mod graph_events;
 pub mod ical;
+pub mod immersive_reader;
 pub mod join_requests;
 mod json_id;
 pub use authz::forget_skype_tokens;

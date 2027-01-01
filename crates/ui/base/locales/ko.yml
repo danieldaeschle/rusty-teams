@@ -3286,6 +3286,10 @@ state:
     picture_changed: "%{initiator} 님이 그룹 프로필 사진을 변경했습니다."
     retention_deleted: "조직의 보존 정책으로 인해 이전 메시지를 삭제했습니다."
     earlier_hidden: "채팅에 참여하기 전에 보낸 메시지는 표시되지 않습니다."
+    name_changed: "%{name} 님이 표시 이름을 %{new_name}(으)로 변경했습니다."
+    names_changed_two: "%{name} 님 외 1명이 표시 이름을 변경했습니다."
+    names_changed: "%{name} 님 외 %{count}명이 표시 이름을 변경했습니다."
+    names_restored: "원래 표시 이름을 복원했습니다."
     added: "%{initiator} 님이 %{targets} 을(를) 이 채팅에 추가했습니다."
     added_all_history: "%{initiator} 님이 채팅에 다음 사용자를 추가하고 모든 채팅 기록을 공유했습니다: %{targets}."
     added_history_day: "%{initiator} 님이 채팅에 다음 사용자를 추가하고 지난 1일간의 채팅 기록을 공유했습니다: %{targets}."
@@ -3563,6 +3567,7 @@ message_menu:
   reply: "회신"
   save: "이 메시지 저장"
   translation: "번역"
+  immersive_reader: "몰입형 리더"
   unpin: "고정 해제"
   unsave: "이 메시지 저장 안 함"
 message_row:

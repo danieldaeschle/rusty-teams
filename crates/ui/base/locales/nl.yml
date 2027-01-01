@@ -1572,3 +1572,5 @@ custom_emoji:
   deleted: "%{name} inzichten voor uw organisatie."
   delete_failed: "Kan niet verwijderen. Probeer het opnieuw."
   created_by: "Gemaakt door %{person} op %{date}"
+message_menu:
+  immersive_reader: Insluitende lezer

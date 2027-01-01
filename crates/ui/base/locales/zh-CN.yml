@@ -3286,6 +3286,10 @@ state:
     picture_changed: "%{initiator} 更改了组配置文件图片。"
     retention_deleted: "由于你组织的保留策略，我们已删除较早的消息。"
     earlier_hidden: "在加入聊天之前，不会看到已发送的消息。"
+    name_changed: "%{name}已将其显示名称更改为%{new_name}。"
+    names_changed_two: "%{name}和 另外 1 人 更改了其显示名称。"
+    names_changed: "%{name}和 另外 %{count} 人 更改了其显示名称。"
+    names_restored: "原始显示名称已还原。"
     added: "%{initiator} 已将 %{targets} 添加到聊天中。"
     added_all_history: "%{initiator} 已将 %{targets} 添加到聊天，并共享了全部聊天记录。"
     added_history_day: "%{initiator} 已将 %{targets} 添加到聊天，并共享了过去一天的聊天记录。"
@@ -3563,6 +3567,7 @@ message_menu:
   reply: "回复"
   save: "保存此消息"
   translation: "翻译"
+  immersive_reader: "沉浸式阅读器"
   unpin: "取消固定"
   unsave: "取消保存此消息"
 message_row:

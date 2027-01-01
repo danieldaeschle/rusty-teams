@@ -245,6 +245,7 @@ impl AppState {
                 };
                 state.allow_priority_messages = policy.allow_priority_messages;
                 state.allow_video_messages = policy.allow_video_messages;
+                state.allow_immersive_reader = policy.allow_immersive_reader;
                 state.allow_channel_email = policy.allow_channel_email;
                 state.student = policy.student;
                 state.may_add_emoji = policy.create_custom_emoji;

@@ -791,6 +791,15 @@ impl Roster {
             .map_or(1, |name| name.sequence_number.max(1))
     }
 
+    /// The name the person took for this meeting, empty for the own one.
+    pub fn chosen_name(&self, mri: &str) -> &str {
+        self.members
+            .iter()
+            .find(|member| member.mri == mri)
+            .and_then(|member| member.name_override.as_ref())
+            .map_or("", |name| name.name.as_str())
+    }
+
     pub fn is_organizer(&self, mri: &str) -> bool {
         self.members
             .iter()
@@ -3197,6 +3206,7 @@ mod tests {
         roster.apply(&ana(1, json!({})));
         assert_eq!(roster.entries()[0].renamed, None);
         assert_eq!(roster.name_sequence("8:orgid:ana"), 1);
+        assert_eq!(roster.chosen_name("8:orgid:ana"), "");
 
         roster.apply(&ana(2, named("Annie")));
         let entry = &roster.entries()[0];
@@ -3204,6 +3214,7 @@ mod tests {
         assert_eq!(entry.display_name, "Ana");
         assert_eq!(roster.name_of("8:orgid:ana"), Some("Annie"));
         assert_eq!(roster.name_sequence("8:orgid:ana"), 4);
+        assert_eq!(roster.chosen_name("8:orgid:ana"), "Annie");
 
         // A reduced update says nothing about the name.
         let endpoints = json!({"ep": {"call": {"mediaStreams": []}}});

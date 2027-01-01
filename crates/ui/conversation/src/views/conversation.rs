@@ -2179,6 +2179,15 @@ impl ConversationView {
         });
     }
 
+    fn open_immersive_reader(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        self.app.update(cx, |state, cx| {
+            state.open_immersive_reader(&conversation_id, key, cx)
+        });
+    }
+
     fn show_notice(&mut self, message: &str, cx: &mut Context<Self>) {
         self.app.update(cx, |state, cx| {
             state.raise_notice(message.to_owned(), None, cx)
@@ -2422,6 +2431,8 @@ impl ConversationView {
                 .then(|| action(|this, key, _, cx| this.start_forward_selection(key, cx))),
             copy_link: Some(action(|this, key, _, cx| this.copy_link(key, cx))),
             copy: action(|this, key, _, cx| this.copy_text(key, cx)),
+            immersive_reader: (readable && state.reads_immersively(message))
+                .then(|| action(|this, key, _, cx| this.open_immersive_reader(key, cx))),
             translate: readable.then(|| action(|this, key, _, cx| this.translate_message(key, cx))),
             translate_label,
             share_to_outlook: readable

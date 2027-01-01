@@ -3286,6 +3286,10 @@ state:
     picture_changed: "%{initiator} a modifié l’image du profil de groupe."
     retention_deleted: "Nous avons supprimé les anciens messages conformément à la stratégie de rétention de votre organisation."
     earlier_hidden: "Vous ne verrez pas les messages qui ont été envoyés avant de rejoindre la conversation."
+    name_changed: "%{name} a modifié son nom d'affichage en %{new_name}."
+    names_changed_two: "%{name} et 1 autre ont modifié leurs noms d'affichage."
+    names_changed: "%{name} et %{count} autres ont modifié leurs noms d'affichage."
+    names_restored: "Les noms d'affichage d'origine ont été restaurés."
     added: "%{initiator} a ajouté %{targets} à la conversation."
     added_all_history: "%{initiator} a ajouté %{targets} à la conversation et a partagé tout l'historique de la conversation."
     added_history_day: "%{initiator} a ajouté %{targets} à la conversation et a partagé l'historique de la conversation du dernier jour."
@@ -3563,6 +3567,7 @@ message_menu:
   reply: "Répondre"
   save: "Enregistrer ce message"
   translation: "Traduction"
+  immersive_reader: "Lecteur immersif"
   unpin: "Désépingler"
   unsave: "Annuler l’enregistrement de ce message"
 message_row:

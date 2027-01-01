@@ -53,6 +53,7 @@ pub mod forward_selection;
 pub mod google_calendar_sync;
 pub mod google_oauth_client;
 pub mod image_view_gallery;
+pub mod immersive_reader;
 pub mod importance;
 pub mod join_teams;
 mod live_backoff;

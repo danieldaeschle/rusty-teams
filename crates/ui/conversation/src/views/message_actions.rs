@@ -73,6 +73,7 @@ pub struct MessageMenu {
     pub forward_multiple: Option<Action>,
     pub copy_link: Option<Action>,
     pub copy: Action,
+    pub immersive_reader: Option<Action>,
     pub translate: Option<Action>,
     pub translate_label: SharedString,
     pub share_to_outlook: Option<Action>,
@@ -289,6 +290,7 @@ pub struct MenuActions {
     forward_multiple: Option<Action>,
     copy_link: Option<Action>,
     copy: Action,
+    immersive_reader: Option<Action>,
     translate: Option<Action>,
     translate_label: SharedString,
     save: Option<Action>,
@@ -321,6 +323,7 @@ impl MenuActions {
             forward_multiple: menu.forward_multiple.clone(),
             copy_link: menu.copy_link.clone(),
             copy: menu.copy.clone(),
+            immersive_reader: menu.immersive_reader.clone(),
             translate: menu.translate.clone(),
             translate_label: menu.translate_label.clone(),
             save: menu.save.clone(),
@@ -518,6 +521,13 @@ impl MenuActions {
                 share_to_outlook_label(),
                 IconName::Mail,
                 share_to_outlook,
+            ));
+        }
+        if let Some(immersive_reader) = self.immersive_reader.clone() {
+            popup = popup.item(item(
+                tr("message_menu.immersive_reader"),
+                IconName::BookOpen,
+                immersive_reader,
             ));
         }
         let translate_label = self.translate_label.clone();

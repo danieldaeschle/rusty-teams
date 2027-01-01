@@ -126,7 +126,8 @@ use crate::notices::{
     WHITEBOARD_OPEN_FAILED_NOTICE, WHITEBOARDS_MEETINGS_ONLY_NOTICE, notice_with_detail,
 };
 use crate::organizer::{
-    Invitee, MeetingCapability, Modality, StateStep, Target, modality_steps, rename_refused,
+    Invitee, MeetingCapability, Modality, RenameRequest, StateStep, Target, modality_steps,
+    rename_refused,
 };
 use crate::outcome::{embedded_end, failed_participant_count, outcome_summary};
 use crate::push::CallNotification;

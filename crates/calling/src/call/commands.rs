@@ -1365,6 +1365,10 @@ pub(super) async fn on_command(
                 )
             })
             .await;
+            s.rename_request = result.is_ok().then(|| RenameRequest {
+                name,
+                sent: std::time::Instant::now(),
+            });
             report_organizer_result(result, "rename", RENAME_FAILED_NOTICE, control, timeline);
         }
         Some(CallCommand::MuteAll) => {

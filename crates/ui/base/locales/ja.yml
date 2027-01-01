@@ -2899,6 +2899,10 @@ state:
     picture_changed: "%{initiator} さんがグループのプロフィール画像を変更しました。"
     retention_deleted: "組織のアイテム保持ポリシーにより、古いメッセージを削除しました。"
     earlier_hidden: "チャットに参加する前に送信されたメッセージは表示されません。"
+    name_changed: "%{name} が表示名を %{new_name} に変更しました。"
+    names_changed_two: "%{name} と 他 1 人 が表示名を変更しました。"
+    names_changed: "%{name} と 他 %{count} 人 が表示名を変更しました。"
+    names_restored: "元の表示名が復元されました。"
     added: "%{initiator} が %{targets} をチャットに追加しました。"
     added_all_history: "%{initiator} が %{targets} をチャットに追加し、すべてのチャット履歴を共有しました。"
     added_history_day: "%{initiator} が %{targets} をチャットに追加し、過去 1 日のチャット履歴を共有しました。"
@@ -3143,6 +3147,7 @@ message_menu:
   reply: "返信"
   save: "このメッセージを保存する"
   translation: "翻訳"
+  immersive_reader: "イマーシブ リーダー"
   unpin: "ピン留めを外す"
   unsave: "このメッセージの保存を取り消す"
 message_row:
