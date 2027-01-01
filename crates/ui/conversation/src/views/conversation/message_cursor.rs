@@ -14,6 +14,9 @@ use crate::rows::{MessageRow, Row};
 use crate::views::message_keys::{MESSAGE_RING_TAG, MessageKeys};
 use crate::views::message_row::OpenMessageContext;
 
+/// Room at the lower end of the list, with the padding of a message.
+const EDGE: f32 = 32.;
+
 /// Each message with the row it is drawn in: a post shares its row with its replies.
 type Messages = Vec<(SharedString, usize)>;
 
@@ -212,17 +215,17 @@ impl ConversationView {
         self.scroller.update(cx, |scroller, cx| {
             let bounds = scroller.item_bounds(row);
             let is_above = match bounds {
-                Some(bounds) => bounds.bottom() <= view.top(),
+                Some(bounds) => bounds.top() < view.top(),
                 None => row < scroller.top_item(),
             };
             match bounds {
+                Some(bounds) if shows_enough(bounds, view) => {}
                 _ if is_above => scroller.scroll_up_to_item(row, view.size.height, cx),
-                Some(bounds) if bounds.top() >= view.bottom() => {
+                Some(bounds) => {
                     let to_its_start = bounds.top() - view.top();
                     let to_its_end = bounds.bottom() - view.bottom();
                     scroller.scroll_by(to_its_start.min(to_its_end), cx);
                 }
-                Some(_) => {}
                 None => {
                     scroller.scroll_to_item(row, cx);
                 }
@@ -428,6 +431,12 @@ impl ConversationView {
         cx.notify();
         true
     }
+}
+
+/// Whether the row is drawn for sure: the list leaves out one that only touches its edge.
+fn shows_enough(row: Bounds<Pixels>, view: Bounds<Pixels>) -> bool {
+    let shown = row.bottom().min(view.bottom()) - row.top().max(view.top());
+    shown >= row.size.height.min(px(EDGE))
 }
 
 /// Which way an arrow key goes.

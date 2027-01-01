@@ -9,7 +9,7 @@ use gpui_kit::{
 
 use super::calls_page_key_tests::{focused_name, tab_to_name};
 use super::chat_list_menu_key_tests::{close_menu, menu, menu_of_key, pick};
-use super::chat_list_speech_tests::{change, node, row_with_the_keyboard};
+use super::chat_list_speech_tests::{change, node, nodes, row_with_the_keyboard};
 use super::message_speech_tests::opened;
 use crate::app_state::{AppState, Selection};
 use crate::i18n::locale_test_lock;
@@ -180,7 +180,7 @@ fn an_arrow_key_goes_on_with_what_was_scrolled_into_view(cx: &mut TestAppContext
         Selection::Chat(RELEASE.into()),
         Selection::Channel(POSTS.into()),
     ] {
-        let (mut visual, _) = messages_of(cx, selection, 560.);
+        let (mut visual, _) = messages_of(cx, selection, 900.);
         let first = messages_until_the_end(&mut visual, "up").pop().unwrap();
         scroll(&mut visual, -900.);
         visual.simulate_keystrokes("down");
@@ -188,17 +188,10 @@ fn an_arrow_key_goes_on_with_what_was_scrolled_into_view(cx: &mut TestAppContext
         assert_ne!(chosen, first);
         let place = ring(&mut visual);
         visual.simulate_keystrokes("down");
-        let next = message(&mut visual);
-        assert_ne!(next, chosen);
-        scroll(&mut visual, -1.);
-        scroll(&mut visual, 1.);
+        assert_ne!(message(&mut visual), chosen);
         visual.simulate_keystrokes("up");
         assert_eq!(message(&mut visual), chosen);
-        let view = visual.debug_bounds(TIMELINE_TAG).unwrap();
-        assert!(
-            place.top() < view.bottom() && place.bottom() > view.top(),
-            "{chosen}"
-        );
+        assert_eq!(ring(&mut visual), place, "{chosen}");
     }
 }
 
@@ -331,16 +324,36 @@ fn a_right_click_gives_the_keyboard_back_to_the_message_box(cx: &mut TestAppCont
     assert_eq!(focused_name(&mut visual), before);
 }
 
+/// The posts and replies of a window that is high enough to draw them all.
+fn all_messages(cx: &mut TestAppContext, channel: &str) -> Vec<String> {
+    let (mut visual, _) = messages_of(cx, Selection::Channel(channel.into()), 6000.);
+    let rows = nodes(&mut visual, "ListItem", "");
+    let names = rows.iter().filter_map(|row| row["label"].as_str());
+    names.map(str::to_owned).collect()
+}
+
 #[gpui_kit::test]
 fn the_keys_reach_each_reply_of_a_post(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
-    for channel in ["demo-channel-1-1", "demo-channel-1-2"] {
+    for (channel, post, reply) in [
+        (POSTS, "Release build 42 is green", "All green from QA"),
+        (
+            "demo-channel-1-2",
+            "The nightly backup failed",
+            "duplicate c",
+        ),
+    ] {
+        let all = all_messages(cx, channel);
+        for words in [post, reply] {
+            assert!(all.iter().any(|name| name.contains(words)), "{all:?}");
+        }
         for height in [3000., 560.] {
             let (mut visual, _) = messages_of(cx, Selection::Channel(channel.into()), height);
-            let down = messages_until_the_end(&mut visual, "down");
+            messages_until_the_end(&mut visual, "down");
             let mut up = messages_until_the_end(&mut visual, "up");
             up.reverse();
-            assert!(up.len() > 1 && up.ends_with(&down), "{up:?} {down:?}");
+            assert_eq!(up, all, "{channel} {height}");
+            assert_eq!(messages_until_the_end(&mut visual, "down"), all);
             let entries = menu_of_key(&mut visual, "menu");
             assert!(entries.contains(&"\"Copy text\"".to_owned()), "{entries:?}");
         }
