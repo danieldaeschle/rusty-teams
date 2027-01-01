@@ -1196,6 +1196,7 @@ calls:
     err_no_email: "Không tìm thấy địa chỉ email của %{name}."
     err_ics_delete: "Không xóa được sự kiện trong đăng ký ICS chỉ đọc"
     err_ics_rsvp: "Không trả lời lời mời được trong đăng ký ICS chỉ đọc"
+    err_caldav_series: "Không có gì thay đổi: không thể đọc chính xác các ngày của chuỗi này tại đây. Hãy dùng ứng dụng lịch khác cho cuộc họp này."
     err_other_outlook_delete: "Không xóa được sự kiện trong lịch Outlook chỉ đọc"
     err_other_outlook_rsvp: "Không trả lời lời mời được trong lịch Outlook chỉ đọc"
     err_cancelled: "Yêu cầu đã bị hủy."

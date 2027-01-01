@@ -1196,6 +1196,7 @@ calls:
     err_no_email: "Pre používateľa %{name} sa nenašla e-mailová adresa."
     err_ics_delete: "Z odberov ICS iba na čítanie nemožno odstraňovať udalosti"
     err_ics_rsvp: "Na odbery ICS iba na čítanie nemožno odpovedať"
+    err_caldav_series: "Nič sa nezmenilo: dátumy tejto série sa tu nedajú spoľahlivo prečítať. Pre túto schôdzu použite inú aplikáciu kalendára."
     err_other_outlook_delete: "Z kalendárov Outlook iba na čítanie nemožno odstraňovať udalosti"
     err_other_outlook_rsvp: "Na kalendáre Outlook iba na čítanie nemožno odpovedať"
     err_cancelled: "Požiadavka bola zrušená."

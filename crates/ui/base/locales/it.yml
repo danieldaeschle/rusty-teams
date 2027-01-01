@@ -1196,6 +1196,7 @@ calls:
     err_no_email: "Nessun indirizzo e-mail trovato per %{name}."
     err_ics_delete: Le sottoscrizioni ICS di sola lettura non consentono di eliminare eventi
     err_ics_rsvp: Le sottoscrizioni ICS di sola lettura non consentono di rispondere agli inviti
+    err_caldav_series: "Non è stato modificato nulla: qui le date di questa serie non si possono leggere in modo affidabile. Usa un'altra app di calendario per questa riunione."
     err_other_outlook_delete: I calendari Outlook di sola lettura non consentono di eliminare eventi
     err_other_outlook_rsvp: I calendari Outlook di sola lettura non consentono di rispondere agli inviti
     err_cancelled: La richiesta è stata annullata.

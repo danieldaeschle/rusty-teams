@@ -1196,6 +1196,7 @@ calls:
     err_no_email: "Für %{name} wurde keine E-Mail-Adresse gefunden."
     err_ics_delete: "Schreibgeschützte ICS-Abonnements erlauben kein Löschen von Terminen"
     err_ics_rsvp: "Schreibgeschützte ICS-Abonnements erlauben keine Antworten auf Einladungen"
+    err_caldav_series: "Es wurde nichts geändert: Die Termine dieser Serie lassen sich hier nicht zuverlässig lesen. Verwenden Sie für diese Besprechung eine andere Kalender-App."
     err_other_outlook_delete: "Schreibgeschützte Outlook-Kalender können keine Termine löschen"
     err_other_outlook_rsvp: "Schreibgeschützte Outlook-Kalender können keine Antwort senden"
     err_cancelled: "Die Anfrage wurde abgebrochen."

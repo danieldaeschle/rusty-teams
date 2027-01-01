@@ -662,6 +662,7 @@ calls:
     new_title: Nueva reunión
     title_label: Título
     title_placeholder: "Agregar un título"
+    err_caldav_series: "No se cambió nada: las fechas de esta serie no se pueden leer aquí de forma fiable. Usa otra aplicación de calendario para esta reunión."
     people: Personas
     date: Fecha
     time: Hora

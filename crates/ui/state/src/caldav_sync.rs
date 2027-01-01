@@ -4,8 +4,8 @@ use store::{CalDavAccount, CalDavCalendarInfo, CalendarAccounts};
 use uuid::Uuid;
 
 use chatsvc::{
-    CalDavClient, CalDavEventDraft, CalendarEvent, Reply, discover_caldav, href_from_object_id,
-    new_event_uid, partstat_for_reply,
+    AnswerFor, CalDavClient, CalDavEventDraft, CalendarEvent, Reply, discover_caldav,
+    href_from_object_id, new_event_uid, occurrence_from_object_id, partstat_for_reply,
 };
 
 use crate::caldav_credentials::{load_password_async, store_password_async};
@@ -80,6 +80,7 @@ pub async fn fetch_caldav_events(
             }
         };
         let account_id = account.id.clone();
+        let addresses = own_addresses(account);
         let calendars: Vec<(String, String)> = account
             .calendars
             .iter()
@@ -88,7 +89,14 @@ pub async fn fetch_caldav_events(
             .collect();
         for (calendar_id, calendar_name) in calendars {
             match client
-                .fetch_events(&calendar_id, &account_id, Some(&calendar_name), start, end)
+                .fetch_events(
+                    &calendar_id,
+                    &account_id,
+                    Some(&calendar_name),
+                    &addresses,
+                    start,
+                    end,
+                )
                 .await
             {
                 Ok(events) => all.extend(events.into_iter().map(|item| item.event)),
@@ -117,35 +125,77 @@ pub async fn insert_caldav_event(
         .map_err(|e| e.to_string())
 }
 
+/// The addresses an invitation can name the account's owner by.
+fn own_addresses(account: &CalDavAccount) -> Vec<String> {
+    let username = Some(&account.username).filter(|name| name.contains('@'));
+    account
+        .user_addresses
+        .iter()
+        .chain(username)
+        .cloned()
+        .collect()
+}
+
+/// Why a change did not reach the calendar.
+#[derive(Debug)]
+pub struct WriteFailure {
+    /// For the log: no address and no title.
+    pub reason: String,
+    /// What to tell the user instead of "could not": trying again will not help.
+    pub notice: Option<String>,
+}
+
+impl From<String> for WriteFailure {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            notice: None,
+        }
+    }
+}
+
+impl From<chatsvc::Error> for WriteFailure {
+    fn from(error: chatsvc::Error) -> Self {
+        let unreadable = matches!(error, chatsvc::Error::UnreadableSeries);
+        Self {
+            reason: error.to_string(),
+            notice: unreadable.then(|| tr("calls.meeting.err_caldav_series")),
+        }
+    }
+}
+
+/// Answers the event or the occurrence `object_id` names, or the whole series of it.
 pub async fn respond_caldav_event(
     accounts: &mut CalendarAccounts,
     account_id: &str,
-    href: &str,
+    object_id: &str,
+    whole_series: bool,
     reply: Reply,
-) -> Result<bool, String> {
+) -> Result<bool, WriteFailure> {
+    let answer_for = match occurrence_from_object_id(object_id) {
+        _ if whole_series => AnswerFor::Series { now: Utc::now() },
+        Some(occurrence) => AnswerFor::Occurrence(occurrence),
+        None => AnswerFor::Event,
+    };
     let account = accounts
         .caldav_account(account_id)
         .ok_or_else(|| tr("state.calendar.caldav_account_missing"))?;
     let password = load_password_async(account_id.to_owned()).await?;
-    let mailto = account
-        .user_addresses
-        .iter()
-        .find(|addr| addr.to_ascii_lowercase().contains('@'))
-        .cloned()
-        .or_else(|| {
-            account
-                .username
-                .contains('@')
-                .then(|| format!("mailto:{}", account.username))
-        })
-        .ok_or_else(|| tr("state.calendar.caldav_address_missing"))?;
+    let addresses = own_addresses(account);
+    if addresses.is_empty() {
+        return Err(tr("state.calendar.caldav_address_missing").into());
+    }
     let notified = account.schedule_outbox.is_some();
-    let client = CalDavClient::new(&account.username, password).map_err(|e| e.to_string())?;
-    let href = href_from_object_id(href).to_owned();
+    let client = CalDavClient::new(&account.username, password)?;
     client
-        .update_partstat(&href, None, &mailto, partstat_for_reply(reply))
-        .await
-        .map_err(|e| e.to_string())?;
+        .update_partstat(
+            href_from_object_id(object_id),
+            answer_for,
+            None,
+            &addresses,
+            partstat_for_reply(reply),
+        )
+        .await?;
     Ok(notified)
 }
 
@@ -153,22 +203,20 @@ pub async fn delete_caldav_event(
     accounts: &mut CalendarAccounts,
     account_id: &str,
     object_id: &str,
-    series: bool,
-    occurrence_start: DateTime<Utc>,
-) -> Result<(), String> {
+) -> Result<(), WriteFailure> {
     let account = accounts
         .caldav_account(account_id)
         .ok_or_else(|| tr("state.calendar.caldav_account_missing"))?;
     let password = load_password_async(account_id.to_owned()).await?;
-    let client = CalDavClient::new(&account.username, password).map_err(|e| e.to_string())?;
+    let client = CalDavClient::new(&account.username, password)?;
     let href = href_from_object_id(object_id);
-    if series {
+    if let Some(occurrence) = occurrence_from_object_id(object_id) {
         client
-            .exclude_occurrence(href, occurrence_start, None)
+            .exclude_occurrence(href, occurrence, None)
             .await
-            .map_err(|e| e.to_string())
+            .map_err(WriteFailure::from)
     } else {
-        client.delete(href, None).await.map_err(|e| e.to_string())
+        client.delete(href, None).await.map_err(WriteFailure::from)
     }
 }
 

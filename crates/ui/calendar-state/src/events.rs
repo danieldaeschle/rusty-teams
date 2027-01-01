@@ -3,6 +3,7 @@
 use chatsvc::{CalendarEvent, Reply, ResponseType};
 use gpui_kit::{Context, Task};
 
+use crate::caldav_sync::WriteFailure;
 use crate::call::calendar::same_source_event;
 use crate::call::schedule::response_for;
 use crate::runtime;
@@ -251,8 +252,6 @@ impl CalendarState {
         let source = event.source;
         let account_id = event.account_id.clone();
         let calendar_id = event.calendar_id.clone();
-        let is_series = event.series;
-        let occurrence_start = event.start;
         let launcher = self.launcher(cx);
         let Some(launcher) = launcher else {
             // Only the demo deletes with nothing to send, as it replies.
@@ -272,15 +271,14 @@ impl CalendarState {
             let event_id = event_id.clone();
             async move {
                 match source {
-                    chatsvc::CalendarSource::Outlook => {
-                        launcher
-                            .delete_calendar_event(
-                                &event_id,
-                                ical_uid.as_deref(),
-                                cancel_note.as_deref(),
-                            )
-                            .await
-                    }
+                    chatsvc::CalendarSource::Outlook => launcher
+                        .delete_calendar_event(
+                            &event_id,
+                            ical_uid.as_deref(),
+                            cancel_note.as_deref(),
+                        )
+                        .await
+                        .map_err(WriteFailure::from),
                     chatsvc::CalendarSource::Google => {
                         let mut accounts = store::load_calendar_accounts(&store);
                         let before = accounts.clone();
@@ -299,7 +297,9 @@ impl CalendarState {
                         )
                         .await;
                         save_written_account(&store, &before, &accounts, &account);
-                        result.map_err(|error| crate::google_calendar_sync::localize_error(&error))
+                        result.map_err(|error| {
+                            crate::google_calendar_sync::localize_error(&error).into()
+                        })
                     }
                     chatsvc::CalendarSource::CalDav => {
                         let mut accounts = store::load_calendar_accounts(&store);
@@ -310,32 +310,34 @@ impl CalendarState {
                             &mut accounts,
                             &account,
                             &event_id,
-                            is_series,
-                            occurrence_start,
                         )
                         .await;
                         save_written_account(&store, &before, &accounts, &account);
                         result
                     }
                     chatsvc::CalendarSource::Ics => {
-                        Err(app_base::ui_locale::tr("calls.meeting.err_ics_delete"))
+                        Err(app_base::ui_locale::tr("calls.meeting.err_ics_delete").into())
                     }
                     chatsvc::CalendarSource::OutlookOther => Err(app_base::ui_locale::tr(
                         "calls.meeting.err_other_outlook_delete",
-                    )),
+                    )
+                    .into()),
                 }
             }
         });
         cx.spawn(async move |this, cx| {
-            let ok = deleted.await.is_ok_and(|result| result.is_ok());
+            let deleted = deleted.await;
             this.update(cx, |state, cx| {
-                if ok {
+                if let Ok(Ok(())) = deleted {
                     state.delete_ended(number);
                     // refresh_calendar nudges agenda poll + reloads the week grid.
                     state.refresh_calendar(cx);
                     return;
                 }
                 state.delete_failed(number, cx);
+                if let Ok(Err(failure)) = deleted {
+                    state.explain_failure("delete", source, failure, cx);
+                }
             })
             .ok();
         })
@@ -486,7 +488,7 @@ impl CalendarState {
         // The peek can still hold an occurrence a refresh has removed: the reply then fails, as
         // one for an event no longer loaded does.
         let loaded = self.is_loaded(occurrence, cx);
-        let master = occurrence.series_master_id.clone();
+        let master = answerable_series(occurrence);
         let occurrence = (master.is_some() && loaded).then(|| occurrence.clone());
         self.reply_to_event(occurrence, master, reply, comment, cx);
     }
@@ -785,6 +787,7 @@ impl CalendarState {
             self.raise_notice(app_base::ui_locale::tr("calls.notice.response_failed"), cx);
             return;
         };
+        let whole_series = master.is_some();
         let event_id = master.clone().unwrap_or_else(|| event.object_id.clone());
         let ical_uid = retry_uid(&event, master.as_deref());
         let source = event.source;
@@ -798,7 +801,7 @@ impl CalendarState {
                     && other.account_id == account_id
                     && other.calendar_id == calendar_id
                     && (other.object_id == *master
-                        || other.series_master_id.as_ref() == Some(master))
+                        || answerable_series(other).as_ref() == Some(master))
             }
             None => same_source_event(other, &event),
         };
@@ -823,17 +826,16 @@ impl CalendarState {
             let event_id = event_id.clone();
             async move {
                 match source {
-                    chatsvc::CalendarSource::Outlook => {
-                        launcher
-                            .respond_to_event(
-                                &event_id,
-                                ical_uid.as_deref(),
-                                reply,
-                                send_response,
-                                &comment,
-                            )
-                            .await
-                    }
+                    chatsvc::CalendarSource::Outlook => launcher
+                        .respond_to_event(
+                            &event_id,
+                            ical_uid.as_deref(),
+                            reply,
+                            send_response,
+                            &comment,
+                        )
+                        .await
+                        .map_err(WriteFailure::from),
                     chatsvc::CalendarSource::Google => {
                         let mut accounts = store::load_calendar_accounts(&store);
                         let before = accounts.clone();
@@ -853,18 +855,20 @@ impl CalendarState {
                         )
                         .await;
                         save_written_account(&store, &before, &accounts, &account);
-                        result.map_err(|error| crate::google_calendar_sync::localize_error(&error))
+                        result.map_err(|error| {
+                            crate::google_calendar_sync::localize_error(&error).into()
+                        })
                     }
                     chatsvc::CalendarSource::CalDav => {
                         let mut accounts = store::load_calendar_accounts(&store);
                         let before = accounts.clone();
                         let account =
                             account_id.ok_or_else(|| "CalDAV account missing".to_owned())?;
-                        let href = chatsvc::href_from_object_id(&event_id).to_owned();
                         let result = crate::caldav_sync::respond_caldav_event(
                             &mut accounts,
                             &account,
-                            &href,
+                            &event_id,
+                            whole_series,
                             reply,
                         )
                         .await
@@ -873,28 +877,60 @@ impl CalendarState {
                         result
                     }
                     chatsvc::CalendarSource::Ics => {
-                        Err(app_base::ui_locale::tr("calls.meeting.err_ics_rsvp"))
+                        Err(app_base::ui_locale::tr("calls.meeting.err_ics_rsvp").into())
                     }
-                    chatsvc::CalendarSource::OutlookOther => Err(app_base::ui_locale::tr(
-                        "calls.meeting.err_other_outlook_rsvp",
-                    )),
+                    chatsvc::CalendarSource::OutlookOther => {
+                        Err(app_base::ui_locale::tr("calls.meeting.err_other_outlook_rsvp").into())
+                    }
                 }
             }
         });
         cx.spawn(async move |this, cx| {
-            let sent = answered.await.is_ok_and(|result| result.is_ok());
+            let answered = answered.await;
             this.update(cx, |state, cx| {
-                if sent {
+                if let Ok(Ok(())) = answered {
                     state.reply_went_through(shown.number, shown.answer);
                     state.refresh_calendar(cx);
                     return;
                 }
                 state.reply_failed(shown, cx);
+                if let Ok(Err(failure)) = answered {
+                    state.explain_failure("answer", source, failure, cx);
+                }
             })
             .ok();
         })
         .detach();
     }
+
+    /// Logs why a change did not go through, and says it where the notice for every failure would
+    /// have the user try again in vain. The reasons of the other providers can name an event or a
+    /// person, so those stay out of the log.
+    fn explain_failure(
+        &mut self,
+        change: &str,
+        source: chatsvc::CalendarSource,
+        failure: WriteFailure,
+        cx: &mut Context<Self>,
+    ) {
+        if source == chatsvc::CalendarSource::CalDav {
+            let reason = failure.reason;
+            self.diagnostics
+                .record(format!("calendar: CalDAV {change} failed: {reason}"));
+        }
+        if let Some(notice) = failure.notice {
+            self.raise_notice(notice, cx);
+        }
+    }
+}
+
+/// What an answer for the whole series of `event` is sent to. A CalDAV occurrence has no
+/// `series_master_id`, which also stands for what only Outlook's series can do.
+pub fn answerable_series(event: &CalendarEvent) -> Option<String> {
+    if event.source == chatsvc::CalendarSource::CalDav {
+        return chatsvc::series_from_object_id(&event.object_id).map(str::to_owned);
+    }
+    event.series_master_id.clone()
 }
 
 type Answers = Vec<(CalendarEvent, ResponseType)>;
@@ -1290,6 +1326,58 @@ mod tests {
         list.iter()
             .map(|(id, response)| ((*id).to_owned(), *response))
             .collect()
+    }
+
+    #[gpui_kit::test]
+    fn a_whole_caldav_series_is_answered_and_other_events_are_not(cx: &mut TestAppContext) {
+        use ResponseType::{Accepted, NotResponded};
+        let event = |id: &str| CalendarEvent {
+            object_id: format!("https://dav.example.invalid/{id}"),
+            response: NotResponded,
+            source: CalendarSource::CalDav,
+            account_id: Some("me".into()),
+            calendar_id: Some("https://dav.example.invalid/week.ics".into()),
+            ..Default::default()
+        };
+        let monday = event("week.ics#week#20260105T090000Z");
+        let next = event("week.ics#week#20260112T090000Z");
+        let single = event("week.ics#other");
+        assert_eq!(super::answerable_series(&single), None);
+        let ids = [&monday, &next, &single].map(|event| event.object_id.clone());
+        let (app, calendar) = in_agenda_and_grid(
+            std::slice::from_ref(&monday),
+            &[monday.clone(), next, single],
+            cx,
+        );
+        calendar.update(cx, |state, cx| {
+            state.respond_to_series(&monday, chatsvc::Reply::Accept, "", cx)
+        });
+        let [agenda, grid, _] = shown_answers(&app, &calendar, cx);
+        assert_eq!(agenda, answers(&[(&ids[0], Accepted)]));
+        assert_eq!(
+            grid,
+            answers(&[
+                (&ids[0], Accepted),
+                (&ids[1], Accepted),
+                (&ids[2], NotResponded)
+            ])
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_series_whose_dates_cannot_be_read_says_so(cx: &mut TestAppContext) {
+        let (app, calendar) = reply_test_lists(cx);
+        let notice = |cx: &mut TestAppContext| {
+            app.read_with(cx, |state, _| {
+                state.notice.as_ref().map(|notice| notice.text.to_string())
+            })
+        };
+        calendar.update(cx, |state, cx| {
+            let failure = chatsvc::Error::UnreadableSeries.into();
+            state.explain_failure("answer", CalendarSource::CalDav, failure, cx);
+        });
+        let text = app_base::ui_locale::tr("calls.meeting.err_caldav_series");
+        assert_eq!(notice(cx), Some(text));
     }
 
     #[gpui_kit::test]

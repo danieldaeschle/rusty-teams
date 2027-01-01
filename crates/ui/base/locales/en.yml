@@ -1196,6 +1196,7 @@ calls:
     err_no_email: "No email address found for %{name}."
     err_ics_delete: "Read-only ICS subscriptions cannot delete events"
     err_ics_rsvp: "Read-only ICS subscriptions cannot RSVP"
+    err_caldav_series: "Nothing was changed: the dates of this series cannot be read reliably here. Use another calendar app for this meeting."
     err_other_outlook_delete: "Read-only Outlook calendars cannot delete events"
     err_other_outlook_rsvp: "Read-only Outlook calendars cannot RSVP"
     err_cancelled: "The request was cancelled."
