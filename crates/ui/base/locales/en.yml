@@ -3497,6 +3497,7 @@ forward:
   action: "Forward"
   sent_to: "Forwarded to %{title}"
   attachment: "Attachment"
+  files_outside: "You can't forward files to people outside your org"
   message_placeholder: "Add a message (optional)"
   not_connected: "Not connected"
   people_placeholder: "Type the name of a person, group, or channel"

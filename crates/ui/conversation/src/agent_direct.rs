@@ -19,6 +19,7 @@ use crate::backend::Engine;
 use crate::delivery_options::{UrgentAvailability, urgent_too_many_members};
 use crate::emoji;
 use crate::i18n::tr;
+use crate::message_actions::has_files;
 use crate::notice::short_error;
 use crate::outbox::{Delivered, deliver, new_outbox_id, outbox_record};
 use crate::rows::{api_reaction, own_reaction_glyph, reaction_glyph, reply_excerpt};
@@ -347,9 +348,14 @@ fn forward(
 ) -> bool {
     let store = engine.store().clone();
     let target_id = proposal.conversation_id.clone();
-    if message(state, &from.conversation_id, &from.message_id, cx).is_none() {
+    let refused = match message(state, &from.conversation_id, &from.message_id, cx) {
+        None => Some("agent_run.message_gone"),
+        Some(record) => (has_files(&record) && state.read(cx).chat_has_external_member(&target_id))
+            .then_some("forward.files_outside"),
+    };
+    if let Some(reason) = refused {
         agent_api::hold_for_review(&store, &target_id, cx);
-        agent_api::fail_proposal(&store, &target_id, tr("agent_run.message_gone"), cx);
+        agent_api::fail_proposal(&store, &target_id, tr(reason), cx);
         return false;
     }
     if !agent_api::owns_store(&store, cx) {

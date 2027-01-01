@@ -3497,6 +3497,7 @@ forward:
   action: "Preposlať"
   sent_to: "Preposlané používateľovi %{title}"
   attachment: "Príloha"
+  files_outside: "Súbory nemôžete preposlať ľuďom mimo organizácie"
   message_placeholder: "Pridajte správu (voliteľné)"
   not_connected: "Nepripojené"
   people_placeholder: "Zadajte meno osoby, skupiny alebo kanála"

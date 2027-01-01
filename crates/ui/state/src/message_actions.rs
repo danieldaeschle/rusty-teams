@@ -68,6 +68,7 @@ pub struct ForwardItem {
     pub author: String,
     pub time: String,
     pub text: String,
+    pub has_files: bool,
 }
 
 /// The recording of a meeting, sent as a link.
@@ -459,6 +460,7 @@ impl AppState {
                         .unwrap_or_else(|| app_base::ui_locale::tr("state.message.unknown_author")),
                     time: forward_time(record.created_at, now),
                     text: message_text(record),
+                    has_files: has_files(record),
                 })
                 .collect(),
         }));
@@ -553,6 +555,13 @@ impl AppState {
 }
 
 /// Teams refuses to forward more than [`FORWARD_IMAGE_LIMIT`] pictures at once.
+/// Whether a file of OneDrive or SharePoint goes along with the message.
+pub fn has_files(record: &MessageRecord) -> bool {
+    teams_core::attachments(record)
+        .iter()
+        .any(|attachment| attachment.is_file())
+}
+
 fn image_count(record: &MessageRecord) -> usize {
     teams_core::images(record).len()
 }

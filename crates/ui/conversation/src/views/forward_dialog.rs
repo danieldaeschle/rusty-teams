@@ -123,8 +123,18 @@ impl ForwardDialog {
         }
     }
 
+    /// Teams refuses to forward files to other organizations.
+    fn files_refused(&self, cx: &App) -> bool {
+        let ForwardRequest::Messages(source) = &self.request else {
+            return false;
+        };
+        let work = self.app.read(cx).mode.context != state::account_context::TeamsContext::Personal;
+        work && source.messages.iter().any(|message| message.has_files)
+            && self.target.read(cx).reaches_outside(cx)
+    }
+
     fn send(&mut self, cx: &mut Context<Self>) {
-        if self.sending {
+        if self.sending || self.files_refused(cx) {
             return;
         }
         let Some(destination) = self.target.read(cx).destination(cx) else {
@@ -476,7 +486,12 @@ fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
 impl Render for ForwardDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let target = self.target.read(cx);
-        let enabled = !target.is_empty() && !self.sending;
+        let refused = self.files_refused(cx);
+        let enabled = !target.is_empty() && !self.sending && !refused;
+        let problem = match refused {
+            true => Some(tr("forward.files_outside")),
+            false => self.error.clone(),
+        };
         let to_group = target.is_group_of_people();
         let is_recap = matches!(self.request, ForwardRequest::Recap(_));
         div()
@@ -527,7 +542,7 @@ impl Render for ForwardDialog {
                     })
                     .child(self.preview())
                     .child(Input::new(&self.comment))
-                    .children(self.error.clone().map(|error| {
+                    .children(problem.map(|error| {
                         read_news("forward-problem", error)
                             .text_size(theme::text_small())
                             .text_color(theme::red_tint())

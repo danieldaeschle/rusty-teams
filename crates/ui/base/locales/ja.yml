@@ -3079,6 +3079,7 @@ emoji_popup:
 forward:
   action: "転送"
   attachment: "添付ファイル"
+  files_outside: "組織外のユーザーにファイルを転送することはできません"
   message_placeholder: "メッセージを追加してください (オプション)"
   not_connected: "接続されていません"
   people_placeholder: "ユーザー、グループ、またはチャネルの名前を入力"

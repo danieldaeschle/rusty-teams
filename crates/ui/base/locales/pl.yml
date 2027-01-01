@@ -3497,6 +3497,7 @@ forward:
   action: "Prześlij dalej"
   sent_to: "Przesłano dalej do użytkownika %{title}"
   attachment: "Załącznik"
+  files_outside: "Nie możesz przesyłać dalej plików do osób spoza organizacji"
   message_placeholder: "Dodaj wiadomość (opcjonalnie)"
   not_connected: "Brak połączenia"
   people_placeholder: "Wpisz nazwę osoby, grupy lub kanału"

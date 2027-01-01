@@ -3497,6 +3497,7 @@ forward:
   action: "Chuyển tiếp"
   sent_to: "Đã chuyển tiếp tới %{title}"
   attachment: "Tệp đính kèm"
+  files_outside: "Bạn không thể chuyển tiếp tệp đến những người bên ngoài tổ chức bạn"
   message_placeholder: "Thêm tin nhắn (tùy chọn)"
   not_connected: "Chưa kết nối"
   people_placeholder: "Nhập tên người, nhóm hoặc kênh"

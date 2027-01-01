@@ -257,6 +257,11 @@ impl<R: Remote> SyncEngine<R> {
             .tenant_name
     }
 
+    /// Whether a lookup of this session found the person in another organization.
+    pub fn met_outside(&self, user_id: &str) -> bool {
+        (self.remote.native_cache()).is_some_and(|cache| cache.met_outside(user_id))
+    }
+
     /// Who is on the chat's roster of the chat service, see [`crate::native::NativeCache`].
     pub(crate) fn service_roster(&self, conversation_id: &str) -> Vec<String> {
         self.remote

@@ -3497,6 +3497,7 @@ forward:
   action: İlet
   sent_to: "%{title} adlı kullanıcıya yönlendirildi"
   attachment: Ek
+  files_outside: "Kuruluşunuzun dışındaki kişilere dosya iletemezsiniz"
   message_placeholder: Bir ileti ekleyin (isteğe bağlı)
   not_connected: Bağlı değil
   people_placeholder: "Kişi, grup veya kanal adını yazın"

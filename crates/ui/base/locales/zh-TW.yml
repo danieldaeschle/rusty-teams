@@ -3497,6 +3497,7 @@ forward:
   action: "轉寄"
   sent_to: "已轉接至 %{title}"
   attachment: "附件"
+  files_outside: "您無法將檔案轉送給組織外的人員"
   message_placeholder: "新增訊息 (選用)"
   not_connected: "未連線"
   people_placeholder: "輸入人員、群組或頻道的名稱"

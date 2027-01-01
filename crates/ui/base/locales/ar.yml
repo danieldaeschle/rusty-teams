@@ -3497,6 +3497,7 @@ forward:
   action: "إعادة توجيه"
   sent_to: "تمت إعادة التوجيه إلى %{title}"
   attachment: "مرفق"
+  files_outside: "لا يمكنك إعادة توجيه الملفات إلى أشخاص من خارج مؤسستك"
   message_placeholder: "أضف رسالة (اختياري)"
   not_connected: "غير متصل"
   people_placeholder: "اكتب اسم شخص أو مجموعة أو قناة"

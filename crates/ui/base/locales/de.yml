@@ -3497,6 +3497,7 @@ forward:
   action: "Weiterleiten"
   sent_to: "Weitergeleitet an %{title}"
   attachment: "Anlage"
+  files_outside: "Sie können Dateien nicht an Personen ausserhalb Ihrer Organisation weiterleiten"
   message_placeholder: "Nachricht hinzufügen (optional)"
   not_connected: "Nicht verbunden"
   people_placeholder: "Namen einer Person, Gruppe oder eines Kanals eingeben"

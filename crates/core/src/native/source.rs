@@ -695,6 +695,11 @@ impl NativeCache {
         people.into_iter().collect()
     }
 
+    /// Whether a lookup found this person in another organization.
+    pub fn met_outside(&self, user_id: &str) -> bool {
+        self.0.external.lock().unwrap().contains_key(user_id)
+    }
+
     /// The people whose sign-in name says that they are guests of the organization.
     pub fn guests(&self) -> Vec<String> {
         let profiles = self.0.profiles.lock().unwrap();
@@ -1065,6 +1070,8 @@ mod tests {
                 .iter()
                 .any(|(user_id, _)| user_id == "scope-test-colleague")
         };
+        assert!(guest.met_outside("scope-test-colleague"));
+        assert!(!home.met_outside("scope-test-colleague"));
         assert!(met(guest.external_people(Some("guest-org"))));
         assert!(!met(home.external_people(Some("home"))));
         let colleague = ["scope-test-colleague".to_owned()];

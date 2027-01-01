@@ -4641,6 +4641,7 @@ mod tests {
             author: "Synthetic Sender".to_owned(),
             time: "09:00".to_owned(),
             text: text.to_owned(),
+            has_files: false,
         };
         let source = ForwardSource {
             conversation_id: PRIORITY_CHAT.to_owned(),

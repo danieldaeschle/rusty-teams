@@ -3497,6 +3497,7 @@ forward:
   action: "Transférer"
   sent_to: "Transféré à %{title}"
   attachment: "Pièce jointe"
+  files_outside: "Vous ne pouvez pas transférer de fichiers à des personnes extérieures à votre organisation"
   message_placeholder: "Ajoutez un message (facultatif)"
   not_connected: "Non connecté"
   people_placeholder: "Entrez le nom d'une personne, d'un groupe ou d'un canal"

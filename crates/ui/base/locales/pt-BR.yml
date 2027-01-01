@@ -3497,6 +3497,7 @@ forward:
   action: "Encaminhar"
   sent_to: "Encaminhado para %{title}"
   attachment: "Anexo"
+  files_outside: "Você não pode encaminhar arquivos para pessoas fora de sua organização"
   message_placeholder: "Adicionar uma mensagem (opcional)"
   not_connected: "Não conectado"
   people_placeholder: "Digite o nome de uma pessoa, grupo ou canal"

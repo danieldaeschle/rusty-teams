@@ -3497,6 +3497,7 @@ forward:
   action: Inoltra
   sent_to: "Inoltrato a %{title}"
   attachment: Allegato
+  files_outside: "Non è possibile inoltrare file a persone esterne all'organizzazione"
   message_placeholder: Aggiungi un messaggio (facoltativo)
   not_connected: Non connesso
   people_placeholder: "Digita il nome di una persona, gruppo o canale"

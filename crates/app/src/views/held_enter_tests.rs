@@ -143,3 +143,36 @@ fn a_held_enter_picks_a_chat_and_does_not_forward_to_it(cx: &mut TestAppContext)
         "the next Enter forwards"
     );
 }
+
+#[gpui_kit::test]
+fn a_file_is_not_forwarded_to_somebody_outside(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    const REFUSED: &str = "You can't forward files to people outside your org";
+    for (with_file, outside) in [(true, true), (true, false), (false, true)] {
+        let (mut visual, app) = combined_list(cx);
+        open(&mut visual, &app, CHAT);
+        change(&mut visual, &app, |state, cx| {
+            state.mode.read_only = false;
+            if outside {
+                let organization = Some("Example Corp".to_owned());
+                (state.directory.external).insert(crate::demo::MARA_ID.into(), organization);
+            }
+            let messages = state.store.messages(CHAT, None, 50).unwrap();
+            let message = (messages.iter())
+                .find(|message| state::message_actions::has_files(message) == with_file)
+                .unwrap();
+            state.request_forward(CHAT, &message.message_id, cx);
+        });
+        visual.simulate_input("Mara");
+        visual.run_until_parked();
+        hold_enter(&mut visual);
+        let refused = with_file && outside;
+        let said = spoken_texts(&mut visual).iter().any(|text| text == REFUSED);
+        assert_eq!(said, refused);
+        for _ in 0..2 {
+            hold_enter(&mut visual);
+        }
+        let still_open = visual.debug_bounds(FORWARD_CARD_TAG).is_some();
+        assert_eq!(still_open, refused, "file {with_file}, outside {outside}");
+    }
+}

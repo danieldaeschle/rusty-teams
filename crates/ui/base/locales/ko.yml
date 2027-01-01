@@ -3497,6 +3497,7 @@ forward:
   action: "전달"
   sent_to: "%{title}에 전달됨"
   attachment: "첨부 파일"
+  files_outside: "조직 외부의 사람에게 파일을 전달할 수 없습니다"
   message_placeholder: "메시지 추가(선택 사항)"
   not_connected: "연결되지 않음"
   people_placeholder: "사용자, 그룹 또는 채널의 이름을 입력하세요"

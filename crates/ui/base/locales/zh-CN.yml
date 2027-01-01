@@ -3497,6 +3497,7 @@ forward:
   action: "转发"
   sent_to: "已转发到 %{title}"
   attachment: "附件"
+  files_outside: "无法将文件转发给组织外部的人员"
   message_placeholder: "添加邮件(可选)"
   not_connected: "未连接"
   people_placeholder: "键入人员、组或频道的名称"
