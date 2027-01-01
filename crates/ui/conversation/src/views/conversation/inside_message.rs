@@ -3,31 +3,31 @@
 
 use std::rc::Rc;
 
-use app_ui_kit::key_stops::StopArea;
 use app_ui_kit::list_cursor::RING_WIDTH;
 use gpui_kit::*;
 
 use super::ConversationView;
-use crate::views::message_keys::InsideKeys;
+use crate::views::message_keys::{InsideKeys, MessageParts};
 
 pub(super) struct InsideMessage {
     message: Option<SharedString>,
-    trap: FocusHandle,
-    area: StopArea,
+    parts: MessageParts,
     /// The message is drawn with its stops before one of them gets the keyboard.
     is_entering: bool,
     /// The control of the message that has the keyboard, once it was scrolled into view.
     shown: Option<FocusHandle>,
+    /// The messages can move below a dialog or picture, so the control is shown again after it.
+    was_covered: bool,
 }
 
 impl InsideMessage {
     pub(super) fn new(cx: &App) -> Self {
         InsideMessage {
             message: None,
-            trap: cx.focus_handle(),
-            area: StopArea::default(),
+            parts: MessageParts::new(cx),
             is_entering: false,
             shown: None,
+            was_covered: false,
         }
     }
 
@@ -35,16 +35,18 @@ impl InsideMessage {
         self.message = Some(message);
         self.is_entering = true;
         self.shown = None;
+        self.was_covered = false;
     }
 
     fn leave(&mut self) {
         self.message = None;
         self.is_entering = false;
         self.shown = None;
+        self.was_covered = false;
     }
 
     pub(super) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
-        self.message.is_some() && self.trap.contains_focused(window, cx)
+        self.message.is_some() && self.parts.has_keyboard(window, cx)
     }
 
     /// Whether a control of the message has the keyboard, and not a menu that it opened.
@@ -54,7 +56,7 @@ impl InsideMessage {
 
     /// Whether the control that had the keyboard is no longer drawn.
     fn lost_its_control(&self, window: &Window) -> bool {
-        (self.shown.as_ref()).is_some_and(|control| !self.trap.contains(control, window))
+        (self.shown.as_ref()).is_some_and(|control| !self.parts.contains(control, window))
     }
 
     pub(super) fn message(&self) -> Option<&SharedString> {
@@ -114,14 +116,11 @@ impl ConversationView {
             && cursor.list.chosen_row() == cursor.inside.message.as_ref();
         let inside = &mut cursor.inside;
         inside.is_entering = false;
-        if is_there {
-            window.focus(&inside.trap, cx);
-            window.focus_next(cx);
-        }
-        if !inside.trap.contains_focused(window, cx) || inside.trap.is_focused(window) {
+        let has_control = is_there && inside.parts.focus_first(window, cx);
+        if !has_control {
             inside.leave();
         }
-        if is_there && inside.message.is_none() {
+        if is_there && !has_control {
             self.focus_messages(window, cx);
         }
         cx.notify();
@@ -134,7 +133,7 @@ impl ConversationView {
         match self.keyboard(window, cx) {
             Keyboard::Inside(control) => self.show_control(control, window, cx),
             Keyboard::Lost => self.leave_message(window, cx),
-            Keyboard::InOverlay => self.message_cursor.inside.shown = None,
+            Keyboard::InOverlay => self.message_cursor.inside.was_covered = true,
             Keyboard::Away => {
                 self.message_cursor.inside.leave();
                 cx.notify();
@@ -146,7 +145,7 @@ impl ConversationView {
         let (inside, page) = (&self.message_cursor.inside, &self.focus_handle);
         let is_lost = inside.lost_its_control(window);
         match window.focused(cx) {
-            Some(focused) if inside.trap.contains(&focused, window) => Keyboard::Inside(focused),
+            Some(focused) if inside.parts.contains(&focused, window) => Keyboard::Inside(focused),
             Some(focused) if page.contains(&focused, window) => Keyboard::Away,
             // The main window gives it to its frame, which holds the page.
             Some(focused) if focused.contains(page, window) => match is_lost {
@@ -161,11 +160,12 @@ impl ConversationView {
     /// Scrolls to the control that the Tab key went to.
     fn show_control(&mut self, control: FocusHandle, window: &Window, cx: &mut Context<Self>) {
         let inside = &mut self.message_cursor.inside;
-        if inside.shown.as_ref() == Some(&control) {
+        if inside.shown.as_ref() == Some(&control) && !inside.was_covered {
             return;
         }
-        if let Some(place) = inside.area.stop_with_keyboard(window) {
+        if let Some(place) = inside.parts.stop_with_keyboard(window, cx) {
             inside.shown = Some(control);
+            inside.was_covered = false;
             self.scroll_to_show(place.dilate(px(RING_WIDTH)), cx);
         }
     }
@@ -179,8 +179,7 @@ impl ConversationView {
     pub(super) fn inside_keys(&self, cx: &Context<Self>) -> InsideKeys {
         let view = cx.weak_entity();
         InsideKeys {
-            trap: self.message_cursor.inside.trap.clone(),
-            area: self.message_cursor.inside.area.clone(),
+            parts: self.message_cursor.inside.parts.clone(),
             page: self.focus_handle.clone(),
             leave: Rc::new(move |window, cx| {
                 view.update(cx, |this, cx| this.leave_message(window, cx))

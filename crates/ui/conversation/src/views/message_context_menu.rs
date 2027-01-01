@@ -137,7 +137,7 @@ pub fn message_context_menu(
         })
         .collect();
     reactions.push(animated_reaction(
-        picker_button(&menu, cx),
+        picker_button(&menu, true, cx),
         menu.quick.len(),
         serial,
     ));
