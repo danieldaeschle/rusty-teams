@@ -144,6 +144,11 @@ impl AccountContext {
         account.data_local_dir().map(|root| root.join(CONTEXT_FILE))
     }
 
+    /// The cache of this account, by the choice saved for it. Writes nothing: the app may run.
+    pub fn saved_database(account: &Account) -> Option<PathBuf> {
+        Some(saved_database_in(&account.data_local_dir()?))
+    }
+
     /// `None` when no choice is saved, also not in the files of an interrupted save.
     pub fn load_saved(path: &Path) -> Option<AccountContext> {
         recover_interrupted_save(path);
@@ -540,8 +545,34 @@ fn load_or_detect_existing_in(
     Some(account)
 }
 
+fn saved_database_in(folder: &Path) -> PathBuf {
+    let context = read_context(&folder.join(CONTEXT_FILE)).unwrap_or_default();
+    folder.join(context.database_file_name())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_saved_choice_names_the_cache_of_an_account() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let work = AccountContext::default();
+        assert_eq!(
+            saved_database_in(root),
+            root.join(work.database_file_name())
+        );
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 0, "only reads");
+
+        let personal = AccountContext {
+            context: TeamsContext::Personal,
+            ..Default::default()
+        };
+        personal.save(&root.join(CONTEXT_FILE)).unwrap();
+        let database = saved_database_in(root);
+        assert_eq!(database, root.join(personal.database_file_name()));
+        assert_ne!(database, root.join(work.database_file_name()));
+    }
+
     #[test]
     fn the_choice_against_the_windows_account_outlives_a_sign_in() {
         let folder = tempfile::tempdir().unwrap();

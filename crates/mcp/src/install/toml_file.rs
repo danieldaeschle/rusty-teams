@@ -2,7 +2,7 @@ use std::path::Path;
 
 use toml_edit::{DocumentMut, InlineTable, Item, Table, value};
 
-use super::entry::{SERVER_NAME, ServerEntry};
+use super::entry::ServerEntry;
 use super::error::InstallError;
 use super::file;
 
@@ -19,8 +19,8 @@ fn load(path: &Path) -> Result<Option<DocumentMut>, InstallError> {
     }
 }
 
-fn entry_of(document: &DocumentMut) -> Option<ServerEntry> {
-    let server = document.get(SERVERS_KEY)?.get(SERVER_NAME)?;
+fn entry_of(document: &DocumentMut, name: &str) -> Option<ServerEntry> {
+    let server = document.get(SERVERS_KEY)?.get(name)?;
     Some(ServerEntry {
         url: server.get("url")?.as_str()?.to_string(),
         authorization: server
@@ -31,20 +31,46 @@ fn entry_of(document: &DocumentMut) -> Option<ServerEntry> {
     })
 }
 
-pub(super) fn read_entry(path: &Path) -> Result<Option<ServerEntry>, InstallError> {
-    Ok(load(path)?.and_then(|document| entry_of(&document)))
+pub(super) fn read_entry(path: &Path, name: &str) -> Result<Option<ServerEntry>, InstallError> {
+    Ok(load(path)?.and_then(|document| entry_of(&document, name)))
 }
 
-pub(super) fn upsert(path: &Path, entry: &ServerEntry) -> Result<(), InstallError> {
+pub(super) fn upsert(path: &Path, name: &str, entry: &ServerEntry) -> Result<(), InstallError> {
+    let document = load(path)?.unwrap_or_default();
+    write(document, path, name, entry)
+}
+
+/// Keeps what the user added to the entry, such as the tools it may use.
+pub(super) fn rename(
+    path: &Path,
+    from: &str,
+    to: &str,
+    entry: &ServerEntry,
+) -> Result<(), InstallError> {
     let mut document = load(path)?.unwrap_or_default();
-    if entry_of(&document).as_ref() != Some(entry) {
-        let server = server_table(&mut document, path)?;
+    if let Some(servers) = (document.get_mut(SERVERS_KEY)).and_then(Item::as_table_like_mut)
+        && let Some(moved) = servers.remove(from)
+        && !servers.contains_key(to)
+    {
+        servers.insert(to, moved);
+    }
+    write(document, path, to, entry)
+}
+
+fn write(
+    mut document: DocumentMut,
+    path: &Path,
+    name: &str,
+    entry: &ServerEntry,
+) -> Result<(), InstallError> {
+    if entry_of(&document, name).as_ref() != Some(entry) {
+        let server = server_table(&mut document, path, name)?;
         server["url"] = value(entry.url.as_str());
         let mut headers = InlineTable::new();
         headers.insert("Authorization", entry.authorization.as_str().into());
         server["http_headers"] = value(headers);
     }
-    let server = server_table(&mut document, path)?;
+    let server = server_table(&mut document, path, name)?;
     if !server.contains_key("tool_timeout_sec") {
         server["tool_timeout_sec"] = value(TOOL_TIMEOUT_SECONDS);
     }
@@ -54,6 +80,7 @@ pub(super) fn upsert(path: &Path, entry: &ServerEntry) -> Result<(), InstallErro
 fn server_table<'document>(
     document: &'document mut DocumentMut,
     path: &Path,
+    name: &str,
 ) -> Result<&'document mut Table, InstallError> {
     let servers = document
         .entry(SERVERS_KEY)
@@ -65,20 +92,20 @@ fn server_table<'document>(
         .as_table_mut()
         .ok_or_else(|| InstallError::malformed(path, format!("`{SERVERS_KEY}` is not a table")))?;
     servers
-        .entry(SERVER_NAME)
+        .entry(name)
         .or_insert_with(|| Item::Table(Table::new()))
         .as_table_mut()
-        .ok_or_else(|| InstallError::malformed(path, format!("`{SERVER_NAME}` is not a table")))
+        .ok_or_else(|| InstallError::malformed(path, format!("`{name}` is not a table")))
 }
 
-pub(super) fn remove(path: &Path) -> Result<(), InstallError> {
+pub(super) fn remove(path: &Path, name: &str) -> Result<(), InstallError> {
     let Some(mut document) = load(path)? else {
         return Ok(());
     };
     let removed = document
         .get_mut(SERVERS_KEY)
         .and_then(Item::as_table_like_mut)
-        .and_then(|servers| servers.remove(SERVER_NAME))
+        .and_then(|servers| servers.remove(name))
         .is_some();
     if removed {
         file::write_atomic(path, &document.to_string())?;

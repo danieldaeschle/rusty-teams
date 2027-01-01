@@ -458,7 +458,9 @@ pub struct AppState {
     /// Empty while loading.
     pub user_apps: Option<Vec<ChatApp>>,
     pub notice: Option<Notice>,
-    pub(crate) waiting_notice: Option<Notice>,
+    pub(crate) waiting_notices: Vec<Notice>,
+    /// The last notice about a recording or transcript somebody started.
+    pub(crate) capture_notice: Option<u64>,
     pub connection_banner: crate::connection_banner::BannerTiming,
     pub live_retry: Option<Arc<tokio::sync::Notify>>,
     pub notice_count: u64,
@@ -1077,7 +1079,8 @@ impl AppState {
             message_apps: HashMap::new(),
             user_apps: None,
             notice: None,
-            waiting_notice: None,
+            waiting_notices: Vec::new(),
+            capture_notice: None,
             connection_banner: Default::default(),
             live_retry: None,
             notice_count: 0,

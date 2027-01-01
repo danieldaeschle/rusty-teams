@@ -192,7 +192,9 @@ impl TeamsSource for AppSource {
     }
 
     fn connected(&self) -> bool {
-        self.engine().is_ok()
+        // A personal account has a session of its own and no work connection.
+        let personal = self.personal.lock().unwrap();
+        self.engine().is_ok() || (personal.as_ref()).is_some_and(|session| !session.is_revoked())
     }
 
     fn person<'a>(&'a self, user_id: &'a str) -> SourceFuture<'a, PersonDetails> {
@@ -1376,12 +1378,15 @@ mod tests {
             .build()
             .unwrap();
         let lookup = || runtime.block_on(source.presences(&["user-ada".to_owned()]));
+        assert!(!source.connected());
         source.set_personal_session(Some(session.clone()));
+        assert!(source.connected());
         // The test transport has no browser tab, so the lookup reaches the transport and fails.
         assert!(matches!(lookup(), Err(mcp::SourceError::Failed(_))));
         let refresh = || runtime.block_on(source.refresh_recent(vec!["19:chat".to_owned()]));
         assert!(matches!(refresh(), Err(mcp::SourceError::Failed(_))));
         session.revoke();
+        assert!(!source.connected());
         assert!(matches!(lookup(), Err(mcp::SourceError::NotConnected)));
         assert!(matches!(refresh(), Err(mcp::SourceError::NotConnected)));
         source.set_personal_session(None);

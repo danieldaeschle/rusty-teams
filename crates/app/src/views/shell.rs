@@ -60,7 +60,9 @@ use super::title_bar::{TitleSearch, mode_label, render_title_bar, update_button}
 use super::window_zoom::{WindowZoom, change_zoom};
 use crate::activity_center::ActivityCenter;
 use crate::agents::{AgentRunsEvent, StartDialog, StartDialogEvent, StartRequest};
-use crate::app_state::{AppEvent, AppState, QuickView, Selection, selection_for_or_store};
+use crate::app_state::{
+    AppEvent, AppState, CalendarRequest, QuickView, Selection, selection_for_or_store,
+};
 use crate::call::remote_command::LINK_WAIT;
 use crate::call::{CallMedia, CallWindows};
 use crate::chat_filter::ChatFilterPill;
@@ -797,6 +799,16 @@ impl AppShell {
                 }
                 if matches!(event, AppEvent::ShowConversation) {
                     this.leave_covering_page(cx);
+                }
+                if matches!(event, AppEvent::Calendar(CalendarRequest::Open)) {
+                    this.sidebar.update(cx, |sidebar, cx| {
+                        // Opening the tab asks for this again.
+                        if sidebar.tab() == SidebarTab::Calendar {
+                            sidebar.close_covering_pages(cx);
+                        } else {
+                            sidebar.show_calendar(cx);
+                        }
+                    });
                 }
                 if matches!(event, AppEvent::Forward) {
                     this.open_forward_dialog(window, cx);

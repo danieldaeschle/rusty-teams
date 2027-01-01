@@ -33,6 +33,14 @@ pub(super) fn default_distro(list_output: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// From what `reg query` prints: `DistributionName    REG_SZ    Ubuntu`.
+pub(super) fn lists_a_distro(query_output: &str) -> bool {
+    query_output
+        .lines()
+        .filter_map(|line| line.split_once("REG_SZ"))
+        .any(|(_, name)| !name.trim().is_empty() && !name.trim().starts_with(DISTRO_SKIP_PREFIX))
+}
+
 pub(super) fn unc_home(distro: &str, linux_home: &str) -> PathBuf {
     let relative = linux_home.trim().trim_matches('/').replace('/', "\\");
     PathBuf::from(format!("\\\\wsl.localhost\\{distro}\\{relative}"))
@@ -53,7 +61,7 @@ mod spawn {
     use std::path::PathBuf;
     use std::process::Command;
 
-    use super::{decode_output, default_distro, unc_home, wslconfig_is_mirrored};
+    use super::{decode_output, default_distro, lists_a_distro, unc_home, wslconfig_is_mirrored};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -76,6 +84,16 @@ mod spawn {
         Some((distro, home))
     }
 
+    /// Asked in the registry, because `wsl.exe` can be the one that fails.
+    pub fn has_distro() -> bool {
+        const DISTROS: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss";
+        Command::new("reg.exe")
+            .args(["query", DISTROS, "/s", "/v", "DistributionName"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .is_ok_and(|output| lists_a_distro(&String::from_utf8_lossy(&output.stdout)))
+    }
+
     pub fn reachable(port: u16) -> Option<bool> {
         let probe = format!(
             "curl -s -m 2 http://127.0.0.1:{port}/healthz || wget -qO- -T 2 http://127.0.0.1:{port}/healthz"
@@ -95,4 +113,4 @@ mod spawn {
 }
 
 #[cfg(windows)]
-pub(super) use spawn::{default_home, reachable};
+pub(super) use spawn::{default_home, has_distro, reachable};

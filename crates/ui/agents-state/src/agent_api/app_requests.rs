@@ -1,6 +1,8 @@
 //! What the `teams` command asks the app itself, mostly about the running call.
 
-use gpui_kit::{App, Global, Task};
+use std::sync::Arc;
+
+use gpui_kit::{App, Entity, Global, Task};
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
 use state::call::summary::{
@@ -10,7 +12,9 @@ use state::call::summary::{
 use state::notify::settings as device_settings;
 use store::Store;
 
-use crate::app_state::{AppEvent, AppState};
+use crate::app_state::{AppEvent, AppHandle, AppState};
+
+const NOT_READY: &str = "the app is not ready yet";
 
 /// What the program itself does for the command. Each answers with what happens now.
 #[derive(Clone, Copy)]
@@ -30,7 +34,7 @@ fn control(request: &AppRequest, cx: &mut App) -> Option<AppAnswer> {
         return None;
     }
     let Some(control) = cx.try_global::<AppControl>().copied() else {
-        return Some(Err("the app is not ready yet".to_owned()));
+        return Some(Err(NOT_READY.to_owned()));
     };
     let state = if matches!(request, AppRequest::Quit) {
         Ok((control.quit)(cx))
@@ -45,7 +49,7 @@ fn control(request: &AppRequest, cx: &mut App) -> Option<AppAnswer> {
 }
 
 /// Listing the devices takes too long for the thread of the window.
-pub(super) fn list_devices(cx: &App) -> Task<AppAnswer> {
+pub(super) fn list_devices(store: Arc<Store>, cx: &App) -> Task<AppAnswer> {
     cx.spawn(async move |cx| {
         let (audio, cameras) = cx
             .background_executor()
@@ -57,21 +61,37 @@ pub(super) fn list_devices(cx: &App) -> Task<AppAnswer> {
             })
             .await;
         cx.update(|cx| {
-            let Some(app) = super::changes::home(cx) else {
-                return Err("another organization is open in Rusty Teams".to_owned());
+            let Some(app) = super::app_of(&store, cx) else {
+                return Err(NOT_READY.to_owned());
             };
             Ok(devices_json(app.read(cx).devices_snapshot(audio, cameras)))
         })
     })
 }
 
-pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
+/// The org in the window, or `home` while there is none.
+fn in_window(home: &Entity<AppState>, cx: &App) -> Entity<AppState> {
+    (cx.try_global::<AppHandle>()).map_or_else(|| home.clone(), |window| window.0.clone())
+}
+
+/// Answers for the account whose agent asks.
+pub(super) fn answer(request: AppRequest, store: &Arc<Store>, cx: &mut App) -> AppAnswer {
     if let Some(answer) = control(&request, cx) {
         return answer;
     }
-    let Some(app) = super::changes::home(cx) else {
-        return Err("another organization is open in Rusty Teams".to_owned());
+    let Some(app) = super::app_of(store, cx) else {
+        return Err(NOT_READY.to_owned());
     };
+    let of_own_agents = matches!(
+        request,
+        AppRequest::Agents
+            | AppRequest::Runs
+            | AppRequest::AskToRun { .. }
+            | AppRequest::StopRun(_)
+    );
+    if of_own_agents && super::first(cx) != super::of(store, cx) {
+        return Err("agents that Rusty Teams starts work with its first account only".to_owned());
+    }
     let no_window = app.read(cx).mode.no_window;
     if no_window
         && matches!(
@@ -81,6 +101,10 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     {
         return Err(mcp::NO_WINDOW.to_owned());
     }
+    // The start dialog opens in the window, for the org that is there.
+    if matches!(request, AppRequest::AskToRun { .. }) && !app.read(cx).shown {
+        return Err("another organization is open in Rusty Teams".to_owned());
+    }
     if let AppRequest::Join(target) = &request
         && target.starts_with("https://")
         && teams_core::parse_meeting_link(target).is_none()
@@ -89,7 +113,7 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     }
     match &request {
         AppRequest::Orgs => return Ok(orgs(&app.read(cx).orgs)),
-        AppRequest::Settings => return Ok(settings(app.read(cx), cx)),
+        AppRequest::Settings => return Ok(settings(in_window(&app, cx).read(cx), cx)),
         AppRequest::SetSetting { key, value } => {
             if let Some(control) = cx.try_global::<AppControl>().copied()
                 && (control.settings)(cx).iter().any(|(known, _)| known == key)
@@ -100,13 +124,25 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                     .then(|| json!({"key": key, "value": value}))
                     .unwrap_or_default());
             }
-            return Ok(app.update(cx, |state, cx| {
+            let wanted = match value.as_str() {
+                "on" => "true",
+                "off" => "false",
+                other => other,
+            };
+            // All accounts share these settings, and the one in the window has them in memory.
+            let window = in_window(&app, cx);
+            if window != app {
+                window.update(cx, |state, cx| {
+                    if super::app_settings::value(state, key).is_some_and(|now| now != wanted) {
+                        super::app_settings::set(state, key, wanted, cx);
+                    }
+                });
+                // The region, the clock and the first day are saved as one value.
+                let regional = window.read(cx).regional_prefs;
+                app.update(cx, |state, cx| state.set_regional_prefs(regional, cx));
+            }
+            let answer = app.update(cx, |state, cx| {
                 let current = device_settings::load(&state.store);
-                let wanted = match value.as_str() {
-                    "on" => "true",
-                    "off" => "false",
-                    other => other,
-                };
                 if let Some(now) = super::app_settings::value(state, key) {
                     if now != wanted && !super::app_settings::set(state, key, wanted, cx) {
                         return Value::Null;
@@ -124,7 +160,12 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                     cx.emit(AppEvent::DeviceSettings(Box::new(changed)));
                 }
                 json!({"key": key, "value": shown(wanted)})
-            }));
+            });
+            // The change above set the date style of the whole app from this account's mailbox.
+            if window != app {
+                window.read(cx).apply_regional_format();
+            }
+            return Ok(answer);
         }
         AppRequest::Agents => return Ok(super::agent_runs::agents(cx)),
         AppRequest::Runs => return Ok(super::agent_runs::runs(cx)),
@@ -207,6 +248,10 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                 ringing
             }
             AppRequest::Join(target) => {
+                if !state.shown {
+                    // The pre-join screen belongs to this account, so the window has to show it.
+                    cx.emit(AppEvent::ShowConversation);
+                }
                 if target.starts_with("https://") {
                     state.join_meeting_link(&target, cx);
                 } else {
@@ -243,8 +288,14 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                     &state.store,
                     &conversation_id,
                 );
-                if let Some(selection) = selection {
-                    state.open_message(selection, message_id.unwrap_or_default(), cx);
+                let message_id = message_id.unwrap_or_default();
+                match selection {
+                    // Brings the account and its home org to the window first.
+                    Some(_) if !state.shown => {
+                        state.show_message_here(conversation_id, message_id, cx)
+                    }
+                    Some(selection) => state.open_message(selection, message_id, cx),
+                    None => {}
                 }
                 None
             }

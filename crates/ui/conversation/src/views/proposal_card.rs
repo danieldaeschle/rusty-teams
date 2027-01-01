@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use app_ui_kit::render::elements::emoji_text;
 use app_ui_kit::render::{blocks_words, hidden_addresses};
@@ -10,6 +11,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use store::Store;
 use teams_core::OBJECT_MARK;
 
 use crate::agent_api::{ProposalEntry, ProposalPicture, ProposalStatus, agent_label};
@@ -76,6 +78,8 @@ pub type AllowAction = Rc<dyn Fn(u32, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct CardActions {
+    /// The home org of the account whose agent wrote the draft.
+    pub store: Arc<Store>,
     pub send: CardAction,
     pub edit: CardAction,
     pub discard: CardAction,
@@ -118,12 +122,13 @@ struct FreeWritingOffer {
 }
 
 fn free_writing_offer(
+    store: &Arc<Store>,
     entry: &ProposalEntry,
     allow: AllowAction,
     cx: &App,
 ) -> Option<FreeWritingOffer> {
     let ask = entry.proposal.free_writing_ask.as_ref();
-    if ask.is_none() && crate::agent_api::grant_holder(&entry.proposal, cx).is_none() {
+    if ask.is_none() && crate::agent_api::grant_holder(store, &entry.proposal, cx).is_none() {
         return None;
     }
     let agent = agent_label(entry.proposal.agent.as_deref());
@@ -859,7 +864,7 @@ pub fn render(
     let read_pictures =
         picture_rows(&entry.images).map(|rows| rows.when(stale, |rows| rows.opacity(0.6)));
     let (asked, allow_chips) = match (!stale && !failed)
-        .then(|| free_writing_offer(entry, actions.allow.clone(), cx))
+        .then(|| free_writing_offer(&actions.store, entry, actions.allow.clone(), cx))
         .flatten()
     {
         Some(offer) => (offer.asked, Some(offer.chips)),

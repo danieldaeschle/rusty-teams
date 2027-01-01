@@ -226,7 +226,7 @@ impl ConversationView {
         }
         if accepted_proposal
             .as_ref()
-            .is_some_and(|id| !crate::agent_api::begin_reaction_execution(id, cx))
+            .is_some_and(|id| !crate::agent_api::begin_reaction_execution(&self.store(cx), id, cx))
         {
             return ReactionAttempt::Blocked;
         }
@@ -279,6 +279,7 @@ impl ConversationView {
                 }
             }
         });
+        let agent_store = self.store(cx);
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
                 Ok(Ok(())) => Ok(()),
@@ -289,6 +290,7 @@ impl ConversationView {
                 cx.update(|cx| {
                     if outcome.is_ok() {
                         crate::agent_api::resolve_reaction_proposal(
+                            &agent_store,
                             &conversation_id,
                             &message_id,
                             proposal_id,
@@ -296,7 +298,7 @@ impl ConversationView {
                             cx,
                         );
                     } else {
-                        crate::agent_api::release_reaction_execution(proposal_id, cx);
+                        crate::agent_api::release_reaction_execution(&agent_store, proposal_id, cx);
                     }
                 });
             }

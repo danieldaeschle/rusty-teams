@@ -488,6 +488,7 @@ impl AgentRuns {
             .ok_or_else(|| tr("agent_run.agent_gone"))?;
         let action = AgentAction {
             working_dir: run.working_dir.clone(),
+            servers_off: crate::agent_api::servers_beside_own_agents(cx),
             ..action
         };
         let plan = agents::resume_invocation(
@@ -935,11 +936,12 @@ impl AgentRuns {
         let Some(run) = self.get(run_id).cloned() else {
             return;
         };
+        let store = self.app.read(cx).store.clone();
         let prompt = if let Some(revisions) = self.resuming_revisions.get_mut(&run_id) {
             revisions.retain(|revision| {
-                crate::agent_api::revision(&revision.conversation_id, cx).is_some_and(|waiting| {
-                    waiting.proposal_id == revision.proposal_id && !waiting.delivered
-                })
+                crate::agent_api::revision(&store, &revision.conversation_id, cx).is_some_and(
+                    |waiting| waiting.proposal_id == revision.proposal_id && !waiting.delivered,
+                )
             });
             if revisions.is_empty() {
                 self.finish(
@@ -1018,6 +1020,7 @@ impl AgentRuns {
             .ok_or_else(|| tr("agent_run.agent_gone"))?;
         let action = AgentAction {
             working_dir: run.working_dir.clone(),
+            servers_off: crate::agent_api::servers_beside_own_agents(cx),
             ..action
         };
         plan_for(
@@ -1507,6 +1510,7 @@ pub(super) mod tests {
             prompt_template: "{message}".to_owned(),
             ask_extra_instructions: false,
             extra_args: String::new(),
+            ..AgentAction::default()
         };
         AgentSettings {
             agents: vec![profile],
