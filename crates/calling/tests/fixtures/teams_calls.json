@@ -291,6 +291,77 @@
         }
       }
     },
+    "share a whiteboard": {
+      "source": "calling-pluginless `ADD_CONTENT_SHARING_MODALITY`, identifier from `stringifySharingContent`",
+      "method": "POST",
+      "link": "addModality",
+      "body": {
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          },
+          "to": "<array>"
+        },
+        "contentSharing": {
+          "identifier": "<string>",
+          "subject": "<null>",
+          "sessionState": "<null>",
+          "sequenceNumber": 1,
+          "links": {
+            "sessionUpdate": "<string>",
+            "sessionEnd": "<string>"
+          }
+        },
+        "links": {
+          "addModalitySuccess": "<string>",
+          "addModalityFailure": "<string>"
+        }
+      }
+    },
+    "tell the address of the shared whiteboard": {
+      "source": "calling-pluginless `UPDATE_SESSION_STATE_CONTENT_SHARING`, state from `sendSessionUpdate` of the whiteboard session",
+      "method": "POST",
+      "link": "updateSessionState of the session",
+      "body": {
+        "operationId": "<string>",
+        "sessionUpdateSequenceNumber": 1,
+        "sessionState": "<string>",
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          }
+        }
+      }
+    },
+    "stop sharing a whiteboard": {
+      "source": "calling-pluginless `DELETE_CONTENT_SHARING`",
+      "method": "DELETE",
+      "link": "contentSharingController of the session",
+      "body": {
+        "contentSharingTransactionEnd": {
+          "code": 0,
+          "subCode": 0,
+          "phrase": "CallEndReasonLocalUserInitiated"
+        },
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          }
+        }
+      }
+    },
     "admit somebody": {
       "source": "calling-pluginless `requestName` ADMIT_PARTICIPANT",
       "method": "POST",

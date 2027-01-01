@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "Umiestnite dokument pred fotoaparát na snímanie dokumentov alebo webovú kameru."
     camera_whiteboard_hint: "Nasmerujte kameru na tabuľu, ktorú máte pri sebe, aby ju aplikácia rozpoznala."
     camera_edges_found: "Zistili sa okraje"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "Spolupracujte na tabuli."
   breakout:
     action_failed: "Nepodarilo sa to."
     add: "Pridať miestnosť"

@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "Belgeyi belge kameranızın veya web kameranızın karşısına yerleştirin."
     camera_whiteboard_hint: "Kameranızı algılaması için yakındaki bir beyaz tahtaya çevirin."
     camera_edges_found: "Kenarlar algılandı"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "Birlikte beyaz tahtada çalışın."
   breakout:
     action_failed: "İşlem yapılamadı."
     add: "Oda ekle"

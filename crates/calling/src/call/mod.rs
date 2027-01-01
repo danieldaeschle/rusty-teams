@@ -14,6 +14,7 @@ mod followed_streams;
 mod followed_streams_loopback;
 pub(crate) mod media_ticks;
 mod mic_start;
+mod own_board;
 mod peer_sdp;
 pub mod prejoin;
 mod prepared;
@@ -838,6 +839,7 @@ async fn drive(
                     } else {
                         "refreshing links, address changed"
                     });
+                    own_board::move_to(&session, links.clone());
                     announced_shares::move_to(&mut session, links);
                     recovery.start(&session.remote, &session.links, session.keep_alive_link.clone());
                     continue;
@@ -1056,6 +1058,7 @@ async fn drive(
                 let links = inner.refresh_route(session.links.call_id());
                 if links != session.links {
                     record_recovery("address changed before ICE restart");
+                    own_board::move_to(&session, links.clone());
                     announced_shares::move_to(&mut session, links);
                 }
                 on_heap(|| {

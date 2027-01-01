@@ -15,6 +15,22 @@ const MICROSOFT_TABS: [(&str, &str); 1] = [(
     "683f3525-d193-4a67-8d91-22093beab1ca",
     "https://engage.cloud.microsoft/teams-branded-exp",
 )];
+pub const WHITEBOARD_APP_ID: &str = "95de633a-083e-42f5-b444-a4295d8e9314";
+const WHITEBOARD_HOSTS: [&str; 4] = [
+    "app.whiteboard.microsoft.com",
+    "whiteboard.cloud.microsoft",
+    "whiteboard.microsoft.com",
+    "whiteboard.office.com",
+];
+/// Teams signs its own whiteboard in to every service that it asks for. These are the known ones.
+const WHITEBOARD_SERVICES: [&str; 6] = [
+    "https://api.office.net",
+    "https://clients.config.office.net",
+    "https://graph.microsoft.com",
+    "https://pushchannel.1drv.ms",
+    "https://whiteboard.cloud.microsoft",
+    "https://whiteboard.microsoft.com",
+];
 const TOKEN_MARGIN_MS: u64 = 60_000;
 const CHANNEL_SUFFIX: &str = "@thread.tacv2";
 const HOST_PAGE_TEMPLATE: &str = include_str!("host_page.html");
@@ -59,6 +75,20 @@ pub enum Effect {
         height: Option<u32>,
     },
     OpenLink(String),
+    Board(BoardMessage),
+}
+
+/// What the whiteboard tells Teams beside the calls of the public SDK.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BoardMessage {
+    /// It takes the address of a board now.
+    Ready,
+    Loaded(bool),
+    /// The address of its board, once it has made one.
+    Address {
+        url: String,
+        pass_through: Option<Value>,
+    },
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -161,6 +191,84 @@ fn may_sign_in(resource: &str, context: &HostContext) -> bool {
     is_own_service || is_host_of_page(resource, context) || is_app_sso_resource(resource)
 }
 
+/// A Microsoft address inside the frame. The host page only passes on what this origin sends.
+pub fn is_whiteboard_page(address: &str) -> bool {
+    url::Url::parse(address).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.port().is_none()
+            && url.host_str().is_some_and(is_whiteboard_host)
+    })
+}
+
+/// Tells the page of a shared board that whoever shares it has a new address for it.
+pub fn board_address_changed(url: &str, pass_through: Option<&str>) -> Value {
+    let pass_through = pass_through.and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let args: Vec<Value> = [json!(url)].into_iter().chain(pass_through).collect();
+    json!({
+        "kind": "post",
+        "message": {"func": "whiteboardUrlChanged", "args": args},
+    })
+}
+
+fn is_whiteboard_host(host: &str) -> bool {
+    WHITEBOARD_HOSTS.contains(&host)
+}
+
+fn is_whiteboard(context: &HostContext) -> bool {
+    context.app_id == WHITEBOARD_APP_ID
+        && context.page_host.as_deref().is_some_and(is_whiteboard_host)
+}
+
+/// The file of a board lies in the OneDrive of its owner.
+fn is_sharepoint(service: &str) -> bool {
+    let name = service
+        .strip_prefix("https://")
+        .and_then(|host| host.strip_suffix(".sharepoint.com"));
+    name.is_some_and(|name| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|it| it.is_ascii_alphanumeric() || it == b'-')
+    })
+}
+
+fn whiteboard_service(request: &Request) -> Option<&str> {
+    let asked = request.args.first()?.as_array()?.first()?.as_str()?;
+    let asked = asked.trim_end_matches('/');
+    (WHITEBOARD_SERVICES.contains(&asked) || is_sharepoint(asked)).then_some(asked)
+}
+
+fn whiteboard_call(request: &Request, context: &HostContext) -> Option<Handled> {
+    let told = |message: BoardMessage| Handled {
+        directives: Vec::new(),
+        effect: Some(Effect::Board(message)),
+    };
+    let first = request.args.first();
+    Some(match request.func.as_str() {
+        "authentication.getAuthToken" => answer(match whiteboard_service(request) {
+            Some(service) => request.auth_token(service),
+            None => request.reply(vec![json!(false), json!(NO_SSO_RESOURCE)]),
+        }),
+        "authentication.getUser" => answer(request.reply(vec![
+            json!(true),
+            json!({"oid": context.user_id, "tid": context.tenant_id, "upn": ""}),
+        ])),
+        "readyForUrl" => told(BoardMessage::Ready),
+        "loadingCallback" => told(BoardMessage::Loaded(first == Some(&json!(true)))),
+        "changeWhiteboardUrl" => {
+            let url = first.and_then(Value::as_str)?;
+            if !is_whiteboard_page(url) {
+                return Some(Handled::default());
+            }
+            told(BoardMessage::Address {
+                url: url.to_owned(),
+                pass_through: request.args.get(1).filter(|it| it.is_object()).cloned(),
+            })
+        }
+        _ => return None,
+    })
+}
+
 fn is_host_of_page(resource: &str, context: &HostContext) -> bool {
     let host = resource
         .strip_prefix("https://")
@@ -171,6 +279,11 @@ fn is_host_of_page(resource: &str, context: &HostContext) -> bool {
 }
 
 fn call(request: &Request, context: &HostContext) -> Handled {
+    if is_whiteboard(context)
+        && let Some(handled) = whiteboard_call(request, context)
+    {
+        return handled;
+    }
     match request.func.as_str() {
         "initialize" => answer(request.reply(vec![
             json!(context.frame()),
@@ -460,6 +573,61 @@ mod tests {
             &without_resource,
         );
         assert_eq!(reply_args(&handled), json!([false, NO_SSO_RESOURCE]));
+    }
+
+    fn whiteboard(page_host: &str) -> HostContext {
+        let mut board = context();
+        board.app_id = WHITEBOARD_APP_ID.into();
+        board.page_host = Some(page_host.into());
+        board.web_application_resource = None;
+        board
+    }
+
+    #[test]
+    fn a_board_hears_its_new_address_with_what_belongs_to_it() {
+        let args = |pass_through| {
+            board_address_changed("https://board", pass_through)["message"]["args"].clone()
+        };
+        assert_eq!(
+            args(Some(r#"{"fileId":"1"}"#)),
+            json!(["https://board", {"fileId": "1"}])
+        );
+        assert_eq!(args(None), json!(["https://board"]));
+        assert_eq!(args(Some("{")), json!(["https://board"]));
+    }
+
+    #[test]
+    fn the_whiteboard_signs_in_to_the_known_services_that_it_asks_for() {
+        let asks = |service: &str, page_host: &str| {
+            let request = call("authentication.getAuthToken", json!([[service], null]));
+            handle(&request, &whiteboard(page_host)).directives[0]["resource"].clone()
+        };
+        let host = "app.whiteboard.microsoft.com";
+        for service in WHITEBOARD_SERVICES {
+            assert_eq!(asks(service, host), service);
+        }
+        let drive = "https://contoso-my.sharepoint.com";
+        assert_eq!(asks(drive, host), drive);
+        assert!(asks("https://a.b@c.sharepoint.com", host).is_null());
+        assert!(asks("https://outlook.office.com", host).is_null());
+        assert!(asks("https://graph.microsoft.com", "board.example").is_null());
+    }
+
+    #[test]
+    fn the_whiteboard_tells_the_address_of_its_new_board() {
+        let host = "app.whiteboard.microsoft.com";
+        let board = whiteboard(host);
+        let address = format!("https://{host}/meeting?encodedShareLink=abc");
+        let told = handle(&call("changeWhiteboardUrl", json!([address])), &board);
+        let expected = BoardMessage::Address {
+            url: address.clone(),
+            pass_through: None,
+        };
+        assert_eq!(told.effect, Some(Effect::Board(expected)));
+        let other = call("changeWhiteboardUrl", json!(["https://board.example/x"]));
+        assert_eq!(handle(&other, &board), Handled::default());
+        let elsewhere = handle(&call("changeWhiteboardUrl", json!([address])), &context());
+        assert!(elsewhere.effect.is_none());
     }
 
     #[test]

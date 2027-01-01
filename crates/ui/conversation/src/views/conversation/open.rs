@@ -318,6 +318,7 @@ impl ConversationView {
             self.close_new_post(cx);
             self.restore_subject(None, window, cx);
             self.pane = ChannelPane::Posts;
+            self.board.clear();
             self.close_storyline();
             self.draft_active = true;
             self.current = None;

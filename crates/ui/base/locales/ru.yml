@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "Поместите документ перед камерой для документов или веб-камерой."
     camera_whiteboard_hint: "Наведите камеру на доску поблизости, чтобы обнаружить ее."
     camera_edges_found: "Обнаружено краев"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "Совместная работа на цифровой доске."
   breakout:
     action_failed: "Не получилось."
     add: "Добавить комнату"

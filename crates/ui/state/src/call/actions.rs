@@ -1645,7 +1645,12 @@ impl AppState {
 
     pub fn stop_call_share(&mut self, _cx: &mut Context<Self>) {
         self.diagnostics.record("calls: stop_call_share");
-        self.send_call_command(CallCommand::StopShare);
+        let board = (self.call.as_ref()).is_some_and(|call| call.model.own_board.is_some());
+        self.send_call_command(if board {
+            CallCommand::StopBoard
+        } else {
+            CallCommand::StopShare
+        });
     }
 
     pub fn pause_call_share(&mut self, paused: bool, _cx: &mut Context<Self>) {
@@ -5342,6 +5347,7 @@ mod tests {
                         subject: "Whiteboard".into(),
                         url: Some("https://app.whiteboard.microsoft.com/x".into()),
                         whiteboard: true,
+                        pass_through: None,
                     })),
                     cx,
                 );
@@ -5355,6 +5361,41 @@ mod tests {
             })
         );
         assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_shared_board_stands_in_the_window_only_where_a_web_page_can(cx: &mut TestAppContext) {
+        let (app, _control) = app_with_commands(cx, live_meeting(false), None);
+        let share = |url: &str| {
+            CallUpdate::Whiteboard(Some(calling::ContentShare {
+                session_id: "s".into(),
+                presenter: Some("8:orgid:ana".into()),
+                subject: "Whiteboard".into(),
+                url: Some(url.into()),
+                whiteboard: true,
+                pass_through: Some("{}".into()),
+            }))
+        };
+        let board = "https://app.whiteboard.microsoft.com/meeting?embed=1";
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.call.as_mut().unwrap().conversation_id = Some("19:a@thread.v2".into());
+                state.apply_call_update(7, share(board), cx);
+                assert_eq!(state.shared_board(), None);
+                state.web_pages = Some(crate::app_state::WebViewProfile {
+                    user_data_folder: Default::default(),
+                    os_sso: false,
+                });
+                let shown = state.shared_board().unwrap();
+                assert_eq!(
+                    (shown.session_id.as_str(), shown.url.as_str()),
+                    ("s", board)
+                );
+                assert_eq!(shown.pass_through.as_deref(), Some("{}"));
+                state.apply_call_update(7, share("https://whiteboard.example.com/x"), cx);
+                assert_eq!(state.shared_board(), None, "not a page of Microsoft");
+            })
+        });
     }
 
     #[gpui_kit::test]
@@ -5372,6 +5413,7 @@ mod tests {
                         subject: "Quarterly slides.pptx".into(),
                         url: Some("https://contoso.sharepoint.com/slides.pptx".into()),
                         whiteboard: false,
+                        pass_through: None,
                     })),
                     cx,
                 );

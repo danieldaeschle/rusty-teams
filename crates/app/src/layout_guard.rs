@@ -4677,6 +4677,31 @@ pub(crate) mod frames {
     }
 
     #[gpui_kit::test]
+    fn only_a_meeting_chat_has_the_whiteboard_tab_after_the_recap(cx: &mut TestAppContext) {
+        const BOARD_TAB: &str = "shell/islands/main/whiteboard-tab";
+        const MESSAGE_BOX_BUTTON: &str = "composer/fun";
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let select = |chat: &str, visual: &mut VisualTestContext| {
+            visual.update(|_, cx| {
+                state.update(cx, |state, cx| {
+                    state.select(Selection::Chat(chat.into()), cx)
+                })
+            });
+            collect(visual, None);
+            visual.debug_bounds(BOARD_TAB)
+        };
+        assert!(select("demo-chat-mara", &mut visual).is_none());
+        let tab = select(RECAP_MEETING_CHAT, &mut visual).expect("whiteboard tab");
+        let recap = visual.debug_bounds(RECAP_TAB).expect("recap tab");
+        assert!(recap.right() <= tab.left());
+        assert!(visual.debug_bounds(MESSAGE_BOX_BUTTON).is_some());
+        visual.simulate_click(tab.center(), Default::default());
+        collect(&mut visual, None);
+        assert!(visual.debug_bounds(MESSAGE_BOX_BUTTON).is_none());
+    }
+
+    #[gpui_kit::test]
     fn recap_tab_stays_inside_the_main_island(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);

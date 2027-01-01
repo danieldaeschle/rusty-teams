@@ -94,6 +94,7 @@ mod suggested_replies;
 mod thread_pane;
 mod transcript;
 mod transfer_picker;
+mod whiteboard;
 #[cfg(any(test, feature = "test-support"))]
 pub use thread_pane::{
     THREAD_PANE_FOLLOW_TAG, THREAD_PANE_HANDLE_TAG, THREAD_PANE_SEND_TO_TAG, THREAD_PANE_TAG,
@@ -525,6 +526,7 @@ pub struct ConversationView {
     pane: ChannelPane,
     recap: recap::RecapState,
     storyline: storyline::StorylinePane,
+    board: whiteboard::BoardPane,
     recap_search: Entity<InputState>,
     channel_tabs: Vec<ChannelTabRecord>,
     tab_links: HashMap<String, String>,
@@ -1554,6 +1556,7 @@ impl ConversationView {
             pane: ChannelPane::Posts,
             recap: recap::RecapState::default(),
             storyline: storyline::StorylinePane::default(),
+            board: whiteboard::BoardPane::default(),
             recap_search,
             channel_tabs: Vec::new(),
             tab_links: HashMap::new(),
@@ -1649,6 +1652,7 @@ impl ConversationView {
         if covered {
             self.chat_call = None;
             self.storyline.clear_shown();
+            self.board.clear_shown();
             self.shared.cover_bulk_delete_context();
             self.save_draft_now(cx);
         } else {
@@ -1736,6 +1740,7 @@ impl ConversationView {
                     None => {
                         self.shared.cancel_bulk_delete();
                         self.leave_thread_pane(cx);
+                        self.board.clear();
                         self.close_storyline();
                         self.current = None;
                         self.rebuild(true, cx);
@@ -3200,6 +3205,7 @@ impl Render for ConversationView {
         root = root.children(self.render_notice(cx));
         let recap_active = self.recap_active();
         let storyline_active = self.storyline_active();
+        let board_active = self.board_active();
         // Rows still building or a fetch in flight: placeholders follow, not the empty state.
         let loading = self
             .current
@@ -3233,6 +3239,8 @@ impl Render for ConversationView {
             Some(self.render_recap(window, cx))
         } else if storyline_active {
             Some(self.render_storyline(window, cx))
+        } else if board_active {
+            Some(self.render_board(window, cx))
         } else if let Some(start) = self.notes_space() {
             Some(notes_space::render_notes_space(
                 &self.app.read(cx).directory,
@@ -3318,7 +3326,7 @@ impl Render for ConversationView {
             )
             .children(bottom_new_post.map(|post| runway(post, comfy)))
             .when(
-                !in_feed && !recap_active && !self.shared_active() && !storyline_active,
+                !in_feed && !recap_active && !self.shared_active() && !self.web_tab_active(),
                 |column| match (&request, &forward_selection) {
                     _ if hides_request => column,
                     (Some(request), _) => {

@@ -523,6 +523,7 @@ mod tests {
             subject: "Whiteboard".into(),
             url: None,
             whiteboard: true,
+            pass_through: None,
         };
         let mut takeover = ShareTakeover::default();
         takeover.on_content_share_update(Some(&content(None)), ME, false, false);
@@ -926,6 +927,7 @@ mod tests {
             subject: "Whiteboard".into(),
             url: None,
             whiteboard: true,
+            pass_through: None,
         };
         let url_delta = ContentShare {
             session_id: "wb-1".into(),
@@ -933,6 +935,7 @@ mod tests {
             subject: String::new(),
             url: Some("https://app.whiteboard.microsoft.com/me/whiteboards/1".into()),
             whiteboard: true,
+            pass_through: None,
         };
         assert!(!takeover.on_content_share_update(Some(&started), ME, true, true));
         assert!(!takeover.on_content_share_update(Some(&url_delta), ME, true, true));
@@ -1043,6 +1046,7 @@ mod tests {
             subject: "Deck".into(),
             url: Some("https://contoso.sharepoint.com/deck".into()),
             whiteboard: false,
+            pass_through: None,
         };
 
         // Pre-existing content share being replaced by our screen share does not steal on delta.
@@ -1081,6 +1085,7 @@ mod tests {
             subject: "Whiteboard".into(),
             url: None,
             whiteboard: true,
+            pass_through: None,
         };
         let empty_remote = ContentShare {
             session_id: String::new(),
@@ -1088,6 +1093,7 @@ mod tests {
             subject: "Whiteboard".into(),
             url: None,
             whiteboard: true,
+            pass_through: None,
         };
         assert!(!takeover.on_content_share_update(Some(&empty_own), ME, true, false));
         assert!(takeover.on_content_share_update(Some(&empty_remote), ME, true, false));

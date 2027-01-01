@@ -474,6 +474,8 @@ pub struct CallModel {
     pub rename_alert: super::meeting_alerts::RenameAlert,
     pub lobby_mute: super::meeting_alerts::LobbyMute,
     pub whiteboard: Option<ContentShare>,
+    /// The board that we share.
+    pub own_board: Option<ContentShare>,
     pub meeting_timer: Option<MeetingTimerState>,
     pub interpretation: calling::Interpretation,
     /// The notice about interpreters was answered or closed.
@@ -576,6 +578,7 @@ impl CallModel {
             interpretation: Default::default(),
             interpretation_told: false,
             whiteboard: None,
+            own_board: None,
             meeting_timer: None,
             breakout: None,
             breakout_board: BreakoutBoard::default(),
@@ -808,6 +811,10 @@ impl CallModel {
             CallUpdate::IncomingVideo(enabled) => self.health.incoming_video = enabled,
             CallUpdate::Whiteboard(share) => {
                 self.whiteboard = share;
+                self.content_aside &= self.has_content();
+            }
+            CallUpdate::OwnBoard(share) => {
+                self.own_board = share;
                 self.content_aside &= self.has_content();
             }
             CallUpdate::MeetingTimer(timer) => {
@@ -1351,7 +1358,12 @@ impl CallModel {
     }
 
     pub fn has_content(&self) -> bool {
-        self.screen_sharer.is_some() || self.whiteboard.is_some()
+        self.screen_sharer.is_some() || self.whiteboard.is_some() || self.own_board.is_some()
+    }
+
+    /// We share a screen, a window or a board.
+    pub fn is_presenting(&self) -> bool {
+        self.local_share_source.is_some() || self.own_board.is_some()
     }
 
     pub fn set_content_aside(&mut self, aside: bool) {
@@ -1533,7 +1545,7 @@ impl CallModel {
     /// Whoever a share started now would replace. `None` while nobody else presents, and while we
     /// present ourselves: then it only switches the source.
     pub fn presenter_to_replace_mri(&self) -> Option<&str> {
-        if self.local_share_source.is_some() {
+        if self.is_presenting() {
             return None;
         }
         let content = self
@@ -1618,6 +1630,16 @@ impl CallModel {
             .url
             .as_deref()
             .filter(|url| is_web_share_url(url))
+    }
+
+    /// The board for the stage. What somebody else shares goes before the own one.
+    pub fn shared_board(&self) -> Option<&ContentShare> {
+        let share = self.whiteboard.as_ref().or(self.own_board.as_ref())?;
+        share.whiteboard.then_some(share)
+    }
+
+    pub fn shows_own_board(&self) -> bool {
+        self.whiteboard.is_none() && self.own_board.is_some()
     }
 
     pub fn health_banner(&self) -> Option<HealthBanner> {
@@ -3661,6 +3683,7 @@ mod tests {
             subject: "Whiteboard".into(),
             url: url.map(str::to_owned),
             whiteboard: true,
+            pass_through: None,
         };
         model.apply(CallUpdate::Whiteboard(Some(share(
             "8:orgid:ana",
@@ -3723,6 +3746,7 @@ mod tests {
                 subject: "Whiteboard".into(),
                 url: None,
                 whiteboard: true,
+                pass_through: None,
             }))
         };
         model.apply(content(Some("8:orgid:ana")));
@@ -3752,6 +3776,7 @@ mod tests {
             subject: "Quarterly slides.pptx".into(),
             url: Some("https://contoso.sharepoint.com/sites/team/slides.pptx".into()),
             whiteboard: false,
+            pass_through: None,
         })));
         assert!(model.has_content());
         assert!(!model.content_share_is_whiteboard());
@@ -3772,6 +3797,7 @@ mod tests {
             subject: "   ".into(),
             url: Some("javascript:alert(1)".into()),
             whiteboard: false,
+            pass_through: None,
         })));
         assert_eq!(
             model.whiteboard_label().as_deref(),
@@ -3794,6 +3820,7 @@ mod tests {
                 subject: "Whiteboard".into(),
                 url: Some(non_web.into()),
                 whiteboard: true,
+                pass_through: None,
             })));
             assert_eq!(model.content_share_url(), None, "{non_web}");
             assert_eq!(model.whiteboard_url(), None, "{non_web}");

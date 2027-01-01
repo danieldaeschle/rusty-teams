@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "Đặt tài liệu trong tầm ngắm của camera hoặc webcam dùng để ghi hình tài liệu."
     camera_whiteboard_hint: "Hướng camera của bạn đến một bảng trắng gần đó để camera phát hiện được bảng trắng."
     camera_edges_found: "Đã phát hiện cạnh"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "Làm việc cùng nhau trên bảng trắng."
   breakout:
     action_failed: "Không thực hiện được."
     add: "Thêm phòng"

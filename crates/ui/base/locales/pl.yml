@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "Umieść dokument w polu widzenia kamery dokumentów lub kamery internetowej."
     camera_whiteboard_hint: "Skieruj kamerę na pobliską tablicę, aby ją wykryć."
     camera_edges_found: "Wykryto krawędzie"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "Wspólnie pracujcie na tablicy."
   breakout:
     action_failed: "Nie udało się."
     add: "Dodaj pokój"

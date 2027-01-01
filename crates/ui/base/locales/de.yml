@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "Stellen Sie das Dokument in Sichtweite Ihrer Dokumentenkamera oder Webcam."
     camera_whiteboard_hint: "Richten Sie Ihre Kamera auf ein nahe gelegenes Whiteboard, um es zu erkennen."
     camera_edges_found: "Kanten erkannt"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "Gemeinsam an einem Whiteboard arbeiten."
   breakout:
     action_failed: "Das hat nicht geklappt."
     add: "Raum hinzufügen"

@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "Τοποθετήστε το έγγραφο στην κάμερα του εγγράφου σας ή στην κάμερα Web."
     camera_whiteboard_hint: "Τοποθετήστε την κάμερα σε έναν κοντινό πίνακα για να τον εντοπίσετε."
     camera_edges_found: "Εντοπισμένες ακμές"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "Συνεργαστείτε σε έναν πίνακα."
   breakout:
     action_failed: "Η ενέργεια δεν ολοκληρώθηκε."
     add: "Προσθήκη αίθουσας"

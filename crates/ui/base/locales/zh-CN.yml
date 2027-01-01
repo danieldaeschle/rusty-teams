@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "将文档置于文档摄像头或网络摄像头的视图中。"
     camera_whiteboard_hint: "将摄像头指向附近的白板以检测到它。"
     camera_edges_found: "检测到边缘"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "在白板上协同工作。"
   breakout:
     action_failed: "操作未成功。"
     add: "添加会议室"

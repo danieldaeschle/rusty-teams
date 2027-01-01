@@ -151,5 +151,6 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0143](0143-messages-of-left-chats-go-from-the-computer.md) | The messages of a chat the user is no longer in are deleted here, and deleted text is overwritten |
 | [0144](0144-a-new-chat-window-becomes-the-chat.md) | A chat started in a new window stays in that window, and the main window stays as it is |
 | [0145](0145-contacts-come-from-the-address-book-of-teams.md) | The contacts come from the address book of Teams, with favorites and categories; categories open in a dialog |
+| [0147](0147-the-whiteboard-opens-inside-the-app-on-windows.md) | A whiteboard stands in the call window and the meeting chat on Windows and can be shared from there; Linux and macOS open it in the browser |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

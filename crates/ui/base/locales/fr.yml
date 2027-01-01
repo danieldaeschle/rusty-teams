@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "Placez le document à l’écran de votre caméra de document ou de votre webcam."
     camera_whiteboard_hint: "Pointez votre caméra sur un tableau blanc à proximité pour le détecter."
     camera_edges_found: "Bordures détectées"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "Travaillez ensemble sur un tableau blanc."
   breakout:
     action_failed: "Cela n'a pas fonctionné."
     add: "Ajouter une salle"

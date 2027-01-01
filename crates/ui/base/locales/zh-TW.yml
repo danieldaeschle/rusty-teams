@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "將文件放在您的文件相機或網路攝影機的檢視中。"
     camera_whiteboard_hint: "將您的相機指向附近的白板，以進行偵測。"
     camera_edges_found: "已偵測到邊緣"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "在白板上共同作業。"
   breakout:
     action_failed: "操作未成功。"
     add: "新增會議室"

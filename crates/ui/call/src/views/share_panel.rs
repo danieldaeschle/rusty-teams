@@ -18,7 +18,7 @@ use gpui_kit::*;
 use super::call_share_prompt::{ShareStart, start_share};
 use super::call_view::{DISABLED_OPACITY, HEADER_HEIGHT, camera_on, standout_on};
 use super::call_view_menu::menu_switch;
-use super::share_camera::content_camera_row;
+use super::share_camera::{content_camera_row, more_row};
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{ActiveCall, CallModel};
@@ -489,7 +489,12 @@ impl SharePanel {
                 })
                 .child(h_flex().w_full().pt(px(8.)).child(more_header))
                 .when(!self.more_folded, |list| {
-                    list.child(content_camera_row(&self.app))
+                    list.child(content_camera_row(&self.app)).children(
+                        self.app
+                            .read(cx)
+                            .can_share_board()
+                            .then(|| whiteboard_row(&self.app)),
+                    )
                 }),
         )
     }
@@ -656,6 +661,18 @@ impl SharePanel {
             ),
         ]
     }
+}
+
+fn whiteboard_row(app: &Entity<AppState>) -> impl IntoElement {
+    let app = app.clone();
+    more_row(
+        "call-share-whiteboard",
+        "call-share-panel/whiteboard",
+        IconName::Frame,
+        tr("calls.share.whiteboard"),
+        Some(tr("calls.share.whiteboard_detail")),
+        move |cx| app.update(cx, |state, cx| state.share_call_board(cx)),
+    )
 }
 
 /// A switch with its label. `blocked` says why it cannot be used now.

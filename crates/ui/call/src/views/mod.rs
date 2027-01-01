@@ -1,4 +1,5 @@
 pub mod call_banner;
+mod call_board;
 pub mod call_breakout;
 pub mod call_control_fold;
 pub mod call_end_view;

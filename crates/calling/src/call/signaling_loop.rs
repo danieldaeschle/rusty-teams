@@ -1780,6 +1780,7 @@ pub(super) async fn on_callback(
                     );
                 }
                 announced_shares::follow(s, options, live, control, timeline);
+                own_board::follow_roster(s);
                 send_receive_change(control, s.video.reselect(&s.roster));
                 if let Some(replacement) = s.roster.transfer_replacement(&s.own_mri)
                     && s.sent_replacement.as_ref() != Some(&replacement)
@@ -1915,7 +1916,10 @@ pub(super) async fn on_callback(
         Ok(CallEvent::ContentShareUpdate(body)) => {
             announced_shares::on_update(s, options, live, control, timeline, &body);
         }
+        Ok(CallEvent::AddModalitySuccess(body)) => own_board::on_started(s, body),
+        Ok(CallEvent::AddModalityFailure(body)) => own_board::on_refused(s, body),
         Ok(CallEvent::ContentShareEnd(body)) => {
+            own_board::on_ended(s, &body);
             announced_shares::on_end(s, options, live, control, timeline, &body);
         }
         Ok(CallEvent::Transfer(event)) => match event {

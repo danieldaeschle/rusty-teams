@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "Posiziona il documento nel campo visivo della videocamera o della webcam."
     camera_whiteboard_hint: "Punta la videocamera su una lavagna nelle vicinanze per rilevarla."
     camera_edges_found: "Bordi rilevati"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "Lavora insieme su una lavagna."
   breakout:
     action_failed: "Operazione non riuscita."
     add: "Aggiungi gruppo di lavoro"

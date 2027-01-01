@@ -33,7 +33,7 @@ use crate::rows::{MeetingInfo, MeetingSlot};
 use crate::runtime;
 use crate::theme;
 use crate::views::call_notice::RecapShare;
-use crate::views::channel_tabs::{ChannelPane, TITLE_TEXT_SIZE, render_chat_bar};
+use crate::views::channel_tabs::{ChannelPane, ChatExtraTabs, TITLE_TEXT_SIZE, render_chat_bar};
 use crate::views::chat_pop_out;
 use crate::views::meeting_picker::MeetingStops;
 use crate::views::recap_tab::{
@@ -639,14 +639,16 @@ impl ConversationView {
         if !self.in_chat() {
             return None;
         }
-        let with_recap = self.has_recap_tab(cx);
-        let with_storyline = self.has_storyline_tab(cx);
+        let extra = ChatExtraTabs {
+            recap: self.has_recap_tab(cx),
+            whiteboard: self.has_board_tab(cx),
+            storyline: self.has_storyline_tab(cx),
+        };
         let available = self.room_for_tabs(window, cx);
         Some(render_chat_bar(
             &self.channel_tabs,
             self.pane,
-            with_recap,
-            with_storyline,
+            extra,
             available,
             self.header_fit.record_tabs(),
             &self.tab_bar_actions(cx),

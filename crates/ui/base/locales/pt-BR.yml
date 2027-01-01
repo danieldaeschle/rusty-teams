@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "Coloque o documento à vista de sua câmera de documentos ou webcam."
     camera_whiteboard_hint: "Aponte sua câmera para um quadro de comunicações próximo para detectá-lo."
     camera_edges_found: "Bordas detectadas"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "Trabalhe junto em um quadro branco."
   breakout:
     action_failed: "Não foi possível concluir."
     add: "Adicionar sala"

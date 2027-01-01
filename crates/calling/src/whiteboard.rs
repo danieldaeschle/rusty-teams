@@ -5,13 +5,19 @@ use session::{Method, Request, SPACES, Scope, Session};
 use url::Url;
 
 use crate::error::{Error, Result};
-use crate::signaling::{CHATSVC_REGION, MeetingTarget};
+use crate::signaling::{CHATSVC_REGION, MEETING_MESSAGE_ID, MeetingTarget};
 use crate::trouter_events::find_key;
 
 const WHITEBOARD_HOST: &str = "whiteboard.microsoft.com";
 const BOARD_SCOPE: &str = "user_impersonation";
 const POWERPOINT: &str = "ppt";
 const WHITEBOARD: &str = "whiteboard";
+/// Numbers of Teams web for `meetingType`.
+const SCHEDULED_MEETING: &str = "0";
+const CHANNEL_MEETING: &str = "2";
+const GROUP_CALL: &str = "4";
+const MEETING_THREAD: &str = "19:meeting_";
+const PROOF_TOKEN: &str = "proofToken";
 const ANNOTATION: &str = "annotation";
 const SHARE_URL_KEYS: [&str; 6] = [
     "url",
@@ -30,6 +36,8 @@ pub struct ContentShare {
     pub subject: String,
     pub url: Option<String>,
     pub whiteboard: bool,
+    /// What the page of a board gets with its address, as JSON.
+    pub pass_through: Option<String>,
 }
 
 impl ContentShare {
@@ -106,6 +114,14 @@ fn session_state(body: &Value) -> Value {
     }
 }
 
+fn pass_through(state: &Value) -> Option<String> {
+    match &state["passThrough"] {
+        Value::String(text) => Some(text.clone()),
+        Value::Object(data) => Some(Value::Object(data.clone()).to_string()),
+        _ => None,
+    }
+}
+
 fn presenter(body: &Value) -> Option<String> {
     match find_key(body, "presenter")? {
         Value::String(mri) => Some(mri.clone()),
@@ -175,6 +191,7 @@ pub fn content_share(body: &Value) -> Option<ContentShare> {
         subject,
         url,
         whiteboard,
+        pass_through: pass_through(state),
     })
 }
 
@@ -195,8 +212,13 @@ pub(crate) fn update_content_share(share: &mut ContentShare, deck: bool, body: &
     if let Some(subject) = first_non_empty(body, &["subject"]) {
         share.subject = subject;
     }
-    if !deck && let Some(url) = first_web_url(&session_state(body), &SHARE_URL_KEYS) {
+    let state = session_state(body);
+    if !deck && let Some(url) = first_web_url(&state, &SHARE_URL_KEYS) {
         share.url = Some(url);
+        share.pass_through = None;
+    }
+    if let Some(data) = pass_through(&state) {
+        share.pass_through = Some(data);
     }
 }
 
@@ -240,10 +262,7 @@ pub fn browser_page(address: &str) -> String {
         let mut pairs = page.query_pairs();
         pairs.find(|(key, _)| key == name).map(|(_, value)| value)
     };
-    let board_host = page.host_str().is_some_and(|host| {
-        BOARD_HOSTS.contains(&host) || host.ends_with(".whiteboard.microsoft.com")
-    });
-    if !board_host {
+    if !is_board_host(&page) {
         return address.to_owned();
     }
     match parameter("encodedShareLink") {
@@ -251,6 +270,12 @@ pub fn browser_page(address: &str) -> String {
         None if parameter("embed").is_some() => BOARDS_PAGE.to_owned(),
         None => address.to_owned(),
     }
+}
+
+fn is_board_host(page: &Url) -> bool {
+    page.host_str().is_some_and(|host| {
+        BOARD_HOSTS.contains(&host) || host.ends_with(".whiteboard.microsoft.com")
+    })
 }
 
 /// Base64 that can be URL encoded once more. A plain `+` arrives as a space.
@@ -267,11 +292,60 @@ fn share_link(encoded: &str) -> Option<String> {
     trusted_https_url(&link, &MICROSOFT_HOSTS).map(Into::into)
 }
 
+/// Who looks at a board, and in which meeting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardViewer {
+    /// Makes the file of the board when there is none, and passes its address on.
+    pub starts_it: bool,
+    pub thread_id: String,
+    pub meeting_tenant_id: String,
+    pub user_id: String,
+    pub tenant_id: String,
+    pub culture: String,
+}
+
+/// The address of a board inside the app, with what Teams adds to it (`loadWithUrlParameters`).
+pub fn board_page(address: &str, viewer: &BoardViewer) -> Option<String> {
+    let mut page = Url::parse(address).ok()?;
+    if page.scheme() != "https" || !is_board_host(&page) {
+        return None;
+    }
+    let has = |wanted: &str| page.query_pairs().any(|(name, _)| name == wanted);
+    let (has_embed, has_tenant) = (has("embed"), has("meetingTenantId"));
+    let thread = viewer.thread_id.split(';').next().unwrap_or_default();
+    let meeting_id = base64::engine::general_purpose::STANDARD.encode(format!("0#{thread}#0"));
+    let correlation_id = uuid::Uuid::new_v4().to_string();
+    let mut query = page.query_pairs_mut();
+    query
+        .append_pair("correlationId", &correlation_id)
+        .append_pair("culture", &viewer.culture)
+        .append_pair("enableReactApp", "1")
+        .append_pair("isInitiator", if viewer.starts_it { "1" } else { "0" })
+        .append_pair("isEduUser", "0")
+        .append_pair("meetingId", &meeting_id);
+    if !has_embed {
+        query.append_pair("embed", "1");
+    }
+    if !has_tenant {
+        query.append_pair("meetingTenantId", &viewer.meeting_tenant_id);
+    }
+    query
+        .append_pair("userId", &viewer.user_id)
+        .append_pair("userTenantId", &viewer.tenant_id);
+    drop(query);
+    Some(page.into())
+}
+
+pub struct MeetingBoard {
+    pub url: String,
+    pub share_url: String,
+}
+
 pub async fn fetch_board(
     session: &Session,
     target: &MeetingTarget,
     meeting_title: &str,
-) -> Result<String> {
+) -> Result<MeetingBoard> {
     let url = chatsvc::endpoints::resolve(session)
         .await
         .rewrite_url(&board_url(target, meeting_title));
@@ -288,11 +362,96 @@ pub async fn fetch_board(
             response.status
         )));
     }
+    let share_url = response.body["shareUrl"].as_str();
     response.body["url"]
         .as_str()
-        .or_else(|| response.body["shareUrl"].as_str())
-        .map(str::to_owned)
+        .or(share_url)
+        .map(|url| MeetingBoard {
+            url: url.to_owned(),
+            share_url: share_url.unwrap_or(url).to_owned(),
+        })
         .ok_or_else(|| Error::Signaling("whiteboard answer without a url".into()))
+}
+
+/// Where the board lies, and what everybody else's page gets with it, as JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardAddress {
+    pub url: String,
+    pub pass_through: Option<String>,
+}
+
+/// The address that goes out when we share the board: it names who started it and the meeting.
+pub fn started_address(address: &str, target: &MeetingTarget, user_id: &str) -> Result<String> {
+    let mut page = Url::parse(address)
+        .map_err(|_| Error::Signaling("the whiteboard has no valid address".into()))?;
+    let in_channel =
+        target.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID) != MEETING_MESSAGE_ID;
+    let meeting_type = if in_channel {
+        CHANNEL_MEETING
+    } else if target.thread_id.starts_with(MEETING_THREAD) {
+        SCHEDULED_MEETING
+    } else {
+        GROUP_CALL
+    };
+    page.query_pairs_mut()
+        .append_pair("initiatorId", user_id)
+        .append_pair(
+            "initiatorTimestamp",
+            &chrono::Utc::now().timestamp_millis().to_string(),
+        )
+        .append_pair("meetingType", meeting_type)
+        .append_pair("meetingTenantId", &target.tenant_id);
+    Ok(page.into())
+}
+
+/// What is shared, as Teams web names it (`stringifySharingContent`).
+pub fn sharing_identifier(address: &str, share_url: &str, target: &MeetingTarget) -> String {
+    let content = serde_json::json!({
+        "type": WHITEBOARD,
+        "conversationId": target.thread_id,
+        "url": address,
+        "shareUrl": share_url,
+        "loaderLabel": "",
+        "messageId": target.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID),
+    });
+    base64::engine::general_purpose::STANDARD.encode(content.to_string())
+}
+
+/// Keeps the address of the meeting's board, so the next one who opens it gets the same board.
+pub async fn store_board(session: &Session, target: &MeetingTarget, address: &str) -> Result<()> {
+    let (url, body) = store_board_request(target, address)?;
+    let url = chatsvc::endpoints::resolve(session).await.rewrite_url(&url);
+    let request = Request::with_body(Method::Post, url, body);
+    let response = session
+        .send(request, &Scope::new(SPACES, BOARD_SCOPE))
+        .await?;
+    if !response.is_success() {
+        return Err(Error::Signaling(format!(
+            "storing the whiteboard answered HTTP {}",
+            response.status
+        )));
+    }
+    Ok(())
+}
+
+/// Teams leaves out the proof token: whoever reads the address could use it.
+pub fn store_board_request(target: &MeetingTarget, address: &str) -> Result<(String, Value)> {
+    let mut page = Url::parse(address)
+        .map_err(|_| Error::Signaling("the whiteboard has no valid address".into()))?;
+    if page.query_pairs().any(|(name, _)| name == PROOF_TOKEN) {
+        let kept: Vec<(String, String)> = (page.query_pairs().into_owned())
+            .filter(|(name, _)| name != PROOF_TOKEN)
+            .collect();
+        page.query_pairs_mut().clear().extend_pairs(kept);
+    }
+    let url = format!(
+        "https://teams.cloud.microsoft/api/mt/{CHATSVC_REGION}/beta/meetings/v2/whiteboard?threadId={}&messageId={}&organizerId={}&tenantId={}",
+        encoded(&target.thread_id),
+        encoded(target.message_id.as_deref().unwrap_or(MEETING_MESSAGE_ID)),
+        encoded(&target.organizer_id),
+        encoded(&target.tenant_id),
+    );
+    Ok((url, Value::String(page.into())))
 }
 
 #[cfg(test)]
@@ -307,6 +466,46 @@ mod tests {
         page.query_pairs_mut()
             .append_pair("encodedShareLink", &link);
         page.into()
+    }
+
+    fn meeting() -> MeetingTarget {
+        MeetingTarget {
+            thread_id: "19:meeting_abc@thread.v2".into(),
+            message_id: None,
+            tenant_id: "tenant".into(),
+            organizer_id: "organizer".into(),
+            meeting_data: None,
+        }
+    }
+
+    #[test]
+    fn a_kept_board_address_has_no_proof_token() {
+        let address =
+            "https://app.whiteboard.microsoft.com/meeting?embed=1&proofToken=secret&x=a%20b";
+        let (url, body) = store_board_request(&meeting(), address).unwrap();
+        let kept = body.as_str().unwrap();
+        assert!(!kept.contains("secret"), "{kept}");
+        assert!(kept.contains("embed=1") && kept.contains("x=a"), "{kept}");
+        assert!(url.ends_with(
+            "/beta/meetings/v2/whiteboard?threadId=19%3Ameeting_abc%40thread.v2&messageId=0&organizerId=organizer&tenantId=tenant"
+        ));
+    }
+
+    #[test]
+    fn others_can_read_what_we_share() {
+        let page = "https://app.whiteboard.microsoft.com/meeting?embed=1";
+        let page = started_address(page, &meeting(), "me").unwrap();
+        let identifier = sharing_identifier(&page, "https://share.example", &meeting());
+        let content = base64::engine::general_purpose::STANDARD
+            .decode(identifier)
+            .unwrap();
+        let content: Value = serde_json::from_slice(&content).unwrap();
+        assert_eq!(content["type"], "whiteboard");
+        assert_eq!(content["url"], page);
+        assert_eq!(content["messageId"], "0");
+        assert_eq!(content["shareUrl"], "https://share.example");
+        assert!(page.contains("initiatorId=me&initiatorTimestamp="));
+        assert!(page.ends_with("&meetingType=0&meetingTenantId=tenant"));
     }
 
     #[test]
@@ -335,6 +534,41 @@ mod tests {
             "https://whiteboard.microsoft.com/boards/1",
         ] {
             assert_eq!(browser_page(page), page);
+        }
+    }
+
+    #[test]
+    fn the_page_inside_the_app_names_the_meeting_and_the_viewer() {
+        let viewer = BoardViewer {
+            starts_it: true,
+            thread_id: "19:meeting@thread.v2;messageid=5".into(),
+            meeting_tenant_id: "tenant-2".into(),
+            user_id: "user-1".into(),
+            tenant_id: "tenant-1".into(),
+            culture: "de".into(),
+        };
+        let page = board_page(
+            "https://app.whiteboard.microsoft.com/meeting?embed=1",
+            &viewer,
+        );
+        let page = Url::parse(&page.unwrap()).unwrap();
+        let value = |name: &str| {
+            let mut found = page.query_pairs().filter(|(key, _)| key == name);
+            let value = found.next().map(|(_, value)| value.into_owned());
+            assert!(found.next().is_none(), "{name}");
+            value.unwrap()
+        };
+        assert_eq!(value("embed"), "1");
+        assert_eq!(value("isInitiator"), "1");
+        assert_eq!(value("meetingTenantId"), "tenant-2");
+        let meeting = base64::engine::general_purpose::STANDARD.decode(value("meetingId"));
+        assert_eq!(meeting.unwrap(), b"0#19:meeting@thread.v2#0");
+        for other in [
+            "http://app.whiteboard.microsoft.com/meeting?embed=1",
+            "https://app.whiteboard.microsoft.com.example.com/meeting",
+            "https://example.com/meeting",
+        ] {
+            assert_eq!(board_page(other, &viewer), None, "{other}");
         }
     }
 
@@ -494,6 +728,7 @@ mod tests {
         });
         update_content_share(&mut shared, false, &repeated);
         assert_eq!(shared.url, Some(board("?encodedShareLink=1")));
+        assert_eq!(shared.pass_through.as_deref(), Some("x"));
         assert_eq!(shared.subject, "Board");
         assert_eq!(shared.presenter.as_deref(), Some("8:orgid:ana"));
 

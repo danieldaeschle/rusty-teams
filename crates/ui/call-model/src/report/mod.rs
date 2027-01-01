@@ -407,6 +407,8 @@ fn describe(command: &CallCommand) -> Option<(&'static str, String)> {
         ),
         EndMeeting => ("people action", "end meeting for all".to_owned()),
         OpenWhiteboard { .. } => ("whiteboard", "open".to_owned()),
+        ShareBoard { .. } => ("whiteboard", "share".to_owned()),
+        StopBoard => ("whiteboard", "stop sharing".to_owned()),
         Hangup => ("hangup", "local".to_owned()),
         _ => return None,
     })

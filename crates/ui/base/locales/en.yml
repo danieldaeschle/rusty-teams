@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "Put the document in view of your document camera or webcam."
     camera_whiteboard_hint: "Point your camera at a nearby whiteboard to detect it."
     camera_edges_found: "Edges detected"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "Work together on a whiteboard."
   breakout:
     action_failed: "That did not work."
     add: "Add room"

@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "문서를 문서 카메라 또는 웹캠 보기에 넣습니다."
     camera_whiteboard_hint: "카메라를 가까이에 있는 화이트보드로 지정하여 감지합니다."
     camera_edges_found: "에지 감지됨"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "화이트보드에서 함께 작업합니다."
   breakout:
     action_failed: "작업하지 못했습니다."
     add: "회의실 추가"

@@ -31,7 +31,7 @@ use crate::transfer::Replacement;
 use crate::urgent::{Hold, Queued, Urgent};
 use crate::video_frame::{VideoHub, VideoKey, VideoPicture};
 use crate::video_layout::VideoWant;
-use crate::whiteboard::ContentShare;
+use crate::whiteboard::{BoardAddress, ContentShare};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CallCommand {
@@ -155,6 +155,13 @@ pub enum CallCommand {
     OpenWhiteboard {
         title: String,
     },
+    /// Shares the board of the meeting with everybody.
+    ShareBoard {
+        title: String,
+    },
+    /// The page of our shared board has a new address.
+    BoardAddress(BoardAddress),
+    StopBoard,
     MeetingTimer(MeetingTimerAction),
     /// The language group to listen to, None for the original sound.
     ListenTo(Option<String>),
@@ -253,6 +260,8 @@ pub enum CallUpdate {
     HeldForSwitch,
     Whiteboard(Option<ContentShare>),
     WhiteboardUrl(String),
+    /// The board that we share.
+    OwnBoard(Option<ContentShare>),
     BreakoutMove(BreakoutMove),
     BreakoutRoom {
         main: MeetingTarget,

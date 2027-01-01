@@ -770,6 +770,7 @@ fn share_stage_element(
     app: &Entity<AppState>,
     state: &AppState,
     call: &ActiveCall,
+    board: Option<AnyElement>,
 ) -> Option<AnyElement> {
     if call.share_stage.popped && call.model.screen_sharer.is_some() {
         return Some(popped_placeholder(app));
@@ -777,7 +778,7 @@ fn share_stage_element(
     if call.model.screen_sharer.is_some() {
         return render_stage(app, state, StageMode::Docked, Corners::default());
     }
-    whiteboard_stage(app, &call.model)
+    board.or_else(|| whiteboard_stage(app, &call.model))
 }
 
 pub(super) fn camera_button(app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {
@@ -1042,7 +1043,7 @@ fn share_button(
     menu_open: bool,
     fullscreen: bool,
 ) -> AnyElement {
-    if model.local_share_source.is_some() {
+    if model.is_presenting() {
         let app = app.clone();
         return tool_face(
             "call-share-stop",
@@ -1768,6 +1769,7 @@ pub fn render_call_view(
     fullscreen: bool,
     call_width: f32,
     people_search: Option<&PeopleSearch>,
+    board: Option<AnyElement>,
 ) -> Option<AnyElement> {
     let call = state.call.as_ref()?;
     let model = &call.model;
@@ -1829,7 +1831,7 @@ pub fn render_call_view(
         .child(leave_group(app, model));
 
     let hold = hold_panel(app, model);
-    let share_stage = share_stage_element(app, state, call);
+    let share_stage = share_stage_element(app, state, call, board);
     let region = stage_region(app, state, call, now, hold, share_stage);
 
     let shows_reactions = model.has_reaction_controls() && !folded.folds(Foldable::Reactions);

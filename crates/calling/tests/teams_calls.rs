@@ -12,6 +12,7 @@ use calling::organizer::{self, Invitee, Target};
 use calling::signaling::{self, Callee, LeaveReason, MeetingTarget, Participant};
 use calling::transfer::Replacement;
 use calling::trouter_events::CallbackLinks;
+use calling::whiteboard::BoardAddress;
 use serde_json::{Value, json};
 
 fn check(name: &str, body: Value) {
@@ -86,6 +87,20 @@ fn a_call_says_what_teams_says() {
     check("join shared content", join);
     let links = signaling::content_share_links_body(&me, &callbacks);
     check("move shared content to another address", links);
+    let share = signaling::share_content_body(&me, "identifier", &callbacks);
+    check("share a whiteboard", share);
+    let address = BoardAddress {
+        url: "https://app.whiteboard.microsoft.com/meeting".into(),
+        pass_through: Some(r#"{"file":1}"#.into()),
+    };
+    let state = signaling::board_state_body(&me, 1, &address);
+    assert_eq!(
+        serde_json::from_str::<Value>(state["sessionState"].as_str().unwrap()).unwrap(),
+        json!({"url": address.url, "passThrough": r#"{"file":1}"#}),
+    );
+    check("tell the address of the shared whiteboard", state);
+    let end = signaling::end_content_share_body(&me);
+    check("stop sharing a whiteboard", end);
     let remove = organizer::remove_participant_body(from(), target(), &callbacks);
     check("remove somebody", remove);
     let invitee = Invitee {

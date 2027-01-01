@@ -983,6 +983,8 @@ calls:
     camera_document_hint: "ضع المستند في طريقة عرض كاميرا المستند الخاص بك أو كاميرا ويب."
     camera_whiteboard_hint: "أشر بالكاميرا الخاصة بك إلى سبورة بيضاء قريبة للكشف عنها."
     camera_edges_found: "تم الكشف عن الحافة"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "اعملوا معاً على لوح معلومات."
   breakout:
     action_failed: "تعذر تنفيذ ذلك."
     add: "إضافة غرفة"

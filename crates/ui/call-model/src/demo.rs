@@ -720,6 +720,7 @@ fn scene_tick(control: &CallControl, scene: DemoScene, ticks: u32, people: &[Per
                 subject: "Whiteboard".to_owned(),
                 url: Some(DEMO_BOARD_URL.to_owned()),
                 whiteboard: true,
+                pass_through: None,
             })))
         }
         DemoScene::Document if ticks == WHITEBOARD_AT_TICKS => {
@@ -729,6 +730,7 @@ fn scene_tick(control: &CallControl, scene: DemoScene, ticks: u32, people: &[Per
                 subject: "Q3 Roadmap.pptx".to_owned(),
                 url: Some(DEMO_DOCUMENT_URL.to_owned()),
                 whiteboard: false,
+                pass_through: None,
             })))
         }
         _ => {}
@@ -1050,6 +1052,16 @@ async fn speak_until_hangup(
                     return;
                 }
                 Some(CallCommand::OpenWhiteboard { .. }) => control.send(CallUpdate::WhiteboardUrl(DEMO_BOARD_URL.to_owned())),
+                Some(CallCommand::ShareBoard { .. }) => control.send(CallUpdate::OwnBoard(Some(ContentShare {
+                    session_id: "own-board".into(),
+                    presenter: None,
+                    subject: String::new(),
+                    url: Some(DEMO_BOARD_URL.to_owned()),
+                    whiteboard: true,
+                    pass_through: None,
+                }))),
+                Some(CallCommand::StopBoard) => control.send(CallUpdate::OwnBoard(None)),
+                Some(CallCommand::BoardAddress(_)) => {}
                 Some(CallCommand::ListenTo(group)) => {
                     interpretation.choose(group);
                     control.send(CallUpdate::Interpretation(interpretation.clone()));

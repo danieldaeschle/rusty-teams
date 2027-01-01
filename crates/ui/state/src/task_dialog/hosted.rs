@@ -389,6 +389,8 @@ async fn apply(
             state,
             cx,
         ),
+        // Only the whiteboard says that, and it is no dialog.
+        Effect::Board(_) => {}
         Effect::OpenLink(link) => {
             cx.update(|cx| app_base::open_link::open_url(cx, &link));
         }

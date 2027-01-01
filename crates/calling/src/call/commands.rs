@@ -874,6 +874,7 @@ pub(super) async fn on_command(
             }
         }
         Some(CallCommand::StartPortalShare(kind)) => {
+            super::own_board::stop(s);
             let direct = s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct;
             if !s.remote_set {
                 control.send(CallUpdate::Notice(NOT_CONNECTED_FOR_VIDEO.into()));
@@ -957,6 +958,7 @@ pub(super) async fn on_command(
             }
         }
         Some(CallCommand::StartShare(source)) => {
+            super::own_board::stop(s);
             let direct = s.layout == Layout::OneToOne && s.negotiator.path() == MediaPath::Direct;
             if !s.remote_set {
                 control.send(CallUpdate::Notice(NOT_CONNECTED_FOR_VIDEO.into()));
@@ -1897,12 +1899,20 @@ pub(super) async fn on_command(
             let updates = control.updates();
             tokio::spawn(async move {
                 let update = match whiteboard::fetch_board(&session, &target, &title).await {
-                    Ok(url) => CallUpdate::WhiteboardUrl(url),
+                    Ok(board) => CallUpdate::WhiteboardUrl(board.url),
                     Err(_) => CallUpdate::Notice(WHITEBOARD_OPEN_FAILED_NOTICE.into()),
                 };
                 let _ = updates.send(update);
             });
         }
+        Some(CallCommand::ShareBoard { title }) => {
+            if s.local_video.share_live() {
+                stop_mixer_share(s, options, live, control, timeline, ShareEnd::Stop);
+            }
+            super::own_board::start(s, inner.session.clone(), title, control);
+        }
+        Some(CallCommand::BoardAddress(address)) => super::own_board::change_address(s, address),
+        Some(CallCommand::StopBoard) => super::own_board::stop(s),
         Some(CallCommand::SetBackground(choice)) => {
             apply_background(choice, &s.local_video, control, timeline)
         }

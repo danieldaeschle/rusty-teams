@@ -725,7 +725,7 @@ fn meeting_items(
         );
     }
     popup = record_items(popup, window, cx, app, model);
-    if model.can_open_whiteboard() {
+    if model.can_open_whiteboard() && !app.read(cx).can_share_board() {
         popup = popup.item(
             PopupMenuItem::new(tr("calls.organizer.whiteboard"))
                 .icon(IconName::Frame)

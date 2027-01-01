@@ -952,6 +952,15 @@ impl Roster {
             .collect()
     }
 
+    pub(crate) fn presents_content(&self, participant_id: &str, correlation_id: &str) -> bool {
+        (self.members.iter())
+            .flat_map(|member| &member.content_shares)
+            .any(|share| {
+                share.participant_id == participant_id
+                    && share.correlation_id.eq_ignore_ascii_case(correlation_id)
+            })
+    }
+
     /// All active screen-sharing endpoints other than our own local endpoint,
     /// including companion devices signed in under `own_mri`.
     pub fn other_screen_sharers(

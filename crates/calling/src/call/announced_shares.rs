@@ -325,6 +325,10 @@ mod tests {
     }
 
     fn listed_as(kind: &str, shares: &[(&str, &str)]) -> Vec<AnnouncedShare> {
+        roster_with(kind, shares).announced_shares("mine")
+    }
+
+    fn roster_with(kind: &str, shares: &[(&str, &str)]) -> Roster {
         let mut roster = Roster::default();
         for (version, (presenter, id)) in (1u64..).zip(shares) {
             let identifier = base64::engine::general_purpose::STANDARD.encode(
@@ -345,11 +349,18 @@ mod tests {
             }}));
         }
         assert_eq!(roster.members().len(), shares.len());
-        roster.announced_shares("mine")
+        roster
     }
 
     fn shown(shares: &AnnouncedShares) -> &str {
         shares.shown().map_or("nothing", |share| &share.subject)
+    }
+
+    #[test]
+    fn the_roster_says_what_this_device_presents() {
+        let roster = roster_with("whiteboard", &[("me", "mine"), ("ana", "a")]);
+        assert!(roster.presents_content("mine", "MINE"));
+        assert!(!roster.presents_content("mine", "a"), "by somebody else");
     }
 
     #[test]

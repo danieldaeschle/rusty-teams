@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod board;
 pub mod breakout_actions;
 pub mod busy_on_busy;
 pub mod calendar;

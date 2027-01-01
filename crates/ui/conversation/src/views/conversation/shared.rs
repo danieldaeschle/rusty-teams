@@ -1009,6 +1009,7 @@ impl ConversationView {
 
     pub(super) fn reset_channel_tabs(&mut self, cx: &mut Context<Self>) {
         self.pane = ChannelPane::Posts;
+        self.board.clear();
         self.close_storyline();
         self.tab_links.clear();
         self.shared = SharedState {
@@ -1166,7 +1167,7 @@ impl ConversationView {
     pub fn open_header_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let in_the_box = self.composer.read(cx).has_focus(window, cx);
         self.show_header_tab(index, cx);
-        let is_gone = self.shared_active() || self.recap_active() || self.storyline_active();
+        let is_gone = self.shared_active() || self.recap_active() || self.web_tab_active();
         if in_the_box && is_gone {
             self.focus_messages(window, cx);
         }
@@ -1180,6 +1181,9 @@ impl ConversationView {
         let mut built_in = vec![ChannelPane::Posts, ChannelPane::Shared];
         if in_chat && self.has_recap_tab(cx) {
             built_in.push(ChannelPane::Recap);
+        }
+        if in_chat && self.has_board_tab(cx) {
+            built_in.push(ChannelPane::Whiteboard);
         }
         if in_chat && self.has_storyline_tab(cx) {
             built_in.push(ChannelPane::Storyline);
@@ -1276,8 +1280,12 @@ impl ConversationView {
         if pane != ChannelPane::Storyline {
             self.close_storyline();
         }
+        self.board.clear();
         if pane == ChannelPane::Recap {
             self.open_recap_pane(cx);
+        }
+        if pane == ChannelPane::Whiteboard {
+            self.open_board_pane(cx);
         }
         if pane == ChannelPane::Storyline {
             self.open_storyline_pane(cx);

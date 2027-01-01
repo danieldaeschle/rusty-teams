@@ -43,6 +43,7 @@ pub enum ChannelPane {
     Posts,
     Shared,
     Recap,
+    Whiteboard,
     Storyline,
 }
 
@@ -329,24 +330,33 @@ pub fn render_tab_bar(
         .into_any_element()
 }
 
-/// Chat, Shared and, for meeting chats with a recording or 1:1 chats with Storyline, those
-/// built-in tabs, then the tabs people added. `built_in_width` is laid over the tabs that always
-/// show.
+/// The built-in tabs that only some chats have.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ChatExtraTabs {
+    pub recap: bool,
+    pub whiteboard: bool,
+    pub storyline: bool,
+}
+
+/// Chat, Shared and the built-in tabs that only some chats have, then the tabs people added.
+/// `built_in_width` is laid over the tabs that always show.
 pub fn render_chat_bar(
     tabs: &[ChannelTabRecord],
     pane: ChannelPane,
-    with_recap: bool,
-    with_storyline: bool,
+    extra: ChatExtraTabs,
     available_width: f32,
     built_in_width: impl IntoElement,
     actions: &TabBarActions,
 ) -> AnyElement {
     let select = actions.select.clone();
     let mut built_in = vec![tr("conversation.tab.chat"), tr("conversation.tab.shared")];
-    if with_recap {
+    if extra.recap {
         built_in.push(tr("conversation.tab.recap"));
     }
-    if with_storyline {
+    if extra.whiteboard {
+        built_in.push(tr("calls.organizer.whiteboard"));
+    }
+    if extra.storyline {
         built_in.push(tr("conversation.tab.storyline"));
     }
     let visible = visible_tab_count(&built_in, tabs, available_width - actions.add_width());
@@ -371,7 +381,7 @@ pub fn render_chat_bar(
         },
     )
     .debug_selector(|| CHAT_SHARED_TAB_TAG.into());
-    let recap = with_recap.then(|| {
+    let recap = extra.recap.then(|| {
         let select = select.clone();
         tab_label(
             "chat-tab-recap".into(),
@@ -382,7 +392,18 @@ pub fn render_chat_bar(
         )
         .debug_selector(|| "shell/islands/main/recap-tab".into())
     });
-    let storyline = with_storyline.then(|| {
+    let whiteboard = extra.whiteboard.then(|| {
+        let select = select.clone();
+        tab_label(
+            "chat-tab-whiteboard".into(),
+            &tr("calls.organizer.whiteboard"),
+            pane == ChannelPane::Whiteboard,
+            false,
+            move |_, cx| select(ChannelPane::Whiteboard, cx),
+        )
+        .debug_selector(|| "shell/islands/main/whiteboard-tab".into())
+    });
+    let storyline = extra.storyline.then(|| {
         tab_label(
             "chat-tab-storyline".into(),
             &tr("conversation.tab.storyline"),
@@ -398,6 +419,7 @@ pub fn render_chat_bar(
                 .child(chat)
                 .child(shared)
                 .children(recap)
+                .children(whiteboard)
                 .children(storyline)
                 .child(built_in_width),
         )
