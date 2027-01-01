@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::i18n::{tr, tr_with};
 use app_base::format::Zone;
+use app_ui_kit::list_cursor::{RING_WIDTH, TabStop as _};
 use app_ui_kit::render::SelectableRichText;
 use app_ui_kit::spoken::{
     SpokenControl as _, announcement, counted, joined, open_words, read_news,
@@ -58,6 +59,7 @@ const NAME_BUTTON_SIZE: f32 = 20.;
 /// Teams' tag for the pronouns, and where it cuts long ones off.
 const PRONOUNS_HEIGHT: f32 = 20.;
 const PRONOUNS_WIDTH: f32 = 163.;
+const PRONOUNS_PADDING: f32 = 5.;
 /// Reading order of the first contact row among the card's selectable text.
 const CONTACT_ORDER: u64 = 10;
 /// How long a copied contact row shows its check mark.
@@ -413,6 +415,13 @@ impl ProfileCard {
                 label.clone(),
                 pronouns.clone().unwrap_or_default(),
             ]));
+        let tag = match self.anchor {
+            Some(_) => tag
+                .px(px(PRONOUNS_PADDING - RING_WIDTH))
+                .line_height(px(PRONOUNS_HEIGHT - 2. * RING_WIDTH))
+                .tab_stop_with_ring(),
+            None => tag,
+        };
         let tag = self.named_under_mouse(tag, PRONOUNS, label, cx);
         Some(tag.on_press(cx.listener(move |this, _, window, cx| {
             this.close(cx);
@@ -442,6 +451,11 @@ impl ProfileCard {
             .hover(|button| button.bg(theme::popup_hover()))
             .child(icon(glyph, 16., color))
             .button_named(label.clone());
+        // The card under the mouse never has the keyboard.
+        let button = match self.anchor {
+            Some(_) => button.tab_stop_with_ring(),
+            None => button,
+        };
         self.named_under_mouse(button, id, label, cx)
     }
 
@@ -1338,7 +1352,7 @@ pub(super) fn pronouns_box() -> Div {
     div()
         .h(px(PRONOUNS_HEIGHT))
         .max_w(px(PRONOUNS_WIDTH))
-        .px(px(5.))
+        .px(px(PRONOUNS_PADDING))
         .rounded(px(5.))
         .bg(theme::mention_background(false))
         .text_size(theme::text_small())
@@ -1347,10 +1361,7 @@ pub(super) fn pronouns_box() -> Div {
 }
 
 /// Teams colours the letters that were said while the name plays.
-pub(super) fn said_letters(
-    name: &str,
-    progress: f32,
-) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+fn said_letters(name: &str, progress: f32) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
     let said = said_bytes(name, progress);
     let style = HighlightStyle {
         color: Some(theme::accent_text()),

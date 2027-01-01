@@ -53,7 +53,6 @@ fn the_own_card_under_the_mouse_names_what_can_be_changed(cx: &mut TestAppContex
     for name in ["Mara", "Mara Lindqvist-Oyelaran de la Fuente"] {
         let (handle, app) = mount(cx);
         app.update(cx, |state, _| {
-            state.directory.me.as_mut().unwrap().user_id = MARA_ID.into();
             let entry = state.profiles.entry(MARA_ID.into()).or_default();
             let mut profile = crate::demo_profiles::profile(MARA_ID).unwrap();
             profile.display_name = Some(name.into());
@@ -67,7 +66,13 @@ fn the_own_card_under_the_mouse_names_what_can_be_changed(cx: &mut TestAppContex
         let picture = point(row.left() + px(28.), row.center().y);
         visual.simulate_mouse_move(picture, None, Modifiers::default());
         visual.executor().advance_clock(PAST_SHOW_DELAY);
-        collect(&mut visual, None);
+        collect(&mut visual, Some("profile-pronouns"));
+        // Not before: a chat list that loads later would show the other person of this chat.
+        app.update(cx, |state, cx| {
+            state.directory.me.as_mut().unwrap().user_id = MARA_ID.into();
+            cx.notify();
+        });
+        collect(&mut visual, Some("profile-record-name"));
         for tag in [
             "profile-say-name",
             "profile-record-name",

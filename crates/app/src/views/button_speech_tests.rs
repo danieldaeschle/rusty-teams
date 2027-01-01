@@ -332,20 +332,27 @@ fn the_own_card_changes_the_pronouns_and_the_recorded_name(cx: &mut TestAppConte
     let record = nodes(&mut visual, "Button", "Record name pronunciation");
     assert_eq!(record.len(), 1);
 
+    // By keyboard alone: the microphone, then the pronouns.
+    for (tabs, form) in [("tab", "recorded-name-form"), ("tab tab", "pronouns-form")] {
+        open_card(&mut visual);
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        visual.simulate_keystrokes(&format!("{tabs} enter"));
+        let keystroke = Keystroke::parse("enter").unwrap();
+        visual.simulate_event(KeyUpEvent { keystroke });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(visual.debug_bounds(form).is_some(), "{form}");
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+    }
+
+    open_card(&mut visual);
     click(&mut visual, "profile-pronouns");
     click(&mut visual, "pronouns-They/Them");
     click(&mut visual, "pronouns-save");
     assert_eq!(pronouns(&mut visual).as_deref(), Some("They/Them"));
-    // The window shows the card and can take it back.
-    click(&mut visual, "name-undo");
-    assert_eq!(pronouns(&mut visual), None);
-    visual.simulate_input("They/Them");
-    visual.simulate_keystrokes("enter");
-    visual.run_until_parked();
-    assert_eq!(pronouns(&mut visual).as_deref(), Some("They/Them"));
-    visual.update(|window, cx| window.draw(cx).clear(cx));
     assert!(visual.debug_bounds("name-preview").is_some());
-    click(&mut visual, "name-done");
+    click(&mut visual, "pronouns-done");
     assert!(visual.debug_bounds("pronouns-form").is_none());
 
     open_card(&mut visual);
@@ -386,8 +393,13 @@ fn the_own_card_changes_the_pronouns_and_the_recorded_name(cx: &mut TestAppConte
         })
     };
     click(&mut visual, "recorded-name-save");
-    assert!(recorded(&mut visual) && visual.debug_bounds("name-preview").is_some());
-    click(&mut visual, "name-undo");
+    assert!(recorded(&mut visual));
+    assert!(visual.debug_bounds("recorded-name-form").is_none());
+
+    open_card(&mut visual);
+    click(&mut visual, "profile-record-name");
+    click(&mut visual, "recorded-name-delete");
+    click(&mut visual, "recorded-name-delete-confirm");
     assert!(!recorded(&mut visual));
 
     for way_out in ["recorded-name-cancel", "dialog-close"] {
