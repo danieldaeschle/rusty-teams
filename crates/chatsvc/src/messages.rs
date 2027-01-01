@@ -627,7 +627,7 @@ fn forward_quotes(content: &str) -> Vec<&str> {
 }
 
 /// The previews of the links that are still in the text.
-fn links_in(links: &Value, html: &str) -> Value {
+pub fn links_in(links: &Value, html: &str) -> Value {
     let listed: Option<Vec<Value>> = match links {
         Value::String(text) => serde_json::from_str(text).ok(),
         list => serde_json::from_value(list.clone()).ok(),

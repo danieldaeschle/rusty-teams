@@ -2490,6 +2490,7 @@ conversation:
     refresh_failed: "Yenilenemedi: %{error}"
     schedule_failed: "Zamanlanamadı: %{error}"
     schedule_post_subject: Konusu olan bir gönderi henüz zamanlanamıyor
+    schedule_announcement: "Bir duyuru henüz zamanlanamıyor"
     scheduled_edit_lost: "Bu zamanlanmış ileti artık değiştirilemez: metniniz yazma kutusuna geri geldi"
     seen: Görüldü
     send_failed: İleti gönderilemedi.

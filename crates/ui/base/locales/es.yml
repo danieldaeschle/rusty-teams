@@ -1235,6 +1235,7 @@ conversation:
   suggested_file: "Compartir un archivo"
   notice:
     message_too_large: "El mensaje es demasiado grande para enviarlo."
+    schedule_announcement: "Todavía no se puede programar un anuncio"
 chat_pop_out:
   close_again: "El archivo, el mensaje de voz, la edición o la respuesta de esta ventana aún no se ha enviado. Ciérrala de nuevo para descartarlo."
   new_window: "Abrir en una ventana nueva"

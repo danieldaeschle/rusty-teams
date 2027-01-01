@@ -2490,6 +2490,7 @@ conversation:
     refresh_failed: "Aktualisieren nicht möglich: %{error}"
     schedule_failed: "Planen nicht möglich: %{error}"
     schedule_post_subject: "Ein Beitrag mit Betreff kann noch nicht geplant werden"
+    schedule_announcement: "Eine Ankündigung kann noch nicht geplant werden"
     scheduled_edit_lost: "Diese geplante Nachricht kann nicht mehr geändert werden: Ihr Text ist wieder im Eingabefeld"
     seen: "Gesehen"
     send_failed: "Nachricht konnte nicht gesendet werden."

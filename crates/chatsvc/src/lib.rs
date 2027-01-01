@@ -165,7 +165,8 @@ pub use members::{
 };
 pub use message_reminders::{MessageReminder, ReminderChange};
 pub use messages::{
-    ConversationRef, EditChanges, EditedMessage, Messages, client_message_id, new_client_message_id,
+    ConversationRef, EditChanges, EditedMessage, Messages, client_message_id, links_in,
+    new_client_message_id,
 };
 pub use messaging_policy::{MessagingPolicy, StorylinePolicy};
 pub use pins::{

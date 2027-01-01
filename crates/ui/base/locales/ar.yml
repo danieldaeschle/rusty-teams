@@ -2490,6 +2490,7 @@ conversation:
     refresh_failed: "تعذّر التحديث: %{error}"
     schedule_failed: "تعذّر الجدولة: %{error}"
     schedule_post_subject: "لا يمكن جدولة منشور بعنوان بعد"
+    schedule_announcement: "لا يمكن جدولة إعلان بعد"
     scheduled_edit_lost: "لم يعد من الممكن تغيير هذه الرسالة المجدولة: تم استعادة نصك في محرر الرسائل"
     seen: "تمت المشاهدة"
     send_failed: "تعذّر إرسال الرسالة."

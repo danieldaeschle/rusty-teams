@@ -2490,6 +2490,7 @@ conversation:
     refresh_failed: "Không làm mới được: %{error}"
     schedule_failed: "Không lên lịch được: %{error}"
     schedule_post_subject: "Chưa thể lên lịch bài đăng có chủ đề"
+    schedule_announcement: "Chưa thể lên lịch thông báo"
     scheduled_edit_lost: "Không thay đổi được tin nhắn đã lên lịch này nữa: văn bản của bạn đã trở lại khung soạn thảo"
     seen: "Đã xem"
     send_failed: "Không gửi được tin nhắn."

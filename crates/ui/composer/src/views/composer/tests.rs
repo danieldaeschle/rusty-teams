@@ -6272,6 +6272,60 @@ two https://c.d"
     }
 
     #[gpui_kit::test]
+    fn a_message_that_is_not_scheduled_stays_important(cx: &mut TestAppContext) {
+        use std::{cell::RefCell, rc::Rc};
+
+        use super::super::{ComposerEvent, EditPreview};
+        use store::MessageImportance::{High, Normal};
+
+        let (handle, composer) = demo_composer(cx);
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let events = sent.clone();
+        let _events = cx.update(|cx| {
+            cx.subscribe(&composer, move |_, event: &ComposerEvent, _| {
+                if let ComposerEvent::Schedule { outgoing, .. } = event {
+                    events.borrow_mut().push(outgoing.importance);
+                }
+            })
+        });
+        let tomorrow = chrono::Local::now() + chrono::Duration::days(1);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation("demo-chat", window, cx);
+                composer.set_text("No merges on Friday", window, cx);
+                composer.set_importance(High);
+                composer.schedule_at(tomorrow, window, cx);
+                assert_eq!(composer.importance, Normal);
+                composer.fail_schedule(cx);
+                assert_eq!(composer.importance, High);
+
+                let mut sent = composer.unsent(cx).unwrap();
+                sent.importance = Normal;
+                sent.edit = Some(EditPreview {
+                    message_id: "m1".into(),
+                    excerpt: String::new(),
+                    scheduled: None,
+                    post: false,
+                    kept: Default::default(),
+                });
+                composer.schedule_at(tomorrow, window, cx);
+                composer.begin_edit(sent, window, cx);
+                composer.fail_schedule(cx);
+                assert_eq!(composer.importance, Normal, "an edit of a sent message");
+                composer.cancel_edit(window, cx);
+                assert_eq!(composer.importance, High);
+
+                composer.schedule_at(tomorrow, window, cx);
+                composer.set_conversation("other-chat", window, cx);
+                composer.fail_schedule(cx);
+                assert_eq!(composer.importance, Normal, "the message of another chat");
+            });
+        })
+        .unwrap();
+        assert_eq!(*sent.borrow(), [Normal, Normal, Normal]);
+    }
+
+    #[gpui_kit::test]
     fn an_edit_takes_its_own_attachments_and_gives_those_of_the_draft_back(
         cx: &mut TestAppContext,
     ) {

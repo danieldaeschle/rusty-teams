@@ -2490,6 +2490,7 @@ conversation:
     refresh_failed: "Não foi possível atualizar: %{error}"
     schedule_failed: "Não foi possível agendar: %{error}"
     schedule_post_subject: "Ainda não é possível agendar uma postagem com assunto"
+    schedule_announcement: "Ainda não é possível agendar um anúncio"
     scheduled_edit_lost: "Esta mensagem agendada não pode mais ser alterada: seu texto voltou para a caixa de composição"
     seen: "Vista"
     send_failed: "Não foi possível enviar a mensagem."

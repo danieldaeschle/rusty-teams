@@ -6665,6 +6665,67 @@ mod tests {
         cx.update(|cx| assert!(view.read(cx).new_post_open));
     }
 
+    #[gpui_kit::test]
+    fn an_announcement_is_not_scheduled_without_its_headline(cx: &mut TestAppContext) {
+        let (handle, view, _) = view_of(cx, Selection::Channel(DRAFT_CHANNEL.into()));
+        let feed = step(cx, handle, &view, |view, window, cx| {
+            view.open_new_announcement(window, cx);
+            view.set_composer_text("no merges on Friday", window, cx);
+            let mut outgoing = view.composer.read(cx).unsent(cx).unwrap();
+            outgoing.banner = Some(teams_core::AnnouncementBanner {
+                title: "Code freeze".into(),
+                background: teams_core::BannerBackground::Color(String::new()),
+            });
+            view.composer.update(cx, |composer, cx| {
+                composer.restore(&outgoing, window, cx);
+            });
+            let outgoing = view.composer.read(cx).unsent(cx).unwrap();
+            assert!(outgoing.subject.is_none() && outgoing.banner.is_some());
+            let tomorrow = chrono::Utc::now() + chrono::Duration::days(1);
+            view.schedule(outgoing, tomorrow, window, cx);
+        });
+        assert_eq!(feed.0.as_deref(), Some("no merges on Friday"));
+        cx.update(|cx| {
+            let view = view.read(cx);
+            assert!(view.app.read(cx).scheduled.is_empty());
+            assert!(view.composer.read(cx).has_headline(cx));
+            assert!(view.notice.is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_edited_scheduled_post_keeps_the_subject_it_got_in_teams(cx: &mut TestAppContext) {
+        let (handle, view, _) = view_of(cx, Selection::Channel(DRAFT_CHANNEL.into()));
+        step(cx, handle, &view, |view, window, cx| {
+            let draft = teams_core::ScheduledDraft {
+                id: "d1".into(),
+                client_message_id: "c1".into(),
+                inner_thread_id: DRAFT_CHANNEL.into(),
+                send_at: chrono::Utc::now() + chrono::Duration::days(1),
+                html: "<p>old text</p>".into(),
+                properties: serde_json::json!({"subject": "Release 43", "importance": "high"}),
+                delivery_state: None,
+            };
+            let mut outgoing = crate::scheduled_rows::scheduled_outgoing(&draft);
+            outgoing.draft = teams_core::Draft::plain("new text");
+            outgoing.edit = Some(crate::views::composer::EditPreview {
+                message_id: "d1".into(),
+                excerpt: String::new(),
+                scheduled: Some(draft.send_at),
+                post: false,
+                kept: Default::default(),
+            });
+            (view.app).update(cx, |state, _| state.scheduled = vec![draft]);
+            view.send_scheduled_edit(outgoing, window, cx);
+        });
+        cx.update(|cx| {
+            let draft = view.read(cx).app.read(cx).scheduled[0].clone();
+            assert!(draft.html.contains("new text"), "{}", draft.html);
+            assert_eq!(draft.properties["subject"], "Release 43");
+            assert_eq!(draft.properties["importance"], "high");
+        });
+    }
+
     const THREADS_CHANNEL: &str = "demo-channel-1-2";
 
     /// A view of a channel whose sidebar is known, so that it knows the layout of the channel.

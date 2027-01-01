@@ -2490,6 +2490,7 @@ conversation:
     refresh_failed: "Impossibile aggiornare: %{error}"
     schedule_failed: "Impossibile pianificare: %{error}"
     schedule_post_subject: Non è ancora possibile pianificare un post con un oggetto
+    schedule_announcement: "Non è ancora possibile pianificare un annuncio"
     scheduled_edit_lost: "Questo messaggio pianificato non può più essere modificato: il testo è tornato nella casella di composizione"
     seen: Visualizzato
     send_failed: Impossibile inviare il messaggio.
