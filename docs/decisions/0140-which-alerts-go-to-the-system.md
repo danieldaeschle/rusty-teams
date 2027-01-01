@@ -14,7 +14,7 @@ ADR 0015 sends all toasts to the desktop on Linux and left macOS for later. "Use
 
 - With the setting on, these go to the system: chat messages, message reminders, invitations and other calendar changes, and followed statuses.
 - Ringing calls, meeting reminders and agent cards stay cards of the app: their buttons and the time they stay are not covered by the system alerts used here.
-- Messages of orgs that are not loaded stay cards too: a click only finds the chat while their account is in the window, and an alert can be clicked hours later.
+- Messages of orgs that are not loaded stay cards too: system alerts for them are not built yet.
 - A new message replaces the alert of the last one in its chat. Reminders, calendar changes and statuses stay until they are clicked or their chat is opened.
 
 ## Consequences

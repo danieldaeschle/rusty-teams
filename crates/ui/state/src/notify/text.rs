@@ -190,6 +190,7 @@ mod tests {
             os_sound: false,
             org: None,
             source: None,
+            watched_by: None,
         }
     }
 

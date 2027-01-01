@@ -4089,7 +4089,9 @@ impl AppState {
                 self.refresh_team_creation(cx);
                 self.refresh_tag_policy(cx);
                 self.refresh_account_settings(cx);
-                let waiting = self.directory.waiting_presence_ids();
+                let mut waiting = self.directory.waiting_presence_ids();
+                // Its notifications follow it, also when the window never showed this org.
+                waiting.extend(self.directory.me.as_ref().map(|me| me.user_id.clone()));
                 self.request_presence(waiting, cx);
                 let waiting_avatars = self.directory.take_avatars_waiting_refresh();
                 self.fetch_avatars_from_backend(waiting_avatars, cx);
@@ -5641,6 +5643,23 @@ mod tests {
             state.apply(BackendEvent::Engine(engine), cx);
         });
         assert!(heard.get() >= 1);
+    }
+
+    #[gpui_kit::test]
+    fn the_own_presence_is_asked_for_without_a_window(cx: &mut TestAppContext) {
+        // The engine answers from the network thread.
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let app = offline_with_custom_emoji(folder.path(), cx);
+        app.update(cx, |state, cx| {
+            state.directory.me = Some(Person {
+                user_id: "me".into(),
+                display_name: "Me".into(),
+            });
+            let engine = super::test_engine(state.store.clone());
+            state.apply(BackendEvent::Engine(engine), cx);
+            assert!(state.directory.presence_requested.contains_key("me"));
+        });
     }
 
     #[gpui_kit::test]

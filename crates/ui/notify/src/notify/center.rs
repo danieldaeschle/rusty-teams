@@ -377,13 +377,13 @@ impl NotificationCenter {
                         };
                         center.withdraw_native_messages(&incoming.conversation_id, &source, cx);
                         // Preserve the message without playing its sound twice.
-                        let outcome = center.stack.push(&incoming, Instant::now());
+                        let now = Instant::now();
+                        let outcome = center.stack.push_from(Some(&source), &incoming, now);
                         if let Some(model) = center.stack.get_mut(outcome.id) {
                             model.time = crate::format::clock_label(&chrono::Local::now());
                             if source != center.app {
                                 model.org = source.read(cx).orgs.current().cloned();
                             }
-                            model.source = Some(source);
                         }
                         center.sync_windows(cx);
                     }
@@ -615,17 +615,24 @@ impl NotificationCenter {
     }
 
     /// The settings a toast of `source` follows: the ones of this device, with the mutes and
-    /// sounds of its own account.
+    /// the preview of its own org and the sounds of its own account.
     fn settings_for(&self, source: &Entity<AppState>, cx: &App) -> Settings {
         let mut settings = self.settings.clone();
-        if !Self::same_account(&self.app, source, cx) {
-            let state = source.read(cx);
+        let state = source.read(cx);
+        if *source != self.app {
             settings.account = state.account_chat_settings().notifications;
-            if let Some(sounds) = state.account_sounds.clone() {
-                settings.sounds = sounds;
-            }
+        }
+        if !Self::same_account(&self.app, source, cx)
+            && let Some(sounds) = state.account_sounds.clone()
+        {
+            settings.sounds = sounds;
         }
         settings
+    }
+
+    /// "Show message preview" is a setting of the account the toast is for.
+    pub(super) fn previews(&self, toast: &ToastModel, cx: &App) -> bool {
+        shows_preview(&self.settings_for(&self.owner_of(toast), cx))
     }
 
     pub fn settings(&self) -> &Settings {
@@ -954,8 +961,8 @@ impl NotificationCenter {
         self.watch_org(state, cx);
         let other_account = !Self::same_account(&self.app, state, cx);
         self.app = state.clone();
+        self.settings.account = state.read(cx).account_chat_settings().notifications;
         if other_account {
-            self.settings.account = state.read(cx).account_chat_settings().notifications;
             self.on_account_sounds(cx);
             self.meeting_check = Instant::now();
         }
@@ -1033,7 +1040,7 @@ impl NotificationCenter {
                 }
             }
             AppEvent::Activity if self.homes.contains(source) => self.on_calendar_news(source, cx),
-            AppEvent::OrgMessage(message) => self.present_org_message(message, cx),
+            AppEvent::OrgMessage(message) => self.present_org_message(source, message, cx),
             AppEvent::Ring if self.homes.contains(source) => self.on_rings_changed(cx),
             AppEvent::MeetingReminder if self.homes.contains(source) => {
                 self.on_meeting_reminder(cx)
@@ -1151,7 +1158,7 @@ impl NotificationCenter {
         let Some(card) = self.stack.remove(id) else {
             return;
         };
-        let text = describe(&card, shows_preview(&self.settings));
+        let text = describe(&card, self.previews(&card, cx));
         let title = if card.reminder {
             format!("{} - {}", text.title, tr("state.reminder.toast_subtitle"))
         } else {
@@ -1174,6 +1181,7 @@ impl NotificationCenter {
                 message_id: card.message_id.clone(),
                 org: card.org.clone(),
                 source,
+                watched_by: None,
                 is_channel: matches!(card.kind, ChatKind::Channel { .. }),
                 proposal_id: None,
                 from_agent: false,
@@ -1285,19 +1293,19 @@ impl NotificationCenter {
         self.environment_of(&self.app, conversation_id, cx)
     }
 
-    /// Presence and pause are the ones of the account that gets the notification.
+    /// Presence is the one in the org that gets the notification. A pause counts for all
+    /// accounts, and only the state in the window is sure to know the current one.
     fn environment_of(
         &self,
         source: &Entity<AppState>,
         conversation_id: &str,
         cx: &mut Context<Self>,
     ) -> Environment {
-        let shown_account = Self::same_account(&self.app, source, cx);
-        let app = if shown_account { &self.app } else { source };
-        let state = app.read(cx);
-        let selected = shown_account
-            && !state.conversation_covered
-            && state
+        let state = source.read(cx);
+        let shown = self.app.read(cx);
+        let selected = Self::same_account(&self.app, source, cx)
+            && !shown.conversation_covered
+            && shown
                 .selection
                 .as_ref()
                 .is_some_and(|selection| selection.conversation_id() == conversation_id);
@@ -1315,7 +1323,7 @@ impl NotificationCenter {
         let muted_for_meeting = call
             .filter(|call| call.model.is_active())
             .and_then(|call| call.notifications_muted);
-        let paused = state.notifications_paused(chrono::Utc::now());
+        let paused = shown.notifications_paused(chrono::Utc::now());
         Environment {
             chat_in_foreground: selected && self.main_window_active(cx),
             system_quiet: platform::system_quiet(),
@@ -1490,11 +1498,11 @@ impl NotificationCenter {
         cx: &mut Context<Self>,
     ) {
         if !decision.toast {
-            self.stack.note_newer_post(incoming);
+            self.stack.note_newer_post(Some(source), incoming);
             return;
         }
         let now = Instant::now();
-        let outcome = self.stack.push(incoming, now);
+        let outcome = self.stack.push_from(Some(source), incoming, now);
         let org = (*source != self.app)
             .then(|| source.read(cx).orgs.current().cloned())
             .flatten();
@@ -1502,7 +1510,6 @@ impl NotificationCenter {
         if let Some(model) = self.stack.get_mut(outcome.id) {
             model.time = crate::format::clock_label(&chrono::Local::now());
             model.org = org;
-            model.source = Some(source.clone());
         }
         let throttle_allows = self.throttle.allow(&incoming.conversation_id, now);
         // A system alert leaves the stack at once, so the next message there is always a new toast.
@@ -1522,7 +1529,7 @@ impl NotificationCenter {
             && let Some(model) = self.stack.remove(outcome.id)
         {
             self.withdraw_native_messages(&model.conversation_id, &source, cx);
-            let text = describe(&model, shows_preview(&self.settings));
+            let text = describe(&model, self.previews(&model, cx));
             let model_kind = model.kind.clone();
             // The message the alert shows and answers, which a late older one does not replace.
             let shown = cfg!(target_os = "macos").then(|| {
@@ -1550,6 +1557,7 @@ impl NotificationCenter {
                     message_id: model.message_id,
                     org: model.org,
                     source: model.source,
+                    watched_by: None,
                     is_channel: matches!(model.kind, ChatKind::Channel { .. }),
                     proposal_id: None,
                     from_agent: false,
@@ -1586,7 +1594,7 @@ impl NotificationCenter {
         if let Some(user_id) = incoming.sender_id.clone() {
             source.update(cx, |state, cx| state.request_avatars(vec![user_id], cx));
         }
-        if shows_preview(&self.settings) && self.draws_own_cards() {
+        if shows_preview(&self.settings_for(&source, cx)) && self.draws_own_cards() {
             let pictures = incoming.preview.arrival_pictures();
             if !pictures.is_empty() {
                 source.update(cx, |state, cx| state.prefetch_images_quietly(pictures, cx));
@@ -1604,20 +1612,26 @@ impl NotificationCenter {
         )
     }
 
-    fn present_org_message(&mut self, message: &OrgMessage, cx: &mut Context<Self>) {
-        let decision = self.own_feature_decision(&self.app.clone(), cx);
+    fn present_org_message(
+        &mut self,
+        home: &Entity<AppState>,
+        message: &OrgMessage,
+        cx: &mut Context<Self>,
+    ) {
+        let decision = self.own_feature_decision(home, cx);
         if !decision.toast {
             return;
         }
         let now = Instant::now();
         let id = self.stack.push_org_message(message, now);
         if let Some(model) = self.stack.get_mut(id) {
+            model.watched_by = Some(home.clone());
             model.time = crate::format::clock_label(&chrono::Local::now());
         }
         if decision.sound && self.throttle.allow(&message.conversation_id, now) {
             self.trigger_toast_sound(id, false, cx);
         }
-        // An alert would outlive the account in the window, which the click depends on.
+        // No system alert on macOS and Windows, see ADR 0140.
         self.sync_windows(cx);
     }
 
@@ -1701,6 +1715,8 @@ impl NotificationCenter {
             self.stack
                 .push_status_change(user_id, &name, text, &conversation_id, Instant::now());
         if let Some(model) = self.stack.get_mut(id) {
+            // The window can show another account by the time it is clicked.
+            model.source = (!conversation_id.is_empty()).then(|| self.app.clone());
             model.time = crate::format::clock_label(&chrono::Local::now());
         }
         let user_id = user_id.to_owned();
@@ -1938,7 +1954,7 @@ impl NotificationCenter {
                 let lines = match &toast.agent {
                     Some(agent) => wrapped_lines(&agent.body, layout::AGENT_BODY_WIDTH, cx),
                     None => {
-                        let text = describe(toast, shows_preview(&self.settings));
+                        let text = describe(toast, self.previews(toast, cx));
                         preview_lines(&self.drawn_preview(toast, &text, cx).text, cx)
                     }
                 };
@@ -2357,9 +2373,7 @@ impl NotificationCenter {
     }
 
     fn reminders_quiet(&self, home: &Entity<AppState>, cx: &App) -> bool {
-        let shown_account = Self::same_account(&self.app, home, cx);
-        let state = if shown_account { &self.app } else { home };
-        self.settings.all_off || platform::system_quiet() || own_do_not_disturb(state.read(cx))
+        self.settings.all_off || platform::system_quiet() || own_do_not_disturb(home.read(cx))
     }
 
     fn on_rings_changed(&mut self, cx: &mut Context<Self>) {
@@ -2921,7 +2935,6 @@ impl NotificationCenter {
         if self.desktop.is_none() {
             return;
         }
-        let preview_on = shows_preview(&self.settings);
         let message_labels = Self::message_labels();
         let ring_labels = Self::ring_labels();
         let meeting_labels = Self::meeting_labels();
@@ -3010,6 +3023,7 @@ impl NotificationCenter {
                         message_id: toast.message_id.clone(),
                         org: toast.org.clone(),
                         source: toast.source.clone(),
+                        watched_by: toast.watched_by.clone(),
                         is_channel: matches!(toast.kind, ChatKind::Channel { .. }),
                         proposal_id: toast
                             .agent
@@ -3025,6 +3039,7 @@ impl NotificationCenter {
             }
             let source = toast.source.clone().unwrap_or_else(|| self.app.clone());
             let image = self.avatar_notification_image(source.read(cx), toast.sender_id.as_deref());
+            let preview_on = self.previews(toast, cx);
             let payload = desktop_payload::message_payload(toast, preview_on, &message_labels);
             visible_logical.insert(payload.key.replace_token());
             let suppress_sound =
@@ -3622,6 +3637,7 @@ impl NotificationCenter {
                         message_id: submitted.message_id,
                         org: submitted.org,
                         source: Some(draft_source),
+                        watched_by: None,
                         is_channel,
                         mention: submitted.mentions_me,
                         seen_unread: false,
@@ -3928,14 +3944,14 @@ impl NotificationCenter {
     }
 
     fn toast_state(&self, id: u64) -> Entity<AppState> {
-        match self.stack.get(id) {
-            Some(toast) if toast.agent.is_some() => {
-                (toast.source.clone()).unwrap_or_else(|| self.agent_home().clone())
-            }
-            toast => toast
-                .and_then(|toast| toast.source.clone())
-                .unwrap_or_else(|| self.app.clone()),
-        }
+        let toast = self.stack.get(id);
+        toast.map_or_else(|| self.app.clone(), |toast| self.owner_of(toast))
+    }
+
+    fn owner_of(&self, toast: &ToastModel) -> Entity<AppState> {
+        let owner = toast.source.as_ref().or(toast.watched_by.as_ref());
+        let of_agent = toast.agent.as_ref().map(|_| self.agent_home());
+        owner.or(of_agent).unwrap_or(&self.app).clone()
     }
 
     fn mark_conversation_read(
@@ -3988,13 +4004,14 @@ impl NotificationCenter {
             return;
         }
         let of_message = self.stack.get(id).filter(|_| !of_agent);
-        if let Some((org, conversation_id, message_id)) = of_message.and_then(|toast| {
+        if let Some((account, org, conversation_id, message_id)) = of_message.and_then(|toast| {
             // The window may show another org by now than when the toast came up.
             let org = match &toast.source {
                 Some(source) if *source != self.app => source.read(cx).orgs.current().cloned(),
                 _ => toast.org.clone(),
             };
             Some((
+                toast.watched_by.as_ref().unwrap_or(&self.app).clone(),
                 org?,
                 toast.conversation_id.clone(),
                 toast.message_id.clone(),
@@ -4002,7 +4019,7 @@ impl NotificationCenter {
         }) {
             self.drop_toast(id, cx);
             self.raise_main_window(cx);
-            self.app.update(cx, |state, cx| {
+            account.update(cx, |state, cx| {
                 state.switch_org_to_message(&org, conversation_id, message_id, cx)
             });
             return;
@@ -4134,8 +4151,9 @@ impl NotificationCenter {
             None => target.org,
         };
         if let Some(org) = org {
+            let account = target.watched_by.unwrap_or_else(|| self.app.clone());
             self.raise_main_window(cx);
-            self.app.update(cx, |state, cx| {
+            account.update(cx, |state, cx| {
                 state.switch_org_to_message(&org, target.conversation_id, target.message_id, cx)
             });
             return;
@@ -4801,8 +4819,9 @@ mod tests {
 
     use super::{
         ActivityCenter, AppState, ChatKind, Decision, Duration, Incoming, Instant,
-        NotificationCenter, PendingProposal, ReplyState, SLOW_FADE, Slot, WorkArea, demo_incoming,
-        platform, popup_options, preview_lines, unread_conversation_ids,
+        NotificationCenter, PendingProposal, PresenceKind, Preview, ReplyState, SLOW_FADE, Slot,
+        Utc, WorkArea, demo_incoming, platform, popup_options, preview_lines,
+        unread_conversation_ids,
     };
     use crate::agent_api::pending::PendingKind;
     use crate::app_state::{AppEvent, Mode, Selection};
@@ -5297,6 +5316,336 @@ mod tests {
         );
     }
 
+    /// The account in the window and one behind it that shares the settings of the app.
+    fn two_accounts(
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (
+        Entity<AppState>,
+        Entity<AppState>,
+        Entity<NotificationCenter>,
+    ) {
+        let (first, center) = read_only_center(window, cx);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.share_app_settings_with(first.read(cx).store.clone());
+        let second = cx.new(|_| {
+            let mut state = AppState::new(store, Mode::default());
+            state.account = store::account::Account::named("second-account").unwrap();
+            state
+        });
+        center.update(cx, |center, cx| center.watch_account(&second, cx));
+        (first, second, center)
+    }
+
+    #[gpui_kit::test]
+    fn a_pause_counts_for_an_account_behind_the_window(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (first, second, center) = two_accounts(window, cx);
+            let paused = |cx: &mut App| {
+                center.update(cx, |center, cx| {
+                    center.environment_of(&second, "", cx).paused
+                })
+            };
+            assert!(!paused(cx));
+            let until = Utc::now() + chrono::Duration::hours(1);
+            first.update(cx, |state, cx| state.pause_notifications(until, cx));
+            assert!(paused(cx));
+            // The second account was in the window during the pause, then the first one resumed.
+            second.update(cx, |state, _| {
+                state.notifications_paused_until = Some(until)
+            });
+            first.update(cx, |state, cx| state.resume_notifications(cx));
+            assert!(!paused(cx));
+            let now = chrono::Local::now().naive_local();
+            let hour = |ahead: i64| {
+                use chrono::Timelike as _;
+                let time = (now + chrono::Duration::hours(ahead)).time();
+                chrono::NaiveTime::from_hms_opt(time.hour(), 0, 0).unwrap()
+            };
+            let weekly = crate::notify::pause::WeeklyPause {
+                enabled: true,
+                days: 127,
+                start: hour(-1),
+                end: hour(2),
+            };
+            first.update(cx, |state, cx| state.set_weekly_pause(weekly, cx));
+            assert!(paused(cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_message_preview_follows_the_account_of_the_message(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_app_identity("test.teams", "Teams"));
+        let window = cx.add_empty_window();
+        let (first, second, center) = window.update(two_accounts);
+        window.update(|_, cx| {
+            second.update(cx, |state, _| {
+                let hide = chatsvc::ChatSettingChange::ShowPreview(false);
+                state.chat_settings.apply(hide);
+            });
+            center.update(cx, |center, cx| {
+                for (account, text) in [(&first, "First text"), (&second, "Second text")] {
+                    let message = Incoming {
+                        preview: Preview::Text(text.into()),
+                        ..demo_incoming().remove(0)
+                    };
+                    let id = center.stack.push_reminder(&message, Instant::now());
+                    let card = center.stack.get_mut(id).unwrap();
+                    card.source = Some(account.clone());
+                    let card = card.clone();
+                    assert_eq!(center.previews(&card, cx), *account == first);
+                    center.hand_to_system(id, cx);
+                }
+            });
+        });
+        let shown = window.shown_system_notifications();
+        let texts: Vec<&str> = shown.iter().map(|alert| alert.body.as_ref()).collect();
+        assert_eq!(texts.len(), 2);
+        assert!(texts[0].contains("First text"), "{texts:?}");
+        assert!(!texts[1].contains("Second text"), "{texts:?}");
+    }
+
+    /// A guest org of the account in the window.
+    fn guest_org(
+        home: &Entity<AppState>,
+        center: &Entity<NotificationCenter>,
+        cx: &mut App,
+    ) -> Entity<AppState> {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store.take_app_settings_from(home.read(cx).store.clone());
+        let guest = cx.new(|_| AppState::new(store, Mode::default()));
+        center.update(cx, |center, cx| center.watch_org(&guest, cx));
+        guest
+    }
+
+    fn set_do_not_disturb(state: &mut AppState, on: bool) {
+        state.directory.me = Some(crate::data::Person {
+            user_id: "me".into(),
+            display_name: "Me".into(),
+        });
+        let kind = if on {
+            PresenceKind::DoNotDisturb
+        } else {
+            PresenceKind::Available
+        };
+        let since = std::time::Instant::now();
+        (state.directory.presence).insert("me".into(), (kind, since));
+    }
+
+    #[gpui_kit::test]
+    fn every_org_of_an_account_keeps_its_own_preview_and_status(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (home, center) = read_only_center(window, cx);
+            let guest = guest_org(&home, &center, cx);
+            home.update(cx, |state, _| {
+                let hide = chatsvc::ChatSettingChange::ShowPreview(false);
+                state.chat_settings.apply(hide);
+                set_do_not_disturb(state, true);
+            });
+            guest.update(cx, |state, _| set_do_not_disturb(state, false));
+            center.update(cx, |center, cx| {
+                let id = push_post(center, "m1");
+                let mut card = center.stack.get(id).unwrap().clone();
+                for shown in [&guest, &home] {
+                    center.show(shown, cx);
+                    for org in [&guest, &home] {
+                        card.source = Some(org.clone());
+                        assert_eq!(center.previews(&card, cx), *org == guest);
+                        let quiet = center.environment_of(org, "", cx).own_do_not_disturb;
+                        assert_eq!(quiet, *org == home);
+                    }
+                    assert!(center.reminders_quiet(&home, cx));
+                }
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn two_accounts_in_one_chat_have_a_card_each(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let (first, second, center) = two_accounts(window, cx);
+            center.update(cx, |center, cx| {
+                let post = Incoming {
+                    conversation_id: "ch".into(),
+                    kind: ChatKind::Channel {
+                        team: "Team".into(),
+                        channel: "General".into(),
+                    },
+                    ..demo_incoming().remove(0)
+                };
+                let decision = |toast| Decision {
+                    toast,
+                    sound: false,
+                    urgent_sound: false,
+                };
+                center.present(&first, &post, decision(true), cx);
+                let card = center.stack.ids()[0];
+                center.present(&second, &post, decision(true), cx);
+                // The desktop shows one alert for a chat.
+                let sent =
+                    crate::notify::desktop_payload::one_per_replace_key(center.stack.visible());
+                assert_eq!(sent.len(), 1);
+                assert_eq!(sent[0].source.as_ref(), Some(&second));
+                // A newer message goes into the card that is already there.
+                let shown = center.stack.get(card).unwrap().message_at;
+                let mut stack = center.stack.visible().to_vec();
+                stack[0].message_at = shown.map(|at| at + chrono::Duration::seconds(1));
+                let sent = crate::notify::desktop_payload::one_per_replace_key(&stack);
+                assert_eq!(sent[0].id, card);
+                center.open_reply(card, cx);
+                // Its account shows none, so the one that is answered stays the newest there.
+                center.present(&second, &post, decision(false), cx);
+                let cards = center.stack.visible();
+                let of: Vec<_> = (cards.iter())
+                    .map(|card| (card.source.clone().unwrap(), card.count))
+                    .collect();
+                assert_eq!(of, [(first.clone(), 1), (second.clone(), 1)]);
+                assert_eq!(center.toast_state(card), first);
+                assert!(!cards[0].answering.as_ref().unwrap().newer_posts);
+            });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_followed_status_opens_in_its_account(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        // A quiet system shows no toast at all.
+        if platform::system_quiet() {
+            return;
+        }
+        let window = cx.add_empty_window();
+        let (first, second, center) = window.update(two_accounts);
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        window.update(|_, cx| {
+            let seen = opened.clone();
+            cx.subscribe(&first, move |_, event: &AppEvent, _| {
+                if let AppEvent::Org(OrgRequest::OpenHere(target)) = event {
+                    seen.borrow_mut().push(target.clone());
+                }
+            })
+            .detach();
+            first.update(cx, |state, _| {
+                state.sidebar.chats = vec![ChatRecord {
+                    id: "19:ann".into(),
+                    kind: "oneOnOne".into(),
+                    members: vec![store::MemberRecord {
+                        user_id: Some("ann".into()),
+                        display_name: "Ann".into(),
+                    }],
+                    ..Default::default()
+                }];
+            });
+            center.update(cx, |center, cx| {
+                center.present_status_change("ann", "Available", cx);
+                center.show(&second, cx);
+                let id = center.stack.ids()[0];
+                center.activate(id, cx);
+            });
+        });
+        window.run_until_parked();
+        let opened = opened.borrow();
+        assert!(
+            matches!(&opened[..], [OpenTarget::Message { conversation_id, .. }] if conversation_id == "19:ann"),
+            "{opened:?}"
+        );
+    }
+
+    fn unopened_org_message() -> AppEvent {
+        AppEvent::OrgMessage(crate::org_watch::OrgMessage {
+            org: Org {
+                id: "guest".into(),
+                name: "Guest".into(),
+                guest: true,
+                member: false,
+            },
+            conversation_id: "19:a@thread.v2".into(),
+            message_id: "m1".into(),
+            chat_title: "Chat".into(),
+            sender_name: "Mara".into(),
+            preview: "Hello".into(),
+            direct: false,
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_message_of_an_unopened_org_follows_the_status_of_its_account(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (first, second, center) = window.update(two_accounts);
+        for quiet in [&second, &first] {
+            window.update(|_, cx| {
+                for account in [&first, &second] {
+                    account.update(cx, |state, _| set_do_not_disturb(state, account == quiet));
+                }
+                second.update(cx, |_, cx| cx.emit(unopened_org_message()));
+            });
+            // A quiet system shows no toast at all.
+            let shows = *quiet == first && !platform::system_quiet();
+            window.update(|_, cx| assert_eq!(center.read(cx).stack.is_empty(), !shows));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_message_of_an_unopened_org_opens_in_its_account(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (first, second, center) = window.update(two_accounts);
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        window.update(|_, cx| {
+            for (name, account) in [("first", &first), ("second", &second)] {
+                let asked = asked.clone();
+                cx.subscribe(account, move |_, event: &AppEvent, _| {
+                    if let AppEvent::Org(OrgRequest::Show { org, .. }) = event {
+                        asked.borrow_mut().push((name, org.id.clone()));
+                    }
+                })
+                .detach();
+            }
+            second.update(cx, |_, cx| cx.emit(unopened_org_message()));
+        });
+        // A quiet system shows no toast at all.
+        if platform::system_quiet() {
+            return;
+        }
+        window.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                let ids = center.stack.ids();
+                assert_eq!(ids.len(), 1);
+                let card = center.stack.get(ids[0]).unwrap().clone();
+                assert!(card.watched() && !card.has_message_buttons());
+                center.activate(ids[0], cx);
+                let target = DesktopTarget {
+                    pending: None,
+                    message: None,
+                    card: None,
+                    stands_alone: false,
+                    conversation_id: card.conversation_id,
+                    message_id: card.message_id,
+                    org: card.org,
+                    source: card.source,
+                    watched_by: card.watched_by,
+                    is_channel: false,
+                    mention: false,
+                    seen_unread: false,
+                    proposal_id: None,
+                    from_agent: false,
+                    event: None,
+                };
+                center.open_target(target, cx);
+            });
+        });
+        window.run_until_parked();
+        let guest = || ("second", "guest".to_owned());
+        assert_eq!(*asked.borrow(), [guest(), guest()]);
+    }
+
     #[gpui_kit::test]
     fn a_draft_of_an_account_behind_the_window_opens_there(cx: &mut TestAppContext) {
         const NOTES: &str = "48:notes";
@@ -5387,6 +5736,7 @@ mod tests {
                         message_id: card.message_id,
                         org: None,
                         source: Some(app),
+                        watched_by: None,
                         is_channel: true,
                         mention: false,
                         seen_unread: false,
@@ -5522,6 +5872,7 @@ mod tests {
                         message_id: post.message_id.clone(),
                         org: None,
                         source: Some(app.clone()),
+                        watched_by: None,
                         is_channel: false,
                         mention: false,
                         seen_unread: false,
@@ -5564,7 +5915,9 @@ mod tests {
             },
             ..demo_incoming().remove(0)
         };
-        center.stack.push(&post, Instant::now()).id
+        let source = center.app.clone();
+        let now = Instant::now();
+        center.stack.push_from(Some(&source), &post, now).id
     }
 
     /// The test page answers nothing, so the send itself fails.
@@ -5585,7 +5938,8 @@ mod tests {
             assert_eq!(center.stack.get(post).unwrap().reply, ReplyState::Failed);
 
             let chat = &demo_incoming()[0];
-            let id = center.stack.push(chat, Instant::now()).id;
+            let now = Instant::now();
+            let id = center.stack.push_from(None, chat, now).id;
             center.open_reply(id, cx);
             center.submit_reply(id, "Yes".into(), cx);
             assert_eq!(center.stack.get(id).unwrap().reply, ReplyState::Open);
@@ -5915,6 +6269,7 @@ mod tests {
                         message_id: "m1".into(),
                         org: None,
                         source: Some(app.clone()),
+                        watched_by: None,
                         is_channel: false,
                         mention: false,
                         seen_unread: false,
@@ -6221,6 +6576,7 @@ mod tests {
                     message_id: "asked".into(),
                     org: None,
                     source: None,
+                    watched_by: None,
                     is_channel: false,
                     mention: false,
                     seen_unread: false,
