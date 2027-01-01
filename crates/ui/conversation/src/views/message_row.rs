@@ -226,7 +226,7 @@ impl RightPress {
     }
 }
 
-pub type OpenMessageContext = Rc<dyn Fn(Point<Pixels>, &Window, &mut App)>;
+pub type OpenMessageContext = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 
 pub fn on_right_click<E: InteractiveElement>(
     element: E,

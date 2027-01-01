@@ -1419,10 +1419,10 @@ impl ConversationView {
                 }
                 async {}
             }),
-            cx.observe_keystrokes(|this, event, _, cx| {
+            cx.observe_keystrokes(|this, event, window, cx| {
                 if event.keystroke.key == "escape" {
                     this.close_reaction_details(cx);
-                    this.close_context_menu(false, cx);
+                    this.close_context_menu(false, window, cx);
                 }
             }),
         ];
@@ -2309,25 +2309,34 @@ impl ConversationView {
         key: &str,
         position: Point<Pixels>,
         selection: Option<String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_context_menu(false, window, cx);
         self.context_serial += 1;
         self.context_menu = Some(OpenContextMenu::new(
             key,
             position,
             self.context_serial,
             selection,
+            cx,
         ));
         cx.notify();
     }
 
-    fn close_context_menu(&mut self, from_outside: bool, cx: &mut Context<Self>) {
+    fn close_context_menu(
+        &mut self,
+        from_outside: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(open) = &self.context_menu else {
             return;
         };
         if from_outside && self.toolbar_pinned.as_deref() == Some(open.key.as_str()) {
             return;
         }
+        open.give_keyboard_back(window, cx);
         self.context_menu = None;
         cx.notify();
     }
