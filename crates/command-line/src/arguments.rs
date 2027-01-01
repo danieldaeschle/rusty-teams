@@ -709,6 +709,23 @@ pub enum MessageVerb {
         #[command(flatten)]
         review: Review,
     },
+    /// Brings back a message of yours that you deleted here in the last 24 hours.
+    ///
+    /// The others see it again, so you confirm it in the app.
+    Restore {
+        conversation: String,
+        message: String,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Shows a message in another language. Only you see the translation.
+    Translate {
+        conversation: String,
+        message: String,
+        /// Such as fr or pt-BR. Without it the one from Settings.
+        #[arg(long, value_name = "CODE")]
+        language: Option<String>,
+    },
     /// Searches what the app has stored. Every word can be the start of a word.
     Search {
         query: String,
@@ -1417,6 +1434,24 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             let asked = json!({"conversation": conversation, "message": message});
             write::run(&client, ["message", "delete"], &asked, &review, printer).await
         }
+        MessageVerb::Restore {
+            conversation,
+            message,
+            review,
+        } => {
+            let asked = json!({"conversation": conversation, "message": message});
+            write::run(&client, ["message", "restore"], &asked, &review, printer).await
+        }
+        MessageVerb::Translate {
+            conversation,
+            message,
+            language,
+        } => {
+            let asked =
+                json!({"conversation": conversation, "message": message, "language": language});
+            let item = client.ask("message", "translate", &asked).await?;
+            printer.single(&item, fields)
+        }
         MessageVerb::Search {
             query,
             conversation,
@@ -1624,6 +1659,10 @@ mod tests {
             "teams message forward 19:x 1 --to 19:y --comment see"
         ));
         assert!(!parses("teams message forward 19:x 1"));
+        assert!(parses("teams message restore 19:x 1 --no-wait"));
+        assert!(!parses("teams message restore 19:x"));
+        assert!(parses("teams message translate 19:x 1 --language fr"));
+        assert!(!parses("teams message translate 19:x 1 --no-wait"));
         assert!(parses("teams recording list 19:meeting_x --limit 3"));
         assert!(parses("teams attendance get 19:meeting_x"));
         assert!(parses("teams call list --missed"));

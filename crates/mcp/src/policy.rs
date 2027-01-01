@@ -217,6 +217,17 @@ impl AgentPolicy {
             ReviewedChange::AddFiles { channel_id, .. } => {
                 self.can_write(ConversationKind::Channel, channel_id)
             }
+            ReviewedChange::RestoreMessage {
+                conversation_id,
+                channel,
+                ..
+            } => {
+                let kind = match channel {
+                    Some(_) => ConversationKind::Channel,
+                    None => ConversationKind::Chat,
+                };
+                self.can_write(kind, conversation_id)
+            }
             ReviewedChange::NewChat { .. } => self.enabled && self.manage,
             change if change.is_personal() => self.enabled && self.status,
             _ => self.can_manage(ConversationKind::Chat, conversation_id),

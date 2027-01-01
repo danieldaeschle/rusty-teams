@@ -38,6 +38,7 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::ClearHistory => "state.label.remove_history",
         ReviewedChange::PinMessage { pinned: true, .. } => "message_menu.pin",
         ReviewedChange::PinMessage { pinned: false, .. } => "message_menu.unpin",
+        ReviewedChange::RestoreMessage { .. } => "team_page.restore",
         ReviewedChange::NewChat { .. } => "sidebar.new_chat",
         ReviewedChange::SetStatus(_) => "state.label.status",
         ReviewedChange::ResetStatus => "status_menu.reset_status",
@@ -254,6 +255,18 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
     match change {
         ReviewedChange::Rename(title) => Some(title.clone()),
         ReviewedChange::PinMessage { preview, .. } => Some(preview.clone()),
+        // Teams took its text, so the time tells which one it is.
+        ReviewedChange::RestoreMessage {
+            sent_at, channel, ..
+        } => {
+            let lines = [
+                channel.clone().unwrap_or_default(),
+                moment_label(*sent_at),
+                tr("sidebar.chat_message_deleted"),
+            ];
+            let lines = lines.into_iter().filter(|line| !line.is_empty());
+            Some(lines.collect::<Vec<_>>().join("\n"))
+        }
         ReviewedChange::ClearHistory => Some(tr("chat_menu.remove_history_text")),
         ReviewedChange::NewChat { people, title } => {
             let names: Vec<&str> = people.iter().map(|person| person.name.as_str()).collect();
@@ -570,10 +583,39 @@ pub fn accept(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
         hub.resolve_change(&id, outcome, feedback);
         return;
     }
+    let restored = match &change {
+        ReviewedChange::RestoreMessage {
+            conversation_id,
+            message_id,
+            ..
+        } => Some((conversation_id.clone(), message_id.clone())),
+        _ => None,
+    };
+    if let Some((conversation_id, message_id)) = &restored
+        && !still_restorable(app.read(cx), conversation_id, message_id)
+    {
+        super::notices::raise(
+            &app,
+            state::restorable_deletes::restore_failed_notice(),
+            None,
+            None,
+            cx,
+        );
+        let feedback = "the message is back already, or its 24 hours are over";
+        hub.resolve_change(&id, ChangeOutcome::Stale, Some(feedback.to_owned()));
+        return;
+    }
     let Some(engine) = engine else {
         hub.resolve_change(&id, ChangeOutcome::Done, None);
         return;
     };
+    // No second one, from "Undo" or another card, while this one is on its way.
+    let restoring = restored.and_then(|(conversation_id, message_id)| {
+        let deleted_at = app.update(cx, |state, _| {
+            (state.restorable_deletes).forget(&state.store, &conversation_id, &message_id)
+        })?;
+        Some((conversation_id, message_id, deleted_at))
+    });
     let label = action_label(&change);
     let leaves = change == ReviewedChange::Leave;
     let in_calendar = matches!(
@@ -604,6 +646,17 @@ pub fn accept(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
             }
         }
         Err(reason) => {
+            if let Some((conversation_id, message_id, deleted_at)) = restoring {
+                app.update(cx, |state, _| {
+                    (state.restorable_deletes).remember(
+                        &state.store,
+                        &conversation_id,
+                        &message_id,
+                        deleted_at,
+                    )
+                })
+                .ok();
+            }
             let text = format!("{label}: {reason}");
             hub.resolve_change(&id, ChangeOutcome::Failed, Some(reason));
             cx.update(|cx| {
@@ -614,6 +667,16 @@ pub fn accept(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// The user may have clicked "Undo" while the card waited.
+fn still_restorable(state: &AppState, conversation_id: &str, message_id: &str) -> bool {
+    let deleted = (state.store)
+        .messages_by_id(conversation_id, &[message_id.to_owned()])
+        .ok()
+        .and_then(|mut found| found.remove(message_id))
+        .is_some_and(|message| message.deleted);
+    (state.restorable_deletes).can_undo(conversation_id, message_id, true, deleted)
 }
 
 fn run(
@@ -998,6 +1061,22 @@ mod tests {
             detail(&status).as_deref(),
             Some("Do not disturb\nFocus\nRemote")
         );
+    }
+
+    #[test]
+    fn the_card_of_a_restored_message_names_its_channel_and_time() {
+        let restore = |channel: Option<&str>| ReviewedChange::RestoreMessage {
+            conversation_id: "19:a".to_owned(),
+            message_id: "1".to_owned(),
+            sent_at: chrono::Utc::now(),
+            channel: channel.map(str::to_owned),
+        };
+        assert_eq!(action_label(&restore(None)), "Restore");
+        let in_chat = detail(&restore(None)).unwrap();
+        assert!(in_chat.ends_with("\nThis message was deleted"), "{in_chat}");
+        assert_eq!(in_chat.lines().count(), 2);
+        let in_channel = detail(&restore(Some("General"))).unwrap();
+        assert!(in_channel.starts_with("General\n"), "{in_channel}");
     }
 
     #[test]

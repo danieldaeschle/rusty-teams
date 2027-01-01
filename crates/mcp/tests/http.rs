@@ -216,6 +216,27 @@ impl TeamsSource for FakeSource {
         Box::pin(async { Ok(()) })
     }
 
+    fn translate_message<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _message_id: &'a str,
+        language: Option<&'a str>,
+    ) -> SourceFuture<'a, mcp::MessageTranslation> {
+        Box::pin(async move {
+            if let Some(change) = self.during_request.lock().unwrap().take() {
+                change();
+            }
+            if language == Some("xx") {
+                return Err(SourceError::Argument("unknown language".to_owned()));
+            }
+            Ok(mcp::MessageTranslation {
+                language: language.unwrap_or("en").to_owned(),
+                html: language.map(|_| "<p>le <b>build</b> est rouge</p>".to_owned()),
+                subject: None,
+            })
+        })
+    }
+
     fn message_link<'a>(
         &'a self,
         _conversation_id: &'a str,
@@ -6676,6 +6697,132 @@ fn own_message(message_id: &str) -> MessageRecord {
         links_json: "[]".to_owned(),
         ..MessageRecord::default()
     }
+}
+
+#[tokio::test]
+async fn the_command_restores_only_own_messages_deleted_here_lately() {
+    let harness = Harness::start(false).await;
+    let deleted = |id: &str, conversation: &str, sender: &str| MessageRecord {
+        conversation_id: conversation.to_owned(),
+        sender_id: Some(sender.to_owned()),
+        deleted: true,
+        ..own_message(id)
+    };
+    harness
+        .store
+        .upsert_messages(&[
+            own_message("there"),
+            deleted("gone", ALLOWED_CHAT, "user-me"),
+            deleted("old", ALLOWED_CHAT, "user-me"),
+            deleted("elsewhere", ALLOWED_CHAT, "user-me"),
+            deleted("theirs", ALLOWED_CHAT, "user-ada"),
+            deleted("post", CHANNEL, "user-me"),
+        ])
+        .unwrap();
+    for (conversation, id, hours) in [
+        (ALLOWED_CHAT, "gone", 1),
+        (ALLOWED_CHAT, "old", 25),
+        (ALLOWED_CHAT, "theirs", 1),
+        (CHANNEL, "post", 1),
+    ] {
+        let at = Utc::now() - chrono::Duration::hours(hours);
+        (harness.store)
+            .save_restorable_delete(conversation, id, at)
+            .unwrap();
+    }
+    let asked = |conversation: &str, id: &str| json!({"conversation": conversation, "message": id});
+    let (status, _) = command(&harness, "message/restore", asked(ALLOWED_CHAT, "gone")).await;
+    assert_eq!(status, 403, "without the right to write");
+
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        write: true,
+        review: false,
+        ..policy
+    });
+    for (conversation, id, expected) in [
+        (ALLOWED_CHAT, "there", 400),
+        (ALLOWED_CHAT, "old", 400),
+        (ALLOWED_CHAT, "elsewhere", 400),
+        (ALLOWED_CHAT, "theirs", 400),
+        (ALLOWED_CHAT, "unknown", 404),
+        (HIDDEN_CHAT, "gone", 404),
+    ] {
+        let (status, answer) = command(&harness, "message/restore", asked(conversation, id)).await;
+        assert_eq!(status, expected, "{id}: {answer}");
+    }
+    assert!(harness.hub.pending_changes().is_empty());
+
+    // It waits also when the review of messages is off.
+    for (conversation, id, waits_in) in
+        [(ALLOWED_CHAT, "gone", ALLOWED_CHAT), (CHANNEL, "post", "")]
+    {
+        let (status, answer) = command(&harness, "message/restore", asked(conversation, id)).await;
+        assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+        let waiting = harness.hub.pending_changes().pop().unwrap();
+        assert_eq!(waiting.conversation_id, waits_in);
+        assert_eq!(waiting.change.is_personal(), conversation == CHANNEL);
+        let mut policy = harness.hub.policy();
+        assert!(policy.can_change(&waiting.change, waits_in));
+        policy.copy_blocked.insert(conversation.to_owned());
+        assert!(!policy.can_change(&waiting.change, waits_in));
+        policy.copy_blocked.clear();
+        policy.write = false;
+        assert!(!policy.can_change(&waiting.change, waits_in));
+        assert!(harness.hub.take_change(&waiting.id).is_some());
+    }
+}
+
+#[tokio::test]
+async fn the_command_translates_messages_it_may_read() {
+    let harness = Harness::start(false).await;
+    let gone = MessageRecord {
+        deleted: true,
+        ..own_message("gone")
+    };
+    harness
+        .store
+        .upsert_messages(&[own_message("mine"), gone])
+        .unwrap();
+    let asked = json!({"conversation": ALLOWED_CHAT, "message": "mine", "language": "fr"});
+    let (status, answer) = command(&harness, "message/translate", asked).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(
+        (&answer["language"], &answer["translated"]),
+        (&json!("fr"), &json!(true))
+    );
+    let text = answer["text"].as_str().unwrap();
+    assert!(text.contains("est rouge") && !text.contains('<'), "{text}");
+
+    // Nothing to translate: the message as it is.
+    let asked = json!({"conversation": ALLOWED_CHAT, "message": "mine"});
+    let (_, answer) = command(&harness, "message/translate", asked).await;
+    assert_eq!(answer["translated"], json!(false));
+    assert_eq!(answer["text"], json!("the build is red"));
+
+    let asked = json!({"conversation": ALLOWED_CHAT, "message": "mine", "language": "xx"});
+    let (status, _) = command(&harness, "message/translate", asked).await;
+    assert_eq!(status, 400);
+
+    let hidden = harness.store.messages(HIDDEN_CHAT, None, 1).unwrap();
+    let hidden = hidden[0].message_id.clone();
+    for (conversation, message) in [(ALLOWED_CHAT, "gone"), (HIDDEN_CHAT, hidden.as_str())] {
+        let asked = json!({"conversation": conversation, "message": message});
+        let (status, answer) = command(&harness, "message/translate", asked).await;
+        assert_eq!(status, 404, "{answer}");
+    }
+
+    // The access goes while Teams answers.
+    let hub = harness.hub.clone();
+    *harness.during_request.lock().unwrap() = Some(Box::new(move || {
+        hub.set_policy(AgentPolicy {
+            chats: Access::Selected(BTreeSet::new()),
+            ..hub.saved_policy()
+        });
+    }));
+    let asked = json!({"conversation": ALLOWED_CHAT, "message": "mine", "language": "fr"});
+    let (status, answer) = command(&harness, "message/translate", asked).await;
+    assert_eq!(status, 404, "{answer}");
 }
 
 #[tokio::test]
