@@ -1,4 +1,5 @@
 //! Enter that is still held from opening a chat or from picking a name or a chat sends nothing.
+//! Also what closes the forward dialog while it sends.
 
 use gpui_kit::{
     AccessibleAction, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,

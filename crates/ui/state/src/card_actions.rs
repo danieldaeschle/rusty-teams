@@ -129,7 +129,7 @@ impl AppState {
             };
             this.update(cx, |state, cx| match rating {
                 Some(reaction) if feedback_arrived(&answer) => {
-                    state.finish_feedback(&scope, reaction, cx)
+                    state.finish_feedback(&scope, reaction, dialog, cx)
                 }
                 _ => state.finish_card_task(scope, action_key, purpose, dialog, answer, cx),
             })
@@ -214,6 +214,11 @@ impl AppState {
                 (Ok((CardActionOutcome::SignIn(url), _)), _) => {
                     app_base::open_link::open_url(cx, &url)
                 }
+                (
+                    Ok((CardActionOutcome::Message(text) | CardActionOutcome::Failed(text), _)),
+                    _,
+                )
+                | (Err(text), _) => self.raise_notice(text, None, cx),
                 _ => {}
             }
             return;
@@ -937,7 +942,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_late_answer_leaves_a_newer_dialog_alone(cx: &mut TestAppContext) {
-        let answers: [(&str, fn() -> CardAnswer); 5] = [
+        type Answer = fn() -> CardAnswer;
+        let answers: [(&str, Answer); 5] = [
             ("sent", || Ok((CardActionOutcome::Sent, None))),
             ("replaced", || {
                 Ok((CardActionOutcome::ReplaceCard(OTHER_CARD.into()), None))
