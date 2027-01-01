@@ -14,7 +14,7 @@ use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::collect;
 use crate::views::shortcuts::OpenHeaderTab;
 
-const POP_OUT: &str = "Open recap in new window";
+pub(super) const POP_OUT: &str = "Open recap in new window";
 const FIRST_LENGTH: &str = "Duration: 15:20";
 const SECOND_LENGTH: &str = "Duration: 16:25";
 
@@ -28,7 +28,7 @@ fn top(visual: &mut VisualTestContext) -> Pixels {
     visual.debug_bounds(MEETINGS_TAG).unwrap().top()
 }
 
-fn recap(cx: &mut TestAppContext) -> VisualTestContext {
+pub(super) fn recap(cx: &mut TestAppContext) -> VisualTestContext {
     let (mut visual, _) = meeting(cx);
     tab_to_name(&mut visual, "Recap");
     press_key(&mut visual, "enter");
@@ -37,7 +37,7 @@ fn recap(cx: &mut TestAppContext) -> VisualTestContext {
 }
 
 /// The meetings are named by their time. No other switch has a time in its name.
-fn chosen_meeting(visual: &mut VisualTestContext) -> String {
+pub(super) fn chosen_meeting(visual: &mut VisualTestContext) -> String {
     let nodes = tree(visual).into_values().map(|node| node["aria"].clone());
     let names = nodes
         .filter(|aria| aria["toggled"] == "True")
@@ -45,6 +45,20 @@ fn chosen_meeting(visual: &mut VisualTestContext) -> String {
     let meetings: Vec<String> = names.filter(|name| name.contains(':')).collect();
     assert_eq!(meetings.len(), 1, "{meetings:?}");
     meetings[0].clone()
+}
+
+pub(super) fn own_window(visual: &mut VisualTestContext) -> VisualTestContext {
+    press(visual, POP_OUT, AccessibleAction::Click);
+    let main = visual.update(|window, _| window.window_handle());
+    let windows = visual.update(|_, cx| cx.windows());
+    let own = windows.into_iter().find(|window| *window != main);
+    let mut own = VisualTestContext::from_window(own.expect("a window"), visual);
+    own.update(|window, _| {
+        window.activate_window();
+        window.activate_a11y_for_test();
+    });
+    collect(&mut own, None);
+    own
 }
 
 fn says(visual: &mut VisualTestContext, words: &str) -> bool {
@@ -167,15 +181,7 @@ fn an_arrow_key_shows_the_meetings_again(cx: &mut TestAppContext) {
 fn a_recap_in_its_own_window_has_the_page_keys_and_says_a_download(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let mut visual = recap(cx);
-    press(&mut visual, POP_OUT, AccessibleAction::Click);
-    let main = visual.update(|window, _| window.window_handle());
-    let windows = visual.update(|_, cx| cx.windows());
-    let own = windows.into_iter().find(|window| *window != main);
-    let mut own = VisualTestContext::from_window(own.expect("a window"), &visual);
-    own.update(|window, _| {
-        window.activate_window();
-        window.activate_a11y_for_test();
-    });
+    let mut own = own_window(&mut visual);
     own.simulate_resize(size(px(900.), px(600.)));
     let start = top(&mut own);
     own.simulate_keystrokes("pagedown");
