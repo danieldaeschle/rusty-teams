@@ -437,8 +437,10 @@ pub struct ConversationView {
     suggestions_hidden: std::cell::Cell<Option<bool>>,
     feedback: Option<proposal::Feedback>,
     draft_created: Option<(Vec<String>, String)>,
-    unsent_new_chat: Option<send::UnsentNewChat>,
-    started_new_chat: Option<send::StartedNewChat>,
+    /// In the order they were left.
+    kept_new_chats: Vec<send::KeptNewChat>,
+    /// The people and the group name the failed first messages on screen were written for.
+    failed_for: send::KeptNewChat,
     draft_error: Option<String>,
     saved_jump: Option<(Selection, String, Option<String>)>,
     /// The message the user opened: its thread gets the keyboard once it shows.
@@ -1492,8 +1494,8 @@ impl ConversationView {
             suggestions_hidden: Default::default(),
             feedback: None,
             draft_created: None,
-            unsent_new_chat: None,
-            started_new_chat: None,
+            kept_new_chats: Vec::new(),
+            failed_for: Default::default(),
             draft_error: None,
             saved_jump: None,
             opened_by_user: None,
@@ -1909,6 +1911,7 @@ impl ConversationView {
                 }
             }
             AppEvent::Sidebar => {
+                self.drop_discarded_new_chat(cx);
                 self.reload_channel_tabs(cx);
                 if self.current.is_some() && self.feed_shape(cx) != self.last_feed_shape {
                     self.rebuild_for_feed_shape(cx);
