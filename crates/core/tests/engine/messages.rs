@@ -3120,6 +3120,71 @@ async fn a_reply_sent_to_a_thread_of_a_channel_moves_its_markers_like_teams_web(
 }
 
 #[tokio::test]
+async fn a_quoted_reply_in_a_threads_channel_moves_the_markers_too() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    make_threaded(&engine);
+    engine.fetch_newer(CHANNEL).await.unwrap();
+
+    // Quoted, for the thread only: `{ch}` and `rclch` with the id it was sent with.
+    engine
+        .reply_in_thread_with_extras(
+            CHANNEL,
+            &["m0030"],
+            Some("m0030"),
+            "hello",
+            &[],
+            &MessageExtras::default(),
+        )
+        .await
+        .unwrap();
+    let calls = thread_calls(&fake);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(calls[0].starts_with(&format!("thread read {CHANNEL} m0030 ch ")));
+    let sent_with = fake.chatsvc_client_ids.lock().unwrap()[0].clone().unwrap();
+    assert!(calls[1].ends_with(&format!(";{sent_with}")));
+    assert!(
+        fake.calls()
+            .iter()
+            .all(|call| !call.starts_with("read horizon "))
+    );
+
+    // Quoted, for thread and channel: the channel horizon as well.
+    let shared = MessageExtras {
+        share_in_main: true,
+        ..Default::default()
+    };
+    engine
+        .reply_in_thread_with_extras(CHANNEL, &["m0030"], Some("m0030"), "again", &[], &shared)
+        .await
+        .unwrap();
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|call| call.starts_with("read horizon "))
+    );
+}
+
+#[tokio::test]
+async fn a_quoted_reply_in_a_posts_channel_writes_no_thread_marker() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    engine
+        .reply_in_thread_with_extras(
+            CHANNEL,
+            &["m0030"],
+            Some("m0030"),
+            "hello",
+            &[],
+            &MessageExtras::default(),
+        )
+        .await
+        .unwrap();
+    assert!(thread_calls(&fake).is_empty());
+}
+
+#[tokio::test]
 async fn a_failed_marker_write_after_a_reply_keeps_the_send_successful() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
