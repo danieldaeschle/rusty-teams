@@ -2353,6 +2353,8 @@ video_viewer:
   replay: "Relire (Espace)"
   mute: "Couper le son (M)"
   unmute: "Rétablir le son (M)"
+  speed: "Vitesse de lecture (Alt+Z plus lent, Alt+X plus rapide)"
+  speed_now: "Vitesse de lecture : %{speed}"
   failed: "Impossible de lire la vidéo : %{detail}"
 group_picture:
   change_picture: Changer la photo

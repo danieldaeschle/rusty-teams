@@ -2353,6 +2353,8 @@ video_viewer:
   replay: Riproduci di nuovo (Spazio)
   mute: Disattiva audio (M)
   unmute: Attiva audio (M)
+  speed: "Velocità di riproduzione (Alt+Z più lento, Alt+X più veloce)"
+  speed_now: "Velocità di riproduzione: %{speed}"
   failed: "Impossibile riprodurre il video: %{detail}"
 group_picture:
   change_picture: Cambia immagine

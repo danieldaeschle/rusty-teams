@@ -2353,6 +2353,8 @@ video_viewer:
   replay: Yeniden oynat (Boşluk)
   mute: Sesi kapat (M)
   unmute: Sesi aç (M)
+  speed: "Oynatma hızı (Alt+Z daha yavaş, Alt+X daha hızlı)"
+  speed_now: "Oynatma hızı: %{speed}"
   failed: "Video oynatılamadı: %{detail}"
 group_picture:
   change_picture: Resmi değiştir

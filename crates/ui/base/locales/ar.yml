@@ -2353,6 +2353,8 @@ video_viewer:
   replay: "إعادة تشغيل (Space)"
   mute: "كتم الصوت (M)"
   unmute: "إلغاء كتم الصوت (M)"
+  speed: "سرعة التشغيل (Alt+Z أبطأ، Alt+X أسرع)"
+  speed_now: "سرعة التشغيل: %{speed}"
   failed: "تعذّر تشغيل الفيديو: %{detail}"
 group_picture:
   change_picture: تغيير الصورة

@@ -2353,6 +2353,8 @@ video_viewer:
   replay: "Επανάληψη αναπαραγωγής (Space)"
   mute: "Σίγαση (M)"
   unmute: "Κατάργηση σίγασης (M)"
+  speed: "Ταχύτητα αναπαραγωγής (Alt+Z πιο αργά, Alt+X πιο γρήγορα)"
+  speed_now: "Ταχύτητα αναπαραγωγής: %{speed}"
   failed: "Δεν ήταν δυνατή η αναπαραγωγή του βίντεο: %{detail}"
 group_picture:
   change_picture: Αλλαγή εικόνας

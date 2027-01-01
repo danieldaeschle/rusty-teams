@@ -2353,6 +2353,8 @@ video_viewer:
   replay: "Phát lại (Phím cách)"
   mute: "Tắt tiếng (M)"
   unmute: "Bật tiếng (M)"
+  speed: "Tốc độ phát (Alt+Z chậm hơn, Alt+X nhanh hơn)"
+  speed_now: "Tốc độ phát: %{speed}"
   failed: "Không phát được video: %{detail}"
 group_picture:
   change_picture: "Đổi ảnh"

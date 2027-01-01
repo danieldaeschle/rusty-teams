@@ -2353,6 +2353,8 @@ video_viewer:
   replay: "Erneut wiedergeben (Leertaste)"
   mute: "Stummschalten (M)"
   unmute: "Stummschaltung aufheben (M)"
+  speed: "Wiedergabegeschwindigkeit (Alt+Z langsamer, Alt+X schneller)"
+  speed_now: "Wiedergabegeschwindigkeit: %{speed}"
   failed: "Das Video konnte nicht wiedergegeben werden: %{detail}"
 group_picture:
   change_picture: Bild ändern

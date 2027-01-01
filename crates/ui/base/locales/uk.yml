@@ -2353,6 +2353,8 @@ video_viewer:
   replay: "Відтворити знову (Space)"
   mute: "Вимкнути звук (M)"
   unmute: "Увімкнути звук (M)"
+  speed: "Швидкість відтворення (Alt+Z повільніше, Alt+X швидше)"
+  speed_now: "Швидкість відтворення: %{speed}"
   failed: "Не вдалося відтворити відео: %{detail}"
 group_picture:
   change_picture: Змінити зображення

@@ -2353,6 +2353,8 @@ video_viewer:
   replay: "重播 (空白鍵)"
   mute: "靜音 (M)"
   unmute: "取消靜音 (M)"
+  speed: "播放速度 (Alt+Z 減慢，Alt+X 加快)"
+  speed_now: "播放速度：%{speed}"
   failed: "無法播放影片：%{detail}"
 group_picture:
   change_picture: 變更圖片
