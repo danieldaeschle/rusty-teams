@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use app_base::open_link::open_url;
-use app_base::task_dialog::sdk::{HostContext, HostPage};
+use app_base::task_dialog::sdk::{HOST_NAME, HostContext, HostPage};
 use gpui_kit::Context;
 use serde_json::Value;
 use teams_core::{ChatApp, DialogIdentity};
@@ -34,6 +34,10 @@ pub struct AppLink {
 }
 
 impl AppLink {
+    pub fn app_id(&self) -> &str {
+        &self.app_id
+    }
+
     /// `None` for any other link, also for the tab of an app in a chat or channel.
     pub fn parse(link: &str) -> Option<AppLink> {
         let url = teams_link(link)?;
@@ -114,6 +118,8 @@ pub struct AppPage {
     /// Changes with every page that opens.
     pub id: u64,
     pub link: AppLink,
+    /// Opened from the app bar: no list beside it.
+    pub whole_window: bool,
     /// `None` while the app is looked up.
     pub page: Option<HostedPage>,
 }
@@ -152,7 +158,18 @@ impl Places<'_> {
                 break;
             };
             filled.push_str(&rest[..start]);
-            let value = self.value(&rest[start + 1..start + length]);
+            let name = &rest[start + 1..start + length];
+            // OneDrive has JSON in its address.
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|it| it.is_ascii_alphanumeric() || it == '.')
+            {
+                filled.push('{');
+                rest = &rest[start + 1..];
+                continue;
+            }
+            let value = self.value(name);
             filled.extend(url::form_urlencoded::byte_serialize(value.as_bytes()));
             rest = &rest[start + length + 1..];
         }
@@ -161,17 +178,19 @@ impl Places<'_> {
 
     fn value(&self, name: &str) -> &str {
         match name {
-            "locale" => "en-us",
-            "theme" if self.dark => "dark",
-            "theme" => "default",
-            "ringId" => "general",
-            "hostClientType" => "web",
-            "hostName" => "Teams",
-            "tid" => &self.identity.tenant_id,
-            "userObjectId" => &self.identity.user_id,
-            "sessionId" | "appSessionId" => self.session_id,
-            "entityId" => self.entity_id,
-            "subEntityId" => self.sub_entity_id,
+            "locale" | "app.locale" => "en-us",
+            "theme" | "app.theme" if self.dark => "dark",
+            "theme" | "app.theme" => "default",
+            "ringId" | "app.host.ringId" => "general",
+            "hostClientType" | "app.host.clientType" => "web",
+            "hostName" | "app.host.name" => HOST_NAME,
+            "tid" | "user.tenant.id" => &self.identity.tenant_id,
+            "userObjectId" | "user.id" => &self.identity.user_id,
+            "sessionId" | "appSessionId" | "app.sessionId" | "app.host.sessionId" => {
+                self.session_id
+            }
+            "entityId" | "page.id" => self.entity_id,
+            "subEntityId" | "page.subPageId" => self.sub_entity_id,
             _ => "",
         }
     }
@@ -208,6 +227,11 @@ fn tab_of<'a>(app: &'a ChatApp, entity_id: Option<&str>) -> Option<&'a teams_cor
         .clone()
         .find(|tab| Some(tab.entity_id.as_str()) == entity_id);
     named.or_else(|| personal.next())
+}
+
+/// The page that the app opens with.
+pub fn personal_tab(app: &ChatApp) -> Option<&teams_core::AppTab> {
+    tab_of(app, None)
 }
 
 async fn hosted_page(engine: Arc<Engine>, link: &AppLink) -> Option<HostedPage> {
@@ -278,13 +302,19 @@ async fn hosted_page(engine: Arc<Engine>, link: &AppLink) -> Option<HostedPage> 
 }
 
 impl AppState {
+    /// The page would sign in to the home organization while a guest organization is open.
+    fn hosts_app_pages(&self) -> bool {
+        self.web_pages.is_some() && self.orgs.active_guest().is_none()
+    }
+
     /// The page of an app beside the Activity list, or in the browser where no page can be shown.
-    pub fn open_app_link(&mut self, link: &str, cx: &mut Context<Self>) {
+    /// Gives whether it is in the window.
+    pub fn open_app_link(&mut self, link: &str, cx: &mut Context<Self>) -> bool {
         let parsed = AppLink::parse(link);
-        let engine = self.engine.clone().filter(|_| self.web_pages.is_some());
+        let engine = self.engine.clone().filter(|_| self.hosts_app_pages());
         let Some((link, engine)) = parsed.zip(engine) else {
             open_url(cx, link);
-            return;
+            return false;
         };
         self.close_pages();
         self.app_pages_opened += 1;
@@ -292,6 +322,7 @@ impl AppState {
         self.app_page = Some(AppPage {
             id,
             link: link.clone(),
+            whole_window: false,
             page: None,
         });
         cx.emit(AppEvent::Sidebar);
@@ -306,6 +337,7 @@ impl AppState {
             .ok();
         })
         .detach();
+        true
     }
 
     fn show_app_page(&mut self, id: u64, page: HostedPage, cx: &mut Context<Self>) {
@@ -386,6 +418,24 @@ mod tests {
     }
 
     #[test]
+    fn a_page_opens_in_the_browser_in_a_guest_organization() {
+        use crate::app_state::{Mode, TestAccount, WebViewProfile};
+
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, Mode::default());
+        assert!(!state.hosts_app_pages(), "no web view here");
+        state.web_pages = Some(WebViewProfile {
+            user_data_folder: Default::default(),
+            os_sso: false,
+        });
+        assert!(state.hosts_app_pages());
+        for account in [TestAccount::Guest, TestAccount::MemberOrg] {
+            state.set_test_account(account);
+            assert!(!state.hosts_app_pages());
+        }
+    }
+
+    #[test]
     fn a_link_names_the_app_its_page_and_the_place_in_it() {
         let link = "https://teams.microsoft.com/l/entity/app-1/my%20page?context=%7B%22subEntityId%22%3A%22a%2Fb%22%7D";
         let parsed = AppLink::parse(link).unwrap();
@@ -425,6 +475,31 @@ mod tests {
                 "https://{teamSiteDomain}/a?t={theme}&u={userObjectId}&s={subEntityId}&x={other}&m={mySiteDomain}"
             ),
             "https://contoso.sharepoint.com/a?t=dark&u=user-1&s=report+1%262&x=&m=contoso-my.sharepoint.com"
+        );
+    }
+
+    #[test]
+    fn the_newer_names_of_the_parts_are_known() {
+        let identity = identity();
+        assert_eq!(
+            places(&identity).fill(
+                "https://a.example/?o={user.id}@{user.tenant.id}&h={app.host.name}&c={app.host.clientType}&t={app.theme}&s={page.subPageId}&x={page.other}"
+            ),
+            format!(
+                "https://a.example/?o=user-1@{}&h=TeamsModern&c=web&t=dark&s=report+1%262&x=",
+                identity.tenant_id
+            )
+        );
+    }
+
+    #[test]
+    fn json_in_the_address_of_a_page_stays() {
+        let identity = identity();
+        assert_eq!(
+            places(&identity).fill(
+                r#"https://a.example/?b={"sdk":"8.0","entry":{"recent":{}},"look":"{theme}"}&t={theme}"#
+            ),
+            r#"https://a.example/?b={"sdk":"8.0","entry":{"recent":{}},"look":"dark"}&t=dark"#
         );
     }
 

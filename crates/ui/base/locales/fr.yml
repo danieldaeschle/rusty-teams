@@ -594,6 +594,7 @@ settings:
     port_detail_proxy: "Cet ordinateur et votre proxy peuvent se connecter"
     port_in_use: "Le port %{port} est utilisé par un autre programme. Choisissez un autre port, puis appuyez de nouveau sur Installer pour chaque agent."
     port_invalid: "Saisissez un port compris entre 1 et 65535. Rien n'a été enregistré."
+    port_taken: "Le port %{port} appartient à un autre compte. Rien n'a été enregistré."
     proxy_host: "Hôte du proxy inverse"
     proxy_host_detail: "Facultatif : le nom d'hôte exact de votre propre proxy, pour MCP uniquement. Toute personne disposant du jeton peut alors utiliser de l'extérieur tout ce qui est autorisé ici"
     proxy_host_invalid: "Saisissez un seul nom d’hôte sans jokers, chemins ni espaces. Rien n’a été enregistré."
@@ -647,6 +648,12 @@ rail:
   calendar: Calendrier
   calls: Appels
   agents: "Assistants"
+  more_apps: "Plus d’applications"
+  search_apps: "Rechercher des applications"
+  no_apps: "Aucun résultat n’a été trouvé"
+  pin_app: "Épingler"
+  unpin_app: "Détacher"
+  get_more_apps: "Obtenir plus d’applications"
   other_orgs: "Activité dans d’autres comptes et d’autres organisations"
   unread_chats: "Messages de conversation non lus"
   unread_channels: "Équipes et canaux"

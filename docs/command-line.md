@@ -23,6 +23,8 @@ teams message search "release notes" --from Mara
 
 1. Turn on **Settings > MCP and CLI > Local access**.
 2. Choose there which chats and channels may be read. The same choice holds for agents.
+
+With several accounts in one window, each account has a switch, a key and permissions of its own, all off at first. The page shows the account in the window. Without a flag the command asks the first account; the page of another one shows the flag for it, for example `teams --account account-2 conversation list`.
 3. Check it: `teams app status`.
 
 | System | Command |

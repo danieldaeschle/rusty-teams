@@ -2,7 +2,8 @@ use serde_json::{Value, json};
 
 use crate::McpEndpoint;
 
-pub(super) const SERVER_NAME: &str = "teams";
+/// The name of the first account's server. The one of another account has the account behind it.
+pub const SERVER_NAME: &str = "teams";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ServerEntry {
@@ -10,11 +11,15 @@ pub(super) struct ServerEntry {
     pub authorization: String,
 }
 
+pub(super) fn authorization(token: &str) -> String {
+    format!("Bearer {token}")
+}
+
 impl ServerEntry {
     pub fn expected(endpoint: &McpEndpoint) -> Self {
         ServerEntry {
             url: endpoint.url.clone(),
-            authorization: format!("Bearer {}", endpoint.token),
+            authorization: authorization(&endpoint.token),
         }
     }
 

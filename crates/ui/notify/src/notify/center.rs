@@ -259,7 +259,8 @@ pub struct NotificationCenter {
     _agent_subscription: Option<Subscription>,
     started_at: DateTime<Utc>,
     known_proposals: HashSet<String>,
-    _proposal_observation: Option<Subscription>,
+    /// One for the agents of every account.
+    _proposal_observations: Vec<Subscription>,
     tick_report: TickReport,
     redraw: Redraw,
     /// Wakes this center's tick loop and no other: every app has its own.
@@ -326,8 +327,10 @@ impl NotificationCenter {
                 }
             })
         });
-        let proposal_observation =
-            agent_api::handle(cx).map(|api| cx.observe(&api, |this, _, cx| this.on_proposals(cx)));
+        let proposal_observations = homes
+            .iter()
+            .filter_map(|home| Self::observe_proposals(home, cx))
+            .collect();
 
         let this = cx.weak_entity();
         cx.on_system_notification_response(move |response, cx| {
@@ -425,7 +428,7 @@ impl NotificationCenter {
             tick_report: TickReport::new(Instant::now()),
             redraw: Redraw::default(),
             known_proposals: HashSet::new(),
-            _proposal_observation: proposal_observation,
+            _proposal_observations: proposal_observations,
             main_window: window.window_handle(),
             main_native: platform::native_handle(window),
             settings,
@@ -564,7 +567,7 @@ impl NotificationCenter {
         &self.app
     }
 
-    /// The account agents work with.
+    /// The account that the app's own agents work with.
     fn agent_home(&self) -> &Entity<AppState> {
         &self.homes[0]
     }
@@ -593,6 +596,11 @@ impl NotificationCenter {
         let owner =
             (self.homes.iter()).find(|home| home.read(cx).meeting_toasts.get(toast_id).is_some());
         owner.unwrap_or(&self.homes[0]).clone()
+    }
+
+    fn observe_proposals(home: &Entity<AppState>, cx: &mut Context<Self>) -> Option<Subscription> {
+        let api = agent_api::of_account(home.read(cx), cx)?;
+        Some(cx.observe(&api, |this, _, cx| this.on_proposals(cx)))
     }
 
     fn is_ringing(&self, cx: &App) -> bool {
@@ -997,6 +1005,8 @@ impl NotificationCenter {
     pub fn watch_account(&mut self, home: &Entity<AppState>, cx: &mut Context<Self>) {
         if !self.homes.contains(home) {
             self.homes.push(home.clone());
+            self._proposal_observations
+                .extend(Self::observe_proposals(home, cx));
         }
         self.watch_org(home, cx);
         self.waker.wake();
@@ -1787,8 +1797,10 @@ impl NotificationCenter {
         let id = self
             .stack
             .push_agent(toast, &run.conversation_id, &run.message_id, now);
+        let source = self.agent_home().clone();
         if let Some(model) = self.stack.get_mut(id) {
             model.time = crate::format::clock_label(&chrono::Local::now());
+            model.source = Some(source);
         }
         if decision.sound && !self.app.read(cx).mode.demo {
             self.trigger_toast_sound(id, false, cx);
@@ -1813,11 +1825,16 @@ impl NotificationCenter {
     }
 
     fn on_proposals(&mut self, cx: &mut Context<Self>) {
-        let pending = agent_api::pending_proposals(cx);
+        let pending: Vec<(Entity<AppState>, PendingProposal)> = (self.homes.iter())
+            .flat_map(|home| {
+                let of_home = agent_api::pending_proposals(&home.read(cx).store, cx);
+                of_home.into_iter().map(|proposal| (home.clone(), proposal))
+            })
+            .collect();
         let unseen: HashSet<&str> = pending
             .iter()
-            .filter(|proposal| !proposal.seen)
-            .map(|proposal| proposal.id.as_str())
+            .filter(|(_, proposal)| !proposal.seen)
+            .map(|(_, proposal)| proposal.id.as_str())
             .collect();
         let resolved: Vec<u64> = self
             .stack
@@ -1833,40 +1850,46 @@ impl NotificationCenter {
         for id in resolved {
             self.drop_toast(id, cx);
         }
-        let arrived: Vec<PendingProposal> = pending
+        let arrived: Vec<(Entity<AppState>, PendingProposal)> = pending
             .iter()
-            .filter(|proposal| {
+            .filter(|(_, proposal)| {
                 !self.known_proposals.contains(&proposal.id)
                     && !proposal.seen
                     && proposal.created_at >= self.started_at
             })
             .cloned()
             .collect();
-        self.known_proposals = pending.into_iter().map(|proposal| proposal.id).collect();
-        for proposal in arrived {
-            self.present_proposal(&proposal, cx);
+        self.known_proposals = (pending.into_iter())
+            .map(|(_, proposal)| proposal.id)
+            .collect();
+        for (home, proposal) in arrived {
+            self.present_proposal(&home, &proposal, cx);
         }
         self.refresh_badge(cx);
     }
 
-    fn present_proposal(&mut self, proposal: &PendingProposal, cx: &mut Context<Self>) {
-        // The home org's own settings for the chat, also while a guest org is shown.
-        let state = self.agent_home().read(cx);
+    fn present_proposal(
+        &mut self,
+        agent_home: &Entity<AppState>,
+        proposal: &PendingProposal,
+        cx: &mut Context<Self>,
+    ) {
+        // The home org's own settings for the chat, also while another org is shown.
+        let state = agent_home.read(cx);
         let desktop = state.chat_desktop_notifications(&proposal.conversation_id);
         let conversation =
             agent_api::pending::conversation_label(&state.sidebar, &proposal.conversation_id);
-        let home = self.app == *self.agent_home();
-        let agent_home = self.agent_home().clone();
-        let mut environment = self.environment_of(&agent_home, &proposal.conversation_id, cx);
+        let home = self.app == *agent_home;
+        let mut environment = self.environment_of(agent_home, &proposal.conversation_id, cx);
         // The notes of a guest org have the same id, but do not show the draft.
         environment.chat_in_foreground &= home;
         environment.chat_in_foreground |= active_pop_out_shows(
-            self.agent_home(),
+            agent_home,
             &proposal.conversation_id,
             proposal.jump_message_id(),
             cx,
         );
-        let decision = decide_proposal(&self.settings, desktop, environment);
+        let decision = decide_proposal(&self.settings_for(agent_home, cx), desktop, environment);
         if !decision.toast {
             return;
         }
@@ -1886,6 +1909,7 @@ impl NotificationCenter {
         );
         if let Some(model) = self.stack.get_mut(id) {
             model.time = crate::format::clock_label(&chrono::Local::now());
+            model.source = Some(agent_home.clone());
         }
         if decision.sound && !self.demo_mode {
             self.trigger_toast_sound(id, false, cx);
@@ -3397,7 +3421,7 @@ impl NotificationCenter {
             &state.sidebar,
             activity.feed(),
             state.directory.section_settings.adaptive_rail(),
-        ) + crate::agent_api::unseen_proposal_count(cx)
+        ) + agent_api::unseen_in_every_account(cx)
     }
 
     fn reconcile_native(&mut self, cx: &App) {
@@ -3905,7 +3929,9 @@ impl NotificationCenter {
 
     fn toast_state(&self, id: u64) -> Entity<AppState> {
         match self.stack.get(id) {
-            Some(toast) if toast.agent.is_some() => self.agent_home().clone(),
+            Some(toast) if toast.agent.is_some() => {
+                (toast.source.clone()).unwrap_or_else(|| self.agent_home().clone())
+            }
             toast => toast
                 .and_then(|toast| toast.source.clone())
                 .unwrap_or_else(|| self.app.clone()),
@@ -3950,8 +3976,10 @@ impl NotificationCenter {
             self.open_event(&home, event, cx);
             return;
         }
+        let of_agent = (self.stack.get(id)).is_some_and(|toast| toast.agent.is_some());
         if let Some(source) = source.filter(|source| !Self::same_account(&self.app, source, cx))
             && let Some(toast) = self.stack.get(id)
+            && !of_agent
         {
             let (conversation_id, message_id) =
                 (toast.conversation_id.clone(), toast.message_id.clone());
@@ -3959,7 +3987,8 @@ impl NotificationCenter {
             self.show_in_account(&source, conversation_id, message_id, cx);
             return;
         }
-        if let Some((org, conversation_id, message_id)) = self.stack.get(id).and_then(|toast| {
+        let of_message = self.stack.get(id).filter(|_| !of_agent);
+        if let Some((org, conversation_id, message_id)) = of_message.and_then(|toast| {
             // The window may show another org by now than when the toast came up.
             let org = match &toast.source {
                 Some(source) if *source != self.app => source.read(cx).orgs.current().cloned(),
@@ -3993,11 +4022,12 @@ impl NotificationCenter {
         else {
             return;
         };
+        let home = self.toast_state(id);
         self.drop_toast(id, cx);
         if let Some(proposal_id) = proposal_id {
-            agent_api::mark_proposal_seen(&proposal_id, cx);
+            agent_api::mark_proposal_seen(&home.read(cx).store.clone(), &proposal_id, cx);
         }
-        if from_agent && self.open_at_home(&conversation_id, &message_id, cx) {
+        if from_agent && self.open_at_home(&home, &conversation_id, &message_id, cx) {
             return;
         }
         self.open_conversation(&conversation_id, message_id, cx);
@@ -4016,15 +4046,16 @@ impl NotificationCenter {
         });
     }
 
+    /// Opens what an agent did in the account it did it in.
     fn open_at_home(
         &mut self,
+        home: &Entity<AppState>,
         conversation_id: &str,
         message_id: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let home = self.agent_home().clone();
-        if !Self::same_account(&self.app, &home, cx) {
-            self.show_in_account(&home, conversation_id.into(), message_id.into(), cx);
+        if !Self::same_account(&self.app, home, cx) {
+            self.show_in_account(home, conversation_id.into(), message_id.into(), cx);
             return true;
         }
         let opened = agent_api::open_in_home_org(&self.app, conversation_id, message_id, cx);
@@ -4076,10 +4107,13 @@ impl NotificationCenter {
             self.open_event(&home, event, cx);
             return;
         }
+        let home = (target.source.clone()).unwrap_or_else(|| self.agent_home().clone());
         if let Some(proposal_id) = &target.proposal_id {
-            agent_api::mark_proposal_seen(proposal_id, cx);
+            agent_api::mark_proposal_seen(&home.read(cx).store.clone(), proposal_id, cx);
         }
-        if target.from_agent && self.open_at_home(&target.conversation_id, &target.message_id, cx) {
+        if target.from_agent
+            && self.open_at_home(&home, &target.conversation_id, &target.message_id, cx)
+        {
             return;
         }
         if let Some(source) = &target.source
@@ -4111,10 +4145,10 @@ impl NotificationCenter {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn target_state(&self, target: &super::desktop_targets::DesktopTarget) -> Entity<AppState> {
-        if target.from_agent {
-            return self.agent_home().clone();
-        }
-        target.source.clone().unwrap_or_else(|| self.app.clone())
+        target.source.clone().unwrap_or_else(|| {
+            let of_agent = target.from_agent.then(|| self.agent_home());
+            of_agent.unwrap_or(&self.app).clone()
+        })
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -5190,7 +5224,8 @@ mod tests {
                 check(center, "its repeat");
                 center.urgent_repeats.stop_conversation("ch");
 
-                center.present_proposal(&reaction_proposal(message_id), cx);
+                let home = center.app.clone();
+                center.present_proposal(&home, &reaction_proposal(message_id), cx);
                 check(center, "a proposal");
             });
         }
@@ -5260,6 +5295,69 @@ mod tests {
             matches!(&opened[..], [OpenTarget::Message { message_id, .. }] if message_id == "m1"),
             "{opened:?}"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_draft_of_an_account_behind_the_window_opens_there(cx: &mut TestAppContext) {
+        const NOTES: &str = "48:notes";
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        let (center, first, second) = window.update(|window, cx| {
+            let (first, center) = read_only_center(window, cx);
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            let second = cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.account = store::account::Account::named("second-account").unwrap();
+                state
+            });
+            for home in [&first, &second] {
+                crate::agent_api::install(home, cx);
+            }
+            center.update(cx, |center, cx| center.watch_account(&second, cx));
+            (center, first, second)
+        });
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        window.update(|_, cx| {
+            for (name, home) in [("first", &first), ("second", &second)] {
+                let seen = asked.clone();
+                cx.subscribe(home, move |_, event: &AppEvent, _| {
+                    if let AppEvent::Org(_) = event {
+                        seen.borrow_mut().push(name);
+                    }
+                })
+                .detach();
+            }
+            let api = crate::agent_api::of(&second.read(cx).store, cx).unwrap();
+            let draft = mcp::NewProposal {
+                conversation_id: NOTES.into(),
+                text: "The report".into(),
+                ..Default::default()
+            };
+            api.read(cx).hub().add_proposal(draft).unwrap();
+        });
+        window.run_until_parked();
+        window.update(|_, cx| {
+            let unseen = |home: &Entity<AppState>, cx: &App| {
+                crate::agent_api::unseen_proposal_count(&home.read(cx).store, cx)
+            };
+            assert_eq!((unseen(&first, cx), unseen(&second, cx)), (0, 1));
+            // A quiet system shows no toast at all.
+            if platform::system_quiet() {
+                return;
+            }
+            center.update(cx, |center, cx| {
+                let ids = center.stack.ids();
+                assert_eq!(ids.len(), 1);
+                assert_eq!(center.toast_state(ids[0]), second);
+                center.activate(ids[0], cx);
+            });
+            assert_eq!(unseen(&second, cx), 0);
+        });
+        window.run_until_parked();
+        if !platform::system_quiet() {
+            assert_eq!(*asked.borrow(), ["second"]);
+        }
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

@@ -93,10 +93,11 @@ pub struct SessionEvents {
 }
 
 impl AccountSession {
-    /// The theme, the devices and the rest of the app's settings live with the first account.
+    /// The theme, the devices and the rest of the app's settings live with the first account. What
+    /// agents may do is every account's own.
     /// Before the state exists, which reads them.
     pub fn share_app_settings(&self, first: &Arc<Store>) {
-        self.store.take_app_settings_from(first.clone());
+        self.store.share_app_settings_with(first.clone());
     }
 
     /// Reads the account's context and orgs and opens its cache. Nothing connects yet.

@@ -594,6 +594,7 @@ settings:
     port_detail_proxy: "Pripojiť sa môže tento počítač a váš proxy"
     port_in_use: "Port %{port} používa iný program. Vyberte iný port a potom pri každom agentovi znova kliknite na Inštalovať."
     port_invalid: "Zadajte port od 1 do 65535. Nič sa neuložilo."
+    port_taken: "Port %{port} patrí inému účtu. Nič sa neuložilo."
     proxy_host: "Hostiteľ reverzného proxy"
     proxy_host_detail: "Voliteľné: presný názov hostiteľa vášho proxy, iba pre MCP. Ktokoľvek s tokenom potom môže zvonku používať všetko, čo je tu povolené"
     proxy_host_invalid: "Zadajte jeden názov hostiteľa bez zástupných znakov, ciest alebo medzier. Nič sa neuložilo."
@@ -647,6 +648,12 @@ rail:
   calendar: Kalendár
   calls: Hovory
   agents: Agenti
+  more_apps: "Ďalšie aplikácie"
+  search_apps: "Hľadať aplikácie"
+  no_apps: "Nenašli sa žiadne výsledky"
+  pin_app: "Pripnúť"
+  unpin_app: "Zrušiť pripnutie"
+  get_more_apps: "Získať ďalšie aplikácie"
   other_orgs: "Aktivita v iných kontách a organizáciách"
   unread_chats: "Neprečítané správy v chate"
   unread_channels: "Tímy a kanály"

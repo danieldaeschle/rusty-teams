@@ -1064,7 +1064,7 @@ pub fn is_one_on_one(chat: &ChatRecord) -> bool {
     chat.kind.eq_ignore_ascii_case("oneOnOne")
 }
 
-fn other_members<'a>(
+pub fn other_members<'a>(
     chat: &'a ChatRecord,
     me: Option<&'a Person>,
 ) -> impl Iterator<Item = &'a store::MemberRecord> {

@@ -1,7 +1,7 @@
 //! Changes that others notice and the `teams` command asked for. Those of a group chat wait on a
 //! card in that chat, those of the user (status, absence, invitations) on one above the chat list.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,11 +17,12 @@ use state::call::features::TransferCandidate;
 use state::call::model::{CallKind, TileState};
 use state::out_of_office::{OutOfOfficeSettings, summary_label};
 use state::own_status::{choice_label, end_of_day, until_label};
+use store::Store;
 use teams_core::{ForcedAvailability, ForcedKind, StatusNote, WorkLocationKind};
 
-use super::handle;
 use super::source::AppSource;
-use crate::app_state::{AppEvent, AppHandle, AppState, Selection};
+use super::{app_of, of};
+use crate::app_state::{AppEvent, AppState, Selection};
 use crate::backend::Engine;
 use crate::notice::{NoticeAction, short_error, truncated};
 
@@ -343,8 +344,8 @@ pub fn note(change: &ReviewedChange) -> Option<String> {
     matches!(change, ReviewedChange::AddPeople(_)).then(|| tr("add_people.no_history"))
 }
 
-pub fn pending_in(conversation_id: &str, cx: &App) -> Vec<ChangeProposal> {
-    let Some(api) = handle(cx) else {
+pub fn pending_in(store: &Arc<Store>, conversation_id: &str, cx: &App) -> Vec<ChangeProposal> {
+    let Some(api) = of(store, cx) else {
         return Vec::new();
     };
     let mut pending = api.read(cx).hub.pending_changes();
@@ -352,41 +353,43 @@ pub fn pending_in(conversation_id: &str, cx: &App) -> Vec<ChangeProposal> {
     pending
 }
 
-/// The home org, whose chats these are.
-pub(super) fn home(cx: &App) -> Option<Entity<AppState>> {
-    let store = handle(cx)?.read(cx).store.clone();
-    let app = cx.try_global::<AppHandle>()?.0.clone();
-    Arc::ptr_eq(&app.read(cx).store, &store).then_some(app)
-}
-
+/// `app`: the home org, whose chats these are. `announced`: the open changes with their notices,
+/// which go once the change is decided.
 pub(super) fn announce(
-    announced: &mut HashSet<String>,
+    announced: &mut HashMap<String, Option<u64>>,
     pending: Vec<ChangeProposal>,
+    app: Option<Entity<AppState>>,
     cx: &mut App,
 ) {
-    if let Some(app) = home(cx) {
-        for proposal in pending.iter().filter(|it| !announced.contains(&it.id)) {
-            offer(&app, proposal, cx);
+    let mut before = std::mem::take(announced);
+    for proposal in pending {
+        let notice = before.remove(&proposal.id).unwrap_or_else(|| {
+            let app = app.as_ref()?;
+            offer(app, &proposal, cx)
+        });
+        announced.insert(proposal.id, notice);
+    }
+    if let Some(app) = app {
+        for notice in before.into_values().flatten() {
+            app.update(cx, |state, cx| state.withdraw_notice(notice, cx));
         }
     }
-    *announced = pending.into_iter().map(|proposal| proposal.id).collect();
 }
 
-fn offer(app: &Entity<AppState>, proposal: &ChangeProposal, cx: &mut App) {
+/// Gives the id of the notice.
+fn offer(app: &Entity<AppState>, proposal: &ChangeProposal, cx: &mut App) -> Option<u64> {
     let chat = Selection::Chat(proposal.conversation_id.clone());
     if proposal.change.is_personal() {
         let action = NoticeAction::new(&tr("agents.toast.review"), |_, cx| {
             cx.emit(AppEvent::ShowConversation)
         });
         let text = header(proposal);
-        app.update(cx, |state, cx| {
-            state.raise_lasting_notice(OFFER_DURATION, text, action, cx)
-        });
-        return;
+        return super::notices::raise(app, text, Some(action), Some(OFFER_DURATION), cx);
     }
-    app.update(cx, |state, cx| {
-        if state.selection.as_ref() == Some(&chat) {
-            return;
+    let (text, action) = {
+        let state = app.read(cx);
+        if state.shown && state.selection.as_ref() == Some(&chat) {
+            return None;
         }
         let title = (state.store.chat(&proposal.conversation_id).ok().flatten())
             .map(|chat| crate::app_state::chat_title(&chat))
@@ -395,8 +398,9 @@ fn offer(app: &Entity<AppState>, proposal: &ChangeProposal, cx: &mut App) {
         let action = NoticeAction::new(&tr("agents.toast.review"), move |state, cx| {
             state.select(chat.clone(), cx)
         });
-        state.raise_lasting_notice(OFFER_DURATION, text, action, cx);
-    });
+        (text, action)
+    };
+    super::notices::raise(app, text, Some(action), Some(OFFER_DURATION), cx)
 }
 
 pub fn header(proposal: &ChangeProposal) -> String {
@@ -409,8 +413,8 @@ pub fn header(proposal: &ChangeProposal) -> String {
     )
 }
 
-pub fn discard(proposal_id: &str, cx: &mut App) {
-    let Some(hub) = handle(cx).map(|api| api.read(cx).hub.clone()) else {
+pub fn discard(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
+    let Some(hub) = of(store, cx).map(|api| api.read(cx).hub.clone()) else {
         return;
     };
     if hub.take_change(proposal_id).is_some() {
@@ -418,8 +422,9 @@ pub fn discard(proposal_id: &str, cx: &mut App) {
     }
 }
 
-pub fn accept(proposal_id: &str, cx: &mut App) {
-    let (Some(api), Some(app)) = (handle(cx), home(cx)) else {
+/// Makes the change in the account whose agent asked for it.
+pub fn accept(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
+    let (Some(api), Some(app)) = (of(store, cx), app_of(store, cx)) else {
         return;
     };
     // Says so itself when the app is read-only.
@@ -489,7 +494,6 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
                         .then(|| state.share_target(&source_id, &source_title))
                         .flatten();
                     let Some(target) = target else {
-                        state.raise_notice(tr("calls.notice.card_outdated"), None, cx);
                         return false;
                     };
                     state.start_share_once(target, sound, cx);
@@ -498,6 +502,7 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
                 let (outcome, feedback) = if shared {
                     (ChangeOutcome::Done, None)
                 } else {
+                    super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
                     let feedback =
                         "the call, the screen or the window changed, or the call is on hold";
                     (ChangeOutcome::Stale, Some(feedback.to_owned()))
@@ -518,9 +523,7 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         let (outcome, feedback) = if applied {
             (ChangeOutcome::Done, None)
         } else {
-            app.update(cx, |state, cx| {
-                state.raise_notice(tr("calls.notice.card_outdated"), None, cx)
-            });
+            super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
             (
                 ChangeOutcome::Stale,
                 Some("the call or participants changed".to_owned()),
@@ -539,9 +542,7 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         let (outcome, feedback) = if transferred {
             (ChangeOutcome::Done, None)
         } else {
-            app.update(cx, |state, cx| {
-                state.raise_notice(tr("calls.notice.card_outdated"), None, cx)
-            });
+            super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
             (
                 ChangeOutcome::Stale,
                 Some("the call or transfer target changed".to_owned()),
@@ -560,9 +561,7 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         let (outcome, feedback) = if reacted {
             (ChangeOutcome::Done, None)
         } else {
-            app.update(cx, |state, cx| {
-                state.raise_notice(tr("calls.notice.card_outdated"), None, cx)
-            });
+            super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
             (
                 ChangeOutcome::Stale,
                 Some("the call ended or changed".to_owned()),
@@ -607,8 +606,11 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         Err(reason) => {
             let text = format!("{label}: {reason}");
             hub.resolve_change(&id, ChangeOutcome::Failed, Some(reason));
-            app.update(cx, |state, cx| state.raise_notice(text, None, cx))
-                .ok();
+            cx.update(|cx| {
+                if let Some(app) = app.upgrade() {
+                    super::notices::raise(&app, text, None, None, cx);
+                }
+            });
         }
     })
     .detach();

@@ -151,7 +151,7 @@ mod tests {
         let requests = messages.transport.requests.lock().unwrap();
         assert_eq!(
             requests[0].url,
-            "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/19%3Aa%40thread.v2/messages/forward"
+            "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/19%3Aa%40thread%2Ev2/messages/forward"
         );
         assert_eq!(
             requests[0].body.as_ref().unwrap()["targetThreadIds"],

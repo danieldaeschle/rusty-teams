@@ -1,11 +1,13 @@
 mod activity_menu;
 pub mod activity_panel;
 pub mod all_teams_view;
+mod app_tile;
 pub mod create_channel_dialog;
 pub mod create_team_dialog;
 pub mod downloads_dialog;
 pub mod last_views;
 mod leave_team_dialog;
+pub mod more_apps;
 pub mod org_activity;
 pub mod rail;
 pub mod section_dialog;

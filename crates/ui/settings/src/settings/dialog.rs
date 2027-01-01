@@ -549,7 +549,7 @@ impl Render for SettingsDialog {
                             .h_full()
                             .child(self.header(metrics, cx))
                             .when(self.section == SettingsSection::Mcp, |panel| {
-                                panel.children(super::mcp::save_warning(cx))
+                                panel.children(super::mcp::save_warning(&self.app, cx))
                             })
                             .child(with_top_edge(body, &self.body_scroll, BODY_SCROLL_DIVIDER)),
                     ),
