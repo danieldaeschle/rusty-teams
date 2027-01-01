@@ -289,11 +289,15 @@ fn a_mouse_button_marks_the_row_and_leaves_the_keyboard(cx: &mut TestAppContext)
     tab_to(&mut visual, ACTIVITY_CURSOR_TAG);
     let marked = row_with_the_keyboard(&mut visual);
     assert_ne!(Some(&marked), rows.last());
-    press_mouse(
-        &mut visual,
-        "activity-row-demo-activity-2",
-        MouseButton::Right,
-    );
-    close_menu(&mut visual);
-    assert_ne!(row_with_the_keyboard(&mut visual), marked);
+    for (entry, button) in [
+        ("activity-row-demo-activity-1", MouseButton::Middle),
+        ("activity-row-demo-activity-2", MouseButton::Right),
+    ] {
+        let before = row_with_the_keyboard(&mut visual);
+        press_mouse(&mut visual, entry, button);
+        if button == MouseButton::Right {
+            close_menu(&mut visual);
+        }
+        assert_ne!(row_with_the_keyboard(&mut visual), before, "{button:?}");
+    }
 }

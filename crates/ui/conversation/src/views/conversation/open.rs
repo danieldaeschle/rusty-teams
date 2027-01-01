@@ -848,6 +848,7 @@ impl ConversationView {
             return;
         }
         self.loading_post = None;
+        let opened_by_user = self.opened_by_user.take();
         if self.conversation_id().as_deref() != Some(conversation_id) {
             return;
         }
@@ -861,6 +862,7 @@ impl ConversationView {
                     .current
                     .as_mut()
                     .and_then(|current| current.pending_reply_jump.take());
+                self.opened_by_user = opened_by_user;
                 self.jump_to_post(
                     conversation_id,
                     message_id,
@@ -884,7 +886,6 @@ impl ConversationView {
                     }
                     _ => {}
                 }
-                self.opened_by_user = None;
                 if still_waiting {
                     self.back_to_threads(cx);
                 } else {
