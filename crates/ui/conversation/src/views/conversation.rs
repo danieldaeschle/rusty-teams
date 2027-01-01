@@ -3065,11 +3065,13 @@ impl Render for ConversationView {
                                 env.request_author_presence(message, cx);
                             }
                             let compact = actions.compact;
+                            let inside = actions.keys.inside.clone();
                             let row = render_message_row(message, index, actions, &env.app, cx);
                             match &message.thread {
                                 Some(thread) => with_thread_footer(
                                     row,
                                     message,
+                                    inside,
                                     thread,
                                     env.open_thread_of(message),
                                     compact,

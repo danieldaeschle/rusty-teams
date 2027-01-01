@@ -238,8 +238,10 @@ fn picker_popover(
         .into_any_element()
 }
 
-pub(super) fn picker_button(menu: &MessageMenu, cx: &App) -> AnyElement {
+/// The Tab key stops at it in a menu, and not in the toolbar that goes when the pointer moves away.
+pub(super) fn picker_button(menu: &MessageMenu, is_in_menu: bool, cx: &App) -> AnyElement {
     let trigger = Button::new(element_id("add-reaction", &menu.key))
+        .tab_stop(is_in_menu)
         .accessibility_label(tr("reactions.choose_emoji"))
         .child(symbol("mood", PICKER_ICON, theme::text_soft()))
         .custom(bar_variant(cx))
@@ -622,6 +624,7 @@ fn more_button(menu: &MessageMenu, cx: &App) -> AnyElement {
     let actions = MenuActions::of(menu);
     let pin = menu.pin.clone();
     Button::new(element_id("message-more", &menu.key))
+        .tab_stop(false)
         .accessibility_label(tr("card.more_actions"))
         .child(icon(IconName::Ellipsis, BAR_ICON, theme::text_soft()))
         .custom(bar_variant(cx))
@@ -693,6 +696,7 @@ fn delegate_button(menu: &MessageMenu, cx: &App) -> AnyElement {
         menu.pin.clone(),
     );
     Button::new(element_id("message-delegate", &menu.key))
+        .tab_stop(false)
         .accessibility_label(tr("message_menu.agents"))
         .child(icon(IconName::Bot, BAR_ICON, theme::text_soft()))
         .custom(bar_variant(cx))
@@ -713,7 +717,7 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
         .enumerate()
         .map(|(index, glyph)| reaction_button(&menu, glyph, index, cx))
         .collect();
-    children.push(picker_button(&menu, cx));
+    children.push(picker_button(&menu, false, cx));
     children.push(
         div()
             .w(px(1.))

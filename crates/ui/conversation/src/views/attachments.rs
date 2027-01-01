@@ -5,7 +5,7 @@ use crate::views::image_memory::bounded;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use app_ui_kit::key_stops::key_stops_wanted;
+use app_ui_kit::key_stops::{key_stops_wanted, passed_by_tab};
 use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -330,6 +330,7 @@ fn save_button(
                 activate(index, cx);
             }
         });
+    let button = passed_by_tab(button, !clickable);
     match look.percent {
         Some(percent) => button.child(
             div()

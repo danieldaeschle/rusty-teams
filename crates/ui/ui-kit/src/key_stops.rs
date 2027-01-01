@@ -35,6 +35,15 @@ pub fn key_stop<E: StatefulInteractiveElement>(control: E) -> E {
     })
 }
 
+/// The Tab key goes past a control that does nothing now. If it has the keyboard it keeps it, for
+/// example while its download runs.
+pub fn passed_by_tab<E: InteractiveElement>(control: E, does_nothing: bool) -> E {
+    match does_nothing && key_stops_wanted() {
+        true => control.tab_stop(false),
+        false => control,
+    }
+}
+
 /// Where the controls of a message or panel were drawn. A menu that opens over it lies elsewhere.
 #[derive(Clone, Default)]
 pub struct StopArea(Rc<Cell<Bounds<Pixels>>>);

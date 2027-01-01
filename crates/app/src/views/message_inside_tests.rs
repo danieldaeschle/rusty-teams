@@ -6,6 +6,7 @@ use gpui_kit::{
     Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext,
     point, px, size,
 };
+use serde_json::{Value, json};
 use teams_core::CoreEvent;
 
 use super::calls_page_key_tests::{focused_name, press_key};
@@ -20,6 +21,8 @@ use crate::layout_guard::frames::{collect, mount};
 use crate::views::composer::COMPOSER_INPUT_TAG;
 
 const THREAD_CHAT: &str = "demo-chat-atlas";
+const CARD_MESSAGE: (&str, &str) = (RELEASE, "m5b");
+const PICTURE_MESSAGE: &str = "m2b";
 const MEETING: &str = "demo-chat-meeting-standup";
 
 /// What the Tab key goes through in the message, until it is at the first one again.
@@ -52,6 +55,16 @@ fn receive(
         let changed = CoreEvent::MessagesChanged { conversation_id };
         state.apply(BackendEvent::Core(changed), cx);
     });
+}
+
+fn go_down_to(visual: &mut VisualTestContext, words: &str) {
+    for _ in 0..40 {
+        if message(visual).contains(words) {
+            return;
+        }
+        press(visual, "down");
+    }
+    panic!("no message {words}");
 }
 
 /// Goes up to the message with these words, and into it.
@@ -139,9 +152,7 @@ fn enter_goes_into_a_message_and_escape_comes_back(cx: &mut TestAppContext) {
 fn enter_goes_into_a_reply_of_a_post(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let (mut visual, _) = messages_of(cx, Selection::Channel(POSTS.into()), 700.);
-    while !message(&mut visual).contains("approve the merge") {
-        press(&mut visual, "down");
-    }
+    go_down_to(&mut visual, "approve the merge");
     press(&mut visual, "enter");
     assert_eq!(controls(&mut visual), ["@Dana"]);
     press(&mut visual, "escape");
@@ -196,6 +207,119 @@ fn a_control_below_the_fold_is_scrolled_to(cx: &mut TestAppContext) {
             "{name}: {control:?} in {view:?}"
         );
         press(&mut visual, "tab");
+    }
+}
+
+/// A message of the chat holds only this card.
+fn receive_card(
+    visual: &mut VisualTestContext,
+    app: &Entity<AppState>,
+    message: (&str, &str),
+    card: Value,
+) {
+    receive(visual, app, message, |message| {
+        message.attachments_json = json!([{
+            "content_type": "application/vnd.microsoft.card.adaptive",
+            "content": card.to_string()
+        }])
+        .to_string();
+    });
+}
+
+fn link_button(title: &str, is_enabled: bool) -> Value {
+    json!({"type": "Action.OpenUrl", "title": title, "url": "https://example.com/budget", "isEnabled": is_enabled})
+}
+
+#[gpui_kit::test]
+fn a_button_that_is_off_is_passed(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = messages_of(cx, Selection::Chat(RELEASE.into()), 700.);
+    let card = |buttons: Vec<Value>| json!({"type": "AdaptiveCard", "body": [{"type": "TextBlock", "text": "Budget request"}], "actions": buttons});
+    receive_card(
+        &mut visual,
+        &app,
+        CARD_MESSAGE,
+        card(vec![link_button("Approve", false)]),
+    );
+    let name = enter(&mut visual, "Budget request");
+    assert_eq!(focused_name(&mut visual), MESSAGES);
+    assert_eq!(message(&mut visual), name);
+
+    let buttons = vec![link_button("Approve", false), link_button("Open", true)];
+    receive_card(&mut visual, &app, CARD_MESSAGE, card(buttons));
+    enter(&mut visual, "Budget request");
+    assert_eq!(controls(&mut visual), ["Open"]);
+
+    // The button with the keyboard is turned off, and nothing else in the message can be pressed.
+    let buttons = vec![link_button("Approve", false), link_button("Open", false)];
+    receive_card(&mut visual, &app, CARD_MESSAGE, card(buttons));
+    for key in ["tab", "shift-tab"] {
+        press(&mut visual, key);
+        assert_eq!(focused_name(&mut visual), "Open", "{key}");
+    }
+    press(&mut visual, "escape");
+    assert_eq!(focused_name(&mut visual), MESSAGES);
+}
+
+#[gpui_kit::test]
+fn a_long_panel_of_a_card_scrolls_to_the_control(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = messages_of(cx, Selection::Chat(RELEASE.into()), 700.);
+    let text =
+        json!({"type": "TextBlock", "wrap": true, "text": "A line of the budget. ".repeat(60)});
+    let buttons = |title: &str| json!({"type": "ActionSet", "actions": [link_button(title, true)]});
+    let panel = json!({"type": "Container", "items": [buttons("First"), text, buttons("Last")]});
+    let open = json!({"type": "Action.Popover", "title": "Details", "content": panel});
+    receive_card(
+        &mut visual,
+        &app,
+        CARD_MESSAGE,
+        json!({"type": "AdaptiveCard", "body": [{"type": "TextBlock", "text": "Budget request"}], "actions": [open]}),
+    );
+    enter(&mut visual, "Budget request");
+    press_key(&mut visual, "enter");
+    for (key, name) in [("tab", "First"), ("tab", "Last"), ("shift-tab", "First")] {
+        press(&mut visual, key);
+        collect(&mut visual, None);
+        assert_eq!(focused_name(&mut visual), name);
+        let view = visual.debug_bounds("card-popover").unwrap();
+        let control = visual.update(|window, _| window.focused_bounds()).unwrap();
+        assert!(
+            control.top() >= view.top() && control.bottom() <= view.bottom(),
+            "{name}: {control:?} in {view:?}"
+        );
+    }
+}
+
+/// Its sender deletes the message while the picture is open over the page.
+#[gpui_kit::test]
+fn the_keyboard_comes_back_when_the_open_picture_was_deleted(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    for is_deleted in [false, true] {
+        let (mut visual, app) = messages_of(cx, Selection::Chat(RELEASE.into()), 700.);
+        take_lost_keyboard_as_the_main_window(&mut visual);
+        enter(&mut visual, "Staging dashboard");
+        assert!(focused_name(&mut visual).starts_with("Image"));
+        press_key(&mut visual, "enter");
+        collect(&mut visual, None);
+        let in_viewer = focused_name(&mut visual);
+        assert!(
+            !in_viewer.starts_with("Image") && in_viewer != MESSAGES,
+            "{in_viewer}"
+        );
+        if is_deleted {
+            receive(&mut visual, &app, (RELEASE, PICTURE_MESSAGE), |message| {
+                message.deleted = true;
+            });
+            collect(&mut visual, None);
+        }
+        press(&mut visual, "escape");
+        collect(&mut visual, None);
+        let name = focused_name(&mut visual);
+        match is_deleted {
+            true => assert_eq!(name, MESSAGES),
+            false => assert!(name.starts_with("Image"), "{name}"),
+        }
     }
 }
 
@@ -274,16 +398,15 @@ fn a_held_enter_presses_nothing(cx: &mut TestAppContext) {
 fn a_long_post_is_opened_before_its_files_are_reached(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let (mut visual, _) = messages_of(cx, Selection::Channel(POSTS.into()), 900.);
-    while !message(&mut visual).contains("Code freeze starts") {
-        press(&mut visual, "down");
-    }
+    go_down_to(&mut visual, "Code freeze starts");
     press(&mut visual, "enter");
-    assert_eq!(controls(&mut visual), ["See more"]);
+    assert_eq!(controls(&mut visual), ["See more", "Reply in thread"]);
     press_key(&mut visual, "enter");
     let found = controls(&mut visual);
     assert_eq!(found[0], "See less");
+    assert_eq!(found[1], "Reply in thread");
     assert!(found.len() > 3, "{found:?}");
-    assert!(found[1].starts_with("parser.rs"), "{found:?}");
+    assert!(found[2].starts_with("parser.rs"), "{found:?}");
 }
 
 #[gpui_kit::test]
@@ -359,7 +482,7 @@ fn a_deleted_long_post_is_brought_back_with_the_keyboard(cx: &mut TestAppContext
     pick(&mut visual, "Delete");
     collect(&mut visual, None);
     press(&mut visual, "enter");
-    assert_eq!(controls(&mut visual), ["Undo"]);
+    assert_eq!(controls(&mut visual), ["Undo", "Reply in thread"]);
 }
 
 #[gpui_kit::test]
@@ -372,6 +495,153 @@ fn a_reply_that_is_also_in_the_chat_opens_its_thread(cx: &mut TestAppContext) {
         let (mut visual, _) = messages_of(cx, selection, 700.);
         enter_controls(&mut visual, "Replied in thread", &["Replied in thread"]);
     }
+}
+
+/// The button lies below the replies, which are messages of their own.
+#[gpui_kit::test]
+fn the_reply_button_of_a_post_opens_the_reply_box(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = messages_of(cx, Selection::Channel(POSTS.into()), 700.);
+    take_lost_keyboard_as_the_main_window(&mut visual);
+    go_down_to(&mut visual, "Sprint Demos");
+    let name = message(&mut visual);
+    press(&mut visual, "enter");
+    let found = controls(&mut visual);
+    let link = "https://wiki.example.com/display/TEAM/Settings+types+and+password+policies";
+    assert_eq!(found, [link, "Reply in thread"]);
+    press(&mut visual, "escape");
+    assert_eq!(message(&mut visual), name);
+
+    press(&mut visual, "enter");
+    press(&mut visual, "shift-tab");
+    let view = visual.debug_bounds(TIMELINE_TAG).unwrap();
+    let button = visual.update(|window, _| window.focused_bounds()).unwrap();
+    let is_in_view = button.top() >= view.top() && button.bottom() <= view.bottom();
+    assert!(is_in_view, "{button:?} in {view:?}");
+    press_key(&mut visual, "enter");
+    collect(&mut visual, None);
+    assert_eq!(focused_name(&mut visual), "Reply in thread");
+    assert!(!nodes(&mut visual, "MultilineTextInput", "Reply in thread").is_empty());
+    visual.simulate_keystrokes("o k");
+    press(&mut visual, "tab");
+    let after_the_box = focused_name(&mut visual);
+    assert!(
+        after_the_box != "Reply in thread" && after_the_box != link,
+        "{after_the_box}"
+    );
+}
+
+/// A field of a card is always a stop of the Tab key, but this one belongs to another message.
+#[gpui_kit::test]
+fn the_keyboard_of_a_post_passes_the_fields_in_its_replies(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = messages_of(cx, Selection::Channel(POSTS.into()), 700.);
+    receive_card(
+        &mut visual,
+        &app,
+        (POSTS, "t4r1"),
+        json!({"type": "AdaptiveCard", "body": [{"type": "Input.Text", "id": "reason", "label": "Reason"}]}),
+    );
+    go_down_to(&mut visual, "Sprint Demos");
+    press(&mut visual, "enter");
+    let found = controls(&mut visual);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[1], "Reply in thread");
+    press(&mut visual, "escape");
+    press(&mut visual, "down");
+    press(&mut visual, "enter");
+    assert!(focused_name(&mut visual).starts_with("Reason"));
+}
+
+#[gpui_kit::test]
+fn the_hidden_replies_of_a_post_are_reached(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = messages_of(cx, Selection::Channel(POSTS.into()), 500.);
+    take_lost_keyboard_as_the_main_window(&mut visual);
+    go_down_to(&mut visual, "Release 42 rollout");
+    press(&mut visual, "enter");
+    assert!(focused_name(&mut visual).starts_with("10 replies from"));
+    press(&mut visual, "tab");
+    assert_eq!(focused_name(&mut visual), "Reply in thread");
+    press(&mut visual, "tab");
+    press_key(&mut visual, "enter");
+    collect(&mut visual, None);
+    // The whole thread has the page now, and its message box the keyboard.
+    assert_eq!(focused_name(&mut visual), "Type a message");
+    assert!(nodes(&mut visual, "Button", "Reply in thread").is_empty());
+}
+
+#[gpui_kit::test]
+fn the_line_below_a_message_opens_its_thread(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    for selection in [
+        Selection::Chat(THREAD_CHAT.into()),
+        Selection::Channel("demo-channel-1-2".into()),
+    ] {
+        let (mut visual, _) = messages_of(cx, selection, 700.);
+        take_lost_keyboard_as_the_main_window(&mut visual);
+        for _ in 0..40 {
+            press(&mut visual, "enter");
+            let found = controls(&mut visual);
+            if found.iter().any(|name| name.contains("Last reply")) {
+                break;
+            }
+            press(&mut visual, "escape");
+            press(&mut visual, "up");
+        }
+        for _ in 0..30 {
+            if focused_name(&mut visual).contains("Last reply") {
+                break;
+            }
+            press(&mut visual, "tab");
+        }
+        assert!(focused_name(&mut visual).contains("Last reply"));
+        press_key(&mut visual, "enter");
+        collect(&mut visual, None);
+        assert_eq!(focused_name(&mut visual), "Reply in thread");
+    }
+}
+
+/// The page and the thread beside it draw the same field of the card. The Tab key must not go round
+/// between the two forever.
+#[gpui_kit::test]
+fn an_open_thread_does_not_disturb_the_tab_key_in_the_chat(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = messages_of(cx, Selection::Chat(THREAD_CHAT.into()), 900.);
+    receive_card(
+        &mut visual,
+        &app,
+        (THREAD_CHAT, "u2"),
+        json!({"type": "AdaptiveCard", "body": [{"type": "Input.Text", "id": "reason", "label": "Reason"}]}),
+    );
+    enter(&mut visual, "PM, I'll check with IT.");
+    press(&mut visual, "tab");
+    assert!(focused_name(&mut visual).contains("Last reply"));
+    press_key(&mut visual, "enter");
+    collect(&mut visual, None);
+    assert_eq!(nodes(&mut visual, "TextInput", "Reason").len(), 2);
+
+    visual.simulate_click(point(px(410.), px(400.)), Modifiers::default());
+    press(&mut visual, "down");
+    go_down_to(&mut visual, "Who is taking the review?");
+    press(&mut visual, "enter");
+    let found = controls(&mut visual);
+    assert!(
+        found.len() == 1 && found[0].starts_with("Replying to"),
+        "{found:?}"
+    );
+    press(&mut visual, "shift-tab");
+    assert_eq!(focused_name(&mut visual), found[0]);
+}
+
+#[gpui_kit::test]
+fn the_emoji_picker_of_the_message_menu_is_reached(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut visual = release_chat(cx, 700.);
+    visual.simulate_keystrokes("menu");
+    collect(&mut visual, None);
+    press(&mut visual, "tab");
+    assert_eq!(focused_name(&mut visual), "Choose an emoji");
 }
 
 #[gpui_kit::test]

@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::message_keys::{InsideKeys, Part, below_with_keys};
 use super::message_row::{AVATAR_GAP, AVATAR_SIZE, is_right_aligned, render_message_row};
 use super::post_card::{PostActions, pinned_marker};
 use super::spoken::{replied_label, thread_label};
@@ -56,20 +57,23 @@ pub fn render_thread_post(
         Some(_) => (None, open_thread),
         None => (open_thread, None),
     };
+    let inside = root.keys.inside.clone();
     // Under the name of the author, like Teams, so it belongs to this reply and not to the post above.
-    root.under_author = with_key_stops(root.keys.is_inside(), || {
+    root.under_author = with_key_stops(inside.is_some(), || {
         let replied = post.replied_in.as_ref()?;
         Some(replied_in(replied, replied_open).into_any_element())
     });
     let message = render_message_row(&post.root, index, root, app, cx);
     let footer = (summary.reply_count > 0).then(|| {
-        footer(
-            summary,
-            &post.root.key,
-            footer_open,
-            right_aligned,
-            &app.read(cx).directory,
-        )
+        below_with_keys(inside, Part::Thread, || {
+            footer(
+                summary,
+                &post.root.key,
+                footer_open,
+                right_aligned,
+                &app.read(cx).directory,
+            )
+        })
     });
     div()
         .w_full()
@@ -88,6 +92,7 @@ pub fn render_thread_post(
 pub fn with_thread_footer(
     row: AnyElement,
     message: &MessageRow,
+    inside: Option<InsideKeys>,
     thread: &ThreadSummary,
     open: super::post_card::PostAction,
     compact: bool,
@@ -97,13 +102,9 @@ pub fn with_thread_footer(
     div()
         .w_full()
         .child(row)
-        .child(footer(
-            thread,
-            &message.key,
-            Some(open),
-            right_aligned,
-            directory,
-        ))
+        .child(below_with_keys(inside, Part::Thread, || {
+            footer(thread, &message.key, Some(open), right_aligned, directory)
+        }))
         .into_any_element()
 }
 

@@ -15,7 +15,7 @@ use super::email_post::{email_avatar, original_button, recipients_line};
 use super::jump_highlight::{jump_news, jump_tint};
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{add_reaction_pill, message_toolbar};
-use super::message_keys::content_with_keys;
+use super::message_keys::{Part, below_with_keys, content_with_keys};
 use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
     mention_mark, on_right_click, reminder_mark, row_id, subject_heading,
@@ -515,12 +515,10 @@ fn draw_message_block(
         })
 }
 
-fn replies_link(label: String, post_key: &str, open: Option<PostAction>) -> Stateful<Div> {
-    div()
+fn replies_link(label: String, post_key: &str, open: Option<PostAction>) -> Div {
+    let link = div()
         .id(ElementId::Name(format!("post-replies-{post_key}").into()))
-        .pl(px(CARD_PADDING + REPLY_AVATAR + REPLY_AVATAR_GAP))
-        .pr(px(CARD_PADDING))
-        .pb(px(8.))
+        .min_w_0()
         .text_size(theme::text_label())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::accent_text())
@@ -530,7 +528,13 @@ fn replies_link(label: String, post_key: &str, open: Option<PostAction>) -> Stat
                 .button_named(label.clone())
                 .on_press(move |_, window, cx| open(window, cx))
         })
-        .child(label)
+        .child(label);
+    // The ring of the keyboard goes round the words, not round the whole line.
+    h_flex()
+        .pl(px(CARD_PADDING + REPLY_AVATAR + REPLY_AVATAR_GAP))
+        .pr(px(CARD_PADDING))
+        .pb(px(8.))
+        .child(link)
 }
 
 fn locked_footer(text: String) -> Div {
@@ -731,6 +735,7 @@ pub fn render_post(
         message_bounds,
         fold,
     } = actions;
+    let inside = root.keys.inside.clone();
     let mut card = v_flex()
         .debug_selector(|| POST_CARD_TAG.into())
         .relative()
@@ -750,7 +755,9 @@ pub fn render_post(
             .child(record_message_bounds(&message_bounds, &post.root.key)),
         );
     if let Some(label) = post.hidden_replies_label() {
-        card = card.child(replies_link(label, &post.root.key, open_thread));
+        card = card.child(below_with_keys(inside.clone(), Part::HiddenReplies, || {
+            replies_link(label, &post.root.key, open_thread)
+        }));
     }
     let has_footer = open_reply.is_some() || reply_editor.is_some() || reply_lock.is_some();
     let reply_count = post.replies.len();
@@ -771,9 +778,21 @@ pub fn render_post(
             .when(closes_card, |block| block.rounded_b(px(CARD_RADIUS))),
         );
     }
-    card = card.children(match reply_lock {
-        Some(text) => Some(locked_footer(text)),
-        None => reply_footer(&post.root.key, open_reply, reply_editor, directory),
+    card = card.child(match reply_lock {
+        Some(text) => locked_footer(text).into_any_element(),
+        // The box for a reply is no part of the post: the Tab key leaves it like any other box.
+        None => below_with_keys(
+            inside.filter(|_| reply_editor.is_none()),
+            Part::Thread,
+            || {
+                div().children(reply_footer(
+                    &post.root.key,
+                    open_reply,
+                    reply_editor,
+                    directory,
+                ))
+            },
+        ),
     });
     if post.is_new {
         card = card.child(new_post_stripe()).child(new_post_badge());
