@@ -252,9 +252,10 @@ struct MessageRows {
     end: Option<MessageRow>,
 }
 
-/// A message can have several files, so its id alone isn't enough.
+/// The id of the message and the name of the file, which also stay when an edit takes away
+/// another file of the message. Files with the same name are counted.
 fn keyed_message_rows(rows: &[MessageRow], source: &[SharedItem]) -> KeyedRows {
-    let mut files_of = HashMap::<&str, usize>::new();
+    let mut namesakes = HashMap::<(&str, &str), usize>::new();
     let items = rows
         .iter()
         .enumerate()
@@ -266,10 +267,11 @@ fn keyed_message_rows(rows: &[MessageRow], source: &[SharedItem]) -> KeyedRows {
             _ => None,
         });
     let keyed = items.map(|place| {
-        let message_id = source[place.source].message_id.as_str();
-        let nth = files_of.entry(message_id).or_default();
+        let item = &source[place.source];
+        let (message_id, name) = (item.message_id.as_str(), item.name());
+        let nth = namesakes.entry((message_id, name)).or_default();
         *nth += 1;
-        (format!("{message_id}/{nth}").into(), place)
+        (format!("{message_id}/{nth}/{name}").into(), place)
     });
     Rc::new(keyed.collect())
 }
@@ -2927,6 +2929,27 @@ mod tests {
             offset,
             end: None,
         }
+    }
+
+    #[test]
+    fn a_file_keeps_its_key_when_another_one_of_its_message_goes() {
+        use crate::channel_files::{SharedContent, SharedItem};
+        let created_at = chrono::Utc::now();
+        let link = |url: &str| SharedItem {
+            content: SharedContent::Link(url.into()),
+            author: "Priya Nair".into(),
+            post_label: String::new(),
+            message_id: "message".into(),
+            created_at,
+        };
+        let keys = |urls: &[&str]| -> Vec<gpui_kit::SharedString> {
+            let rows = message_rows(urls.iter().map(|url| link(url)).collect());
+            rows.keyed.iter().map(|(key, _)| key.clone()).collect()
+        };
+        let all = keys(&["a", "b", "c", "c"]);
+        let distinct = all.iter().collect::<std::collections::HashSet<_>>();
+        assert_eq!(distinct.len(), 4);
+        assert_eq!(keys(&["b", "c", "c"]), all[1..]);
     }
 
     #[test]
