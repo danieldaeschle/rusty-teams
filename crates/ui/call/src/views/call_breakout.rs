@@ -407,8 +407,14 @@ impl BreakoutPanel {
             let cancelled = || Err(tr("calendar.dialog.request_cancelled"));
             let rooms = answer.await.unwrap_or_else(|_| cancelled());
             this.update(cx, |this, cx| {
+                let mut outdated = false;
                 if let Some(planned) = this.planned.as_mut() {
                     planned.board.settle(rooms);
+                    outdated = planned.board.outdated;
+                }
+                // The meeting ended while this was on its way, so the load it asked for was refused.
+                if outdated {
+                    this.request(RoomsRequest::Load, cx);
                 }
                 cx.notify();
             })
@@ -1373,7 +1379,71 @@ impl Render for BreakoutPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::{automatic_label, limit_label, people_per_room, room_names};
+    use std::sync::Arc;
+
+    use calling::MeetingTarget;
+    use gpui_kit::{
+        AppContext as _, Context, IntoElement, Render, Task, TestAppContext, Window, div,
+    };
+    use store::Store;
+
+    use super::{
+        BreakoutBoard, BreakoutPanel, CalendarEvent, PlannedRooms, RoomsRequest, automatic_label,
+        limit_label, people_per_room, room_names,
+    };
+    use crate::app_state::{AppState, Mode};
+
+    #[gpui_kit::test]
+    fn the_rooms_are_read_again_when_the_meeting_ends_during_a_request(cx: &mut TestAppContext) {
+        struct Page;
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mode = Mode {
+            demo: true,
+            ..Default::default()
+        };
+        let app = cx.new(|_| AppState::new(store, mode));
+        let (_, cx) = cx.add_window_view(|_, _| Page);
+        let panel = cx.update(|window, cx| {
+            cx.new(|cx| {
+                let mut panel = BreakoutPanel::new(app, window, cx);
+                panel.planned = Some(PlannedRooms {
+                    event: CalendarEvent::default(),
+                    target: MeetingTarget {
+                        thread_id: "19:meeting_x@thread.v2".into(),
+                        message_id: None,
+                        tenant_id: String::new(),
+                        organizer_id: String::new(),
+                        meeting_data: None,
+                    },
+                    board: BreakoutBoard::default(),
+                    invited: None,
+                    invited_failed: false,
+                    invited_loading: false,
+                    ran: true,
+                    focus: cx.focus_handle(),
+                    _watch: Task::ready(()),
+                    _focus_lost: cx.on_focus_lost(window, |_, _, _| {}),
+                });
+                panel.request(RoomsRequest::Load, cx);
+                panel.follow_meeting(cx);
+                panel
+            })
+        });
+        panel.read_with(cx, |panel, _| {
+            assert!(panel.planned.as_ref().unwrap().board.outdated);
+        });
+        cx.run_until_parked();
+        panel.read_with(cx, |panel, _| {
+            let board = &panel.planned.as_ref().unwrap().board;
+            assert!(board.loaded.is_some() && !board.outdated && board.running.is_none());
+        });
+    }
 
     #[test]
     fn the_automatic_choice_says_how_many_people_a_room_gets() {
