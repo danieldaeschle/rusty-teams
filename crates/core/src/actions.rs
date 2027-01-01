@@ -498,7 +498,7 @@ impl<R: Remote> SyncEngine<R> {
             return Err(Error::Unsupported("posting a root message to a chat"));
         };
         let sent = self
-            .send_post((team_id, channel_id), html, subject, mentions, extras)
+            .send_post((team_id, channel_id), html, subject, mentions, extras, None)
             .await?;
         self.cache_sent(channel_id, &sent.message, &sent.html, extras)
     }
@@ -1500,9 +1500,19 @@ impl<R: Remote> SyncEngine<R> {
         });
         extras.files.extend_from_slice(&added.files);
         let subject = edited_subject(subject, stored_subject);
-        self.remote
+        // Graph would change the post in this channel alone.
+        if mention_entries(&mentions).is_none()
+            && self.cross_post_id(conversation_id, message_id)?.is_some()
+        {
+            return Err(Error::Unsupported(
+                "editing in a team or tag mention in several channels",
+            ));
+        }
+        let failed = self
+            .remote
             .edit_message(&target, &html, &mentions, &extras, subject.as_deref())
             .await?;
+        self.keep_edit_outcome(conversation_id, message_id, failed)?;
         Ok(subject.as_deref() == Some(""))
     }
 
@@ -1557,7 +1567,11 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         self.write_soft_delete(conversation_id, message_id).await?;
         let _ = self.refresh_message(conversation_id, message_id).await;
-        // Teams can still serve the message right after the delete: it is gone all the same.
+        self.store_deleted(conversation_id, message_id)
+    }
+
+    /// Teams can still serve the message right after the delete: it is gone all the same.
+    pub(crate) fn store_deleted(&self, conversation_id: &str, message_id: &str) -> Result<()> {
         if let Some(record) = self
             .store
             .messages_by_id(conversation_id, &[message_id.to_owned()])?
@@ -1579,6 +1593,11 @@ impl<R: Remote> SyncEngine<R> {
     async fn write_soft_delete(&self, conversation_id: &str, message_id: &str) -> Result<()> {
         let target = self.message_target(conversation_id, message_id)?;
         let user_id = self.my_user_id().await?;
+        if let Some(id) = self.cross_post_id(conversation_id, message_id)? {
+            return (self.remote)
+                .delete_cross_post_in(&id, conversation_id, &user_id)
+                .await;
+        }
         self.remote.soft_delete_message(&user_id, &target).await
     }
 

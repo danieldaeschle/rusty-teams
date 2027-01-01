@@ -33,6 +33,7 @@ mod compose_drafts;
 mod confirmed_reads;
 mod copilot;
 mod copy_restriction;
+mod cross_post;
 mod custom_emoji_catalog;
 mod default_reactions;
 mod download;
@@ -171,6 +172,7 @@ pub use chatsvc::DeletedChannel;
 pub use chatsvc::ams::ClipUpload;
 pub use chatsvc::cards::apps_in_answer;
 pub use chatsvc::compose_copilot::{Adjustment as ComposeAdjustment, ComposeAction};
+pub use chatsvc::cross_posts::MAX_CHANNELS as MAX_CROSS_POST_CHANNELS;
 pub use chatsvc::message_extensions::{
     AppCommand, CommandKind, CommandParameter, CommandPlace, ExtensionAnswer, ExtensionCard,
     PAGE_SIZE, parse_answer as dialog_answer,
@@ -223,6 +225,7 @@ pub use compose_drafts::{
     scheduled_draft_record,
 };
 pub use copy_restriction::{copy_blocked, copy_blocked_conversations};
+pub use cross_post::{CROSS_POST_TYPE, CrossPostChange, CrossPostMark};
 pub use custom_emoji_catalog::{saved_custom_emoji, store_custom_emoji};
 pub use default_reactions::{
     DEFAULT_REACTION_SLOTS, TEAMS_DEFAULT_REACTIONS, default_reactions,

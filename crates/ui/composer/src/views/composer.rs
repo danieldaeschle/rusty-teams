@@ -28,6 +28,7 @@ mod attach_menu;
 pub mod clip_dialog;
 mod cloud_picker;
 mod code_language;
+mod cross_post;
 mod custom_emoji;
 pub mod delivery;
 mod drafts;
@@ -404,6 +405,9 @@ pub struct Composer {
     /// The new post is for the author and the moderators to answer.
     limit_replies: bool,
     reply_limit_menu: bool,
+    /// The further channels of the post. `None` while it is for this channel alone.
+    cross_post_channels: Option<Vec<String>>,
+    cross_post_menu: bool,
     plus_menu: bool,
     app_picker: Option<app_picker::AppPicker>,
     /// What apps made for the message.
@@ -591,6 +595,8 @@ impl Composer {
             cloud_picker: None,
             share_in_main: false,
             limit_replies: false,
+            cross_post_channels: None,
+            cross_post_menu: false,
             delivery_menu: false,
             reply_limit_menu: false,
             plus_menu: false,
@@ -1608,6 +1614,7 @@ impl Composer {
         self.plus_menu = false;
         self.delivery_menu = false;
         self.reply_limit_menu = false;
+        self.cross_post_menu = false;
     }
 
     fn restore_draft_before_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1746,6 +1753,7 @@ impl Composer {
             banner: self.announcement_banner(cx),
             share_in_main: self.shares_in_main(),
             limit_replies: self.limits_replies(cx),
+            cross_post_channels: self.cross_post_channels(cx),
             cards: self.app_cards().to_vec(),
         }
     }
@@ -2011,6 +2019,8 @@ impl Composer {
         if outgoing.edit.is_none() {
             self.share_in_main = outgoing.share_in_main;
             self.limit_replies = outgoing.limit_replies;
+            self.cross_post_channels =
+                Some(outgoing.cross_post_channels.clone()).filter(|channels| !channels.is_empty());
             self.app_cards = outgoing.cards.clone();
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);
             if !self.inline && (outgoing.subject.is_some() || outgoing.banner.is_some()) {

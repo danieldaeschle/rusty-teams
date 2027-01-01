@@ -16,12 +16,12 @@ use teams_core::substrate_search::{
 };
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
-    BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, CallEvent, CallPhase, CallType,
-    CardActionOutcome, ChatApp, Citation, EMAIL_DETAILS_TYPE, EmailDetails, FeedbackForm,
-    FolderSort, Gif, Language, LanguageSettings, LinkPreview, MentionCandidate, NOTES_CHAT_ID,
-    POLICY_MARK_TYPE, PersonCandidate, PersonSource, PinnedMessage, PolicyMark, PolicyRule,
-    REPLY_LIMIT_TYPE, SavedMessage, SuggestedReply, TaskDialog, TaskDialogKind, Translation,
-    TranslationBehavior, TranslationStatus,
+    BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, CROSS_POST_TYPE, CallEvent,
+    CallPhase, CallType, CardActionOutcome, ChatApp, Citation, CrossPostChange, CrossPostMark,
+    EMAIL_DETAILS_TYPE, EmailDetails, FeedbackForm, FolderSort, Gif, Language, LanguageSettings,
+    LinkPreview, MentionCandidate, NOTES_CHAT_ID, POLICY_MARK_TYPE, PersonCandidate, PersonSource,
+    PinnedMessage, PolicyMark, PolicyRule, REPLY_LIMIT_TYPE, SavedMessage, SuggestedReply,
+    TaskDialog, TaskDialogKind, Translation, TranslationBehavior, TranslationStatus,
 };
 
 use crate::app_state::{AppState, Selection};
@@ -231,6 +231,10 @@ const DEMO_HIDDEN_TEAM: &str = "demo-team-4";
 /// A channel of Product that is shared with Platform.
 const DEMO_SHARED_CHANNEL: &str = "demo-channel-shared";
 pub const LIMITED_POST: &str = "roadmap1";
+/// A post of the demo user in several channels that did not reach one of them.
+pub const CROSS_POST: &str = "crosspost1";
+/// Where it is.
+pub const CROSS_POST_CHANNELS: [&str; 2] = ["demo-channel-2-1", "demo-channel-1-1"];
 const DEMO_OWNED_CHANNELS: [&str; 4] = [
     "demo-channel-1-1",
     "demo-channel-1-2",
@@ -3517,6 +3521,7 @@ fn channel_messages() -> Vec<MessageRecord> {
     records.extend(code_post(channel, tobias));
     records.push(email_post(channel));
     records.push(limited_post(mara));
+    records.push(cross_post((DEMO_USER_ID, DEMO_USER_NAME)));
     records.extend(shared_channel_messages(channel, mara, tobias));
     records.push(with_subject(
         message(
@@ -3675,7 +3680,36 @@ fn threads_channel_messages() -> Vec<MessageRecord> {
     ]
 }
 
-/// A mail to the address of the channel.
+fn cross_post(me: (&str, &str)) -> MessageRecord {
+    let mark = CrossPostMark {
+        id: "demo-cross-post".into(),
+        change: CrossPostChange::Post,
+        failed_channels: vec!["demo-channel-2-2".into()],
+        can_retry: true,
+    };
+    let attachments = serde_json::json!([{
+        "content_type": CROSS_POST_TYPE,
+        "name": null,
+        "url": null,
+        "text": null,
+        "content": serde_json::json!(mark).to_string(),
+    }]);
+    let post = message(
+        "demo-channel-2-1",
+        CROSS_POST,
+        None,
+        me,
+        at(1, 9, 40),
+        "<p>The office is closed on Friday. Please plan your releases for Thursday.</p>",
+        "[]",
+        true,
+    );
+    with_attachments(
+        with_subject(post, "Office closed"),
+        &attachments.to_string(),
+    )
+}
+
 /// Only its author and the moderators answer it, and the demo user is neither.
 fn limited_post(author: (&str, &str)) -> MessageRecord {
     let limit = serde_json::json!([{

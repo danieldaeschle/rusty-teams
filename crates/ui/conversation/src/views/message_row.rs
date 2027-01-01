@@ -496,7 +496,8 @@ fn bubble(
             .border_1()
             .border_color(theme::border_strong())
             .py(px(6.))
-            .child(deleted_tombstone(row, extras.undo_delete));
+            .child(deleted_tombstone(row, extras.undo_delete))
+            .children(super::cross_post::cross_post_failure(row));
     }
     let failed = matches!(row.delivery, Delivery::Failed(_));
     let scheduled = matches!(row.delivery, Delivery::Scheduled(_));
@@ -539,6 +540,8 @@ fn bubble(
             .and_then(|notes| bot_notes_line(&row.key, notes)),
     );
     content = content.children(recipients_line(row));
+    content = content.children(super::cross_post::cross_post_line(row));
+    content = content.children(super::cross_post::cross_post_failure(row));
     content = content.children(importance_header(row.importance, extras.compact));
     content = content.children(
         row.banner
@@ -1669,6 +1672,7 @@ pub(super) fn empty_row() -> MessageRow {
         forwarded: false,
         bot_notes: None,
         policy_mark: None,
+        cross_post: None,
         replies_limited: false,
         email: None,
         translation: None,

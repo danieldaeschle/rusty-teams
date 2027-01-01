@@ -45,6 +45,7 @@ fn content_of(outgoing: &Outgoing) -> Option<ComposeContent> {
         || outgoing.subject.is_some()
         || outgoing.banner.is_some()
         || outgoing.limit_replies
+        || !outgoing.cross_post_channels.is_empty()
         || !outgoing.cards.is_empty()
     {
         return None;
@@ -134,6 +135,7 @@ pub fn text_draft(
         importance: Default::default(),
         share_in_main: false,
         limit_replies: false,
+        cross_post_channels: Vec::new(),
         cards: Vec::new(),
     };
     Some(DraftRecord {
@@ -154,6 +156,7 @@ pub fn draft_text(record: &DraftRecord) -> Option<(String, bool)> {
         || outgoing.subject.is_some()
         || outgoing.banner.is_some()
         || outgoing.limit_replies
+        || !outgoing.cross_post_channels.is_empty()
         || !outgoing.cards.is_empty();
     Some((outgoing.text(), has_more))
 }
@@ -174,6 +177,7 @@ fn outgoing_of(draft: &ComposeDraft) -> Option<Outgoing> {
         importance: record.importance,
         share_in_main: false,
         limit_replies: false,
+        cross_post_channels: Vec::new(),
         cards: Vec::new(),
     })
 }
@@ -216,6 +220,7 @@ fn equal(left: &Outgoing, right: &Outgoing) -> bool {
         && right.subject == left.subject
         && right.banner == left.banner
         && right.limit_replies == left.limit_replies
+        && right.cross_post_channels == left.cross_post_channels
         && right.cards == left.cards
 }
 

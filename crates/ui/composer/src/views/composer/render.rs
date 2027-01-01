@@ -1222,6 +1222,7 @@ impl Render for Composer {
                                 .size_full(),
                             )
                             .children(post_header)
+                            .children(self.render_cross_post_row(cx))
                             .children(format_bar)
                             .children(self.render_chat_subject(cx))
                             .children(self.render_importance_label(cx))

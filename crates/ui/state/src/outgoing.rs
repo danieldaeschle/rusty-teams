@@ -85,6 +85,8 @@ pub struct Outgoing {
     pub share_in_main: bool,
     /// Only the author and the moderators answer the post.
     pub limit_replies: bool,
+    /// A new post goes to these channels as well.
+    pub cross_post_channels: Vec<String>,
     /// What apps made for the message.
     pub cards: Vec<OutgoingCard>,
 }
@@ -144,6 +146,7 @@ impl Outgoing {
             banner: None,
             share_in_main: false,
             limit_replies: false,
+            cross_post_channels: Vec::new(),
             cards: Vec::new(),
         }
     }
@@ -225,6 +228,7 @@ impl Outgoing {
             cards: self.cards.clone(),
             share_in_main: self.share_in_main,
             limit_replies: self.limit_replies,
+            cross_post_channels: self.cross_post_channels.clone(),
             client_message_id: None,
         }
     }
@@ -270,6 +274,7 @@ mod tests {
             banner: None,
             share_in_main: false,
             limit_replies: false,
+            cross_post_channels: Vec::new(),
             cards: Vec::new(),
         }
     }

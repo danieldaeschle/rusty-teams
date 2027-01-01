@@ -114,13 +114,17 @@ fn is_fresh(at: DateTime<Utc>) -> bool {
     Utc::now() - at <= RESTORABLE_FOR
 }
 
-/// Teams never offers it for an urgent message.
+/// Teams never offers it for an urgent message or a post in several channels.
 fn undoable(store: &Store, conversation_id: &str, message_id: &str) -> bool {
     store
         .messages_by_id(conversation_id, &[message_id.to_owned()])
         .ok()
         .and_then(|mut found| found.remove(message_id))
-        .is_none_or(|record| record.importance != MessageImportance::Urgent)
+        .is_none_or(|record| {
+            let attachments = teams_core::attachments(&record);
+            record.importance != MessageImportance::Urgent
+                && teams_core::CrossPostMark::from_attachments(&attachments).is_none()
+        })
 }
 
 fn save(store: &Store, conversation_id: &str, message_id: &str, at: DateTime<Utc>) {

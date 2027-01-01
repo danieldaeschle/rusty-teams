@@ -82,6 +82,7 @@ pub fn scheduled_outgoing(draft: &ScheduledDraft) -> Outgoing {
         importance: Default::default(),
         share_in_main: false,
         limit_replies: false,
+        cross_post_channels: Vec::new(),
         cards: Vec::new(),
     }
 }

@@ -424,6 +424,7 @@ pub fn outgoing_for(
         importance: entry.proposal.importance,
         share_in_main: false,
         limit_replies: false,
+        cross_post_channels: Vec::new(),
         cards: Vec::new(),
     }
 }

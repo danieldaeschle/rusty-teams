@@ -84,6 +84,7 @@ impl Composer {
             self.render_schedule(cx),
             self.render_delivery_menu(cx),
             self.render_reply_limit_menu(cx),
+            self.render_cross_post_menu(cx),
             self.render_plus_menu(cx),
             self.render_attach_menu(cx),
             self.render_app_picker(cx),

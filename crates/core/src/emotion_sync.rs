@@ -6,6 +6,7 @@ use futures_util::stream::{self, StreamExt};
 use serde_json::{Map, Value, json};
 use store::MessageRecord;
 
+use crate::cross_post::{CROSS_POST_TYPE, CrossPostMark};
 use crate::email_details::{EMAIL_DETAILS_TYPE, EmailDetails};
 use crate::engine::{Conversation, SyncEngine};
 use crate::mapping::attachment_info;
@@ -71,6 +72,7 @@ impl<R: Remote> SyncEngine<R> {
             record.reactions_json = reactions_json(record, &answer.reactions);
             if is_channel && record.reply_to_id.is_none() {
                 let marks = post_marks(&answer.post_properties);
+                let marks = self.with_failed_channels(conversation_id, record, marks);
                 set_post_marks(record, marks);
             }
         }
@@ -108,6 +110,57 @@ impl<R: Remote> SyncEngine<R> {
         }
     }
 
+    /// The service does not say which channels a post did not reach.
+    fn with_failed_channels(
+        &self,
+        channel_id: &str,
+        record: &MessageRecord,
+        mut marks: Vec<AttachmentInfo>,
+    ) -> Vec<AttachmentInfo> {
+        let Some(mark) = CrossPostMark::from_attachments(&marks) else {
+            return marks;
+        };
+        let id = &record.message_id;
+        let stored = (self.store)
+            .messages_by_id(channel_id, std::slice::from_ref(id))
+            .unwrap_or_default();
+        let Some(known) = (stored.get(id)).map(attachments) else {
+            return marks;
+        };
+        let has_failed = CrossPostMark::from_attachments(&known)
+            .is_some_and(|known| known.id == mark.id && !known.failed_channels.is_empty());
+        if has_failed {
+            let is_cross_post = |attachment: &AttachmentInfo| {
+                attachment.content_type.as_deref() == Some(CROSS_POST_TYPE)
+            };
+            marks.retain(|mark| !is_cross_post(mark));
+            marks.extend(known.into_iter().filter(is_cross_post));
+        }
+        marks
+    }
+
+    /// The author can still delete a post elsewhere that is already gone here.
+    fn keep_failed_deletes(&self, channel_id: &str, records: &mut [MessageRecord]) {
+        let ids: Vec<String> = (records.iter())
+            .filter(|record| record.deleted && record.reply_to_id.is_none())
+            .map(|record| record.message_id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let stored = (self.store.messages_by_id(channel_id, &ids)).unwrap_or_default();
+        for record in records.iter_mut().filter(|record| record.deleted) {
+            let Some(known) = stored.get(&record.message_id).map(attachments) else {
+                continue;
+            };
+            if CrossPostMark::from_attachments(&known).is_some_and(|mark| mark.is_left_somewhere())
+            {
+                let marks = known.into_iter().filter(is_post_mark);
+                set_post_marks(record, marks.collect());
+            }
+        }
+    }
+
     /// A post the chat service did not answer for keeps what is stored about it.
     fn keep_post_marks(
         &self,
@@ -115,6 +168,7 @@ impl<R: Remote> SyncEngine<R> {
         records: &mut [MessageRecord],
         answers: &HashMap<String, MessageEmotions>,
     ) {
+        self.keep_failed_deletes(channel_id, records);
         let unanswered = |record: &MessageRecord| {
             is_live_post(record) && !answers.contains_key(&record.message_id)
         };
@@ -142,7 +196,7 @@ fn is_live_post(record: &MessageRecord) -> bool {
 fn is_post_mark(attachment: &AttachmentInfo) -> bool {
     matches!(
         attachment.content_type.as_deref(),
-        Some(EMAIL_DETAILS_TYPE | REPLY_LIMIT_TYPE)
+        Some(EMAIL_DETAILS_TYPE | REPLY_LIMIT_TYPE | CROSS_POST_TYPE)
     )
 }
 
@@ -151,6 +205,7 @@ fn post_marks(properties: &Map<String, Value>) -> Vec<AttachmentInfo> {
     let email = EmailDetails::of_native(&native).map(|email| email.attachment());
     (email.into_iter())
         .chain(crate::reply_limit::attachment_of_native(&native))
+        .chain(CrossPostMark::of_native(&native).map(|mark| mark.attachment()))
         .filter_map(|mark| serde_json::from_value(mark).ok())
         .map(|mark| attachment_info(&mark))
         .collect()

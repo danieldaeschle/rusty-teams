@@ -75,6 +75,8 @@ struct Payload {
     #[serde(default)]
     limit_replies: bool,
     #[serde(default)]
+    cross_post_channels: Vec<String>,
+    #[serde(default)]
     cards: Vec<OutgoingCard>,
 }
 
@@ -151,6 +153,7 @@ pub fn encode_payload(outgoing: &Outgoing) -> Option<String> {
         banner: outgoing.banner.as_ref().map(AnnouncementBanner::content),
         share_in_main: outgoing.share_in_main,
         limit_replies: outgoing.limit_replies,
+        cross_post_channels: outgoing.cross_post_channels.clone(),
         cards: outgoing.cards.clone(),
     })
     .ok()
@@ -193,6 +196,7 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         banner,
         share_in_main,
         limit_replies,
+        cross_post_channels,
         cards,
     } = serde_json::from_str(payload).ok()?;
     let mut inline = images.iter();
@@ -233,6 +237,7 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         banner: banner.as_deref().and_then(AnnouncementBanner::parse),
         share_in_main,
         limit_replies,
+        cross_post_channels,
         cards,
     })
 }
@@ -301,6 +306,7 @@ mod tests {
             }),
             share_in_main: false,
             limit_replies: true,
+            cross_post_channels: vec!["19:other@thread.tacv2".into()],
             cards: Vec::new(),
         }
     }
@@ -322,6 +328,7 @@ mod tests {
         assert!(restored.draft.to_html().contains("<b>"));
         assert_eq!(restored.subject, original.subject);
         assert!(restored.limit_replies);
+        assert_eq!(restored.cross_post_channels, ["19:other@thread.tacv2"]);
         assert_eq!(restored.mentions, original.mentions);
         assert_eq!(restored.replies, original.replies);
         assert_eq!(restored.images, original.images);

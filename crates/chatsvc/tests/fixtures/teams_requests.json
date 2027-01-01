@@ -250,7 +250,113 @@
         "callAccessibilitySettings": "<string>"
       }
     },
-    "add an emoji for the organization": {
+    "post in several channels": {
+   "source": "Teams web, worker chunks `inner~4` `createCrossPost` and `inner~2` `sendMessageInConv`",
+   "service": "chat list service",
+   "method": "POST",
+   "path": "teams/users/me/crossposts",
+   "body": {
+    "message": {
+     "id": "-1",
+     "type": "Message",
+     "conversationid": "19:channel@thread.tacv2",
+     "conversationLink": "blah/19:channel@thread.tacv2",
+     "from": "8:orgid:00000000-0000-0000-0000-0000000000aa",
+     "fromUserId": "8:orgid:00000000-0000-0000-0000-0000000000aa",
+     "composetime": "<string>",
+     "originalarrivaltime": "<string>",
+     "content": "<string>",
+     "messagetype": "RichText/Html",
+     "contenttype": "text",
+     "imdisplayname": "Ada Example",
+     "clientmessageid": "1234567890",
+     "callId": "",
+     "state": 0,
+     "version": "0",
+     "amsreferences": "<array>",
+     "properties": {
+      "subject": "News"
+     }
+    },
+    "parentChannelId": "19:channel@thread.tacv2",
+    "channelIds": [
+     "19:other@thread.tacv2"
+    ],
+    "amsStorageLocations": {}
+   }
+  },
+  "channels of a cross-post": {
+   "source": "Teams web, worker chunk `inner~4`: `getCrossPostChannels`",
+   "service": "chat list service",
+   "method": "GET",
+   "path": "teams/users/me/crossposts/cross-1",
+   "body": null
+  },
+  "edit a cross-post": {
+   "source": "Teams web, worker chunk `inner~4`: `editCrossPost`",
+   "service": "chat list service",
+   "method": "PUT",
+   "path": "teams/users/me/crossposts/cross-1",
+   "body": {
+    "message": {
+     "id": "1767225600000",
+     "type": "Message",
+     "conversationid": "19:channel@thread.tacv2",
+     "conversationLink": "blah/19:channel@thread.tacv2",
+     "from": "8:orgid:00000000-0000-0000-0000-0000000000aa",
+     "fromUserId": "8:orgid:00000000-0000-0000-0000-0000000000aa",
+     "composetime": "<string>",
+     "originalarrivaltime": "<string>",
+     "content": "<string>",
+     "messagetype": "RichText/Html",
+     "contenttype": "text",
+     "imdisplayname": "Ada Example",
+     "clientmessageid": "1234567890",
+     "callId": "",
+     "state": 0,
+     "version": "0",
+     "amsreferences": [
+      "0-weu-d1-a"
+     ],
+     "properties": {
+      "crossPostId": "cross-1",
+      "subject": "News",
+      "edittime": "<string>"
+     }
+    },
+    "originatingChannelId": "19:channel@thread.tacv2",
+    "channelIds": [
+     "<string>"
+    ],
+    "messageId": "1767225600000",
+    "amsStorageLocations": {
+     "0-weu-d1-a": 0
+    },
+    "isAmsResourcesUpdated": true
+   }
+  },
+  "retry a cross-post": {
+   "source": "Teams web, worker chunk `inner~4`: `retryCrossPost`",
+   "service": "chat list service",
+   "method": "POST",
+   "path": "teams/users/me/crossposts/cross-1",
+   "body": null
+  },
+  "delete a cross-post": {
+   "source": "Teams web, worker chunk `inner~4`: `deleteCrossPostAll`",
+   "service": "chat list service",
+   "method": "DELETE",
+   "path": "teams/users/me/crossposts/cross-1",
+   "body": null
+  },
+  "delete a cross-post in one channel": {
+   "source": "Teams web, worker chunk `inner~4`: `deleteCrossPostSingle`",
+   "service": "chat list service",
+   "method": "DELETE",
+   "path": "teams/users/me/crossposts/cross-1/channels/19:channel@thread.tacv2?senderObjectId=00000000-0000-0000-0000-0000000000aa",
+   "body": null
+  },
+  "add an emoji for the organization": {
       "source": "Teams web, worker chunk `inner~4`: `createMetadata` after the picture went to AMS with the permission `*:tid:{tenant}`",
       "service": "chat list service",
       "method": "POST",

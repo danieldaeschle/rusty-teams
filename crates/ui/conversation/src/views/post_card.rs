@@ -112,7 +112,9 @@ fn message_content(
 ) -> Div {
     let mut content = v_flex().gap(px(6.));
     if row.deleted {
-        return content.child(deleted_tombstone(row, actions.undo_delete.clone()));
+        return content
+            .child(deleted_tombstone(row, actions.undo_delete.clone()))
+            .children(super::cross_post::cross_post_failure(row));
     }
     if row.forwarded {
         content = content.child(forwarded_header());
@@ -221,6 +223,7 @@ fn message_header(
                 .child(row.time.clone()),
         )
         .when(row.edited, |line| line.child(edited_marker()))
+        .children(super::cross_post::cross_post_mark(row))
         .when(pinned, |line| line.child(pinned_marker()))
         .when(saved, |line| {
             line.child(icon(IconName::Bookmark, 12., theme::accent_text()))
@@ -362,6 +365,7 @@ fn message_block(
         .children(original)
         .children(translation)
         .children(note)
+        .children(super::cross_post::cross_post_failure(row))
         .children(agent_run.map(|run| run_chip(&run, theme::surface_raised())))
         .children(reaction_proposal.map(|pill| reaction_pill(pill, &row.key)));
     let avatar = opens_profile(

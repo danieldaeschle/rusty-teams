@@ -12,6 +12,7 @@ use crate::adaptive_card::card_content_text;
 use crate::announcement::ANNOUNCEMENT_BANNER_TYPE;
 use crate::bot_notes::BOT_NOTES_TYPE;
 use crate::call_event::CallEvent;
+use crate::cross_post::CROSS_POST_TYPE;
 use crate::email_details::EMAIL_DETAILS_TYPE;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
 use crate::links::EMPTY_LINKS;
@@ -344,6 +345,7 @@ pub(crate) fn attachment_info(attachment: &Attachment) -> AttachmentInfo {
                             | BOT_NOTES_TYPE
                             | POLICY_MARK_TYPE
                             | EMAIL_DETAILS_TYPE
+                            | CROSS_POST_TYPE
                     )
                 )
         }),

@@ -144,6 +144,19 @@ pub async fn deliver(
         .iter()
         .map(|reply| reply.message_id.as_str())
         .collect();
+    let others = &outgoing.cross_post_channels;
+    if !others.is_empty() {
+        let files: Vec<_> = (outgoing.files.iter())
+            .filter_map(|file| file.uploaded.clone())
+            .collect();
+        // As in Teams, the post goes out all the same.
+        if let Err(error) = engine
+            .share_with_teams(conversation_id, others, &files)
+            .await
+        {
+            log::warn!("files not shared with the other teams of a post: {error}");
+        }
+    }
     let record = match (target, quoted.is_empty()) {
         (_, false) => {
             engine
@@ -202,7 +215,10 @@ pub async fn deliver(
                 .await
         }
     }?;
-    if let Some(preview) = outgoing.link_preview.clone() {
+    // A post for several channels took its preview along.
+    let preview =
+        (outgoing.link_preview.clone()).filter(|_| outgoing.cross_post_channels.is_empty());
+    if let Some(preview) = preview {
         let (engine, conversation_id, message_id) = (
             engine.clone(),
             record.conversation_id,
@@ -1392,6 +1408,7 @@ mod tests {
             banner: None,
             share_in_main: false,
             limit_replies: false,
+            cross_post_channels: Vec::new(),
             cards: Vec::new(),
         }
     }

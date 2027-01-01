@@ -52,81 +52,106 @@ impl Composer {
         }
         let forced = self.channel_limits_replies(cx);
         let limited = forced || self.limit_replies;
-        let option =
-            |limit: bool, cx: &mut Context<Self>| {
-                let label = tr(match limit {
-                    false => "composer.plus.everyone_replies",
-                    true => "composer.plus.moderators_reply",
-                });
-                let tag = REPLY_LIMIT_TAGS[usize::from(limit)];
-                let selected = limited == limit;
-                h_flex()
-                    .id(tag)
-                    .role(Role::MenuItemRadio)
-                    .aria_label(label.clone())
-                    .aria_toggled(selected.into())
-                    .aria_disabled(forced)
-                    .debug_selector(move || tag.into())
-                    .w_full()
-                    .min_h(MENU_ITEM_HEIGHT)
-                    .px(MENU_ITEM_PADDING_X)
-                    .gap(MENU_ICON_LABEL_GAP)
-                    .items_center()
-                    .rounded(px(6.))
-                    .child(
-                        div()
-                            .size(MENU_ICON_SLOT)
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .children(selected.then(|| {
-                                symbol("done", f32::from(OPTION_CHECK_SIZE), theme::text())
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(theme::text_label())
-                            .text_color(theme::text())
-                            .child(label),
-                    )
-                    .when(forced, |row| row.opacity(DISABLED_OPACITY))
-                    .when(!forced, |row| {
-                        row.cursor_pointer()
-                            .hover(|row| row.bg(theme::popup_hover()))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.choose_reply_limit(limit, window, cx)
-                            }))
-                    })
-            };
+        let option = |limit: bool, cx: &mut Context<Self>| {
+            let label = tr(match limit {
+                false => "composer.plus.everyone_replies",
+                true => "composer.plus.moderators_reply",
+            });
+            let choose = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.choose_reply_limit(limit, window, cx)
+            });
+            option_row(
+                REPLY_LIMIT_TAGS[usize::from(limit)],
+                label,
+                limited == limit,
+                !forced,
+                choose,
+            )
+        };
         let options = [option(false, cx), option(true, cx)];
-        Some(
-            v_flex()
-                .id(REPLY_LIMIT_MENU_TAG)
-                .debug_selector(|| REPLY_LIMIT_MENU_TAG.into())
-                .map(|menu| self.beside_the_box(menu))
-                .w(px(MENU_WIDTH))
-                .max_w(relative(1.))
-                .p(MENU_LIST_PADDING)
-                .gap(MENU_ITEM_GAP)
-                .rounded(px(10.))
-                .flyout_surface()
-                .occlude()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.reply_limit_menu = false;
-                    cx.notify();
-                }))
-                .child(
-                    read_heading("reply-limit-heading", tr("composer.plus.who_can_reply"))
-                        .px(MENU_ITEM_PADDING_X)
-                        .py(px(6.))
-                        .text_size(theme::text_small())
-                        .text_color(theme::text_muted()),
-                )
-                .children(options)
-                .into_any_element(),
-        )
+        let close = cx.listener(|this, _: &MouseDownEvent, _, cx| {
+            this.reply_limit_menu = false;
+            cx.notify();
+        });
+        let heading = tr("composer.plus.who_can_reply");
+        Some(self.option_menu(REPLY_LIMIT_MENU_TAG, heading, options, close))
     }
+
+    /// The choices of one setting of a post, beside the box.
+    pub(super) fn option_menu(
+        &self,
+        tag: &'static str,
+        heading: String,
+        options: [Stateful<Div>; 2],
+        close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        v_flex()
+            .id(tag)
+            .debug_selector(move || tag.into())
+            .map(|menu| self.beside_the_box(menu))
+            .w(px(MENU_WIDTH))
+            .max_w(relative(1.))
+            .p(MENU_LIST_PADDING)
+            .gap(MENU_ITEM_GAP)
+            .rounded(px(10.))
+            .flyout_surface()
+            .occlude()
+            .on_mouse_down_out(close)
+            .child(
+                read_heading("composer-option-heading", heading)
+                    .px(MENU_ITEM_PADDING_X)
+                    .py(px(6.))
+                    .text_size(theme::text_small())
+                    .text_color(theme::text_muted()),
+            )
+            .children(options)
+            .into_any_element()
+    }
+}
+
+pub(super) fn option_row(
+    tag: &'static str,
+    label: String,
+    selected: bool,
+    enabled: bool,
+    choose: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    h_flex()
+        .id(tag)
+        .role(Role::MenuItemRadio)
+        .aria_label(label.clone())
+        .aria_toggled(selected.into())
+        .aria_disabled(!enabled)
+        .debug_selector(move || tag.into())
+        .w_full()
+        .min_h(MENU_ITEM_HEIGHT)
+        .px(MENU_ITEM_PADDING_X)
+        .gap(MENU_ICON_LABEL_GAP)
+        .items_center()
+        .rounded(px(6.))
+        .child(
+            div()
+                .size(MENU_ICON_SLOT)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .children(
+                    selected.then(|| symbol("done", f32::from(OPTION_CHECK_SIZE), theme::text())),
+                ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(theme::text_label())
+                .text_color(theme::text())
+                .child(label),
+        )
+        .when(!enabled, |row| row.opacity(DISABLED_OPACITY))
+        .when(enabled, |row| {
+            row.cursor_pointer()
+                .hover(|row| row.bg(theme::popup_hover()))
+                .on_click(choose)
+        })
 }

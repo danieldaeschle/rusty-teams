@@ -173,6 +173,45 @@ impl<T: MessageTransport> Messages<T> {
         html: &str,
         changes: &EditChanges<'_>,
     ) -> Result<()> {
+        let edited = self.edited(conversation, message_id, html, changes).await?;
+        self.write_edited(conversation, message_id, &edited).await
+    }
+
+    pub async fn write_edited(
+        &self,
+        conversation: &ConversationRef,
+        message_id: &str,
+        edited: &EditedMessage,
+    ) -> Result<()> {
+        let url = self.message_url(conversation, message_id);
+        self.put_again(&url, &edited.body).await
+    }
+
+    /// The message as an edit that changes nothing.
+    pub async fn unchanged(
+        &self,
+        conversation: &ConversationRef,
+        message_id: &str,
+    ) -> Result<EditedMessage> {
+        let url = self.message_url(conversation, message_id);
+        let current = self.current(&url).await?;
+        let html = current["content"].as_str().unwrap_or_default();
+        let body = edit_body(
+            message_id,
+            html,
+            kept_properties(&current["properties"], html),
+        );
+        Ok(EditedMessage { current, body })
+    }
+
+    /// The message as it is and as it becomes, with nothing written yet.
+    pub async fn edited(
+        &self,
+        conversation: &ConversationRef,
+        message_id: &str,
+        html: &str,
+        changes: &EditChanges<'_>,
+    ) -> Result<EditedMessage> {
         let url = self.message_url(conversation, message_id);
         let current = self.current(&url).await?;
         let html = &with_forwards(html, &current);
@@ -202,7 +241,7 @@ impl<T: MessageTransport> Messages<T> {
             listed.extend_from_slice(changes.new_files);
             *files = json!(Value::Array(listed).to_string());
         }
-        self.put_again(&url, &body).await
+        Ok(EditedMessage { current, body })
     }
 
     /// `cards` is the JSON text of the cards array; Teams web reads each card's `content` as an object.
@@ -427,6 +466,19 @@ impl<T: MessageTransport> Messages<T> {
         self.transport
             .send(Request::with_body(Method::Put, url, body.clone()))
             .await
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct EditedMessage {
+    pub(crate) current: Value,
+    pub(crate) body: Value,
+}
+
+impl EditedMessage {
+    /// Set for a post that is in several channels.
+    pub fn cross_post_id(&self) -> Option<String> {
+        crate::json_id::id_text(&self.current["properties"]["crossPostId"])
     }
 }
 

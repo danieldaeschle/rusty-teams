@@ -30,16 +30,18 @@ pub enum PlusAction {
     DeliveryOptions,
     ScheduleMeeting,
     WhoCanReply,
+    SeveralChannels,
     Apps,
 }
 
 impl PlusAction {
-    pub const ALL: [PlusAction; 6] = [
+    pub const ALL: [PlusAction; 7] = [
         PlusAction::RecordClip,
         PlusAction::ScheduleMessage,
         PlusAction::DeliveryOptions,
         PlusAction::ScheduleMeeting,
         PlusAction::WhoCanReply,
+        PlusAction::SeveralChannels,
         PlusAction::Apps,
     ];
 
@@ -50,6 +52,7 @@ impl PlusAction {
             PlusAction::DeliveryOptions => delivery_button_title(),
             PlusAction::ScheduleMeeting => tr("composer.plus.schedule_meeting"),
             PlusAction::WhoCanReply => tr("composer.plus.who_can_reply"),
+            PlusAction::SeveralChannels => tr("cross_post.several_channels"),
             PlusAction::Apps => tr("composer.apps.title"),
         }
     }
@@ -61,6 +64,7 @@ impl PlusAction {
             PlusAction::DeliveryOptions => "composer-plus/delivery-options",
             PlusAction::ScheduleMeeting => "composer-plus/schedule-meeting",
             PlusAction::WhoCanReply => "composer-plus/who-can-reply",
+            PlusAction::SeveralChannels => "composer-plus/several-channels",
             PlusAction::Apps => "composer-plus/apps",
         }
     }
@@ -72,6 +76,7 @@ impl PlusAction {
             PlusAction::DeliveryOptions => "priority_high",
             PlusAction::ScheduleMeeting => "calendar_add_on",
             PlusAction::WhoCanReply => "reply",
+            PlusAction::SeveralChannels => "campaign",
             PlusAction::Apps => "grid_view",
         }
     }
@@ -122,6 +127,7 @@ impl Composer {
                     this.plus_menu = !(this.plus_menu || this.menus_at_press.plus);
                     this.delivery_menu = false;
                     this.reply_limit_menu = false;
+                    this.cross_post_menu = false;
                     cx.notify();
                 })),
         )
@@ -135,12 +141,14 @@ impl Composer {
         let offers_clip = self.offers_clip(cx);
         let offers_apps = self.offers_apps(cx);
         let offers_reply_limit = self.offers_reply_limit(cx);
+        let offers_cross_post = self.offers_cross_post(cx);
         let rows = PlusAction::ALL
             .into_iter()
             .filter(|action| !editing || matches!(action, PlusAction::DeliveryOptions))
             .filter(|action| *action != PlusAction::RecordClip || offers_clip)
             .filter(|action| *action != PlusAction::Apps || offers_apps)
             .filter(|action| *action != PlusAction::WhoCanReply || offers_reply_limit)
+            .filter(|action| *action != PlusAction::SeveralChannels || offers_cross_post)
             .map(|action| self.render_plus_item(action, cx))
             .collect::<Vec<_>>();
         Some(
@@ -205,6 +213,7 @@ impl Composer {
             PlusAction::ScheduleMessage => self.open_schedule_picker(cx),
             PlusAction::DeliveryOptions => self.delivery_menu = true,
             PlusAction::WhoCanReply => self.reply_limit_menu = true,
+            PlusAction::SeveralChannels => self.cross_post_menu = true,
             PlusAction::Apps => self.open_app_picker(window, cx),
             PlusAction::ScheduleMeeting => {
                 let invitees = self

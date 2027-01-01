@@ -4,6 +4,7 @@ use std::sync::atomic::AtomicBool;
 use chatsvc::ams::ClipUpload;
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
+use chatsvc::cross_posts::{CrossPost, CrossPosts, FailedChannels, NewCrossPost};
 use chatsvc::message_extensions::ExtensionAnswer;
 use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTagSettings, TeamTags};
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
@@ -172,6 +173,35 @@ pub trait Remote {
         display_name: &str,
         properties: &serde_json::Value,
     ) -> Result<String>;
+    async fn create_cross_post(&self, _post: &NewCrossPost<'_>) -> Result<CrossPost> {
+        Err(Error::Unsupported("posting in several channels"))
+    }
+    async fn cross_post_channels(&self, _id: &str) -> Result<Vec<String>> {
+        Err(Error::Unsupported("posting in several channels"))
+    }
+    async fn retry_cross_post(&self, _id: &str) -> Result<FailedChannels> {
+        Err(Error::Unsupported("posting in several channels"))
+    }
+    /// Writes the post as it is now into all of its channels once more.
+    async fn repeat_cross_post_edit(
+        &self,
+        _id: &str,
+        _channel_id: &str,
+        _message_id: &str,
+    ) -> Result<FailedChannels> {
+        Err(Error::Unsupported("posting in several channels"))
+    }
+    async fn delete_cross_post(&self, _id: &str) -> Result<FailedChannels> {
+        Err(Error::Unsupported("posting in several channels"))
+    }
+    async fn delete_cross_post_in(
+        &self,
+        _id: &str,
+        _channel_id: &str,
+        _user_id: &str,
+    ) -> Result<()> {
+        Err(Error::Unsupported("posting in several channels"))
+    }
     /// The id of the chat message that was posted with `client_message_id`.
     async fn find_posted(
         &self,
@@ -259,7 +289,7 @@ pub trait Remote {
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
         subject: Option<&str>,
-    ) -> Result<()>;
+    ) -> Result<FailedChannels>;
     /// What the sender may do about a message that a rule stopped; `None` is nothing.
     async fn policy_case(&self, _target: &MessageTarget) -> Result<Option<PolicyCase>> {
         Err(Error::Unsupported("the rule of a message"))
@@ -1396,6 +1426,44 @@ impl Remote for Graph {
             .await?)
     }
 
+    async fn create_cross_post(&self, post: &NewCrossPost<'_>) -> Result<CrossPost> {
+        Ok(CrossPosts::new(self.session()).create(post).await?)
+    }
+
+    async fn cross_post_channels(&self, id: &str) -> Result<Vec<String>> {
+        Ok(CrossPosts::new(self.session()).channels(id).await?)
+    }
+
+    async fn retry_cross_post(&self, id: &str) -> Result<FailedChannels> {
+        Ok(CrossPosts::new(self.session()).retry(id).await?)
+    }
+
+    async fn repeat_cross_post_edit(
+        &self,
+        id: &str,
+        channel_id: &str,
+        message_id: &str,
+    ) -> Result<FailedChannels> {
+        let post = ConversationRef::channel_root(channel_id);
+        let messages = Messages::new(self.session());
+        let edited = messages.unchanged(&post, message_id).await?;
+        let posts = CrossPosts::new(self.session());
+        let channels = posts.channels(id).await?;
+        Ok(posts.edit(id, channel_id, &channels, &edited).await?)
+    }
+
+    async fn delete_cross_post(&self, id: &str) -> Result<FailedChannels> {
+        Ok(CrossPosts::new(self.session())
+            .delete_everywhere(id)
+            .await?)
+    }
+
+    async fn delete_cross_post_in(&self, id: &str, channel_id: &str, user_id: &str) -> Result<()> {
+        Ok(CrossPosts::new(self.session())
+            .delete_in(id, channel_id, user_id)
+            .await?)
+    }
+
     async fn find_posted(
         &self,
         conversation_id: &str,
@@ -1594,16 +1662,15 @@ impl Remote for Graph {
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
         subject: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<FailedChannels> {
         match chatsvc_conversation(target) {
             Some(conversation) => {
                 let Some(entries) = crate::teams_quote::mention_entries(mentions) else {
                     if matches!(conversation, ConversationRef::Chat { .. }) {
                         return Err(Error::Unsupported("editing in a team or tag mention"));
                     }
-                    return Ok(
-                        Graph::edit_message(self, target, html, mentions, extras, subject).await?,
-                    );
+                    Graph::edit_message(self, target, html, mentions, extras, subject).await?;
+                    return Ok(FailedChannels::default());
                 };
                 let converted;
                 let html = if entries.is_empty() {
@@ -1621,8 +1688,9 @@ impl Remote for Graph {
                 );
                 content.push_str(&extras.files_html());
                 let new_files = crate::chat_send::files_property(extras.new_files());
-                Ok(Messages::new(self.session())
-                    .edit_message_with(
+                let messages = Messages::new(self.session());
+                let edited = messages
+                    .edited(
                         &conversation,
                         target.message_id(),
                         &content,
@@ -1637,9 +1705,23 @@ impl Remote for Graph {
                             new_files: new_files.as_array().map_or(&[], |files| files.as_slice()),
                         },
                     )
-                    .await?)
+                    .await?;
+                if let Some(id) = edited.cross_post_id() {
+                    let posts = CrossPosts::new(self.session());
+                    let channels = posts.channels(&id).await?;
+                    return Ok(posts
+                        .edit(&id, &conversation.conversation_id(), &channels, &edited)
+                        .await?);
+                }
+                messages
+                    .write_edited(&conversation, target.message_id(), &edited)
+                    .await?;
+                Ok(FailedChannels::default())
             }
-            None => Ok(Graph::edit_message(self, target, html, mentions, extras, subject).await?),
+            None => {
+                Graph::edit_message(self, target, html, mentions, extras, subject).await?;
+                Ok(FailedChannels::default())
+            }
         }
     }
 

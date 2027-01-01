@@ -1127,6 +1127,7 @@ impl ConversationView {
             importance: record.importance,
             share_in_main: false,
             limit_replies: false,
+            cross_post_channels: Vec::new(),
             cards: Vec::new(),
         };
         self.show_main_composer(cx);
@@ -1169,6 +1170,7 @@ impl ConversationView {
             importance: Default::default(),
             share_in_main: false,
             limit_replies: false,
+            cross_post_channels: Vec::new(),
             cards: Vec::new(),
         })
     }
@@ -1292,6 +1294,9 @@ impl ConversationView {
         let mentions = outgoing.mentions.clone();
         let edited_conversation = conversation_id.clone();
         let agent_edit = proposal_id.is_some();
+        let uploads: Vec<_> = (outgoing.files.iter())
+            .filter_map(|file| file.uploaded.clone())
+            .collect();
         let receiver = runtime::spawn(async move {
             if let Some(engine) = engine {
                 if agent_edit {
@@ -1305,6 +1310,13 @@ impl ConversationView {
                         )
                         .await
                         .map_err(|error| short_error(&error));
+                }
+                // As for a new post, a file that stays closed to others does not stop the edit.
+                if let Err(error) = engine
+                    .share_edited_files(&conversation_id, &edit.message_id, &uploads)
+                    .await
+                {
+                    log::warn!("new files not shared with the other teams of a post: {error}");
                 }
                 engine
                     .edit_post_with(

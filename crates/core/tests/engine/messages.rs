@@ -623,6 +623,7 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
         links_json: None,
         share_in_main: false,
         limit_replies: false,
+        cross_post_channels: Vec::new(),
         client_message_id: None,
     };
 

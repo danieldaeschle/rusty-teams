@@ -19,6 +19,7 @@ pub mod compose_copilot;
 pub mod conversations;
 pub mod copilot;
 mod copy_restriction;
+pub mod cross_posts;
 pub mod custom_emojis;
 pub mod drafts;
 pub mod emotions;
@@ -164,7 +165,7 @@ pub use members::{
 };
 pub use message_reminders::{MessageReminder, ReminderChange};
 pub use messages::{
-    ConversationRef, EditChanges, Messages, client_message_id, new_client_message_id,
+    ConversationRef, EditChanges, EditedMessage, Messages, client_message_id, new_client_message_id,
 };
 pub use messaging_policy::{MessagingPolicy, StorylinePolicy};
 pub use pins::{

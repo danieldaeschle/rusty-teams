@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use chatsvc::cards::{CardActions, CardTransport, apps_in_answer};
+use chatsvc::cross_posts::{CrossPosts, NewCrossPost};
 use chatsvc::custom_emojis::{CustomEmojis, EmojiCreation};
 use chatsvc::followed_people::FollowedPeople;
 use chatsvc::message_extensions::{CommandCaller, CommandPlace};
@@ -310,6 +311,87 @@ async fn an_emoji_is_added_and_deleted_as_teams_does() {
     emojis.delete(key).await.unwrap();
     check("delete an emoji of the organization", &recorder.write());
     assert!(emojis.delete("like").await.is_err());
+}
+
+#[tokio::test]
+async fn one_post_goes_to_several_channels() {
+    let recorder = Recorder::answering(json!({
+        "crossPostId": "cross-1",
+        "parentMessageId": "1767225600000",
+        "failedChannelIds": {"19:other@thread.tacv2": 429},
+    }));
+    let posts = CrossPosts::with_transport(&recorder);
+    let created = posts
+        .create(&NewCrossPost {
+            client_message_id: "1234567890",
+            channel_id: CHANNEL,
+            other_channels: &["19:other@thread.tacv2".to_owned()],
+            html: "<p>Hello</p>",
+            author: &format!("8:orgid:{PERSON}"),
+            display_name: "Ada Example",
+            properties: &json!({"subject": "News"}),
+        })
+        .await
+        .unwrap();
+    check("post in several channels", &recorder.only());
+    assert_eq!(created.id, "cross-1");
+    assert_eq!(created.message_id, "1767225600000");
+    assert_eq!(created.failed.channel_ids, ["19:other@thread.tacv2"]);
+    assert!(created.failed.can_retry);
+
+    let recorder = Recorder::answering(json!({"successfulChannelIds": [CHANNEL]}));
+    let posts = CrossPosts::with_transport(&recorder);
+    assert_eq!(posts.channels("cross-1").await.unwrap(), [CHANNEL]);
+    check("channels of a cross-post", &recorder.only());
+}
+
+#[tokio::test]
+async fn a_post_in_several_channels_is_changed_as_teams_does() {
+    let picture = "https://eu-api.asm.skype.com/v1/objects/0-weu-d1-a/views/imgo";
+    let recorder = Recorder::answering(json!({
+        "id": "1767225600000",
+        "from": format!("https://example.com/v1/users/ME/contacts/8:orgid:{PERSON}"),
+        "imdisplayname": "Ada Example",
+        "clientmessageid": "1234567890",
+        "composetime": "2026-01-01T00:00:00.000Z",
+        "originalarrivaltime": "2026-01-01T00:00:00.000Z",
+        "properties": {"crossPostId": "cross-1", "subject": "News"},
+    }));
+    let html = format!("<p>Changed <img src=\"{picture}\"></p>");
+    let edited = Messages::with_transport(&recorder, "emea")
+        .edited(
+            &ConversationRef::channel_root(CHANNEL),
+            "1767225600000",
+            &html,
+            &EditChanges::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited.cross_post_id().as_deref(), Some("cross-1"));
+
+    let channels = [CHANNEL.to_owned(), "19:other@thread.tacv2".to_owned()];
+    let recorder = Recorder::answering(json!({}));
+    let posts = CrossPosts::with_transport(&recorder);
+    let failed = (posts.edit("cross-1", CHANNEL, &channels, &edited))
+        .await
+        .unwrap();
+    assert!(failed.channel_ids.is_empty());
+    check("edit a cross-post", &recorder.only());
+
+    let recorder = Recorder::answering(json!({}));
+    let posts = CrossPosts::with_transport(&recorder);
+    posts.retry("cross-1").await.unwrap();
+    check("retry a cross-post", &recorder.only());
+
+    let recorder = Recorder::answering(json!({}));
+    let posts = CrossPosts::with_transport(&recorder);
+    posts.delete_everywhere("cross-1").await.unwrap();
+    check("delete a cross-post", &recorder.only());
+
+    let recorder = Recorder::answering(json!({}));
+    let posts = CrossPosts::with_transport(&recorder);
+    posts.delete_in("cross-1", CHANNEL, PERSON).await.unwrap();
+    check("delete a cross-post in one channel", &recorder.only());
 }
 
 #[tokio::test]

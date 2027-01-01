@@ -142,6 +142,9 @@ Token audiences (not requests): `crates/session/src/scope.rs` - `ic3.teams.offic
 | `/teams/users/me/conversationFolders/{folderId}?...` | PUT, DELETE | `crates/chatsvc/src/pins/folders.rs` | rename, expand, sort, delete folder | W | no |
 | `/teams/users/me/pinnedChannels` | GET, POST, DELETE | `crates/chatsvc/src/pins/channels.rs` | pinned channels | R/W | no |
 | `/teams/users/me?isPrefetch=false&enableMembershipSummary=true` | GET | `crates/chatsvc/src/pins/teams.rs` | team and tab layout, sidebar order | R | partly - `/me/joinedTeams` + channels + tabs; no sidebar order |
+| `/teams/users/me/crossposts` | POST | `crates/chatsvc/src/cross_posts.rs` | a new post in several channels | W | no |
+| `/teams/users/me/crossposts/{id}` | GET, PUT, POST, DELETE | `crates/chatsvc/src/cross_posts.rs` | the channels of such a post, changing it, sending it again where it failed, deleting it everywhere | R/W | no |
+| `/teams/users/me/crossposts/{id}/channels/{channel}?senderObjectId={user}` | DELETE | `crates/chatsvc/src/cross_posts.rs` | deleting it in one channel | W | no |
 | `/chats/{id}/pinbar` | GET, POST, PATCH, DELETE | `crates/chatsvc/src/pins/pinbar.rs` | pinned messages with folders, tabs (add, rename, remove) | R/W | partly - `/chats/{id}/pinnedMessages` (flat, no folders) |
 | `/chats/{id}/messages/languages/{language}` | POST | `crates/chatsvc/src/translate.rs` | chat message translation | R | no |
 | `/teams/{team}/channels/{channel}/{root}/messages/languages/{language}` | POST | `crates/chatsvc/src/translate.rs` | channel message translation | R | no |

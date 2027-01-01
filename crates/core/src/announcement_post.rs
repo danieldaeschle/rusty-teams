@@ -51,17 +51,25 @@ impl<R: Remote> SyncEngine<R> {
             }
             _ => None,
         };
+        let cards = banner.teams_cards(image.as_ref());
         let ChatsvcSent {
             message: mut sent,
             html,
         } = self
-            .send_post((team_id, channel_id), html, subject, mentions, extras)
+            .send_post(
+                (team_id, channel_id),
+                html,
+                subject,
+                mentions,
+                extras,
+                Some((&banner.title, &cards)),
+            )
             .await?;
-        let cards = banner.teams_cards(image.as_ref());
         let target = ConversationRef::ChannelRoot {
             channel_id: channel_id.to_owned(),
         };
-        let attached = self.set_cards_with_retry(&target, &sent.id, &cards).await;
+        let attached = !extras.cross_post_channels.is_empty()
+            || self.set_cards_with_retry(&target, &sent.id, &cards).await;
         if attached {
             let shown = match &image {
                 Some(image) => AnnouncementBanner {

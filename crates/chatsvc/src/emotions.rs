@@ -23,7 +23,7 @@ pub struct MessageEmotions {
     pub post_properties: Map<String, Value>,
 }
 
-const POST_PROPERTIES: [&str; 2] = ["replyPermission", "emaildetails"];
+const POST_PROPERTIES: [&str; 3] = ["replyPermission", "emaildetails", "crossPostId"];
 
 fn post_properties(message: &Value) -> Map<String, Value> {
     (POST_PROPERTIES.iter())

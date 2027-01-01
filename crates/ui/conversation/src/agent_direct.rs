@@ -656,6 +656,7 @@ fn send_batch(
                 importance: Default::default(),
                 share_in_main: false,
                 limit_replies: false,
+                cross_post_channels: Vec::new(),
                 cards: Vec::new(),
             };
             let msg_delivery = Delivery {
@@ -965,6 +966,7 @@ fn direct_edit(
         importance: Default::default(),
         share_in_main: false,
         limit_replies: false,
+        cross_post_channels: Vec::new(),
         cards: Vec::new(),
     }
     .html();

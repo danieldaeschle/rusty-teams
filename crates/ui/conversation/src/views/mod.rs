@@ -10,6 +10,7 @@ pub mod chat_members;
 pub mod chat_pop_out;
 pub mod chat_tab_dialog;
 pub mod conversation;
+pub mod cross_post;
 pub mod customize_reactions;
 pub mod email_post;
 pub mod find_panel;

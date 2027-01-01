@@ -174,6 +174,7 @@ fn extras_carry_image_bytes_with_their_mime_type_and_the_file_references() {
         importance: Default::default(),
         share_in_main: false,
         limit_replies: false,
+        cross_post_channels: Vec::new(),
         cards: Vec::new(),
     };
     let extras = outgoing.extras();
@@ -223,6 +224,7 @@ fn outgoing_with(
         importance: Default::default(),
         share_in_main: false,
         limit_replies: false,
+        cross_post_channels: Vec::new(),
         cards: Vec::new(),
     }
 }
@@ -6313,6 +6315,7 @@ two https://c.d"
                     importance: Default::default(),
                     share_in_main: false,
                     limit_replies: false,
+                    cross_post_channels: Vec::new(),
                     cards: Vec::new(),
                 };
                 composer.set_text("half reply", window, cx);
@@ -6487,6 +6490,7 @@ two https://c.d"
                     importance: Default::default(),
                     share_in_main: false,
                     limit_replies: false,
+                    cross_post_channels: Vec::new(),
                     cards: Vec::new(),
                 };
                 composer.begin_edit(draft, window, cx);
@@ -6542,6 +6546,7 @@ two https://c.d"
                     importance: Default::default(),
                     share_in_main: false,
                     limit_replies: false,
+                    cross_post_channels: Vec::new(),
                     cards: Vec::new(),
                 };
                 composer.begin_edit(draft, window, cx);
@@ -7307,6 +7312,7 @@ two https://c.d"
                     importance: Default::default(),
                     share_in_main: false,
                     limit_replies: false,
+                    cross_post_channels: Vec::new(),
                     cards: Vec::new(),
                 };
                 composer.begin_edit(draft, window, cx);
@@ -8121,6 +8127,7 @@ two https://c.d"
             importance: Default::default(),
             share_in_main: false,
             limit_replies: false,
+            cross_post_channels: Vec::new(),
             cards: Vec::new(),
         };
         let item = gpui_kit::ClipboardItem::new_string("pasted".to_owned());

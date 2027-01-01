@@ -164,6 +164,7 @@ pub(crate) struct Fake {
     pub(crate) mentions_sent: Mutex<Vec<Vec<OutgoingMention>>>,
     pub(crate) extras_sent: Mutex<Vec<MessageExtras>>,
     pub(crate) subjects_sent: Mutex<Vec<Option<String>>>,
+    pub cross_post_failures: Mutex<chatsvc::cross_posts::FailedChannels>,
     pub(crate) chatsvc_posts: Mutex<Vec<(String, String, String, serde_json::Value)>>,
     pub(crate) folder_requests: Mutex<usize>,
     pub(crate) directory_users: Mutex<Vec<User>>,
@@ -886,6 +887,65 @@ impl Remote for Handle {
         Ok(known.then(|| "77".to_owned()))
     }
 
+    async fn retry_cross_post(&self, id: &str) -> Result<chatsvc::cross_posts::FailedChannels> {
+        self.record(format!("retry cross post {id}"));
+        Ok(self.cross_post_failures.lock().unwrap().clone())
+    }
+
+    async fn repeat_cross_post_edit(
+        &self,
+        id: &str,
+        _channel_id: &str,
+        message_id: &str,
+    ) -> Result<chatsvc::cross_posts::FailedChannels> {
+        self.record(format!("repeat edit {id} {message_id}"));
+        Ok(self.cross_post_failures.lock().unwrap().clone())
+    }
+
+    async fn cross_post_channels(&self, _id: &str) -> Result<Vec<String>> {
+        Ok(vec![
+            "19:general@thread.tacv2".into(),
+            "19:other@thread.tacv2".into(),
+        ])
+    }
+
+    async fn delete_cross_post(&self, id: &str) -> Result<chatsvc::cross_posts::FailedChannels> {
+        self.record(format!("delete cross post {id}"));
+        Ok(self.cross_post_failures.lock().unwrap().clone())
+    }
+
+    async fn delete_cross_post_in(&self, id: &str, channel_id: &str, user_id: &str) -> Result<()> {
+        self.record(format!(
+            "delete cross post {id} in {channel_id} of {user_id}"
+        ));
+        Ok(())
+    }
+
+    async fn create_cross_post(
+        &self,
+        post: &chatsvc::cross_posts::NewCrossPost<'_>,
+    ) -> Result<chatsvc::cross_posts::CrossPost> {
+        self.record(format!(
+            "cross post {} and {}",
+            post.channel_id,
+            post.other_channels.join(" ")
+        ));
+        self.chatsvc_posts.lock().unwrap().push((
+            post.channel_id.to_owned(),
+            post.html.to_owned(),
+            post.display_name.to_owned(),
+            post.properties.clone(),
+        ));
+        Ok(chatsvc::cross_posts::CrossPost {
+            id: "cross-1".to_owned(),
+            message_id: "1727203440000".to_owned(),
+            failed: chatsvc::cross_posts::FailedChannels {
+                channel_ids: post.other_channels[1..].to_vec(),
+                can_retry: true,
+            },
+        })
+    }
+
     async fn post_chatsvc_message(
         &self,
         _client_message_id: Option<&str>,
@@ -1177,7 +1237,7 @@ impl Remote for Handle {
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
         subject: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<chatsvc::cross_posts::FailedChannels> {
         self.record(format!("edit {} {html}", describe(target)));
         self.subjects_sent
             .lock()
@@ -1185,7 +1245,7 @@ impl Remote for Handle {
             .push(subject.map(str::to_owned));
         self.mentions_sent.lock().unwrap().push(mentions.to_vec());
         self.extras_sent.lock().unwrap().push(extras.clone());
-        Ok(())
+        Ok(self.cross_post_failures.lock().unwrap().clone())
     }
 
     async fn cloud_file_reference(&self, _file: &graph::CloudFile) -> Result<UploadedFile> {

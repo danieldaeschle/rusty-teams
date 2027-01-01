@@ -72,6 +72,8 @@ impl Composer {
         self.importance = MessageImportance::Normal;
         self.share_in_main = false;
         self.limit_replies = false;
+        self.cross_post_channels = None;
+        self.cross_post_menu = false;
         self.delivery_menu = false;
         self.reply_limit_menu = false;
     }

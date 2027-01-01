@@ -40,6 +40,7 @@ pub use channel_details::{
 };
 pub mod chat_header_actions;
 mod copilot;
+mod cross_post_delete;
 mod deletes;
 mod detached;
 mod feed;
@@ -2473,8 +2474,8 @@ impl ConversationView {
             edit: (own && message.voice_notes.is_empty())
                 .then(|| action(|this, key, window, cx| this.begin_edit(key, window, cx))),
             delete: own.then(|| {
-                action(|this, key, _, cx| {
-                    this.delete(key, None, cx);
+                action(|this, key, window, cx| {
+                    this.ask_to_delete(key, window, cx);
                 })
             }),
             mark_unread: (in_chat && !own)
@@ -6233,6 +6234,67 @@ mod tests {
         });
         cx.run_until_parked();
         (handle.into(), view)
+    }
+
+    #[gpui_kit::test]
+    fn a_post_in_several_channels_says_what_failed_and_asks_before_it_goes(
+        cx: &mut TestAppContext,
+    ) {
+        use super::cross_post_delete::{CROSS_POST_DELETE_ALL_TAG, CROSS_POST_DELETE_TAG};
+        use crate::views::cross_post::{
+            CROSS_POST_CANCEL_TAG, CROSS_POST_FAILURE_TAG, CROSS_POST_MARK_TAG,
+            CROSS_POST_RETRY_TAG,
+        };
+        cx.update(|cx| cx.set_reduce_motion(true));
+        cx.executor().allow_parking();
+        let (handle, view, store) = channel_view(cx, "demo-channel-2-1");
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        for tag in [
+            CROSS_POST_MARK_TAG,
+            CROSS_POST_FAILURE_TAG,
+            CROSS_POST_RETRY_TAG,
+            CROSS_POST_CANCEL_TAG,
+        ] {
+            assert!(visual.debug_bounds(tag).is_some(), "{tag}");
+        }
+        let post = crate::demo::CROSS_POST;
+        visual
+            .update(|window, cx| view.update(cx, |view, cx| view.ask_to_delete(post, window, cx)));
+        visual.run_until_parked();
+        let deleted = || {
+            let found = store.messages_by_id("demo-channel-2-1", &[post.to_owned()]);
+            found.unwrap()[post].deleted
+        };
+        assert!(!deleted(), "the dialog asks first");
+        assert!(visual.debug_bounds(CROSS_POST_DELETE_ALL_TAG).is_some());
+        let delete = visual.debug_bounds(CROSS_POST_DELETE_TAG).unwrap().center();
+        visual.simulate_click(delete, gpui_kit::Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(CROSS_POST_DELETE_TAG).is_none());
+        assert!(deleted());
+    }
+
+    #[gpui_kit::test]
+    fn a_threads_channel_also_says_which_channels_a_post_did_not_reach(cx: &mut TestAppContext) {
+        use crate::views::cross_post::{CROSS_POST_FAILURE_TAG, CROSS_POST_MARK_TAG};
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        crate::demo::seed(&store);
+        let post = crate::demo::CROSS_POST.to_owned();
+        let mut found = store
+            .messages_by_id("demo-channel-2-1", std::slice::from_ref(&post))
+            .unwrap();
+        let record = store::MessageRecord {
+            conversation_id: THREADS_CHANNEL.into(),
+            created_at: chrono::Utc::now(),
+            ..found.remove(&post).unwrap()
+        };
+        store.upsert_messages(&[record]).unwrap();
+        let (handle, _view) = channel_view_in(cx, &store, THREADS_CHANNEL);
+        let mut visual = gpui_kit::VisualTestContext::from_window(handle, cx);
+        assert!(visual.debug_bounds(CROSS_POST_MARK_TAG).is_some());
+        assert!(visual.debug_bounds(CROSS_POST_FAILURE_TAG).is_some());
     }
 
     #[gpui_kit::test]

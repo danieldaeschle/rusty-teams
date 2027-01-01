@@ -484,6 +484,7 @@ async fn send_with_extras_hands_images_and_files_to_the_remote() {
         links_json: None,
         share_in_main: false,
         limit_replies: false,
+        cross_post_channels: Vec::new(),
         client_message_id: None,
     };
 
@@ -525,6 +526,7 @@ async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {
         links_json: None,
         share_in_main: false,
         limit_replies: false,
+        cross_post_channels: Vec::new(),
         client_message_id: None,
     };
     let mut events = engine.subscribe();
@@ -570,6 +572,7 @@ async fn engines_on_one_picture_folder_see_each_others_downloads() {
         links_json: None,
         share_in_main: false,
         limit_replies: false,
+        cross_post_channels: Vec::new(),
         client_message_id: None,
     };
 

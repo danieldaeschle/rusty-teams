@@ -1,11 +1,13 @@
 use chatsvc::ConversationRef;
 use chatsvc::ams::AmsImage;
+use chatsvc::cross_posts::NewCrossPost;
 use chatsvc::message_extensions::card_mark;
 use chrono::{DateTime, Utc};
 use graph::{FileReference, HostedImage, MessageExtras, OutgoingCard, OutgoingMention};
 use serde_json::{Value, json};
 
 use crate::actions::outgoing;
+use crate::cross_post::CrossPostMark;
 use crate::emoticon_tags::CUSTOM_ITEMTYPE;
 use crate::engine::{Conversation, SyncEngine};
 use crate::error::{Error, Result};
@@ -54,12 +56,22 @@ impl<R: Remote> SyncEngine<R> {
         extras: &MessageExtras,
         quotes: &[TeamsQuote],
     ) -> Result<ChatsvcSent> {
-        self.send_with_subject(conversation, root_id, html, None, mentions, extras, quotes)
-            .await
+        self.send_with_subject(
+            conversation,
+            root_id,
+            html,
+            None,
+            mentions,
+            extras,
+            quotes,
+            None,
+        )
+        .await
     }
 
-    /// A post of a channel. Graph takes it, unless the author limits the replies: only Teams' own
-    /// service knows that.
+    /// A post of a channel. Graph takes it, unless the author limits the replies or adds more
+    /// channels: only Teams' own services know that. `banner` only counts in a post for several
+    /// channels; elsewhere it is added to the finished post.
     pub(crate) async fn send_post(
         &self,
         (team_id, channel_id): (&str, &str),
@@ -67,11 +79,12 @@ impl<R: Remote> SyncEngine<R> {
         subject: Option<&str>,
         mentions: &[MentionInput],
         extras: &MessageExtras,
+        banner: Option<(&str, &str)>,
     ) -> Result<ChatsvcSent> {
         let conversation = Conversation::Channel {
             team_id: team_id.to_owned(),
         };
-        if !extras.limit_replies {
+        if !extras.limit_replies && extras.cross_post_channels.is_empty() {
             let (html, mentions) = outgoing(&conversation, html, mentions)?;
             let message = self
                 .remote
@@ -88,6 +101,7 @@ impl<R: Remote> SyncEngine<R> {
             &mentions,
             extras,
             &[],
+            banner,
         )
         .await
     }
@@ -102,6 +116,7 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
         quotes: &[TeamsQuote],
+        banner: Option<(&str, &str)>,
     ) -> Result<ChatsvcSent> {
         let mut properties = message_properties(
             quotes,
@@ -131,16 +146,41 @@ impl<R: Remote> SyncEngine<R> {
         let quote_html: String = quotes.iter().map(|quote| quote.html.as_str()).collect();
         let mut content = format!("{quote_html}{}", chatsvc_mention_html(&body, mentions));
         put_cards(&mut content, &mut properties, &extras.cards);
-        let message_id = self
-            .remote
-            .post_chatsvc_message(
+        let (message_id, cross_post) = if extras.cross_post_channels.is_empty() {
+            let posted = self.remote.post_chatsvc_message(
                 extras.client_message_id.as_deref(),
                 conversation,
                 &content,
                 &me.display_name,
                 &properties,
+            );
+            (posted.await?, None)
+        } else {
+            // It reaches the other channels as it is now, so nothing can follow in a second request.
+            if let Some((title, cards)) = banner {
+                properties["title"] = json!(title);
+                properties["cards"] = json!(cards);
+            }
+            if let Some(links) = &extras.links_json {
+                properties["links"] = json!(links);
+            }
+            let client_message_id =
+                (extras.client_message_id.clone()).unwrap_or_else(chatsvc::new_client_message_id);
+            let post = NewCrossPost {
+                client_message_id: &client_message_id,
+                channel_id: &conversation_id,
+                other_channels: &extras.cross_post_channels,
+                html: &content,
+                author: &format!("8:orgid:{}", me.user_id),
+                display_name: &me.display_name,
+                properties: &properties,
+            };
+            let posted = self.remote.create_cross_post(&post).await?;
+            (
+                posted.message_id.clone(),
+                Some(CrossPostMark::from(posted).attachment()),
             )
-            .await?;
+        };
         let created_at = message_id
             .parse::<i64>()
             .ok()
@@ -159,6 +199,7 @@ impl<R: Remote> SyncEngine<R> {
                 })
             })
             .chain(extras.cards.iter().map(OutgoingCard::attachment))
+            .chain(cross_post)
             .collect();
         let message = serde_json::from_value(json!({
             "id": message_id,

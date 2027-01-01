@@ -102,6 +102,8 @@ impl Composer {
             Some(tr("composer.schedule.blocked_new_chat"))
         } else if self.writes_in_chat_thread(cx) {
             Some(tr("composer.schedule.blocked_chat_thread"))
+        } else if !outgoing.cross_post_channels.is_empty() {
+            Some(tr("cross_post.not_scheduled"))
         } else if self.editing.is_some() {
             Some(tr("composer.schedule.blocked_editing"))
         } else if self.tray.blocks_send() {

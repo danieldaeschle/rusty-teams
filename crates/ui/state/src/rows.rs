@@ -9,11 +9,11 @@ use gpui_kit::Image;
 use store::{MessageImportance, MessageRecord};
 use teams_core::roster_event::{RosterEvent, roster_event};
 use teams_core::{
-    AdaptiveCard, AnnouncementBanner, BotNotes, CallEvent, CallPhase, Draft, EmailDetails,
-    FileCard, ForwardHeader, ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput,
-    PolicyMark, ReactionInfo, Span, VoiceNote, adaptive_cards_from_attachments, attachments,
-    call_event, card_texts, files, files_from_attachments, forwarded_texts, forwards, images,
-    is_forwarded, jumbo_emoji, link_preview_with_attachments, linked_message_spans_with,
+    AdaptiveCard, AnnouncementBanner, BotNotes, CallEvent, CallPhase, CrossPostMark, Draft,
+    EmailDetails, FileCard, ForwardHeader, ForwardInfo, ImageRef, JumboEmoji, LinkPreview,
+    MentionInput, PolicyMark, ReactionInfo, Span, VoiceNote, adaptive_cards_from_attachments,
+    attachments, call_event, card_texts, files, files_from_attachments, forwarded_texts, forwards,
+    images, is_forwarded, jumbo_emoji, link_preview_with_attachments, linked_message_spans_with,
     meeting_link_in_html, message_spans, quotes, reactions, readable_text, rename_quoted_senders,
     translated_spans, voice_notes,
 };
@@ -256,6 +256,8 @@ pub struct MessageRow {
     /// What Teams shows beside the message of a bot.
     pub bot_notes: Option<BotNotes>,
     pub policy_mark: Option<PolicyMark>,
+    /// Set for a post that is in several channels.
+    pub cross_post: Option<CrossPostMark>,
     /// Somebody else's post that only its author and the moderators answer.
     pub replies_limited: bool,
     /// Only for a post that came by email.
@@ -1104,6 +1106,7 @@ fn event_row(
         forwarded: false,
         bot_notes: None,
         policy_mark: None,
+        cross_post: None,
         replies_limited: false,
         email: None,
         translation: None,
@@ -1299,6 +1302,8 @@ fn message_row_with(
         bot_notes: BotNotes::from_attachments(&parsed_attachments).filter(|_| !record.deleted),
         policy_mark: PolicyMark::from_attachments(&parsed_attachments)
             .filter(|mark| !record.deleted && mark.is_shown(own)),
+        cross_post: CrossPostMark::from_attachments(&parsed_attachments)
+            .filter(|mark| !record.deleted || mark.is_left_somewhere()),
         replies_limited: !own && teams_core::replies_are_limited(&parsed_attachments),
         email: EmailDetails::from_attachments(&parsed_attachments).filter(|_| !record.deleted),
         translation: translation.line,
@@ -3228,6 +3233,7 @@ mod tests {
             importance: Default::default(),
             share_in_main: false,
             limit_replies: false,
+            cross_post_channels: Vec::new(),
             cards: Vec::new(),
         };
         let mut pending = crate::pending_rows::pending_row(
