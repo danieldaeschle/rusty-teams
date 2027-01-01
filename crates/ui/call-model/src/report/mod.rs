@@ -376,6 +376,7 @@ fn describe(command: &CallCommand) -> Option<(&'static str, String)> {
         Deny { mri } => ("people action", format!("deny {mri}")),
         MuteParticipant { mri } => ("people action", format!("mute {mri}")),
         RenameSelf(_) => ("people action", "change the own name".to_owned()),
+        StartMeeting => ("people action", "start the meeting".to_owned()),
         MuteAll => ("people action", "mute all".to_owned()),
         ChooseTogetherScene(_) => ("layout", "together mode scene".to_owned()),
         TogetherForAll(on) => (

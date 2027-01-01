@@ -478,6 +478,7 @@ pub struct CallModel {
     pub own_board: Option<ContentShare>,
     pub meeting_timer: Option<MeetingTimerState>,
     pub interpretation: calling::Interpretation,
+    pub green_room: calling::GreenRoom,
     /// The notice about interpreters was answered or closed.
     pub interpretation_told: bool,
     pub breakout: Option<BreakoutState>,
@@ -576,6 +577,7 @@ impl CallModel {
             rename_alert: Default::default(),
             lobby_mute: Default::default(),
             interpretation: Default::default(),
+            green_room: Default::default(),
             interpretation_told: false,
             whiteboard: None,
             own_board: None,
@@ -822,6 +824,7 @@ impl CallModel {
                 self.meeting_timer = timer.is_active().then_some(timer);
             }
             CallUpdate::Interpretation(interpretation) => self.interpretation = interpretation,
+            CallUpdate::GreenRoom(green_room) => self.green_room = green_room,
             CallUpdate::Capability(capability) => self.capability = capability,
             CallUpdate::BreakoutRooms(result) => self.breakout_board.settle(result),
             CallUpdate::BreakoutManagers(managers) => self.breakout_board.managers = managers,
@@ -1008,6 +1011,13 @@ impl CallModel {
 
     pub fn can_rename_self(&self) -> bool {
         self.kind == CallKind::Meeting && self.capability.renaming && !self.lobby
+    }
+
+    /// The attendees wait, and you are one of those who can let them in.
+    pub fn can_start_meeting(&self) -> bool {
+        self.is_live()
+            && self.green_room.is_waiting()
+            && self.own_role != Some(MeetingRole::Attendee)
     }
 
     pub fn organizes_meeting(&self) -> bool {
