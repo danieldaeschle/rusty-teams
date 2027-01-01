@@ -1,7 +1,9 @@
 use serde_json::{Value, json};
 use session::{Method, Request, SPACES, Scope, Session};
 
-use crate::co_organizers::{CoOrganizers, PEOPLE};
+use crate::co_organizers::{
+    CO_ORGANIZERS, CoOrganizers, OptionPerson, PEOPLE, SPECIFIED_PRESENTERS, people_in,
+};
 use crate::error::{Error, Result};
 use crate::interpreters::{INTERPRETATION, Interpreters};
 use crate::organizer::restrictions_value;
@@ -192,6 +194,10 @@ pub struct MeetingOptions {
     pub facilitator: Option<bool>,
     pub sensitivity_label: Option<LabelOption>,
     pub co_organizers: Option<CoOrganizers>,
+    /// Who is a co-organizer, also when the user cannot change that.
+    pub current_co_organizers: Vec<OptionPerson>,
+    /// The presenters, when the organizer picked them one by one.
+    pub specified_presenters: Vec<OptionPerson>,
     pub interpreters: Option<Interpreters>,
     record_mode: String,
 }
@@ -311,6 +317,12 @@ impl MeetingOptions {
         };
         let offered_text = |name| Some(name).filter(offered).and_then(text);
         let offered_flag = |name| Some(name).filter(offered).and_then(flag);
+        let selected = |name: &str| {
+            let option = options.iter().find(|option| option["name"] == name);
+            option.map_or_else(Vec::new, |option| {
+                people_in(&option["selectedPeople"]).collect()
+            })
+        };
         let restrictions = text(RESTRICTIONS).unwrap_or_default();
         let record_mode = text(AUTO_RECORD).unwrap_or_else(|| RECORD_OFF.to_owned());
         Some(MeetingOptions {
@@ -335,6 +347,8 @@ impl MeetingOptions {
                 .filter(|option| option["isDisabled"] != true && option["isLocked"] != true)
                 .and_then(LabelOption::from_option),
             co_organizers: CoOrganizers::from_response(body),
+            current_co_organizers: selected(CO_ORGANIZERS),
+            specified_presenters: selected(SPECIFIED_PRESENTERS),
             interpreters: Interpreters::from_response(body),
             record_mode,
         })

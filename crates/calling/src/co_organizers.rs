@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::meeting_options::OptionWrite;
 
-const CO_ORGANIZERS: &str = "CoOrganizers";
+pub(crate) const CO_ORGANIZERS: &str = "CoOrganizers";
 pub(crate) const SPECIFIED_PRESENTERS: &str = "SpecifiedPresenters";
 pub(crate) const PEOPLE: &str = "PeopleSelection";
 

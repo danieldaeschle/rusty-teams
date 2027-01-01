@@ -10,6 +10,8 @@ use crate::whiteboard::encoded;
 const ROOMS_SCOPE: &str = "user_impersonation";
 const HOST: &str = "https://teams.cloud.microsoft";
 pub const MOST_ROOMS: usize = 50;
+/// How many people of a meeting Teams asks for (`totalParticipantsLimit`).
+const MOST_INVITED: usize = 300;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomPerson {
@@ -360,6 +362,65 @@ pub fn rooms_of(body: &Value) -> Vec<BreakoutRoom> {
         .collect()
 }
 
+/// Somebody who can get a room before the meeting. Teams may know only their address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvitedPerson {
+    pub email: String,
+    pub mri: Option<String>,
+}
+
+/// Which event the meeting belongs to: its iCal id, or without one its id in the calendar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MeetingEvent {
+    ICalUid(String),
+    Id(String),
+}
+
+pub fn invited_url(meeting: &MeetingTarget, event: &MeetingEvent) -> String {
+    let (name, id) = match event {
+        MeetingEvent::ICalUid(id) => ("iCalUid", id),
+        MeetingEvent::Id(id) => ("calendarEventId", id),
+    };
+    format!(
+        "{}?{name}={}&userThreshold={MOST_INVITED}",
+        room_url("assignees/", meeting),
+        encoded(id)
+    )
+}
+
+/// Without an address Teams does not show somebody.
+pub fn invited_of(body: &Value) -> Vec<InvitedPerson> {
+    let text = |person: &Value, key: &str| {
+        let text = person[key].as_str().filter(|text| !text.is_empty());
+        text.map(str::to_owned)
+    };
+    let list = body.as_array().into_iter().flatten();
+    list.filter_map(|person| {
+        Some(InvitedPerson {
+            email: text(person, "email")?,
+            mri: text(person, "mri"),
+        })
+    })
+    .collect()
+}
+
+pub async fn invited(
+    session: &Session,
+    meeting: &MeetingTarget,
+    event: &MeetingEvent,
+) -> Result<Vec<InvitedPerson>> {
+    let url = invited_url(meeting, event);
+    let answer = send(session, Method::Get, &url, None).await?;
+    Ok(invited_of(&answer.body))
+}
+
+/// Personal accounts, guests without an account and people without a Teams id get no room
+/// (`unassignableMRIsRegex` in Teams web).
+pub fn can_get_room(mri: &str) -> bool {
+    mri.strip_prefix("8:")
+        .is_some_and(|id| id.contains(':') && !id.starts_with("live") && !id.starts_with("guest"))
+}
+
 fn scope() -> Scope {
     Scope::new(SPACES, ROOMS_SCOPE)
 }
@@ -448,6 +509,48 @@ mod tests {
         let path = "/beta/breakoutRoom/open/tenant/organizer/19_meeting_one%40thread.v2/0";
         assert!(url.ends_with(path), "{url}");
         assert!(write_of(&RoomsRequest::Load, meeting).is_none());
+    }
+
+    #[test]
+    fn the_invited_people_are_asked_for_as_teams_does() {
+        let meeting = &rooms_of(&listed())[0].target;
+        let url = invited_url(meeting, &MeetingEvent::ICalUid("04/0+A=".into()));
+        let end = "/beta/breakoutRoom/assignees/tenant/organizer/19_meeting_one%40thread.v2/0\
+                   ?iCalUid=04%2F0%2BA%3D&userThreshold=300";
+        assert!(url.ends_with(end), "{url}");
+        let url = invited_url(meeting, &MeetingEvent::Id("AAMk=".into()));
+        assert!(url.contains("?calendarEventId=AAMk%3D&"), "{url}");
+        let invited = invited_of(&json!([
+            {"email": "bo@example.com", "mri": "8:orgid:bo", "membership": ["Invitee"]},
+            {"email": "ana@example.com", "membership": ["Invitee"]},
+            {"mri": "8:orgid:no-address", "membership": ["ChatMember"]},
+        ]));
+        let found: Vec<_> = invited
+            .iter()
+            .map(|person| (person.email.as_str(), person.mri.as_deref()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("bo@example.com", Some("8:orgid:bo")),
+                ("ana@example.com", None)
+            ]
+        );
+        assert!(invited_of(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn only_people_with_a_work_account_get_a_room() {
+        assert!(can_get_room("8:orgid:bo"));
+        for mri in [
+            "8:live:bo",
+            "8:guest:bo",
+            "8:bo",
+            "bo@example.com",
+            "28:bot",
+        ] {
+            assert!(!can_get_room(mri), "{mri}");
+        }
     }
 
     #[test]
