@@ -401,22 +401,19 @@ fn a_link_opens_by_key_without_a_screen_reader(cx: &mut TestAppContext) {
     change(&mut visual, &app, |state, cx| {
         state.select(Selection::Chat(RELEASE.into()), cx)
     });
+    let url = "https://example.com/build/43";
+    receive(&mut visual, &app, (RELEASE, "m12"), |newest| {
+        newest.body_html = format!("<p>See <a href=\"{url}\">pipeline</a>.</p>");
+    });
     // On a Mac, Ctrl+M is Return while the message box has the focus.
     let to_the_messages = match cfg!(target_os = "macos") {
         true => "cmd-p",
         false => "ctrl-m",
     };
     visual.simulate_keystrokes(to_the_messages);
-    for _ in 0..40 {
-        press(&mut visual, "enter");
-        press_key(&mut visual, "enter");
-        if visual.opened_url().as_deref() == Some("https://example.com/build/42") {
-            return;
-        }
-        press(&mut visual, "escape");
-        press(&mut visual, "up");
-    }
-    panic!("the link was not opened: {:?}", visual.opened_url());
+    press(&mut visual, "enter");
+    press_key(&mut visual, "enter");
+    assert_eq!(visual.opened_url().as_deref(), Some(url));
 }
 
 #[gpui_kit::test]
