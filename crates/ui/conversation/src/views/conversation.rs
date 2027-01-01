@@ -1901,11 +1901,7 @@ impl ConversationView {
             AppEvent::Outbox {
                 conversation_id, ..
             } => {
-                let is_current = self
-                    .current
-                    .as_ref()
-                    .is_some_and(|current| current.selection.conversation_id() == conversation_id);
-                if is_current && !self.has_draft_pending() {
+                if self.shows_outbox_of(conversation_id) {
                     let failed_before = self.failed_sends();
                     self.reload_pending(cx);
                     self.say_failed_sends(&failed_before, cx);
@@ -2182,7 +2178,7 @@ impl ConversationView {
 
     fn own_record(&self, message_id: &str, cx: &App) -> Option<MessageRecord> {
         let conversation_id = self.conversation_id()?;
-        let my_user_id = self.row_context(cx).my_user_id?;
+        let my_user_id = self.my_user_id(cx)?;
         self.app
             .read(cx)
             .store
@@ -2340,7 +2336,7 @@ impl ConversationView {
             .ok()
             .and_then(|mut found| found.remove(message_id));
         if let Some(record) = record {
-            let me = self.row_context(cx).my_user_id;
+            let me = self.my_user_id(cx);
             let record = teams_core::without_blocked_content(&record, me.as_deref());
             let (text, html) = message_copy(&record);
             app_base::rich_clipboard::write(text, html, cx);
@@ -3921,6 +3917,115 @@ mod tests {
         });
         cx.run_until_parked();
         (view, chat_id, total)
+    }
+
+    #[gpui_kit::test]
+    fn a_sent_message_builds_the_rows_once(cx: &mut TestAppContext) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        let store = cx.update(|cx| view.read(cx).app.read(cx).store.clone());
+        let outgoing = crate::views::composer::Outgoing::from_markdown("hi");
+        let record = crate::outbox::outbox_record(
+            "o1",
+            &chat_id,
+            store::OutboxTarget::Flat,
+            None,
+            &outgoing,
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        store.put_outbox(&record).unwrap();
+        let before = cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                view.reload_pending(cx);
+                view.rebuild(false, cx);
+                assert_eq!(view.pending.len(), 1);
+                view.rebuild_generation
+            })
+        });
+        cx.update(|cx| {
+            view.update(cx, |view, cx| {
+                let sent = crate::outbox::Delivered::Complete { message_id: None };
+                view.finish_send("o1", Ok(Ok(sent)), cx);
+            });
+        });
+        cx.update(|cx| {
+            let view = view.read(cx);
+            assert!(view.pending.is_empty());
+            assert!(view.rows.borrow().iter().all(|row| row.key() != "o1"));
+            assert_eq!(view.rebuild_generation, before + 1);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn people_that_only_the_chat_list_knows_have_a_name(cx: &mut TestAppContext) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        cx.update(|cx| {
+            let app = view.read(cx).app.clone();
+            app.update(cx, |state, _| {
+                let member = |id: &str, name: &str| store::MemberRecord {
+                    user_id: Some(id.into()),
+                    display_name: name.into(),
+                };
+                state.sidebar.chats.push(store::ChatRecord {
+                    id: "other".into(),
+                    members: vec![
+                        member("u-starter", "Priya Nair"),
+                        member("u-added", "Cem Kaya"),
+                        member("u-owner", "Ines Roth"),
+                        member("u-caller", "Ben Ortiz"),
+                        member("u-called", "Dana Wolf"),
+                        member("u-nobody", "Not Named"),
+                    ],
+                    ..Default::default()
+                });
+            });
+            let event = |json: &str| store::MessageRecord {
+                conversation_id: chat_id.clone(),
+                call_event_json: Some(json.into()),
+                ..Default::default()
+            };
+            let records = [
+                event(r#"{"roster":{"change":"Added","initiator_id":"u-starter","initiator_name":null,"member_ids":["u-added"],"member_names":[null],"history":"All","topic":null}}"#),
+                event(r#"{"phase":"RecordingSaved","call_type":"Meeting","call_id":"c","duration_seconds":null,"initiator_id":"u-caller","initiator_name":null,"participant_ids":["u-called"],"recording":{"name":null,"url":null,"organizer_id":"u-owner"}}"#),
+            ];
+            let names = view.read(cx).complete_context(&records, cx).names;
+            let mut names: Vec<&str> = names.values().map(String::as_str).collect();
+            names.sort();
+            let expected = ["Ben Ortiz", "Cem Kaya", "Dana Wolf", "Ines Roth", "Priya Nair"];
+            assert_eq!(names, expected);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_reaction_does_not_build_rows_on_the_ui_thread(cx: &mut TestAppContext) {
+        let (view, chat_id, _) = long_cached_chat(cx);
+        let key = cx.update(|cx| {
+            let rows = view.read(cx).rows.borrow();
+            rows.last().unwrap().key().to_owned()
+        });
+        let shows = |cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let rows = view.read(cx).rows.borrow();
+                let mut messages = rows.iter().flat_map(Row::messages);
+                let message = messages.find(|message| message.key == key).unwrap();
+                message.reactions.iter().any(|chip| chip.glyph() == "🎉")
+            })
+        };
+        let finish = |added: bool, cx: &mut TestAppContext| {
+            view.update(cx, |view, cx| {
+                view.finish_reaction(&chat_id, &key, "🎉", added, Ok(()), cx)
+            });
+        };
+        finish(true, cx);
+        assert!(!shows(cx));
+        cx.run_until_parked();
+        assert!(shows(cx));
+        // The build for the first one is still on its way when the next one ends.
+        finish(false, cx);
+        finish(true, cx);
+        finish(false, cx);
+        cx.run_until_parked();
+        assert!(!shows(cx));
     }
 
     #[gpui_kit::test]

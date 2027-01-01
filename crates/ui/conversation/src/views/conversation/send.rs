@@ -1522,6 +1522,12 @@ impl ConversationView {
             self.send_as(key.to_owned(), outgoing, reply_root, window, cx);
         }
     }
+    /// Whether an event about the outbox of this conversation builds the rows again.
+    pub(super) fn shows_outbox_of(&self, conversation_id: &str) -> bool {
+        let current = self.current.as_ref();
+        !self.has_draft_pending()
+            && current.is_some_and(|open| open.selection.conversation_id() == conversation_id)
+    }
     pub(super) fn finish_send(
         &mut self,
         key: &str,
@@ -1565,6 +1571,10 @@ impl ConversationView {
                 }
             }
         }
+        // The event about the outbox builds the rows of the open chat again.
+        let event_rebuilds = outbox_chat
+            .as_ref()
+            .is_some_and(|chat_id| self.shows_outbox_of(chat_id));
         self.app.update(cx, |state, cx| {
             match outbox_chat {
                 Some(chat_id) => state.outbox_changed(chat_id, cx),
@@ -1572,7 +1582,9 @@ impl ConversationView {
             }
             state.end_outbox_compose(key, send_left_queued(&result), cx);
         });
-        self.rebuild(false, cx);
+        if !event_rebuilds {
+            self.rebuild(false, cx);
+        }
     }
     pub(super) fn keep_sent_previews(&mut self, pending_key: &str, message_id: &str) {
         let Some(row) = self.pending.iter().find(|row| row.key == pending_key) else {

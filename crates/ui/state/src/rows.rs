@@ -907,6 +907,7 @@ pub struct RowContext {
     pub offset: Zone,
     pub today: NaiveDate,
     pub my_user_id: Option<String>,
+    /// Only the people that `complete_context` collects: a new reader adds its ids there.
     pub names: HashMap<String, String>,
     pub pending_reactions: PendingReactions,
     pub card_overrides: HashMap<String, CardOverride>,
@@ -1195,6 +1196,47 @@ pub fn forward_sender_ids(records: &[MessageRecord]) -> Vec<String> {
     {
         if !user_ids.contains(&user_id) {
             user_ids.push(user_id);
+        }
+    }
+    user_ids
+}
+
+/// The people that the lines about calls and members may have to name.
+pub fn event_people(records: &[MessageRecord]) -> HashSet<String> {
+    let mut user_ids = HashSet::new();
+    for record in records {
+        // Every field is listed, so that a new one with people in it is not forgotten.
+        if let Some(CallEvent {
+            phase: _,
+            call_type: _,
+            call_id: _,
+            duration_seconds: _,
+            initiator_id,
+            initiator_name: _,
+            participant_ids,
+            participant_names: _,
+            recording,
+            huddle: _,
+        }) = call_event(record)
+        {
+            user_ids.extend(initiator_id);
+            user_ids.extend(participant_ids);
+            user_ids.extend(recording.and_then(|recording| recording.organizer_id));
+        }
+        if let Some(RosterEvent {
+            change: _,
+            initiator_id,
+            initiator_name: _,
+            member_ids,
+            member_names: _,
+            unknown_members: _,
+            history: _,
+            topic: _,
+            app_name: _,
+        }) = roster_event(record)
+        {
+            user_ids.extend(initiator_id);
+            user_ids.extend(member_ids);
         }
     }
     user_ids
