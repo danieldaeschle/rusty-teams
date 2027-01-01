@@ -94,14 +94,12 @@ pub fn channel_menu(
                         ChannelMenuItem::RemoveFromSection => state.move_chat(&action_id, None, cx),
                         ChannelMenuItem::Show => state.set_channel_shown(&action_id, true, cx),
                         ChannelMenuItem::Hide => state.set_channel_shown(&action_id, false, cx),
-                        ChannelMenuItem::ManageChannel => {
-                            state.manage_channel_in_browser(&action_id, cx)
-                        }
+                        ChannelMenuItem::ManageChannel => state.open_manage_channel(&action_id, cx),
+                        ChannelMenuItem::CopyLink => state.copy_channel_link(&action_id, cx),
                         ChannelMenuItem::PopOut
                         | ChannelMenuItem::Notifications
                         | ChannelMenuItem::MoveTo
                         | ChannelMenuItem::CopyLinkAndEmail
-                        | ChannelMenuItem::CopyLink
                         | ChannelMenuItem::EditChannel
                         | ChannelMenuItem::ShareChannel
                         | ChannelMenuItem::Workflows

@@ -125,6 +125,51 @@ pub struct ListedChannel {
     pub membership_type: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i64)]
+pub enum ChannelPostPermission {
+    Everyone = 0,
+    Moderators = 1,
+    EveryoneExceptGuests = 2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i64)]
+pub enum ChannelModerationChoice {
+    Everyone = 0,
+    Moderators = 1,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelModerationSettings {
+    pub post_permissions: ChannelPostPermission,
+    pub allow_replies: ChannelModerationChoice,
+    pub allow_pin_posts: ChannelModerationChoice,
+    pub allow_bots_post: bool,
+    pub allow_connectors_post: bool,
+}
+
+impl ChannelModerationSettings {
+    pub fn to_json_text(&self) -> String {
+        // BTreeMap keeps key order deterministic regardless of serde_json's preserve_order feature.
+        let fields = std::collections::BTreeMap::from([
+            ("postPermissions", self.post_permissions as i64),
+            ("allowReplies", self.allow_replies as i64),
+            ("allowPinPosts", self.allow_pin_posts as i64),
+            ("allowBotsPost", i64::from(self.allow_bots_post)),
+            ("allowConnectorsPost", i64::from(self.allow_connectors_post)),
+        ]);
+        serde_json::to_string(&fields).expect("a map of strings to numbers serializes")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelSettingsSnapshot {
+    pub settings: ChannelModerationSettings,
+    pub can_manage: bool,
+    pub is_general: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamLayout {
     pub team_id: String,
@@ -172,6 +217,13 @@ impl<T: CsaTransport> Pins<T> {
             .await?;
         ensure_success(&answer)?;
         parse_team_listing(&answer.body)
+    }
+
+    pub async fn channel_settings(&self, channel_id: &str) -> Result<ChannelSettingsSnapshot> {
+        let body = self.teams_body().await?;
+        parse_channel_settings_snapshot(&body, channel_id).ok_or_else(|| {
+            Error::UnexpectedAnswer("channel settings are missing from the team list".into())
+        })
     }
 }
 
@@ -468,6 +520,119 @@ fn parse_about(team: &Value) -> TeamAbout {
             .filter_map(|channel| text(channel, "id"))
             .collect(),
     }
+}
+
+fn bool_or_int_flag(value: &Value) -> Option<bool> {
+    value.as_bool().or_else(|| value.as_i64().map(|n| n != 0))
+}
+
+fn parse_channel_settings_snapshot(
+    body: &Value,
+    channel_id: &str,
+) -> Option<ChannelSettingsSnapshot> {
+    let teams = body.get("teams").and_then(Value::as_array)?;
+    for team in teams {
+        if flag(team, "isDeleted") == Some(true) {
+            continue;
+        }
+        let Some(channels) = team.get("channels").and_then(Value::as_array) else {
+            continue;
+        };
+        for channel in channels {
+            if flag(channel, "isDeleted") == Some(true) {
+                continue;
+            }
+            if channel.get("id").and_then(Value::as_str) != Some(channel_id) {
+                continue;
+            }
+            let general = flag(channel, "isGeneral").unwrap_or_else(|| {
+                team["id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty() && channel["id"] == id)
+            });
+            let settings = match channel.get("channelSettings") {
+                None | Some(Value::Null) => ChannelModerationSettings {
+                    post_permissions: ChannelPostPermission::Everyone,
+                    allow_replies: ChannelModerationChoice::Everyone,
+                    allow_pin_posts: ChannelModerationChoice::Everyone,
+                    allow_bots_post: true,
+                    allow_connectors_post: true,
+                },
+                Some(raw) => {
+                    let obj = raw.as_object()?;
+                    let raw_post = obj
+                        .get("channelPostPermissions")
+                        .or_else(|| obj.get("postPermissions"));
+                    let post_permissions = match raw_post {
+                        None | Some(Value::Null) => ChannelPostPermission::Everyone,
+                        Some(value) => match value.as_i64()? {
+                            0 => ChannelPostPermission::Everyone,
+                            MODERATORS_POST => ChannelPostPermission::Moderators,
+                            ALL_BUT_GUESTS_POST => ChannelPostPermission::EveryoneExceptGuests,
+                            _ => return None,
+                        },
+                    };
+                    let allow_replies = match obj
+                        .get("channelReplyPermissions")
+                        .or_else(|| obj.get("allowReplies"))
+                        .and_then(Value::as_i64)
+                    {
+                        Some(MODERATORS_REPLY) => ChannelModerationChoice::Moderators,
+                        _ => ChannelModerationChoice::Everyone,
+                    };
+                    let allow_pin_posts = match obj
+                        .get("channelPinPostPermissions")
+                        .or_else(|| obj.get("allowPinPosts"))
+                        .and_then(Value::as_i64)
+                    {
+                        Some(MODERATORS_REPLY) => ChannelModerationChoice::Moderators,
+                        _ => ChannelModerationChoice::Everyone,
+                    };
+                    let allow_bots_post = obj
+                        .get("channelBotsPostPermissions")
+                        .and_then(bool_or_int_flag)
+                        .unwrap_or(false);
+                    let allow_connectors_post = obj
+                        .get("channelConnectorsPostPermissions")
+                        .and_then(bool_or_int_flag)
+                        .unwrap_or(false);
+                    ChannelModerationSettings {
+                        post_permissions,
+                        allow_replies,
+                        allow_pin_posts,
+                        allow_bots_post,
+                        allow_connectors_post,
+                    }
+                }
+            };
+
+            let archived =
+                flag(team, "isArchived") == Some(true) || flag(channel, "isArchived") == Some(true);
+            let shared = flag(channel, "isShared") == Some(true);
+            let private = !shared
+                && channel.get("channelType").and_then(Value::as_i64) == Some(PRIVATE_CHANNEL);
+            let owns_channel =
+                channel.get("memberRole").and_then(Value::as_i64) == Some(OWNER_ROLE);
+            let owns_team = team.get("memberRole").and_then(Value::as_i64) == Some(OWNER_ROLE);
+            let owns = if shared || private {
+                owns_channel
+            } else {
+                owns_team
+            };
+            let moderator = flag(channel, "isModerator") == Some(true);
+            let can_manage = !archived
+                && (owns
+                    || (moderator
+                        && settings.post_permissions == ChannelPostPermission::Moderators));
+
+            return Some(ChannelSettingsSnapshot {
+                settings,
+                can_manage,
+                is_general: general,
+            });
+        }
+    }
+    None
 }
 
 fn parse_team(team: &Value) -> Option<TeamLayout> {
@@ -984,5 +1149,97 @@ mod tests {
     #[test]
     fn rejects_an_answer_without_teams() {
         assert!(parse_team_layout(&json!({"chats": []})).is_err());
+    }
+
+    #[test]
+    fn channel_settings_reads_all_five_team_list_fields() {
+        let body = json!({"teams": [
+            {
+                "id": "19:team@thread.tacv2",
+                "memberRole": 1,
+                "channels": [
+                    {
+                        "id": "19:chan@thread.tacv2",
+                        "isModerator": true,
+                        "channelSettings": {
+                            "channelPostPermissions": 1,
+                            "channelReplyPermissions": 1,
+                            "channelPinPostPermissions": 1,
+                            "channelBotsPostPermissions": false,
+                            "channelConnectorsPostPermissions": false
+                        }
+                    }
+                ]
+            }
+        ]});
+        let snapshot = parse_channel_settings_snapshot(&body, "19:chan@thread.tacv2").unwrap();
+        assert_eq!(
+            snapshot.settings,
+            ChannelModerationSettings {
+                post_permissions: ChannelPostPermission::Moderators,
+                allow_replies: ChannelModerationChoice::Moderators,
+                allow_pin_posts: ChannelModerationChoice::Moderators,
+                allow_bots_post: false,
+                allow_connectors_post: false,
+            }
+        );
+        assert!(snapshot.can_manage);
+    }
+
+    #[test]
+    fn channel_settings_defaults_when_missing_and_rejects_unknown_post_permission() {
+        let missing = json!({"teams": [
+            {
+                "id": "19:team@thread.tacv2",
+                "memberRole": 2,
+                "channels": [{"id": "19:chan@thread.tacv2"}]
+            }
+        ]});
+        let snapshot = parse_channel_settings_snapshot(&missing, "19:chan@thread.tacv2").unwrap();
+        assert_eq!(
+            snapshot.settings,
+            ChannelModerationSettings {
+                post_permissions: ChannelPostPermission::Everyone,
+                allow_replies: ChannelModerationChoice::Everyone,
+                allow_pin_posts: ChannelModerationChoice::Everyone,
+                allow_bots_post: true,
+                allow_connectors_post: true,
+            }
+        );
+        assert!(snapshot.can_manage);
+
+        let omitted_bots = json!({"teams": [
+            {
+                "id": "19:team@thread.tacv2",
+                "memberRole": 1,
+                "channels": [{
+                    "id": "19:chan@thread.tacv2",
+                    "isShared": true,
+                    "memberRole": 1,
+                    "channelSettings": {"channelPostPermissions": 2}
+                }]
+            }
+        ]});
+        let shared =
+            parse_channel_settings_snapshot(&omitted_bots, "19:chan@thread.tacv2").unwrap();
+        assert_eq!(
+            shared.settings.post_permissions,
+            ChannelPostPermission::EveryoneExceptGuests
+        );
+        assert!(!shared.settings.allow_bots_post);
+        assert!(!shared.settings.allow_connectors_post);
+        // Shared channel ownership requires channel owner role, not host team owner role.
+        assert!(!shared.can_manage);
+
+        let unknown = json!({"teams": [
+            {
+                "id": "19:team@thread.tacv2",
+                "channels": [{
+                    "id": "19:chan@thread.tacv2",
+                    "channelSettings": {"channelPostPermissions": 99}
+                }]
+            }
+        ]});
+        assert!(parse_channel_settings_snapshot(&unknown, "19:chan@thread.tacv2").is_none());
     }
 }

@@ -184,6 +184,23 @@ pub fn topic_request(region: &str, thread_id: &str, topic: &str) -> Request {
     )
 }
 
+/// Teams writes channel moderation settings as JSON text in the `channelSettings` thread property.
+pub fn channel_settings_request(
+    region: &str,
+    channel_id: &str,
+    settings: &crate::ChannelModerationSettings,
+) -> Request {
+    Request::with_body(
+        Method::Put,
+        format!(
+            "{}/{}/properties?name=channelSettings",
+            threads_url(region),
+            encode(channel_id)
+        ),
+        json!({ "channelSettings": settings.to_json_text() }),
+    )
+}
+
 /// Teams sets a group chat's picture as the thread property `picture`: `URL@` and the uploaded AMS view.
 pub fn picture_request(region: &str, thread_id: &str, picture_url: &str) -> Request {
     Request::with_body(
@@ -254,6 +271,15 @@ impl<T: MessageTransport> ThreadMembers<T> {
         now_ms: i64,
     ) -> Result<()> {
         let request = add_members_request(&self.region, thread_id, user_ids, share, now_ms);
+        ensure_success(&self.transport.send(request).await?)
+    }
+
+    pub async fn set_channel_settings(
+        &self,
+        channel_id: &str,
+        settings: &crate::ChannelModerationSettings,
+    ) -> Result<()> {
+        let request = channel_settings_request(&self.region, channel_id, settings);
         ensure_success(&self.transport.send(request).await?)
     }
 

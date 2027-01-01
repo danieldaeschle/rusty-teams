@@ -98,6 +98,26 @@ impl<R: Remote> SyncEngine<R> {
             .await
     }
 
+    pub async fn channel_settings(
+        &self,
+        channel_id: &str,
+    ) -> Result<chatsvc::ChannelSettingsSnapshot> {
+        self.remote.channel_settings(channel_id).await
+    }
+
+    pub async fn update_channel_settings(
+        &self,
+        channel_id: &str,
+        settings: &chatsvc::ChannelModerationSettings,
+    ) -> Result<()> {
+        self.remote
+            .update_channel_settings(channel_id, settings)
+            .await?;
+        let _ = self.refresh_team_layout(self.folder_source()?, true).await;
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
     /// Repair missing directory or layout data before opening the editor.
     /// No server writes until the user explicitly saves.
     pub async fn refresh_channel_layout(&self, id: &str) -> Result<()> {

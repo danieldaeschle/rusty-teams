@@ -32,6 +32,7 @@ use super::downloads_dialog::downloads_button;
 use super::forward_dialog::{ForwardDialog, ForwardDialogEvent};
 use super::join_team_page::{JoinTeamList, JoinTeamPage};
 use super::lightbox::Lightbox;
+use super::manage_channel_page::ManageChannelPage;
 use super::manage_team_page::ManageTeamPage;
 use super::meet_page::MeetPage;
 use super::notice_toast::NoticeToasts;
@@ -383,6 +384,7 @@ pub struct AppShell {
     document_page: Entity<DocumentPage>,
     app_page: Entity<AppPageView>,
     manage_team_page: Entity<ManageTeamPage>,
+    manage_channel_page: Entity<ManageChannelPage>,
     join_team_list: Entity<JoinTeamList>,
     join_team_page: Entity<JoinTeamPage>,
     search_page: Entity<SearchPageView>,
@@ -617,6 +619,7 @@ impl AppShell {
             cx.set_global(DocumentOpener(documents::open_link_in_app));
         }
         let manage_team_page = cx.new(|cx| ManageTeamPage::new(state.clone(), window, cx));
+        let manage_channel_page = cx.new(|cx| ManageChannelPage::new(state.clone(), window, cx));
         let join_team_list = cx.new(|cx| JoinTeamList::new(state.clone(), window, cx));
         let join_team_page = cx.new(|cx| JoinTeamPage::new(state.clone(), window, cx));
         let search_page = cx.new(|cx| SearchPageView::new(state.clone(), cx));
@@ -758,9 +761,13 @@ impl AppShell {
                     }
                     cx.notify();
                 }
-                SidebarEvent::NewChannelPost => this.conversation.update(cx, |conversation, cx| {
-                    conversation.start_channel_post(window, cx)
-                }),
+                SidebarEvent::NewChannelPost => {
+                    this.state
+                        .update(cx, |state, cx| state.close_manage_channel(cx));
+                    this.conversation.update(cx, |conversation, cx| {
+                        conversation.start_channel_post(window, cx)
+                    })
+                }
             },
         );
         let calendar = cx.new(|cx| CalendarView::new(state.clone(), cx));
@@ -942,6 +949,7 @@ impl AppShell {
             document_page,
             app_page,
             manage_team_page,
+            manage_channel_page,
             join_team_list,
             join_team_page,
             search_page,
@@ -2071,6 +2079,7 @@ impl AppShell {
         let state = self.state.read(cx);
         let hides_conversation = state.quick_view.is_some()
             || state.manage_team.is_some()
+            || state.manage_channel.is_some()
             || state.join_teams.is_some()
             || state.all_teams.is_some()
             || state.search_page.is_some()
@@ -2345,6 +2354,7 @@ impl AppShell {
         meet_open: bool,
         manage_team_open: bool,
         all_teams_open: bool,
+        manage_channel_open: bool,
         join_team_open: bool,
         search_open: bool,
         organization_open: bool,
@@ -2427,6 +2437,11 @@ impl AppShell {
                     .into_any_element(),
                 _ if all_teams_open => self
                     .all_teams_view
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
+                    .into_any_element(),
+                _ if manage_channel_open => self
+                    .manage_channel_page
                     .clone()
                     .cached(StyleRefinement::default().flex_1().min_w_0().h_full())
                     .into_any_element(),
@@ -2585,15 +2600,21 @@ impl Render for AppShell {
             && !contacts_open;
         let manage_team_open =
             !calendar_tab && !calls_tab && !meet_tab && self.state.read(cx).manage_team.is_some();
+        let manage_channel_open = !calendar_tab
+            && !calls_tab
+            && !meet_tab
+            && self.state.read(cx).manage_channel.is_some();
         let join_team_open = self.sidebar.read(cx).tab() == SidebarTab::Channels
             && !search_open
             && self.state.read(cx).join_teams.is_some();
         let all_teams_open = self.sidebar.read(cx).shows_list()
             && !page_open
             && !manage_team_open
+            && !manage_channel_open
             && !join_team_open
             && self.state.read(cx).all_teams.is_some();
-        let team_page_open = manage_team_open || join_team_open || all_teams_open;
+        let team_page_open =
+            manage_team_open || manage_channel_open || join_team_open || all_teams_open;
         let activity_tab = self.sidebar.read(cx).tab() == SidebarTab::Activity;
         let app_page_open = bar_app_open
             || activity_tab
@@ -3053,6 +3074,7 @@ impl Render for AppShell {
                             meet_open,
                             manage_team_open,
                             all_teams_open,
+                            manage_channel_open,
                             join_team_open,
                             search_open,
                             organization_open,

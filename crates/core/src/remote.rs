@@ -22,16 +22,17 @@ use chatsvc::{
     DesktopNotifications, PersonalApp, PinnedApp, UserSettings, parse_app_consumption_horizon,
 };
 use chatsvc::{
-    BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ChatRequests,
-    ConversationRef, ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability,
-    ForwardResult, Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language,
-    LanguageSettings, LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions,
-    MessageLanguage, MessageLinks, MessageReminder, MessageWindow, Messages, MessagingPolicy,
-    NewTab, PinnedMessage, Pins, PresenceLookup, PresenceService, PresenceStatus, Receipts,
-    RecordingPolicy, ReminderChange, SafeLinksClient, SafeLinksPolicy, SavedMessage,
-    ScheduledDraft, ScheduledDrafts, StatusNote, StorylinePolicy, ThreadActivity, ThreadMembers,
-    TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
-    WorkLocationKind, WorkflowPlace, WorkflowTemplates,
+    BotProfile, BotProfiles, CallLogEntry, CardActions, ChannelModerationSettings,
+    ChannelSettingsSnapshot, ChatApp, ChatPinbar, ChatRequests, ConversationRef, ConversationState,
+    Conversations, DraftList, EditChanges, ForcedAvailability, ForwardResult, Gif, Gifs,
+    HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
+    LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
+    MessageLinks, MessageReminder, MessageWindow, Messages, MessagingPolicy, NewTab, PinnedMessage,
+    Pins, PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy,
+    ReminderChange, SafeLinksClient, SafeLinksPolicy, SavedMessage, ScheduledDraft,
+    ScheduledDrafts, StatusNote, StorylinePolicy, ThreadActivity, ThreadMembers, TranslateRequest,
+    Translation, TranslationTrigger, Translator, WindowDirection, WorkLocationKind, WorkflowPlace,
+    WorkflowTemplates,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -354,6 +355,18 @@ pub trait Remote {
 
     async fn channel_description(&self, _team_id: &str, _channel_id: &str) -> Result<String> {
         Err(Error::Unsupported("channel description"))
+    }
+
+    async fn channel_settings(&self, _channel_id: &str) -> Result<ChannelSettingsSnapshot> {
+        Err(Error::Unsupported("channel settings"))
+    }
+
+    async fn update_channel_settings(
+        &self,
+        _channel_id: &str,
+        _settings: &ChannelModerationSettings,
+    ) -> Result<()> {
+        Err(Error::Unsupported("updating channel settings"))
     }
 
     async fn channel_files_folder(&self, _team_id: &str, _channel_id: &str) -> Result<DriveFolder> {
@@ -1954,6 +1967,22 @@ impl Remote for Graph {
 
     async fn channel_description(&self, team_id: &str, channel_id: &str) -> Result<String> {
         Ok(Graph::channel_description(self, team_id, channel_id).await?)
+    }
+
+    async fn channel_settings(&self, channel_id: &str) -> Result<ChannelSettingsSnapshot> {
+        Ok(Pins::new(self.session())
+            .channel_settings(channel_id)
+            .await?)
+    }
+
+    async fn update_channel_settings(
+        &self,
+        channel_id: &str,
+        settings: &ChannelModerationSettings,
+    ) -> Result<()> {
+        Ok(ThreadMembers::new(self.session())
+            .set_channel_settings(channel_id, settings)
+            .await?)
     }
 
     async fn channel_files_folder(&self, team_id: &str, channel_id: &str) -> Result<DriveFolder> {

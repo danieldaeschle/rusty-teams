@@ -164,9 +164,7 @@ impl ConversationView {
                 ChannelMenuItem::ManageChannel.label(),
             )
             .on_click(move |_, _, cx| {
-                manage_app.update(cx, |state, cx| {
-                    state.manage_channel_in_browser(&manage_id, cx)
-                });
+                manage_app.update(cx, |state, cx| state.open_manage_channel(&manage_id, cx));
             }),
         )
         .when_some(notifications, |section, notifications| {

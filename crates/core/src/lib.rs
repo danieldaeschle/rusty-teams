@@ -203,8 +203,9 @@ pub use chatsvc::{
 };
 pub use chatsvc::{
     ChannelArchiving, ChannelEmail, ChannelEmailAnswer, ChannelEmailProblem, ChannelEmailSenders,
-    ChannelPrivacy, ChannelShare, ChatSection, ChatSectionSettings, CreateTeamOutcome, JoinRefusal,
-    JoinableTeam, JoinedByCode, LeaveTeamOutcome, MessagingPolicy, RecordingPolicy,
+    ChannelModerationChoice, ChannelModerationSettings, ChannelPostPermission, ChannelPrivacy,
+    ChannelSettingsSnapshot, ChannelShare, ChatSection, ChatSectionSettings, CreateTeamOutcome,
+    JoinRefusal, JoinableTeam, JoinedByCode, LeaveTeamOutcome, MessagingPolicy, RecordingPolicy,
     SafeLinksPolicy, ShareProblem, ShareRefusal, StorylinePolicy, TeamChange, TeamCreation,
     TeamMemberChange, TeamMemberOutcome, TeamPrivacy, link_needs_check,
 };

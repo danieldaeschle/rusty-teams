@@ -32,6 +32,7 @@ impl AppState {
         self.new_chat = false;
         self.quick_view = None;
         self.manage_team = None;
+        self.manage_channel = None;
         self.join_teams = None;
         self.all_teams = None;
         self.document = None;

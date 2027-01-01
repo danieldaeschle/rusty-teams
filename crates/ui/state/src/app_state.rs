@@ -488,6 +488,8 @@ pub struct AppState {
     pub app_page: Option<crate::app_page::AppPage>,
     pub(crate) app_pages_opened: u64,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
+    pub manage_channel: Option<crate::manage_channel::ManageChannel>,
+    pub manage_channel_saving: std::collections::BTreeSet<String>,
     pub(crate) channel_about: Option<crate::channel_about::ChannelAbout>,
     pub join_teams: Option<crate::join_teams::JoinTeams>,
     pub page_news: crate::page_news::RecentNews,
@@ -1114,6 +1116,8 @@ impl AppState {
             app_page: None,
             app_pages_opened: 0,
             manage_team: None,
+            manage_channel: None,
+            manage_channel_saving: std::collections::BTreeSet::new(),
             channel_about: None,
             join_teams: None,
             page_news: Default::default(),
@@ -2477,6 +2481,7 @@ impl AppState {
         let left_contacts = std::mem::take(&mut self.contacts.open);
         let left_quick_view = self.quick_view.take().is_some();
         let left_manage_team = self.manage_team.take().is_some();
+        let left_manage_channel = self.manage_channel.take().is_some();
         let left_join_teams = self.join_teams.take().is_some();
         let left_all_teams = self.all_teams.take().is_some();
         let left_search_page = self.search_page.take().is_some();
@@ -2485,6 +2490,7 @@ impl AppState {
         let left_app_page = self.app_page.take().is_some();
         left_quick_view
             || left_manage_team
+            || left_manage_channel
             || left_join_teams
             || left_all_teams
             || left_search_page
