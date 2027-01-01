@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::i18n::{tr, tr_with};
 use app_base::format::Zone;
+use app_desktop::voice_player::{Playback, Recording};
 use app_ui_kit::spoken::{
     SpokenControl as _, announcement, counted, joined, open_words, read_news,
 };
@@ -14,7 +15,9 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{OrgPerson, PROFILE_LINK_PREFIX, PersonProfile, WorkLocationKind, note_parts};
+use teams_core::{
+    NameDetails, OrgPerson, PROFILE_LINK_PREFIX, PersonProfile, WorkLocationKind, note_parts,
+};
 
 use super::avatar::{person_avatar, with_presence};
 use super::contact_dialog::open_contact_form;
@@ -46,6 +49,12 @@ const REPORTS_MAX_HEIGHT: f32 = 168.;
 const ACTION_HEIGHT: f32 = 30.;
 const HINT_GAP: f32 = 4.;
 const SKELETON_HEIGHT: f32 = 10.;
+const SAY_NAME: &str = "profile-say-name";
+const SAY_NAME_SIZE: f32 = 20.;
+/// Teams' tag for the pronouns, and where it cuts long ones off.
+const PRONOUNS_HEIGHT: f32 = 20.;
+const PRONOUNS_WIDTH: f32 = 163.;
+const PLAYING_CHECK: std::time::Duration = std::time::Duration::from_millis(100);
 /// Reading order of the first contact row among the card's selectable text.
 const CONTACT_ORDER: u64 = 10;
 /// How long a copied contact row shows its check mark.
@@ -77,6 +86,9 @@ pub struct ProfileCard {
     selection_scope: TextSelectionScopeId,
     /// The contact row copied last, shown with a check mark for a moment.
     copied: Option<usize>,
+    /// The recorded name that plays now. It stops with the card.
+    said: Option<Playback>,
+    _saying: Option<Task<()>>,
     _observation: Subscription,
     _profile_opened: Option<Subscription>,
     _preview_escape: Option<Subscription>,
@@ -162,6 +174,7 @@ pub fn previews_profile(
         let app = app.clone();
         app.update(cx, |state, cx| {
             state.request_profile(&user_id, false, cx);
+            state.request_name_details(&user_id, cx);
             state.request_avatars(vec![user_id.clone()], cx);
         });
         cx.new(|cx| ProfileCard::build(app, user_id.clone(), None, window, cx))
@@ -230,6 +243,8 @@ impl ProfileCard {
             focus_handle,
             selection_scope,
             copied: None,
+            said: None,
+            _saying: None,
             _observation: observation,
             _profile_opened: profile_opened,
             _preview_escape: preview_escape,
@@ -258,6 +273,7 @@ impl ProfileCard {
         // The selection belongs to the person shown; the next person's text reuses its places.
         gpui_kit::base::TextSelection::clear(window, cx);
         self.copied = None;
+        self.stop_name();
         if remember {
             self.history
                 .push(std::mem::replace(&mut self.user_id, user_id));
@@ -268,6 +284,7 @@ impl ProfileCard {
         let id = self.user_id.clone();
         self.app.update(cx, |state, cx| {
             state.request_profile(&id, false, cx);
+            state.request_name_details(&id, cx);
             state.request_avatars(vec![id.clone()], cx);
             state.load_contacts_once(cx);
         });
@@ -291,8 +308,117 @@ impl ProfileCard {
             cx.emit(ProfileCardEvent::Close);
         } else {
             self.dismissed = true;
+            self.stop_name();
             cx.notify();
         }
+    }
+
+    fn stop_name(&mut self) {
+        self.said = None;
+        self._saying = None;
+    }
+
+    fn say_name(&mut self, recording: Arc<[u8]>, cx: &mut Context<Self>) {
+        self.stop_name();
+        self._saying = Some(cx.spawn(async move |this, cx| {
+            let decoded = cx
+                .background_executor()
+                .spawn(async move { Recording::decode(recording.to_vec()) })
+                .await;
+            let mut played = decoded.is_ok();
+            if let Ok(recording) = decoded {
+                let started = this.update(cx, |this, cx| {
+                    this.said = Some(Playback::start(recording, Default::default()));
+                    cx.notify();
+                });
+                if started.is_err() {
+                    return;
+                }
+                loop {
+                    cx.background_executor().timer(PLAYING_CHECK).await;
+                    let ended = this.update(cx, |this, cx| {
+                        let said = this.said.as_ref().filter(|said| !said.ended());
+                        if said.is_some() {
+                            return false;
+                        }
+                        played = this.said.take().is_some_and(|said| !said.failed());
+                        cx.notify();
+                        true
+                    });
+                    if ended.unwrap_or(true) {
+                        break;
+                    }
+                }
+            }
+            if !played {
+                this.update(cx, |this, cx| {
+                    this.app.update(cx, |state, cx| {
+                        state.raise_notice(tr("profile_card.name_not_played"), None, cx)
+                    })
+                })
+                .ok();
+            }
+        }));
+    }
+
+    /// As in Teams: the name, the loudspeaker that says it and the pronouns.
+    fn name_line(&self, name: String, details: NameDetails, cx: &mut Context<Self>) -> Div {
+        let say = details.recording.map(|recording| {
+            let color = match self.said {
+                Some(_) => theme::accent_text(),
+                None => theme::text_soft(),
+            };
+            let label = tr("profile_card.say_name");
+            let button = div()
+                .id(SAY_NAME)
+                .debug_selector(|| SAY_NAME.into())
+                .size(px(SAY_NAME_SIZE))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover(|button| button.bg(theme::popup_hover()))
+                .child(icon(IconName::Volume2, 16., color))
+                .button_named(label.clone());
+            self.named_under_mouse(button, SAY_NAME, label, cx)
+                .on_press(cx.listener(move |this, _, _, cx| this.say_name(recording.clone(), cx)))
+        });
+        let pronouns = details.pronouns.map(|pronouns| {
+            div()
+                .debug_selector(|| "profile-pronouns".into())
+                .h(px(PRONOUNS_HEIGHT))
+                .max_w(px(PRONOUNS_WIDTH))
+                .px(px(5.))
+                .rounded(px(5.))
+                .bg(theme::mention_background(false))
+                .text_size(theme::text_small())
+                .line_height(px(PRONOUNS_HEIGHT))
+                .text_color(theme::mention_text())
+                .truncate()
+                .child(self.text("pronouns", 2, pronouns))
+        });
+        h_flex()
+            .flex_wrap()
+            .gap_x(px(6.))
+            .gap_y(px(2.))
+            .child(
+                h_flex()
+                    .max_w_full()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme::text())
+                            .child(self.text("name", 1, name)),
+                    )
+                    .children(say),
+            )
+            .children(pronouns)
     }
 
     /// Card text the user can select and copy. Each run has its own handle, because runs sharing
@@ -346,8 +472,15 @@ impl ProfileCard {
         joined([self.display_name(profile, cx), status])
     }
 
-    fn header(&self, profile: Option<&PersonProfile>, failed: bool, cx: &App) -> Div {
+    fn header(
+        &self,
+        profile: Option<&PersonProfile>,
+        details: NameDetails,
+        failed: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let name = self.display_name(profile, cx);
+        let name_line = self.name_line(name.clone(), details, cx);
         let presence = self.presence(profile, cx);
         let directory = &self.app.read(cx).directory;
         let photo = with_presence(
@@ -363,8 +496,8 @@ impl ProfileCard {
             .gap(px(1.))
             .children(profile.into_iter().flat_map(|profile| {
                 [
-                    ("job", 6, &profile.job_title),
-                    ("department", 7, &profile.department),
+                    ("job", 7, &profile.job_title),
+                    ("department", 8, &profile.department),
                 ]
                 .into_iter()
                 .filter_map(|(id, order, text)| Some((id, order, text.as_ref()?)))
@@ -385,13 +518,13 @@ impl ProfileCard {
                     .child(icon(glyph, 13., theme::text_muted()))
                     .child(muted_line(self.text(
                         "location",
-                        3,
+                        4,
                         work_location_label(location),
                     )))
             });
         let reachable = [
-            ("next-available", 4, self.next_available(profile, cx)),
-            ("work-hours", 5, profile.and_then(work_hours_label)),
+            ("next-available", 5, self.next_available(profile, cx)),
+            ("work-hours", 6, profile.and_then(work_hours_label)),
         ]
         .into_iter()
         .filter_map(|(id, order, text)| Some(muted_text(self.text(id, order, text?))));
@@ -401,21 +534,20 @@ impl ProfileCard {
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text())
-                        .child(self.text("name", 1, name)),
-                )
+                .child(name_line)
                 .when(!subline.is_empty(), |column| {
-                    column.child(muted_line(self.text("status", 2, subline)))
+                    column.child(muted_line(self.text("status", 3, subline)))
                 })
                 .children(work_location)
                 .children(reachable)
                 .child(details)
-                .when(loading, |column| column.child(skeleton(0.6))),
+                .when(loading, |column| column.child(skeleton(0.6)))
+                // Last, so the lines under the name are not drawn over it.
+                .when(self.hint == Some(SAY_NAME), |column| {
+                    column
+                        .relative()
+                        .child(action_hint(SAY_NAME, tr("profile_card.say_name")))
+                }),
         )
     }
 
@@ -448,7 +580,7 @@ impl ProfileCard {
             return div()
                 .line_clamp(STATUS_LINES)
                 .text_ellipsis()
-                .child(self.text("note", 8, status.text.clone()));
+                .child(self.text("note", 9, status.text.clone()));
         }
         // line_clamp does not apply across the wrapped segments, so cap the
         // height at the same STATUS_LINES of small text instead.
@@ -703,7 +835,16 @@ impl ProfileCard {
         label: String,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let button = icon_action(id, glyph, label.clone());
+        self.named_under_mouse(icon_action(id, glyph, label.clone()), id, label, cx)
+    }
+
+    fn named_under_mouse(
+        &self,
+        button: Stateful<Div>,
+        id: &'static str,
+        label: String,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         if self.anchor.is_some() {
             return button.tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx));
         }
@@ -721,7 +862,7 @@ impl ProfileCard {
                     cx.notify();
                 })
             })
-            .when(self.hint == Some(id), |button| {
+            .when(self.hint == Some(id) && id != SAY_NAME, |button| {
                 button.child(action_hint(id, label))
             })
     }
@@ -1028,8 +1169,10 @@ impl ProfileCard {
                     .button_named(tr("common.retry"))
                     .on_press(cx.listener(|this, _, _, cx| {
                         let id = this.user_id.clone();
-                        this.app
-                            .update(cx, |state, cx| state.request_profile(&id, true, cx));
+                        this.app.update(cx, |state, cx| {
+                            state.request_profile(&id, true, cx);
+                            state.request_name_details(&id, cx);
+                        });
                     })),
             )
     }
@@ -1152,12 +1295,16 @@ fn icon_action(id: &'static str, glyph: IconName, label: String) -> Stateful<Div
 fn action_hint(id: &'static str, label: String) -> Div {
     let starts_left = matches!(
         id,
-        "profile-video-call" | "profile-audio-call" | "profile-organization"
+        "profile-video-call" | "profile-audio-call" | "profile-organization" | SAY_NAME
     );
     div()
         .debug_selector(|| "profile-action-hint".into())
         .absolute()
-        .bottom(px(ACTION_HEIGHT + HINT_GAP))
+        // Above the name there is no card any more.
+        .map(|hint| match id {
+            SAY_NAME => hint.top(px(SAY_NAME_SIZE + HINT_GAP)),
+            _ => hint.bottom(px(ACTION_HEIGHT + HINT_GAP)),
+        })
         .map(|hint| match starts_left {
             true => hint.left_0(),
             false => hint.right_0(),
@@ -1208,6 +1355,10 @@ impl Render for ProfileCard {
             .me
             .as_ref()
             .is_some_and(|me| me.user_id == self.user_id);
+        let name_details = (state.profiles.get(&self.user_id))
+            .map(|entry| entry.name.clone())
+            .unwrap_or_default();
+        let pronouns = name_details.pronouns.clone().unwrap_or_default();
         let mut entry_state = state
             .profiles
             .get(&self.user_id)
@@ -1230,13 +1381,14 @@ impl Render for ProfileCard {
         let spoken = (self.anchor.is_some() && window.is_a11y_active()).then(|| {
             let name = self.spoken_name(profile.as_deref(), cx);
             let details = spoken_details(&name, profile.as_deref(), entry_state.failed);
-            (name, details)
+            (name, joined([pronouns.clone(), details.clone()]), details)
         });
         let read = spoken
             .as_ref()
-            .map(|(_, details)| {
+            .map(|(_, _, details)| {
                 let profile = profile.as_deref();
                 joined([
+                    pronouns.clone(),
                     spoken_time(profile),
                     self.next_available(profile, cx).unwrap_or_default(),
                     profile.and_then(work_hours_label).unwrap_or_default(),
@@ -1245,7 +1397,7 @@ impl Render for ProfileCard {
             })
             .filter(|words| !words.is_empty());
         let header = self
-            .header(profile.as_deref(), entry_state.failed, cx)
+            .header(profile.as_deref(), name_details, entry_state.failed, cx)
             .id("profile-header")
             .when_some(read, |header, words| {
                 header.role(Role::Label).aria_value(words)
@@ -1271,7 +1423,7 @@ impl Render for ProfileCard {
             .when(self.anchor.is_some(), |card| {
                 card.track_focus(&self.focus_handle)
             })
-            .when_some(spoken, |card, (name, details)| {
+            .when_some(spoken, |card, (name, details, _)| {
                 card.role(Role::Dialog)
                     .aria_label(name)
                     .aria_description(details)

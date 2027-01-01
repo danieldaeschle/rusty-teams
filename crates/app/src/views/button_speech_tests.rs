@@ -270,6 +270,28 @@ fn the_card_of_a_person_is_read_and_its_buttons_can_be_pressed(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn the_card_says_the_pronouns_and_offers_the_recorded_name(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, chat(), 1280.);
+    for (user, pronouns, recorded) in [
+        (demo::MARA_ID, "She/Her, ", 1),
+        (demo::JONAS_ID, "He/Him, ", 0),
+    ] {
+        change(&mut visual, &app, |state, cx| {
+            let profile = demo_profiles::profile(user).map(Arc::new);
+            let entry = state.profiles.entry(user.to_owned()).or_default();
+            (entry.profile, entry.fetching) = (profile, true);
+            state.open_profile_card(user, point(px(600.), px(200.)), cx)
+        });
+        let card = node(&mut visual, "Dialog", "");
+        let details = card["description"].as_str().unwrap_or_default();
+        assert!(details.starts_with(pronouns), "{card}");
+        let play = nodes(&mut visual, "Button", "Play name pronunciation");
+        assert_eq!(play.len(), recorded, "{user}");
+    }
+}
+
+#[gpui_kit::test]
 fn the_source_behind_a_number_is_read(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let (mut visual, _) = opened(cx, Selection::Chat("demo-chat-wiki-bot".into()), 1280.);

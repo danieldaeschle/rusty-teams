@@ -1970,7 +1970,8 @@ pub(crate) mod frames {
                 app.update(cx, |state, cx| {
                     let entry = state.profiles.entry(PERSON.to_owned()).or_default();
                     entry.fetching = true;
-                    let profile = crate::demo_profiles::profile(PERSON).unwrap();
+                    let mut profile = crate::demo_profiles::profile(PERSON).unwrap();
+                    profile.display_name = Some("Mara Lindqvist-Oyelaran de la Fuente".to_owned());
                     entry.profile = Some(Arc::new(profile));
                     state.open_profile_card(PERSON, point(px(600.), px(200.)), cx);
                 })
@@ -1981,6 +1982,8 @@ pub(crate) mod frames {
                 "profile-follow-presence",
                 "profile-email",
                 "profile-copy-email",
+                "profile-say-name",
+                "profile-pronouns",
             ] {
                 let button = row(&mut visual, button);
                 assert!(

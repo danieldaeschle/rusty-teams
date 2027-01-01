@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, NaiveTime, Utc, Weekday};
 use teams_core::{
-    Availability, MailboxWorkingHours, OrgPerson, PersonCalendar, PersonProfile, WorkLocation,
-    WorkLocationKind, WorkLocationSource,
+    Availability, MailboxWorkingHours, NameDetails, OrgPerson, PersonCalendar, PersonProfile,
+    WorkLocation, WorkLocationKind, WorkLocationSource,
 };
 
 use crate::demo::{DEMO_USER_ID, JONAS_ID, LEA_ID, MARA_ID, PRIYA_ID, TOBIAS_ID};
@@ -215,6 +215,20 @@ pub fn profile(user_id: &str) -> Option<PersonProfile> {
         },
         _ => return None,
     })
+}
+
+pub fn name_details(user_id: &str) -> NameDetails {
+    let pronouns = match user_id {
+        MARA_ID | PRIYA_ID => "She/Her",
+        JONAS_ID => "He/Him",
+        DEMO_USER_ID => "They/Them",
+        _ => return NameDetails::default(),
+    };
+    let recording = include_bytes!("../../conversation/assets/demo-voice.m4a");
+    NameDetails {
+        pronouns: Some(pronouns.to_owned()),
+        recording: (user_id == MARA_ID).then(|| recording.as_slice().into()),
+    }
 }
 
 pub async fn load(user_id: String) -> Result<PersonProfile, String> {

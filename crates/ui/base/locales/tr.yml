@@ -3709,9 +3709,11 @@ profile_card:
   load_failed: Profil ayrıntıları yüklenemedi.
   manager: Yönetici
   mobile_phone: "Cep telefonu"
+  name_not_played: "Adın telaffuzu çalınamıyor"
   office: "Ofis"
   one_direct_report: 1 doğrudan bağlı
   organization: Kuruluş
+  say_name: "Adın telaffuzunu çal"
   schedule_meeting: "Toplantı zamanla"
   unknown_person: Bilinmeyen kişi
   video_call_with: "%{name} adlı kullanıcı ile görüntülü arama başlat"

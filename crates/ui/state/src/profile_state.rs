@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::*;
-use teams_core::PersonProfile;
+use teams_core::{NameAnswers, NameDetails, PersonProfile};
 
 use crate::app_state::{AppEvent, AppState, Selection};
 use crate::data::existing_one_on_one;
@@ -17,11 +17,36 @@ pub struct ProfileEntry {
     pub fetching: bool,
     pub failed: bool,
     fetched_at: Option<Instant>,
+    pub name: NameDetails,
+    name_asked_at: Option<Instant>,
 }
 
 impl ProfileEntry {
     fn is_fresh(&self, now: Instant) -> bool {
         self.profile.is_some() && self.fetched_at.is_some_and(|at| !is_stale(at, now))
+    }
+
+    /// Takes what arrived. What failed stays as it was, its reasons come back and the next card
+    /// asks again.
+    fn take_name(&mut self, answers: teams_core::Result<NameAnswers>) -> Vec<String> {
+        let mut failed = Vec::new();
+        match answers {
+            Ok(answers) => {
+                match answers.pronouns {
+                    Ok(pronouns) => self.name.pronouns = pronouns,
+                    Err(error) => failed.push(short_error(&error)),
+                }
+                match answers.recording {
+                    Ok(recording) => self.name.recording = recording,
+                    Err(error) => failed.push(short_error(&error)),
+                }
+            }
+            Err(error) => failed.push(short_error(&error)),
+        }
+        if !failed.is_empty() {
+            self.name_asked_at = None;
+        }
+        failed
     }
 }
 
@@ -44,6 +69,7 @@ impl AppState {
             anchor,
         });
         self.request_profile(user_id, false, cx);
+        self.request_name_details(user_id, cx);
         self.request_avatars(vec![user_id.to_owned()], cx);
         cx.emit(AppEvent::Profile);
         cx.notify();
@@ -229,6 +255,41 @@ impl AppState {
         self.changed(cx);
     }
 
+    /// Apart from the profile, which chats load too: only the card shows these, and it does not
+    /// wait for them.
+    pub fn request_name_details(&mut self, user_id: &str, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let entry = self.profiles.entry(user_id.to_owned()).or_default();
+        if entry.name_asked_at.is_some_and(|at| !is_stale(at, now)) {
+            return;
+        }
+        if self.mode.demo {
+            entry.name = demo_profiles::name_details(user_id);
+            return;
+        }
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        entry.name_asked_at = Some(now);
+        let id = user_id.to_owned();
+        let wanted = id.clone();
+        let receiver = crate::runtime::spawn(async move { engine.name_details(&wanted).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = receiver.await else { return };
+            this.update(cx, |state, cx| {
+                let failed = state.profiles.entry(id).or_default().take_name(result);
+                for error in failed {
+                    state
+                        .diagnostics
+                        .record(format!("profile card name: {error}"));
+                }
+                state.changed(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn copy_profile_email(&mut self, email: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(email.to_owned()));
         self.raise_notice(
@@ -322,6 +383,35 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::{Instant, NameAnswers, ProfileEntry};
+
+    #[test]
+    fn a_failed_answer_keeps_what_the_card_showed() {
+        let refused = || chatsvc::Error::UnexpectedAnswer("refused".to_owned());
+        let asked = Some(Instant::now());
+        let mut entry = ProfileEntry {
+            name_asked_at: asked,
+            ..ProfileEntry::default()
+        };
+        let all = NameAnswers {
+            pronouns: Ok(Some("She/Her".to_owned())),
+            recording: Ok(Some(b"RIFF".as_slice().into())),
+        };
+        assert!(entry.take_name(Ok(all)).is_empty());
+        assert_eq!(entry.name_asked_at, asked);
+        let half = NameAnswers {
+            pronouns: Err(refused()),
+            recording: Ok(None),
+        };
+        assert_eq!(entry.take_name(Ok(half)).len(), 1);
+        assert_eq!(entry.name.pronouns.as_deref(), Some("She/Her"));
+        assert_eq!(entry.name.recording, None);
+        assert_eq!(entry.name_asked_at, None, "the next card asks again");
     }
 }
 
