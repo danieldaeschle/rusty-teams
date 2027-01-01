@@ -138,7 +138,7 @@ fn the_base_knows_no_service() {
     assert!(found.is_empty(), "app-base must not depend on {found:?}");
 }
 
-/// What lives directly in `crates/` also works without a window, so it does not build GPUI.
+/// What lives directly in `crates/`, except `app`, also works without a window, so it does not build GPUI.
 #[test]
 fn only_the_app_crates_know_gpui() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -157,12 +157,19 @@ fn only_the_app_crates_know_gpui() {
             dependencies(name)
                 .into_iter()
                 .filter(|dependency| {
-                    dependency.starts_with("gpui") || dependency.starts_with("app-")
+                    // `reqwest_client` is GPUI's under another name.
+                    dependency.starts_with("gpui")
+                        || dependency.starts_with("app-")
+                        || dependency == "reqwest_client"
                 })
                 .map(move |dependency| format!("{name} must not depend on {dependency}"))
         })
         .collect();
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(
+        !dependencies("agent-source").contains("calling"),
+        "calling brings libwebrtc: ask the app through AppParts"
+    );
 }
 
 /// A glob hides what a crate needs from the ones below it.

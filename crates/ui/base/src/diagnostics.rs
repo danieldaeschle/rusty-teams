@@ -28,9 +28,19 @@ static PATH: OnceLock<PathBuf> = OnceLock::new();
 static REPEATS: LazyLock<Mutex<Repeats>> = LazyLock::new(Mutex::default);
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
-const OWN_CRATE_PREFIXES: [&str; 11] = [
-    "app", "app_base", "state", "calling", "chatsvc", "session", "webview", "mcp", "agents",
-    "teams", "browser",
+const OWN_CRATE_PREFIXES: [&str; 12] = [
+    "agent_source",
+    "app",
+    "app_base",
+    "state",
+    "calling",
+    "chatsvc",
+    "session",
+    "webview",
+    "mcp",
+    "agents",
+    "teams",
+    "browser",
 ];
 
 const WEBRTC_KEPT_MARKERS: [&str; 7] = [

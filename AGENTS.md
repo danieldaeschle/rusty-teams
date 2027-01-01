@@ -67,7 +67,7 @@ Every feature has its own crate, so an edit rebuilds that crate, the crates abov
 | Foundation | `app-desktop` (tray, badge, toasts, sounds), `app-demo` (sample content), `app-base` (no Teams, no agents) |
 
 - A feature crate uses another feature crate only when `crates/app/src/crate_layers.rs` lists it. A test checks that.
-- Crates directly in `crates/` never depend on GPUI or on an `app-*` crate. A test checks that. `agent-source` gets what it needs from the app through its trait `AppParts` (ADR 0152).
+- Crates directly in `crates/`, except `app`, never depend on GPUI or on an `app-*` crate. A test checks that. `agent-source` gets what it needs from the app through its trait `AppParts` (ADR 0152).
 - Every crate names what it takes from the crates below in its `lib.rs` and `views/mod.rs`. No glob import of a whole crate.
 - What only one feature uses lives in that feature.
 - Call actions stay in `app-state`: almost every one changes a call together with other state. Pure call state belongs in `app-call-model`.

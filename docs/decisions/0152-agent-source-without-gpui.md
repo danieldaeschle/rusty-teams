@@ -26,6 +26,6 @@ The browser handling and the sync and live loop can follow in the same way, one 
 ## Consequences
 
 - An edit in `AppSource` can be checked without GPUI.
-- A test in `crate_layers.rs` keeps GPUI and the `app-*` crates out of every crate directly in `crates/`.
+- A test in `crate_layers.rs` keeps GPUI and the `app-*` crates out of every crate directly in `crates/`, except `app`.
 - A new need of `AppSource` from the app is one more method in `AppParts`.
 - The crate is made for this app. Its interface can change at any time.
