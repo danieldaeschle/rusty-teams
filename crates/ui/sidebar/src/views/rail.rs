@@ -16,6 +16,7 @@ use crate::i18n::tr;
 use crate::sidebar_model::{any_unread_channel, unread_chat_count};
 use crate::theme;
 use app_ui_kit::layout::{RAIL_ITEM_HEIGHT, RAIL_ITEM_WIDTH, RAIL_WIDTH};
+use app_ui_kit::list_cursor::{RING_WIDTH, TabStop as _};
 use app_ui_kit::spoken::{counted, joined};
 
 const ITEM_GAP: f32 = 2.;
@@ -218,6 +219,11 @@ fn spoken_label(item: &RailItem) -> String {
     joined([item.label.clone(), badge])
 }
 
+/// An entry was picked, also the one that is open already.
+pub struct EntryPicked;
+
+impl EventEmitter<EntryPicked> for RailView {}
+
 pub struct RailView {
     state: Entity<AppState>,
     activity: Entity<ActivityCenter>,
@@ -226,6 +232,7 @@ pub struct RailView {
     order: Vec<SidebarTab>,
     menu_open: bool,
     other_orgs: Entity<OrgActivityBar>,
+    focus: Vec<(SidebarTab, FocusHandle)>,
     _observations: Vec<Subscription>,
 }
 
@@ -251,6 +258,8 @@ fn item_element(item: &RailItem, active: bool, names: bool) -> Stateful<Div> {
         .items_center()
         .justify_center()
         .rounded(px(ITEM_RADIUS))
+        .tab_stop_with_ring()
+        .menu_key_as_right_click()
         .cursor_pointer()
         // Windows reports the selection of a tab, not that of a button.
         .role(Role::Tab)
@@ -307,6 +316,9 @@ impl RailView {
             order: order_from(&saved.unwrap_or_default()),
             menu_open: false,
             other_orgs: cx.new(|_| OrgActivityBar::new(state.clone())),
+            focus: (order_from("").into_iter())
+                .map(|tab| (tab, cx.focus_handle().tab_index(0)))
+                .collect(),
             state,
             activity,
             sidebar,
@@ -344,12 +356,71 @@ impl RailView {
         cx.notify();
     }
 
+    fn focus_of(&self, tab: SidebarTab) -> Option<&FocusHandle> {
+        let found = self.focus.iter().find(|(one, _)| *one == tab);
+        found.map(|(_, focus)| focus)
+    }
+
+    pub fn focus_open_entry(&self, window: &mut Window, cx: &mut App) {
+        if let Some(focus) = self.focus_of(self.sidebar.read(cx).tab()) {
+            window.focus(focus, cx);
+        }
+    }
+
+    pub fn close_other_orgs(&self, cx: &mut App) {
+        self.other_orgs.update(cx, |orgs, cx| orgs.close(cx));
+    }
+
+    fn focused(&self, shown: &[SidebarTab], window: &Window) -> Option<usize> {
+        shown.iter().position(|tab| {
+            self.focus_of(*tab)
+                .is_some_and(|focus| focus.is_focused(window))
+        })
+    }
+
+    /// The arrow keys go on from the entry that was clicked.
+    fn follow_click(&self, tab: SidebarTab, window: &mut Window, cx: &mut App) {
+        let bar_has_keyboard = (self.focus.iter()).any(|(_, focus)| focus.is_focused(window));
+        if let Some(focus) = self.focus_of(tab).filter(|_| bar_has_keyboard) {
+            window.focus(focus, cx);
+        }
+    }
+
+    /// The bar is one stop of the Tab key: the arrow keys go from entry to entry.
+    fn on_key(
+        &self,
+        event: &KeyDownEvent,
+        shown: &[SidebarTab],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(at) = self
+            .focused(shown, window)
+            .filter(|_| !event.keystroke.modifiers.modified())
+        else {
+            return;
+        };
+        let to = match event.keystroke.key.as_str() {
+            "up" => at.saturating_sub(1),
+            "down" => at + 1,
+            "home" => 0,
+            "end" => shown.len() - 1,
+            _ => return,
+        };
+        cx.stop_propagation();
+        if let Some(focus) = shown.get(to).and_then(|tab| self.focus_of(*tab)) {
+            window.focus(focus, cx);
+            cx.notify();
+        }
+    }
+
     fn item(
         &self,
         index: usize,
         item: &RailItem,
         shown: &[SidebarTab],
         active: bool,
+        is_stop: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let (tab, glyph) = (item.tab, item.icon);
@@ -357,11 +428,16 @@ impl RailView {
         let rail = cx.weak_entity();
         let shown = shown.to_vec();
         let entry = item_element(item, active, !self.menu_open)
+            .when_some(self.focus_of(tab), |entry, focus| {
+                entry.track_focus(&focus.clone().tab_stop(is_stop))
+            })
             // Counted from 0: the platform adapters add 1.
             .aria_position_in_set(index)
-            .on_click(move |_, _, cx| {
+            .on_click(cx.listener(move |rail, _, window, cx| {
+                rail.follow_click(tab, window, cx);
                 sidebar.update(cx, |sidebar, cx| sidebar.open_tab(tab, cx));
-            })
+                cx.emit(EntryPicked);
+            }))
             .on_drag(DraggedTab(tab), move |_, _, _, cx| {
                 cx.new(|_| TabGhost(glyph))
             })
@@ -445,16 +521,16 @@ fn badge(badge: RailBadge) -> Option<Div> {
         RailBadge::None => return None,
         RailBadge::Dot => div()
             .absolute()
-            .top(px(13.))
-            .left(px(33.))
+            .top(px(13. - RING_WIDTH))
+            .left(px(33. - RING_WIDTH))
             .size(px(7.))
             .rounded_full()
             .bg(theme::accent()),
         RailBadge::Count(count) => {
             badge_pill(count, RAIL_BADGE, theme::accent(), theme::on_accent())
                 .absolute()
-                .top(px(10.))
-                .left(px(30.))
+                .top(px(10. - RING_WIDTH))
+                .left(px(30. - RING_WIDTH))
         }
     })
 }
@@ -499,15 +575,26 @@ impl Render for RailView {
         if window.is_window_active() {
             number_tabs(&labels, cx);
         }
+        let stop = self
+            .focused(&shown, window)
+            .or_else(|| shown.iter().position(|tab| *tab == active))
+            .unwrap_or(0);
         let entries: Vec<AnyElement> = items
             .iter()
             .enumerate()
-            .map(|(index, item)| self.item(index, item, &shown, item.tab == active, cx))
+            .map(|(index, item)| {
+                let is_stop = index == stop;
+                self.item(index, item, &shown, item.tab == active, is_stop, cx)
+            })
             .collect();
+        let keys_go_to = shown.clone();
         let tabs = v_flex()
             .id("rail")
             .role(Role::TabList)
             .aria_size_of_set(entries.len())
+            .on_key_down(cx.listener(move |rail, event, window, cx| {
+                rail.on_key(event, &keys_go_to, window, cx)
+            }))
             // The others make room while the entry is on its way.
             .on_drag_move(
                 cx.listener(move |rail, event: &DragMoveEvent<DraggedTab>, _, cx| {
