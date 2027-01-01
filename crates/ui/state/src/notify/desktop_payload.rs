@@ -173,8 +173,11 @@ pub fn one_per_replace_key(toasts: &[ToastModel]) -> Vec<&ToastModel> {
     for toast in toasts {
         let key = message_replace_key(toast);
         match chosen.iter_mut().find(|(chosen_key, _)| *chosen_key == key) {
-            // Another account in the same chat has a card of its own: the newer one shows.
-            Some((_, kept)) if !kept.takes_new_messages() || kept.source != toast.source => {
+            // Another account in the same chat has a card of its own: the newest message shows.
+            Some((_, kept))
+                if !kept.takes_new_messages()
+                    || kept.source != toast.source && kept.message_at <= toast.message_at =>
+            {
                 *kept = toast
             }
             Some(_) => {}

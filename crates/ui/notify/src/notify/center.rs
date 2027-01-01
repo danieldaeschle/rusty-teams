@@ -5493,6 +5493,12 @@ mod tests {
                     crate::notify::desktop_payload::one_per_replace_key(center.stack.visible());
                 assert_eq!(sent.len(), 1);
                 assert_eq!(sent[0].source.as_ref(), Some(&second));
+                // A newer message goes into the card that is already there.
+                let shown = center.stack.get(card).unwrap().message_at;
+                let mut stack = center.stack.visible().to_vec();
+                stack[0].message_at = shown.map(|at| at + chrono::Duration::seconds(1));
+                let sent = crate::notify::desktop_payload::one_per_replace_key(&stack);
+                assert_eq!(sent[0].id, card);
                 center.open_reply(card, cx);
                 // Its account shows none, so the one that is answered stays the newest there.
                 center.present(&second, &post, decision(false), cx);

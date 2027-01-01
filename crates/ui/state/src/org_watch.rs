@@ -68,6 +68,9 @@ impl Mutes {
             Some(_) => conversations.recent_conversation_states().await,
             None => conversations.conversation_states().await,
         };
+        if known.is_none() && states.is_err() {
+            return false;
+        }
         let now = Instant::now();
         // A failed read, or one without this chat, keeps the old value and waits as well.
         let muted = known.is_some_and(|(muted, _)| muted);
@@ -540,9 +543,12 @@ mod tests {
         listed.chats.replace(None);
         for _ in 0..3 {
             assert!(mutes.is_muted(&conversations, "19:a").await);
-            assert!(!mutes.is_muted(&conversations, "19:new").await);
         }
-        assert_eq!(listed.requests.get(), 3);
+        assert_eq!(listed.requests.get(), 2);
+        // Nothing is known of this chat, so the next message asks again.
+        assert!(!mutes.is_muted(&conversations, "19:new").await);
+        listed.chats.replace(Some(vec![("19:new", true)]));
+        assert!(mutes.is_muted(&conversations, "19:new").await);
         tokio::time::advance(MUTES_KEPT).await;
         listed.chats.replace(Some(vec![("19:a", false)]));
         assert!(!mutes.is_muted(&conversations, "19:a").await);
