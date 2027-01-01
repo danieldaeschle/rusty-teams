@@ -4081,6 +4081,11 @@ channel_page:
   post_moderators: "Chỉ người kiểm duyệt"
   allow_replies: "Cho phép thành viên trả lời tin nhắn của kênh này"
   allow_pin_posts: "Cho phép thành viên ghim tin nhắn vào kênh này"
+  moderators: "Người kiểm duyệt"
+  add_moderator: "Thêm người kiểm duyệt"
+  remove_moderator: "Xóa người kiểm duyệt"
+  no_moderator_candidates: "Không có thành viên khả dụng"
+  moderators_loading: "Đang tải người kiểm duyệt..."
   allow_bots: "Cho phép bot gửi tin nhắn đến kênh này"
   allow_connectors: "Cho phép trình kết nối gửi tin nhắn đến kênh này"
 

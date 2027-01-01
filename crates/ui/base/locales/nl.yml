@@ -1289,6 +1289,11 @@ channel_page:
   post_moderators: "Alleen moderators"
   allow_replies: "Leden toestaan om op kanaalberichten te reageren"
   allow_pin_posts: "Leden toestaan om kanaalberichten vast te maken"
+  moderators: "Moderators"
+  add_moderator: "Moderator toevoegen"
+  remove_moderator: "Moderator verwijderen"
+  no_moderator_candidates: "Geen leden beschikbaar"
+  moderators_loading: "Moderators laden..."
   allow_bots: "Bots toestaan om kanaalberichten te verzenden"
   allow_connectors: "Connectors toestaan om kanaalberichten te verzenden"
 

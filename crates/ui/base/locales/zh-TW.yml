@@ -4081,6 +4081,11 @@ channel_page:
   post_moderators: "僅限版主"
   allow_replies: "允許成員回覆頻道訊息"
   allow_pin_posts: "允許成員釘選頻道訊息"
+  moderators: "版主"
+  add_moderator: "新增版主"
+  remove_moderator: "移除版主"
+  no_moderator_candidates: "沒有可用的成員"
+  moderators_loading: "正在載入版主..."
   allow_bots: "允許 Bot 提交頻道訊息"
   allow_connectors: "允許連接器提交頻道訊息"
 

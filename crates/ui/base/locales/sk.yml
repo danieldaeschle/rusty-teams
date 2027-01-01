@@ -4081,6 +4081,11 @@ channel_page:
   post_moderators: "Iba moderátori"
   allow_replies: "Umožniť členom odpovedať na správy v kanáli"
   allow_pin_posts: "Umožniť členom pripnúť správy v kanáli"
+  moderators: "Moderátori"
+  add_moderator: "Pridať moderátora"
+  remove_moderator: "Odstrániť moderátora"
+  no_moderator_candidates: "Žiadni dostupní členovia"
+  moderators_loading: "Načítavajú sa moderátori..."
   allow_bots: "Umožniť botom odosielať správy v kanáli"
   allow_connectors: "Umožniť konektorom odosielať správy v kanáli"
 

@@ -4081,6 +4081,11 @@ channel_page:
   post_moderators: "중재자만"
   allow_replies: "구성원이 채널 메시지에 회신하도록 허용"
   allow_pin_posts: "구성원이 채널 메시지를 고정하도록 허용"
+  moderators: "중재자"
+  add_moderator: "중재자 추가"
+  remove_moderator: "중재자 제거"
+  no_moderator_candidates: "사용 가능한 구성원이 없습니다"
+  moderators_loading: "중재자를 불러오는 중..."
   allow_bots: "봇이 채널 메시지를 전송하도록 허용"
   allow_connectors: "커넥터가 채널 메시지를 전송하도록 허용"
 

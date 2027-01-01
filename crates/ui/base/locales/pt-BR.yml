@@ -4081,6 +4081,11 @@ channel_page:
   post_moderators: "Somente moderadores"
   allow_replies: "Permitir que membros respondam a mensagens de canal"
   allow_pin_posts: "Permitir que membros fixem mensagens de canal"
+  moderators: "Moderadores"
+  add_moderator: "Adicionar moderador"
+  remove_moderator: "Remover moderador"
+  no_moderator_candidates: "Nenhum membro disponível"
+  moderators_loading: "Carregando moderadores..."
   allow_bots: "Permitir que bots enviem mensagens de canal"
   allow_connectors: "Permitir que conectores enviem mensagens de canal"
 

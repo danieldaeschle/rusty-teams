@@ -201,6 +201,26 @@ pub fn channel_settings_request(
     )
 }
 
+/// Teams adds or removes a channel moderator via `PUT v1/threads/{channel}/members` with `isModerator`.
+pub fn channel_moderator_request(
+    region: &str,
+    channel_id: &str,
+    user_id: &str,
+    is_moderator: bool,
+) -> Request {
+    Request::with_body(
+        Method::Put,
+        format!("{}/{}/members", threads_url(region), encode(channel_id)),
+        json!({
+            "members": [{
+                "id": user_mri(user_id),
+                "role": MEMBER_ROLE,
+                "isModerator": is_moderator,
+            }]
+        }),
+    )
+}
+
 /// Teams sets a group chat's picture as the thread property `picture`: `URL@` and the uploaded AMS view.
 pub fn picture_request(region: &str, thread_id: &str, picture_url: &str) -> Request {
     Request::with_body(
@@ -280,6 +300,16 @@ impl<T: MessageTransport> ThreadMembers<T> {
         settings: &crate::ChannelModerationSettings,
     ) -> Result<()> {
         let request = channel_settings_request(&self.region, channel_id, settings);
+        ensure_success(&self.transport.send(request).await?)
+    }
+
+    pub async fn set_channel_moderator(
+        &self,
+        channel_id: &str,
+        user_id: &str,
+        is_moderator: bool,
+    ) -> Result<()> {
+        let request = channel_moderator_request(&self.region, channel_id, user_id, is_moderator);
         ensure_success(&self.transport.send(request).await?)
     }
 

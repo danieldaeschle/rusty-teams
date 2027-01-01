@@ -5,11 +5,14 @@ use app_ui_kit::settings_rows::{
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
-use state::manage_channel::ChannelSettingsLoad;
-use teams_core::{ChannelModerationChoice, ChannelModerationSettings, ChannelPostPermission};
+use state::manage_channel::{ChannelModeratorsLoad, ChannelSettingsLoad};
+use teams_core::{
+    ChannelModerationChoice, ChannelModerationSettings, ChannelModerator, ChannelPostPermission,
+};
 
 use crate::app_state::AppState;
 use crate::i18n::tr;
@@ -147,6 +150,7 @@ impl Render for ManageChannelPage {
             }
             ChannelSettingsLoad::Ready(settings) => self.render_settings(
                 settings,
+                &open.moderators,
                 open.can_moderate,
                 open.saving,
                 open.error.as_deref(),
@@ -186,6 +190,7 @@ impl ManageChannelPage {
     fn render_settings(
         &self,
         settings: &ChannelModerationSettings,
+        moderators: &ChannelModeratorsLoad,
         can_moderate: bool,
         saving: bool,
         error: Option<&str>,
@@ -304,6 +309,11 @@ impl ManageChannelPage {
                     editable,
                     connectors_next,
                 ));
+
+            root = root
+                .child(card)
+                .child(self.render_moderators(moderators, editable));
+            return root.into_any_element();
         } else {
             card = card
                 .child(caption(tr("channel_page.who_can_post")))
@@ -324,6 +334,141 @@ impl ManageChannelPage {
         }
 
         root.child(card).into_any_element()
+    }
+
+    fn render_moderators(&self, moderators: &ChannelModeratorsLoad, editable: bool) -> Div {
+        let mut section = v_flex()
+            .w_full()
+            .gap(px(4.))
+            .p(px(8.))
+            .rounded_md()
+            .bg(theme::surface())
+            .child(caption(tr("channel_page.moderators")));
+
+        match moderators {
+            ChannelModeratorsLoad::Loading => {
+                section = section.child(
+                    div()
+                        .px(px(ROW_INSET))
+                        .py(px(8.))
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_muted())
+                        .child(tr("channel_page.moderators_loading")),
+                );
+            }
+            ChannelModeratorsLoad::Failed(reason) => {
+                section = section.child(
+                    div()
+                        .px(px(ROW_INSET))
+                        .py(px(8.))
+                        .text_size(theme::text_small())
+                        .text_color(theme::red_soft())
+                        .child(reason.clone()),
+                );
+            }
+            ChannelModeratorsLoad::Ready(list) => {
+                let active: Vec<&ChannelModerator> =
+                    list.iter().filter(|m| m.owner || m.moderator).collect();
+                let candidates: Vec<ChannelModerator> = list
+                    .iter()
+                    .filter(|m| !m.owner && !m.moderator && !m.guest)
+                    .cloned()
+                    .collect();
+
+                for person in active {
+                    section = section.child(self.moderator_row(person, editable));
+                }
+
+                if editable {
+                    let add_app = self.app.clone();
+                    let add_button = Button::new("add-channel-moderator")
+                        .ghost()
+                        .small()
+                        .dropdown_caret(true)
+                        .label(tr("channel_page.add_moderator"))
+                        .disabled(candidates.is_empty())
+                        .dropdown_menu(move |menu, _, _| {
+                            if candidates.is_empty() {
+                                return menu.item(
+                                    PopupMenuItem::new(tr("channel_page.no_moderator_candidates"))
+                                        .disabled(true),
+                                );
+                            }
+                            candidates.iter().fold(menu, |menu, candidate| {
+                                let app = add_app.clone();
+                                let user_id = candidate.user_id.clone();
+                                menu.item(PopupMenuItem::new(candidate.name.clone()).on_click(
+                                    move |_, _, cx| {
+                                        app.update(cx, |state, cx| {
+                                            state.set_channel_moderator(&user_id, true, cx);
+                                        });
+                                    },
+                                ))
+                            })
+                        });
+                    section = section.child(
+                        h_flex()
+                            .w_full()
+                            .px(px(ROW_INSET))
+                            .pt(px(6.))
+                            .pb(px(4.))
+                            .child(add_button),
+                    );
+                }
+            }
+        }
+        section
+    }
+
+    fn moderator_row(&self, person: &ChannelModerator, editable: bool) -> Stateful<Div> {
+        let mut row = h_flex()
+            .id(SharedString::from(format!(
+                "channel-mod-{}",
+                person.user_id
+            )))
+            .w_full()
+            .px(px(ROW_INSET))
+            .py(px(8.))
+            .gap(px(8.))
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .text_size(theme::text_body())
+                    .text_color(theme::text())
+                    .truncate()
+                    .child(person.name.clone()),
+            );
+
+        if person.owner {
+            row = row.child(
+                div()
+                    .text_size(theme::text_small())
+                    .text_color(theme::text_muted())
+                    .child(tr("team_page.owner")),
+            );
+        } else if editable {
+            let app = self.app.clone();
+            let user_id = person.user_id.clone();
+            row = row.child(
+                Button::new(SharedString::from(format!(
+                    "remove-channel-mod-{}",
+                    person.user_id
+                )))
+                .ghost()
+                .small()
+                .icon(IconName::Close)
+                .accessibility_label(tr("channel_page.remove_moderator"))
+                .on_click(move |_, _, cx| {
+                    app.update(cx, |state, cx| {
+                        state.set_channel_moderator(&user_id, false, cx);
+                    });
+                }),
+            );
+        }
+        row
     }
 
     fn post_choice(

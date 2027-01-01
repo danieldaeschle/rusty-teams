@@ -344,7 +344,7 @@ pub use table::{
     Cell, CellPlace, MergedCell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit,
 };
 pub use team_admin::{
-    MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH, MAX_TEAM_NAME_LENGTH,
+    ChannelModerator, MAX_CHANNEL_DESCRIPTION_LENGTH, MAX_CHANNEL_NAME_LENGTH, MAX_TEAM_NAME_LENGTH,
 };
 pub use teams_about::{TeamsAbout, save_teams_about, teams_about};
 pub use teams_quote::chatsvc_kept_html;

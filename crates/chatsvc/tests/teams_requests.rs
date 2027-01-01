@@ -1398,3 +1398,14 @@ async fn channel_settings_write_uses_thread_property_json() {
         .unwrap();
     check("update channel settings", &recorder.only());
 }
+
+#[tokio::test]
+async fn channel_moderator_change_uses_thread_members_put() {
+    let recorder = Recorder::answering(json!({}));
+    let members = ThreadMembers::with_transport(&recorder, "emea");
+    members
+        .set_channel_moderator(CHAT, PERSON, true)
+        .await
+        .unwrap();
+    check("add people to a chat", &recorder.only());
+}

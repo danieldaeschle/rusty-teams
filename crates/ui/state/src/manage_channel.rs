@@ -2,7 +2,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use app_base::ui_locale::tr;
 use gpui_kit::*;
-use teams_core::{ChannelModerationChoice, ChannelModerationSettings, ChannelPostPermission};
+use teams_core::{
+    ChannelModerationChoice, ChannelModerationSettings, ChannelModerator, ChannelPostPermission,
+};
 
 use crate::app_state::AppState;
 use crate::notice::short_error;
@@ -17,6 +19,13 @@ pub enum ChannelSettingsLoad {
     Failed(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelModeratorsLoad {
+    Loading,
+    Ready(Vec<ChannelModerator>),
+    Failed(String),
+}
+
 #[derive(Debug, Clone)]
 pub struct ManageChannel {
     pub generation: u64,
@@ -26,6 +35,7 @@ pub struct ManageChannel {
     pub is_general: bool,
     pub can_moderate: bool,
     pub load: ChannelSettingsLoad,
+    pub moderators: ChannelModeratorsLoad,
     pub saving: bool,
     pub error: Option<String>,
 }
@@ -85,6 +95,29 @@ impl AppState {
                 allow_bots_post: true,
                 allow_connectors_post: true,
             };
+            let demo_moderators = vec![
+                ChannelModerator {
+                    user_id: "demo-owner".to_owned(),
+                    name: "Alice Johnson".to_owned(),
+                    owner: true,
+                    moderator: false,
+                    guest: false,
+                },
+                ChannelModerator {
+                    user_id: "demo-mod".to_owned(),
+                    name: "Bob Smith".to_owned(),
+                    owner: false,
+                    moderator: true,
+                    guest: false,
+                },
+                ChannelModerator {
+                    user_id: "demo-member".to_owned(),
+                    name: "Carol Lee".to_owned(),
+                    owner: false,
+                    moderator: false,
+                    guest: false,
+                },
+            ];
             self.manage_channel = Some(ManageChannel {
                 generation,
                 channel_id: channel_id.to_owned(),
@@ -93,6 +126,7 @@ impl AppState {
                 is_general,
                 can_moderate,
                 load: ChannelSettingsLoad::Ready(demo_settings),
+                moderators: ChannelModeratorsLoad::Ready(demo_moderators),
                 saving: false,
                 error: None,
             });
@@ -109,6 +143,7 @@ impl AppState {
                 is_general,
                 can_moderate,
                 load: ChannelSettingsLoad::Loading,
+                moderators: ChannelModeratorsLoad::Loading,
                 saving: true,
                 error: None,
             });
@@ -125,6 +160,7 @@ impl AppState {
                 is_general,
                 can_moderate: false,
                 load: ChannelSettingsLoad::Failed(tr("conversation.notice.not_connected")),
+                moderators: ChannelModeratorsLoad::Failed(tr("conversation.notice.not_connected")),
                 saving: false,
                 error: None,
             });
@@ -140,6 +176,7 @@ impl AppState {
             is_general,
             can_moderate,
             load: ChannelSettingsLoad::Loading,
+            moderators: ChannelModeratorsLoad::Loading,
             saving: false,
             error: None,
         });
@@ -148,7 +185,33 @@ impl AppState {
         let owned_id = channel_id.to_owned();
         let request_id = owned_id.clone();
         let epoch = self.org_visibility_epoch();
+        let mods_engine = engine.clone();
+        let mods_id = owned_id.clone();
         let receiver = runtime::spawn(async move { engine.channel_settings(&request_id).await });
+        let mods_receiver =
+            runtime::spawn(async move { mods_engine.channel_moderators(&mods_id).await });
+        let mods_channel_id = owned_id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = mods_receiver.await;
+            this.update(cx, |state, cx| {
+                if state.org_visibility_epoch() != epoch {
+                    return;
+                }
+                let Some(open) = state.manage_channel.as_mut().filter(|open| {
+                    open.channel_id == mods_channel_id && open.generation == generation
+                }) else {
+                    return;
+                };
+                open.moderators = match result {
+                    Ok(Ok(list)) => ChannelModeratorsLoad::Ready(list),
+                    Ok(Err(error)) => ChannelModeratorsLoad::Failed(short_error(&error)),
+                    Err(_) => ChannelModeratorsLoad::Failed(tr("channel_page.load_failed")),
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
             this.update(cx, |state, cx| {
@@ -286,6 +349,123 @@ impl AppState {
                     }
                     Err(_) => {
                         open.load = ChannelSettingsLoad::Ready(previous);
+                        open.error = Some(tr("channel_page.save_failed"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub fn set_channel_moderator(
+        &mut self,
+        user_id: &str,
+        is_moderator: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.manage_channel.as_mut() else {
+            return;
+        };
+        if !open.can_moderate
+            || open.saving
+            || self.manage_channel_saving.contains(&open.channel_id)
+        {
+            return;
+        }
+        let ChannelModeratorsLoad::Ready(list) = &mut open.moderators else {
+            return;
+        };
+        let Some(entry) = list.iter_mut().find(|m| m.user_id == user_id) else {
+            return;
+        };
+        if entry.owner || entry.guest || entry.moderator == is_moderator {
+            return;
+        }
+        let previous = entry.moderator;
+        entry.moderator = is_moderator;
+        let channel_id = open.channel_id.clone();
+        let generation = open.generation;
+        open.error = None;
+
+        if self.mode.demo {
+            cx.notify();
+            return;
+        }
+
+        let Some(engine) = self.engine.clone() else {
+            if let ChannelModeratorsLoad::Ready(list) = &mut open.moderators
+                && let Some(entry) = list.iter_mut().find(|m| m.user_id == user_id)
+            {
+                entry.moderator = previous;
+            }
+            open.error = Some(tr("conversation.notice.not_connected"));
+            cx.notify();
+            return;
+        };
+
+        open.saving = true;
+        self.manage_channel_saving.insert(channel_id.clone());
+        cx.notify();
+
+        let epoch = self.org_visibility_epoch();
+        let owned_id = channel_id.clone();
+        let owned_user = user_id.to_owned();
+        let target_user = owned_user.clone();
+        let receiver = runtime::spawn(async move {
+            engine
+                .set_channel_moderator(&owned_id, &owned_user, is_moderator)
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receiver.await;
+            this.update(cx, |state, cx| {
+                state.manage_channel_saving.remove(&channel_id);
+                if state.org_visibility_epoch() != epoch {
+                    if state
+                        .manage_channel
+                        .as_ref()
+                        .is_some_and(|open| open.generation == generation)
+                    {
+                        state.manage_channel = None;
+                        cx.notify();
+                    }
+                    return;
+                }
+                let reopened_same_channel = state.manage_channel.as_ref().is_some_and(|open| {
+                    open.channel_id == channel_id && open.generation != generation
+                });
+                if reopened_same_channel {
+                    state.open_manage_channel(&channel_id, cx);
+                    return;
+                }
+                let Some(open) = state
+                    .manage_channel
+                    .as_mut()
+                    .filter(|open| open.channel_id == channel_id && open.generation == generation)
+                else {
+                    return;
+                };
+                open.saving = false;
+                match result {
+                    Ok(Ok(())) => {
+                        open.error = None;
+                    }
+                    Ok(Err(error)) => {
+                        if let ChannelModeratorsLoad::Ready(list) = &mut open.moderators
+                            && let Some(entry) = list.iter_mut().find(|m| m.user_id == target_user)
+                        {
+                            entry.moderator = previous;
+                        }
+                        open.error = Some(short_error(&error));
+                    }
+                    Err(_) => {
+                        if let ChannelModeratorsLoad::Ready(list) = &mut open.moderators
+                            && let Some(entry) = list.iter_mut().find(|m| m.user_id == target_user)
+                        {
+                            entry.moderator = previous;
+                        }
                         open.error = Some(tr("channel_page.save_failed"));
                     }
                 }

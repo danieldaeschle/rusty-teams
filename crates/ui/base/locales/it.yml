@@ -4081,6 +4081,11 @@ channel_page:
   post_moderators: "Solo moderatori"
   allow_replies: "Consenti ai membri di rispondere ai messaggi del canale"
   allow_pin_posts: "Consenti ai membri di aggiungere i messaggi del canale"
+  moderators: "Moderatori"
+  add_moderator: "Aggiungi moderatore"
+  remove_moderator: "Rimuovi moderatore"
+  no_moderator_candidates: "Nessun membro disponibile"
+  moderators_loading: "Caricamento moderatori..."
   allow_bots: "Consenti ai bot di inviare messaggi nel canale"
   allow_connectors: "Consenti ai connettori di inviare messaggi nel canale"
 

@@ -4081,6 +4081,11 @@ channel_page:
   post_moderators: "المشرفون فقط"
   allow_replies: "السماح للأعضاء بالرد على رسائل القناة"
   allow_pin_posts: "السماح للأعضاء بتثبيت رسائل القناة"
+  moderators: "المشرفون"
+  add_moderator: "إضافة مشرف"
+  remove_moderator: "إزالة مشرف"
+  no_moderator_candidates: "لا يوجد أعضاء متاحون"
+  moderators_loading: "جارٍ تحميل المشرفين..."
   allow_bots: "السماح للربوتات بإرسال رسائل القناة"
   allow_connectors: "السماح للموصلات بإرسال رسائل القناة"
 

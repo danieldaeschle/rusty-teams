@@ -4081,6 +4081,11 @@ channel_page:
   post_moderators: "仅限版主"
   allow_replies: "允许成员回复频道消息"
   allow_pin_posts: "允许成员固定频道消息"
+  moderators: "版主"
+  add_moderator: "添加版主"
+  remove_moderator: "移除版主"
+  no_moderator_candidates: "没有可用成员"
+  moderators_loading: "正在加载版主..."
   allow_bots: "允许机器人提交频道消息"
   allow_connectors: "允许连接器提交频道消息"
 
