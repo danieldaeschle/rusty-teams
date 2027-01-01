@@ -376,13 +376,12 @@ pub trait Remote {
         Err(Error::Unsupported("channel moderators"))
     }
 
-    async fn set_channel_moderator(
+    async fn set_standard_channel_moderators(
         &self,
         _channel_id: &str,
-        _user_id: &str,
-        _is_moderator: bool,
+        _updates: &[chatsvc::ModeratorUpdate],
     ) -> Result<()> {
-        Err(Error::Unsupported("updating channel moderator"))
+        Err(Error::Unsupported("updating channel moderators"))
     }
 
     async fn channel_files_folder(&self, _team_id: &str, _channel_id: &str) -> Result<DriveFolder> {
@@ -2010,14 +2009,13 @@ impl Remote for Graph {
             .await?)
     }
 
-    async fn set_channel_moderator(
+    async fn set_standard_channel_moderators(
         &self,
         channel_id: &str,
-        user_id: &str,
-        is_moderator: bool,
+        updates: &[chatsvc::ModeratorUpdate],
     ) -> Result<()> {
         Ok(ThreadMembers::new(self.session())
-            .set_channel_moderator(channel_id, user_id, is_moderator)
+            .set_channel_moderators(channel_id, updates)
             .await?)
     }
 

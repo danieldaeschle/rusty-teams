@@ -201,23 +201,40 @@ pub fn channel_settings_request(
     )
 }
 
-/// Teams adds or removes a channel moderator via `PUT v1/threads/{channel}/members` with `isModerator`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModeratorUpdate {
+    pub user_id: String,
+    pub is_moderator: bool,
+}
+
+/// Teams adds or removes standard-channel moderators via `PUT v1/threads/{channel}/members`
+/// (with `expiration: 0` when adding, and no `role` field).
 pub fn channel_moderator_request(
     region: &str,
     channel_id: &str,
-    user_id: &str,
-    is_moderator: bool,
+    updates: &[ModeratorUpdate],
 ) -> Request {
+    let members: Vec<Value> = updates
+        .iter()
+        .map(|update| {
+            if update.is_moderator {
+                json!({
+                    "id": user_mri(&update.user_id),
+                    "isModerator": true,
+                    "expiration": 0,
+                })
+            } else {
+                json!({
+                    "id": user_mri(&update.user_id),
+                    "isModerator": false,
+                })
+            }
+        })
+        .collect();
     Request::with_body(
         Method::Put,
         format!("{}/{}/members", threads_url(region), encode(channel_id)),
-        json!({
-            "members": [{
-                "id": user_mri(user_id),
-                "role": MEMBER_ROLE,
-                "isModerator": is_moderator,
-            }]
-        }),
+        json!({ "members": members }),
     )
 }
 
@@ -303,13 +320,12 @@ impl<T: MessageTransport> ThreadMembers<T> {
         ensure_success(&self.transport.send(request).await?)
     }
 
-    pub async fn set_channel_moderator(
+    pub async fn set_channel_moderators(
         &self,
         channel_id: &str,
-        user_id: &str,
-        is_moderator: bool,
+        updates: &[ModeratorUpdate],
     ) -> Result<()> {
-        let request = channel_moderator_request(&self.region, channel_id, user_id, is_moderator);
+        let request = channel_moderator_request(&self.region, channel_id, updates);
         ensure_success(&self.transport.send(request).await?)
     }
 

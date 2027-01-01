@@ -167,8 +167,8 @@ pub use links::{
 };
 pub use mask::mask_conversation_id;
 pub use members::{
-    HistoryShare, INVALID_TOPIC_CHARACTER, MAX_HISTORY_DAYS, MAX_TOPIC_LENGTH, ThreadMembers,
-    TopicProblem, topic_problem,
+    HistoryShare, INVALID_TOPIC_CHARACTER, MAX_HISTORY_DAYS, MAX_TOPIC_LENGTH, ModeratorUpdate,
+    ThreadMembers, TopicProblem, channel_moderator_request, topic_problem,
 };
 pub use message_reminders::{MessageReminder, ReminderChange};
 pub use messages::{

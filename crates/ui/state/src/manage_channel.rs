@@ -4,6 +4,7 @@ use app_base::ui_locale::tr;
 use gpui_kit::*;
 use teams_core::{
     ChannelModerationChoice, ChannelModerationSettings, ChannelModerator, ChannelPostPermission,
+    ModeratorUpdate,
 };
 
 use crate::app_state::AppState;
@@ -359,12 +360,14 @@ impl AppState {
         .detach();
     }
 
-    pub fn set_channel_moderator(
+    pub fn update_channel_moderators(
         &mut self,
-        user_id: &str,
-        is_moderator: bool,
+        updates: Vec<ModeratorUpdate>,
         cx: &mut Context<Self>,
     ) {
+        if updates.is_empty() {
+            return;
+        }
         let Some(open) = self.manage_channel.as_mut() else {
             return;
         };
@@ -377,14 +380,15 @@ impl AppState {
         let ChannelModeratorsLoad::Ready(list) = &mut open.moderators else {
             return;
         };
-        let Some(entry) = list.iter_mut().find(|m| m.user_id == user_id) else {
-            return;
-        };
-        if entry.owner || entry.guest || entry.moderator == is_moderator {
-            return;
+        let previous = list.clone();
+        for update in &updates {
+            if let Some(entry) = list.iter_mut().find(|m| m.user_id == update.user_id)
+                && !entry.owner
+                && !entry.guest
+            {
+                entry.moderator = update.is_moderator;
+            }
         }
-        let previous = entry.moderator;
-        entry.moderator = is_moderator;
         let channel_id = open.channel_id.clone();
         let generation = open.generation;
         open.error = None;
@@ -394,12 +398,16 @@ impl AppState {
             return;
         }
 
+        let has_add = updates.iter().any(|u| u.is_moderator);
+        let has_remove = updates.iter().any(|u| !u.is_moderator);
+        let failure_message = move || match (has_add, has_remove) {
+            (true, false) => tr("channel_page.error_adding_moderators"),
+            (false, true) => tr("channel_page.error_removing_moderators"),
+            _ => tr("channel_page.error_adding_or_removing_moderators"),
+        };
+
         let Some(engine) = self.engine.clone() else {
-            if let ChannelModeratorsLoad::Ready(list) = &mut open.moderators
-                && let Some(entry) = list.iter_mut().find(|m| m.user_id == user_id)
-            {
-                entry.moderator = previous;
-            }
+            open.moderators = ChannelModeratorsLoad::Ready(previous);
             open.error = Some(tr("conversation.notice.not_connected"));
             cx.notify();
             return;
@@ -411,13 +419,10 @@ impl AppState {
 
         let epoch = self.org_visibility_epoch();
         let owned_id = channel_id.clone();
-        let owned_user = user_id.to_owned();
-        let target_user = owned_user.clone();
-        let receiver = runtime::spawn(async move {
-            engine
-                .set_channel_moderator(&owned_id, &owned_user, is_moderator)
-                .await
-        });
+        let receiver =
+            runtime::spawn(
+                async move { engine.update_channel_moderators(&owned_id, &updates).await },
+            );
         cx.spawn(async move |this, cx| {
             let result = receiver.await;
             this.update(cx, |state, cx| {
@@ -452,21 +457,9 @@ impl AppState {
                     Ok(Ok(())) => {
                         open.error = None;
                     }
-                    Ok(Err(error)) => {
-                        if let ChannelModeratorsLoad::Ready(list) = &mut open.moderators
-                            && let Some(entry) = list.iter_mut().find(|m| m.user_id == target_user)
-                        {
-                            entry.moderator = previous;
-                        }
-                        open.error = Some(short_error(&error));
-                    }
-                    Err(_) => {
-                        if let ChannelModeratorsLoad::Ready(list) = &mut open.moderators
-                            && let Some(entry) = list.iter_mut().find(|m| m.user_id == target_user)
-                        {
-                            entry.moderator = previous;
-                        }
-                        open.error = Some(tr("channel_page.save_failed"));
+                    Ok(Err(_)) | Err(_) => {
+                        open.moderators = ChannelModeratorsLoad::Ready(previous);
+                        open.error = Some(failure_message());
                     }
                 }
                 cx.notify();

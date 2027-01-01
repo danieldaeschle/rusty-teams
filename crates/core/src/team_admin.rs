@@ -136,7 +136,7 @@ impl<R: Remote> SyncEngine<R> {
         let standard = channel
             .membership_type
             .as_deref()
-            .is_some_and(|kind| kind.eq_ignore_ascii_case("standard"));
+            .is_none_or(|kind| kind.eq_ignore_ascii_case("standard"));
         let moderator_ids = self.remote.channel_moderator_ids(channel_id).await?;
         let roster_target = if standard {
             address.team_thread_id.as_str()
@@ -165,15 +165,31 @@ impl<R: Remote> SyncEngine<R> {
         Ok(out)
     }
 
-    pub async fn set_channel_moderator(
+    pub async fn update_channel_moderators(
         &self,
         channel_id: &str,
-        user_id: &str,
-        is_moderator: bool,
+        updates: &[chatsvc::ModeratorUpdate],
     ) -> Result<()> {
-        self.remote
-            .set_channel_moderator(channel_id, user_id, is_moderator)
-            .await?;
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let channel = self
+            .store
+            .channel(channel_id)?
+            .ok_or_else(|| Error::UnknownConversation(channel_id.to_owned()))?;
+        let standard = channel
+            .membership_type
+            .as_deref()
+            .is_none_or(|kind| kind.eq_ignore_ascii_case("standard"));
+        if standard {
+            self.remote
+                .set_standard_channel_moderators(channel_id, updates)
+                .await?;
+        } else {
+            self.folder_source()?
+                .set_channel_moderators(channel_id, updates)
+                .await?;
+        }
         let _ = self.refresh_team_layout(self.folder_source()?, true).await;
         let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(())
