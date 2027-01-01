@@ -10,13 +10,14 @@ use chatsvc::settings::{
     parse_chat_sections, parse_default_reactions, parse_skin_tone, parse_teams_order,
 };
 use chatsvc::{
-    ChannelArchiving, ChannelEdit, ChannelEmailAnswer, ChannelEmailSenders,
-    ChannelNotificationLevel, ChannelNotifications, ChannelSettings, ChannelShare, ChannelTarget,
-    ChannelVisibility, ChatListing, ChatSection, ChatSectionSettings, CreateTeamOutcome,
-    DeletedChannel, ExistingChannel, JoinCodeRequest, JoinRefusal, JoinRequest, JoinableTeam,
-    JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, Pins, ShareRefusal,
-    SharedChannel, TeamAdmin, TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome,
-    TeamSettingChange, TeamSettings, UserSettings, pins::SessionTransport,
+    ActivityRange, ChannelArchiving, ChannelEdit, ChannelEmailAnswer, ChannelEmailSenders,
+    ChannelInvitation, ChannelNotificationLevel, ChannelNotifications, ChannelSettings,
+    ChannelShare, ChannelTarget, ChannelVisibility, ChatListing, ChatSection, ChatSectionSettings,
+    CreateTeamOutcome, DeletedChannel, ExistingChannel, JoinCodeRequest, JoinRefusal, JoinRequest,
+    JoinableTeam, JoinedByCode, LeaveTeamOutcome, LinkedFolder, Mailbox, NewChannel, NewTeam, Pins,
+    ShareRefusal, SharedChannel, TeamAdmin, TeamChange, TeamCreation, TeamMemberChange,
+    TeamMemberOutcome, TeamSettingChange, TeamSettings, TeamsActivity, UserSettings,
+    pins::SessionTransport,
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -346,6 +347,25 @@ pub trait FolderSource: Send + Sync {
         _channel_id: &'a str,
     ) -> BoxFuture<'a, Result<Vec<String>>> {
         Box::pin(async { Err(Error::Unsupported("channel sharing without chatsvc")) })
+    }
+    fn channel_invitations<'a>(&'a self) -> BoxFuture<'a, Result<Vec<ChannelInvitation>>> {
+        Box::pin(async { Err(Error::Unsupported("channel invitations without chatsvc")) })
+    }
+    fn accept_channel_invitation<'a>(
+        &'a self,
+        _id: &'a str,
+        _team_thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("channel invitations without chatsvc")) })
+    }
+    fn decline_channel_invitation<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("channel invitations without chatsvc")) })
+    }
+    fn remove_channel_invitation<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Err(Error::Unsupported("channel invitations without chatsvc")) })
+    }
+    fn teams_activity<'a>(&'a self, _range: ActivityRange) -> BoxFuture<'a, Result<TeamsActivity>> {
+        Box::pin(async { Err(Error::Unsupported("team activity without chatsvc")) })
     }
     fn channel_email<'a>(
         &'a self,
@@ -695,6 +715,33 @@ impl FolderSource for ChatsvcFolderSource {
         channel_id: &'a str,
     ) -> BoxFuture<'a, Result<Vec<String>>> {
         Box::pin(async move { Ok(self.team_admin.teams_sharing_channel(channel_id).await?) })
+    }
+
+    fn channel_invitations<'a>(&'a self) -> BoxFuture<'a, Result<Vec<ChannelInvitation>>> {
+        Box::pin(async move { Ok(self.team_admin.channel_invitations().await?) })
+    }
+
+    fn accept_channel_invitation<'a>(
+        &'a self,
+        id: &'a str,
+        team_thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        let write = self
+            .team_admin
+            .accept_channel_invitation(id, team_thread_id);
+        Box::pin(async move { Ok(write.await?) })
+    }
+
+    fn decline_channel_invitation<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { Ok(self.team_admin.decline_channel_invitation(id).await?) })
+    }
+
+    fn remove_channel_invitation<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { Ok(self.team_admin.remove_channel_invitation(id).await?) })
+    }
+
+    fn teams_activity<'a>(&'a self, range: ActivityRange) -> BoxFuture<'a, Result<TeamsActivity>> {
+        Box::pin(async move { Ok(self.team_admin.teams_activity(range).await?) })
     }
 
     fn channel_email<'a>(

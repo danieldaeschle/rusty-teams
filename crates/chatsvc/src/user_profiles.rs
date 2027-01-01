@@ -55,6 +55,17 @@ impl<T: CsaTransport> UserProfiles<T> {
         .await
     }
 
+    /// Colleagues and people of other organizations. Who cannot be looked up is left out.
+    pub async fn fetch_with_external(&self, user_ids: &[String]) -> Result<Vec<UserProfile>> {
+        let mut profiles = self.fetch(user_ids).await?;
+        let known = |id: &String| profiles.iter().any(|profile| &profile.user_id == id);
+        let external: Vec<String> = (user_ids.iter()).filter(|id| !known(id)).cloned().collect();
+        if !external.is_empty() {
+            profiles.extend(self.fetch_federated(&external).await.unwrap_or_default());
+        }
+        Ok(profiles)
+    }
+
     /// People of other organizations; the short profile lookup answers nothing for them.
     pub async fn fetch_federated(&self, user_ids: &[String]) -> Result<Vec<UserProfile>> {
         self.post_mris(&format!("{}/fetchFederated", self.users_url), user_ids)
@@ -240,6 +251,20 @@ mod tests {
         let requests = canned.requests.lock().unwrap();
         assert!(requests[0].url.ends_with("/emea/beta/users/fetchFederated"));
         assert_eq!(requests[0].body, Some(json!(["8:orgid:ann"])));
+    }
+
+    #[tokio::test]
+    async fn only_people_that_are_no_colleagues_are_looked_up_outside() {
+        let canned = Canned {
+            requests: Mutex::new(Vec::new()),
+        };
+        UserProfiles::with_transport(&canned, "emea")
+            .fetch_with_external(&["ann".into(), "eve".into()])
+            .await
+            .unwrap();
+        let requests = canned.requests.lock().unwrap();
+        assert!(requests[1].url.ends_with("/fetchFederated"));
+        assert_eq!(requests[1].body, Some(json!(["8:orgid:eve"])));
     }
 
     #[tokio::test]
