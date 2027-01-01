@@ -1488,6 +1488,7 @@ impl<R: Remote> SyncEngine<R> {
         }
         let mut extras = MessageExtras {
             importance: added.importance,
+            removed_files: added.removed_files.clone(),
             ..MessageExtras::default()
         };
         let mut stored_subject = None;
@@ -1510,6 +1511,7 @@ impl<R: Remote> SyncEngine<R> {
                 }
             }
             html = format!("{}{}", preserved.quote_html, preserved.with_media(&html));
+            preserved.remove_files(&added.removed_files);
             extras.files = preserved.files;
             extras.kept = preserved.kept;
             stored_subject = record.subject;

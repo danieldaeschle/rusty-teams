@@ -3407,6 +3407,7 @@ fn demo_teams_about() -> teams_core::TeamsAbout {
             moderated_channels: (role == Owner)
                 .then(|| DEMO_OWNED_CHANNELS.map(str::to_owned).to_vec())
                 .unwrap_or_default(),
+            warning_channel: (id == "demo-team-2").then(|| "demo-channel-2-1".to_owned()),
             owned_shared_channels: (id == "demo-team-1")
                 .then(|| DEMO_SHARED_CHANNEL.to_owned())
                 .into_iter()

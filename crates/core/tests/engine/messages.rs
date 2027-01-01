@@ -612,6 +612,7 @@ async fn the_notes_chat_takes_every_write_without_a_graph_chat_lookup() {
     let extras = MessageExtras {
         new_file_count: 0,
         placed_pictures: Vec::new(),
+        removed_files: Vec::new(),
         cards: Vec::new(),
         kept: Vec::new(),
         images: vec![HostedImage {
@@ -955,6 +956,40 @@ async fn an_edit_adds_a_file_and_a_picture_once() {
     let edit = edit.unwrap();
     assert!(!edit.contains("hostedContents"), "{edit}");
     assert_eq!(edit.matches("<img").count(), 1);
+}
+#[tokio::test]
+async fn an_edit_takes_a_file_out_of_the_message() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(2));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    let files = ["f1", "f2"].map(|id| graph::FileReference {
+        attachment_id: id.into(),
+        content_url: format!("https://files.example/{id}.pdf"),
+        name: format!("{id}.pdf"),
+    });
+    let mut cached = engine.store().messages(CHAT, None, 10).unwrap().remove(0);
+    let message_id = cached.message_id.clone();
+    teams_core::add_files(&mut cached, &files);
+    engine.store().upsert_messages(&[cached.clone()]).unwrap();
+    let added = MessageExtras {
+        removed_files: vec!["f1".into()],
+        ..MessageExtras::default()
+    };
+    engine
+        .edit_post_with(CHAT, &message_id, "<p>new</p>", &[], None, &added)
+        .await
+        .unwrap();
+    let sent = fake.extras_sent.lock().unwrap().last().unwrap().clone();
+    assert_eq!(sent.files, [files[1].clone()]);
+    assert_eq!(sent.removed_files, ["f1"]);
+    assert!(sent.new_files().is_empty());
+    teams_core::remove_files(&mut cached, &added.removed_files);
+    let left: Vec<_> = teams_core::files(&cached)
+        .into_iter()
+        .map(|file| file.name)
+        .collect();
+    assert_eq!(left, ["f2.pdf"]);
 }
 #[tokio::test]
 async fn an_edit_leaves_the_pictures_its_text_places_alone() {

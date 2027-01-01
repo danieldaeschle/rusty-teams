@@ -528,16 +528,21 @@ impl Composer {
         })
     }
 
-    pub(super) fn render_audience_hint(&self, cx: &App) -> Option<Div> {
+    /// How many people read what is written here, where Teams says it.
+    pub(super) fn announced_audience(&self, cx: &App) -> Option<usize> {
+        let here = self.conversation_id.as_ref()?;
+        if let Some(count) = self.app.read(cx).warning_channels.get(here) {
+            return Some(*count);
+        }
         let is_announcement = self.announcement.is_some() && self.post_layout();
         let mentions_broad = self.mentions_team_or_channel(cx);
-        if !is_announcement && !mentions_broad {
-            return None;
-        }
         let (channel_id, count) = self.audience.as_ref()?;
-        (self.conversation_id.as_ref() == Some(channel_id)
-            && show_audience_hint(is_announcement, mentions_broad, *count))
-        .then(|| {
+        (here == channel_id && show_audience_hint(is_announcement, mentions_broad, *count))
+            .then_some(*count)
+    }
+
+    pub(super) fn render_audience_hint(&self, cx: &App) -> Option<Div> {
+        self.announced_audience(cx).map(|count| {
             h_flex()
                 .debug_selector(|| POST_AUDIENCE_TAG.into())
                 .w_full()
@@ -549,7 +554,7 @@ impl Composer {
                 .bg(theme::surface_raised())
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .child(audience_hint(*count))
+                .child(audience_hint(count))
         })
     }
 

@@ -1645,7 +1645,7 @@ impl Composer {
 
     /// What was changed in an edit that Teams did not take is kept with it.
     pub fn keep_failed_edit(&mut self, cx: &mut Context<Self>) {
-        let keeps_files = (self.editing.as_ref()).is_some_and(|edit| edit.kept.files);
+        let keeps_files = (self.editing.as_ref()).is_some_and(|edit| edit.kept.keeps_files());
         if self.editing.is_none()
             || self.failed_edit.is_none()
             || self.is_empty(cx) && !keeps_files && !self.edits_scheduled_files(cx)
@@ -1855,8 +1855,8 @@ impl Composer {
 
     fn can_send(&self, cx: &App) -> bool {
         // Files the message keeps need no text beside them.
-        let has_text =
-            !self.is_draft_blank(cx) || (self.editing.as_ref()).is_some_and(|edit| edit.kept.files);
+        let has_text = !self.is_draft_blank(cx)
+            || (self.editing.as_ref()).is_some_and(|edit| edit.kept.keeps_files());
         if !self.can_add_attachments(cx) {
             return has_text
                 || !self.live_image_ids(cx).is_empty()

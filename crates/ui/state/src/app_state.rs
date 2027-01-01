@@ -368,6 +368,8 @@ pub struct AppState {
     pub sidebar: Sidebar,
     /// Where the user is an owner or a moderator.
     pub moderated_channels: HashSet<String>,
+    /// The General channels that say before a post how many people it reaches.
+    pub warning_channels: HashMap<String, usize>,
     pub selection: Option<Selection>,
     pub late_arrivals: LateArrivals,
     pub acked_urgent: std::collections::HashSet<String>,
@@ -957,6 +959,7 @@ impl AppState {
         let mut sidebar = store.sidebar().unwrap_or_default();
         name_general_channels(&mut sidebar);
         let moderated_channels = crate::sidebar_load::moderated_channels(&store);
+        let warning_channels = crate::sidebar_load::warning_channels(&store);
         let speed_dial = crate::call::speed_dial::load(&store);
         let restorable_deletes = crate::restorable_deletes::RestorableDeletes::load(&store);
         let chat_list_width = crate::chat_list_width::ChatListWidth::load(&store);
@@ -1031,6 +1034,7 @@ impl AppState {
             account_settings_failed: false,
             sidebar,
             moderated_channels,
+            warning_channels,
             selection: None,
             late_arrivals: LateArrivals::default(),
             acked_urgent: Default::default(),
@@ -3957,6 +3961,7 @@ impl AppState {
     ) {
         self.sidebar = loaded.sidebar;
         self.moderated_channels = loaded.moderated_channels;
+        self.warning_channels = loaded.warning_channels;
         self.refresh_all_teams();
         name_general_channels(&mut self.sidebar);
         self.clear_badges_of_read_marks_on_their_way();
@@ -6025,6 +6030,7 @@ mod tests {
                         sidebar: Sidebar::default(),
                         unread: Default::default(),
                         moderated_channels: Default::default(),
+                        warning_channels: Default::default(),
                     },
                     cx,
                 )

@@ -125,6 +125,8 @@ pub struct MessageExtras {
     /// The URLs of the message's pictures that the edited text has at their place, or no longer
     /// has. An edit puts every other picture back itself.
     pub placed_pictures: Vec<String>,
+    /// The ids of the message's files that an edit takes out.
+    pub removed_files: Vec<String>,
     pub kept: Vec<KeptAttachment>,
     /// Graph `importance`: `"high"` or `"urgent"`, absent for a standard message.
     pub importance: Option<&'static str>,
@@ -234,7 +236,11 @@ pub(crate) fn message_body(
                 .collect(),
         );
     }
-    if !extras.files.is_empty() || !extras.cards.is_empty() || !extras.kept.is_empty() {
+    if !(extras.files.is_empty()
+        && extras.cards.is_empty()
+        && extras.kept.is_empty()
+        && extras.removed_files.is_empty())
+    {
         let kept = extras.kept.iter().map(|kept| {
             let mut attachment = json!({
                 "id": kept.id,
@@ -414,6 +420,16 @@ mod tests {
     }
 
     #[test]
+    fn taking_the_last_file_out_clears_the_attachments() {
+        let extras = MessageExtras {
+            removed_files: vec!["f1".into()],
+            ..MessageExtras::default()
+        };
+        let body = message_body("<p>x</p>", &[], &extras);
+        assert_eq!(body["attachments"], json!([]));
+    }
+
+    #[test]
     fn plain_body_has_no_hosted_contents_or_attachments() {
         let body = message_body("<p>x</p>", &[], &MessageExtras::default());
         assert_eq!(
@@ -427,6 +443,7 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            removed_files: Vec::new(),
             cards: Vec::new(),
             kept: Vec::new(),
             images: vec![image("image/png", &[1, 2, 3]), image("image/jpeg", &[4])],
@@ -458,6 +475,7 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            removed_files: Vec::new(),
             cards: Vec::new(),
             kept: Vec::new(),
             images: vec![
@@ -483,6 +501,7 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            removed_files: Vec::new(),
             cards: Vec::new(),
             kept: Vec::new(),
             images: vec![image("image/png", &[1]), image("image/png", &[2])],
@@ -507,6 +526,7 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            removed_files: Vec::new(),
             cards: Vec::new(),
             kept: Vec::new(),
             images: Vec::new(),
@@ -537,6 +557,7 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            removed_files: Vec::new(),
             images: Vec::new(),
             files: Vec::new(),
             cards: Vec::new(),
@@ -569,6 +590,7 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            removed_files: Vec::new(),
             cards: Vec::new(),
             kept: Vec::new(),
             images: Vec::new(),

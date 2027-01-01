@@ -30,11 +30,20 @@ pub struct LoadedSidebar {
     pub sidebar: Sidebar,
     pub unread: Unread,
     pub moderated_channels: HashSet<String>,
+    pub warning_channels: HashMap<String, usize>,
 }
 
 pub fn moderated_channels(store: &Store) -> HashSet<String> {
     (teams_core::teams_about(store).into_values())
         .flat_map(|team| team.moderated_channels)
+        .collect()
+}
+
+/// The General channels that tell how many people a post reaches, with that number.
+pub fn warning_channels(store: &Store) -> HashMap<String, usize> {
+    (teams_core::teams_about(store).into_values())
+        .filter(|team| team.people > 0)
+        .filter_map(|team| Some((team.warning_channel?, team.people as usize)))
         .collect()
 }
 
@@ -55,6 +64,7 @@ fn load(store: &Store, engine: Option<&Engine>) -> Option<LoadedSidebar> {
         sidebar,
         unread,
         moderated_channels: moderated_channels(store),
+        warning_channels: warning_channels(store),
     })
 }
 

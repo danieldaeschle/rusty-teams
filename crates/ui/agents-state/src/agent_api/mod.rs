@@ -2676,18 +2676,17 @@ mod tests {
         }
     }
 
-    /// What the server answers to a client with this key.
+    /// What the server answers to a client with this key. The request has no body: the server
+    /// refuses a key without reading it, and Windows then drops the answer with the connection.
     fn status_line(url: &str, token: &str) -> String {
         use std::io::{BufRead as _, Write as _};
         let address = url.trim_start_matches("http://").trim_end_matches("/mcp");
         let mut stream = std::net::TcpStream::connect(address).unwrap();
-        let body = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
         write!(
             stream,
             "POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\n\
              Accept: application/json, text/event-stream\r\nContent-Type: application/json\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
+             Content-Length: 0\r\nConnection: close\r\n\r\n"
         )
         .unwrap();
         let mut line = String::new();

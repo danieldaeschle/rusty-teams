@@ -32,10 +32,10 @@ pub fn teams_about(store: &Store) -> TeamsAbout {
 }
 
 /// False until the first answer: a version before this one kept the layout without it, or without
-/// the moderated channels, and would lock an owner out of a post with limited replies.
+/// the channels with a warning, and would say nothing before a post that reaches everybody.
 pub(crate) fn knows_teams_about(store: &Store) -> bool {
     let stored = store.meta(META_TEAMS_ABOUT).ok().flatten();
-    stored.is_some_and(|text| text == "{}" || text.contains("\"moderated_channels\""))
+    stored.is_some_and(|text| text == "{}" || text.contains("\"warning_channel\""))
 }
 
 /// Whether something changed.

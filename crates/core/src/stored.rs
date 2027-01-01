@@ -332,6 +332,20 @@ pub fn add_files(record: &mut MessageRecord, files: &[graph::FileReference]) {
     }
 }
 
+/// Takes these files out of a stored message, before Teams answers.
+pub fn remove_files(record: &mut MessageRecord, ids: &[String]) {
+    if ids.is_empty() {
+        return;
+    }
+    let mut listed = attachments(record);
+    listed.retain(|attachment| {
+        !(attachment.is_file() && attachment.id.as_ref().is_some_and(|id| ids.contains(id)))
+    });
+    if let Ok(json) = serde_json::to_string(&listed) {
+        record.attachments_json = json;
+    }
+}
+
 pub fn attachments(record: &MessageRecord) -> Vec<AttachmentInfo> {
     if matches!(record.attachments_json.trim(), "" | "[]") {
         return Vec::new();
@@ -555,6 +569,10 @@ impl EditPreserved {
                     .is_none_or(|picture| !gone.contains(&picture_identity(&picture.url)))
             });
         }
+    }
+
+    pub fn remove_files(&mut self, ids: &[String]) {
+        self.files.retain(|file| !ids.contains(&file.attachment_id));
     }
 
     /// The edited text with the pictures and clips back at their lines.

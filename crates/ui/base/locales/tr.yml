@@ -1441,6 +1441,9 @@ calls:
     bypass_lobby: Lobiyi kimler atlayabilir
     chat: Toplantı sohbeti
     co_organizers: "Ortak düzenleyiciler"
+    green_room: "Hazırlık odasını etkinleştir"
+    green_room_needs_presenters: "Önce \"Sunucu olabilecek kişiler\" ayarını \"Yalnızca ben\" yapın veya Teams'de belirli kişileri seçin."
+    green_room_start: "Katılımcılar, bir sunucu toplantıyı başlatana kadar bekler. Bu şimdilik yalnızca bilgisayardaki Teams'de yapılabilir. Toplantı sırasındaki değişiklik bir sonraki başlangıçtan itibaren geçerli olur."
     interpretation: "Dil çevirisini etkinleştir"
     interpreters: "Çevirmenler"
     interpreters_need_people: "Çevirmen atamak için öncelikle katılımcıları toplantıya ekleyin."

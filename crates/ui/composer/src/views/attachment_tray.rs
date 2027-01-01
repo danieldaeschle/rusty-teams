@@ -702,6 +702,18 @@ impl AttachmentTray {
         })
     }
 
+    /// The attachment id of a file that is ready to go out.
+    pub fn file_id(&self, id: u64) -> Option<String> {
+        let item = self.items.iter().find(|item| item.id == id)?;
+        match &item.kind {
+            ItemKind::File {
+                upload: UploadState::Done(done),
+                ..
+            } => Some(done.reference.attachment_id.clone()),
+            _ => None,
+        }
+    }
+
     /// Returns the uploaded file of the removed item, which was never sent.
     pub fn remove(&mut self, id: u64) -> Option<UploadedFile> {
         self.notice = None;

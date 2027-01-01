@@ -12,14 +12,15 @@ use super::super::attachment_tray::{
     UploadJob, UploadResult, discard_uploaded, names_of, paste_action, pasted_image_name,
     prepare_fetched_image, prepare_pasted_image, read_attachment,
 };
+use crate::outgoing::OutgoingFile;
 use crate::remote_image::RemoteImage;
 use crate::runtime;
 use gpui_kit::component::input::InlineToken;
 use std::ops::Range;
 use std::path::PathBuf;
 use teams_core::{
-    Edit, FileReference, OBJECT_MARK, PastedHtml, TABLE_MARK, UploadedFile, data_url_image,
-    has_markdown,
+    Edit, FileKind, FileReference, OBJECT_MARK, PastedHtml, TABLE_MARK, UploadedFile,
+    data_url_image, has_markdown,
 };
 
 pub(super) fn done_personal_file(file: chatsvc::personal::PersonalFile) -> UploadResult {
@@ -212,6 +213,24 @@ impl Composer {
             let state = self.app.read(cx);
             edit.scheduled.is_none() && (state.mode.demo || state.engine.is_some())
         })
+    }
+
+    /// The files of a sent message as chips for its edit. Where the box takes no files they stay
+    /// with the message and are not shown.
+    pub fn files_of_edit(&self, files: &[FileReference], cx: &App) -> Vec<OutgoingFile> {
+        let state = self.app.read(cx);
+        if self.files_refused(cx) || !(state.mode.demo || state.engine.is_some()) {
+            return Vec::new();
+        }
+        let chips = files.iter().map(|file| OutgoingFile {
+            name: file.name.clone(),
+            size: 0,
+            kind: FileKind::from_name(&file.name),
+            reference: file.clone(),
+            uploaded: None,
+            access: None,
+        });
+        chips.collect()
     }
 
     /// The attachments of the draft wait while a sent message is edited.
@@ -867,6 +886,12 @@ impl Composer {
     pub(super) fn remove_attachment(&mut self, id: u64, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(handle) = self.uploads.remove(&id) {
             handle.cancel();
+        }
+        if let Some(edit) = &mut self.editing
+            && let Some(file) = self.tray.file_id(id)
+            && edit.kept.shown_files.contains(&file)
+        {
+            edit.kept.removed_files.push(file);
         }
         let uploaded = self.tray.remove(id);
         self.keep_failed_edit(cx);

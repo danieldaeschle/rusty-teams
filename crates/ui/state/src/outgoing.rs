@@ -66,6 +66,18 @@ pub struct KeptAttachments {
     /// The URLs of the pictures that went into the text. One that is gone from there is removed.
     pub placed: Vec<String>,
     pub files: bool,
+    /// The ids of its files that the box shows as chips.
+    pub shown_files: Vec<String>,
+    /// Those of them that the user took out.
+    pub removed_files: Vec<String>,
+}
+
+impl KeptAttachments {
+    /// Whether the message still has a file of its own, so that it needs no text.
+    pub fn keeps_files(&self) -> bool {
+        self.files
+            && (self.shown_files.is_empty() || self.removed_files.len() < self.shown_files.len())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,7 +224,14 @@ impl Outgoing {
                 .files
                 .iter()
                 .map(|file| file.reference.clone())
+                .filter(|file| {
+                    !(self.edit.as_ref())
+                        .is_some_and(|edit| edit.kept.shown_files.contains(&file.attachment_id))
+                })
                 .collect(),
+            removed_files: (self.edit.as_ref())
+                .map(|edit| edit.kept.removed_files.clone())
+                .unwrap_or_default(),
             new_file_count: 0,
             placed_pictures: (self.edit.as_ref())
                 .map(|edit| {

@@ -292,6 +292,42 @@ pub fn option_row(label: String, control: AnyElement) -> Div {
         .child(control)
 }
 
+fn green_room_fields(edit_options: &EditOptions, options: &MeetingOptions) -> Option<Div> {
+    let on = options.has_green_room()?;
+    let allowed = options.allows_green_room();
+    let edit_options = edit_options.clone();
+    let label = tr("calls.options.green_room");
+    let hint = match (allowed, on) {
+        (false, _) => Some(tr("calls.options.green_room_needs_presenters")),
+        (true, true) => Some(tr("calls.options.green_room_start")),
+        (true, false) => None,
+    };
+    // A switch does not tell a screen reader that it is off limits, so its name says why.
+    let spoken = match &hint {
+        Some(hint) if !allowed => joined([label.clone(), hint.clone()]),
+        _ => label.clone(),
+    };
+    let switch = Switch::new("options-green-room")
+        .checked(on)
+        .disabled(!allowed)
+        .accessibility_label(spoken)
+        .on_click(move |checked, _, cx| {
+            let checked = *checked;
+            edit_options(&|options| options.green_room = Some(checked), cx)
+        });
+    let hint = hint.map(|hint| {
+        read_text("options-green-room-hint", hint)
+            .text_size(theme::text_label())
+            .text_color(theme::text_muted())
+    });
+    Some(
+        v_flex()
+            .w_full()
+            .child(option_row(label, switch.into_any_element()))
+            .children(hint),
+    )
+}
+
 fn options_fields(edit_options: &EditOptions, options: &MeetingOptions) -> Div {
     use calling::meeting_options::{
         ADMIT_CHOICES, BYPASS_CHOICES, CHAT_CHOICES, PRESENTER_CHOICES, RECORDING_ACCESS_CHOICES,
@@ -353,6 +389,7 @@ fn options_fields(edit_options: &EditOptions, options: &MeetingOptions) -> Div {
             &options.presenters,
             |options, value| options.presenters = value.to_owned(),
         ))
+        .children(green_room_fields(edit_options, options))
         .child(switch_row(
             tr("calls.options.attendee_mic"),
             "options-mic",

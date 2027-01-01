@@ -13,6 +13,7 @@ const READ_HOST: &str = "https://teams.microsoft.com";
 const LIVE_HOST: &str = "https://teams.cloud.microsoft";
 const AUTO_ADMITTED: &str = "AutoAdmittedUsers";
 const PRESENTER: &str = "PresenterOption";
+const GREEN_ROOM: &str = "StagingRoomEnabled";
 const RESTRICTIONS: &str = "AttendeeRestrictions";
 const MEETING_CHAT: &str = "AllowMeetingChat";
 const REACTIONS: &str = "AllowTeamsMeetingReactions";
@@ -186,6 +187,8 @@ pub struct MeetingOptions {
     pub recording_access: Option<String>,
     pub questions: Option<bool>,
     pub attendance_report: Option<bool>,
+    /// Presenters meet first and one of them starts the meeting for the attendees.
+    pub green_room: Option<bool>,
     pub facilitator: Option<bool>,
     pub sensitivity_label: Option<LabelOption>,
     pub co_organizers: Option<CoOrganizers>,
@@ -301,7 +304,9 @@ impl MeetingOptions {
         let offered = |name: &&str| {
             options.iter().any(|option| {
                 option["name"].as_str() == Some(*name)
-                    && parse_bool(&option["isDisabled"]) != Some(true)
+                    && ["isDisabled", "isLocked"]
+                        .iter()
+                        .all(|key| parse_bool(&option[*key]) != Some(true))
             })
         };
         let offered_text = |name| Some(name).filter(offered).and_then(text);
@@ -322,6 +327,7 @@ impl MeetingOptions {
             recording_access: offered_text(RECORDING_ACCESS),
             questions: offered_flag(QUESTIONS),
             attendance_report: offered_flag(ATTENDANCE_REPORT),
+            green_room: offered_flag(GREEN_ROOM),
             facilitator: offered_flag(FACILITATOR),
             sensitivity_label: options
                 .iter()
@@ -349,6 +355,19 @@ impl MeetingOptions {
                 kind: SENSITIVITY_LABELS,
                 value,
             });
+        }
+        // Teams refuses a green room while everybody may present, so it goes off before the
+        // presenters change and on after that.
+        let green_room = (edited.has_green_room())
+            .filter(|on| self.has_green_room().is_some_and(|before| before != *on))
+            .map(|on| OptionWrite {
+                name: GREEN_ROOM,
+                kind: BOOLEAN,
+                value: json!(on),
+            });
+        let goes_on = edited.has_green_room() == Some(true);
+        if !goes_on {
+            writes.extend(green_room.clone());
         }
         let mut list = |name: &'static str, before: &str, after: &str| {
             if before != after {
@@ -424,6 +443,9 @@ impl MeetingOptions {
                 !edited.attendee_camera,
             ));
         }
+        if goes_on {
+            writes.extend(green_room);
+        }
         let co_organizers = match (&self.co_organizers, &edited.co_organizers) {
             (Some(before), Some(after)) => after.write(before),
             _ => None,
@@ -440,6 +462,19 @@ impl MeetingOptions {
             writes.extend(co_organizers.into_iter().chain(interpreters));
         }
         writes
+    }
+
+    /// A green room needs a known group of presenters.
+    pub fn allows_green_room(&self) -> bool {
+        matches!(
+            self.presenters.as_str(),
+            "SpecifiedPeople" | "OrganizerOnly"
+        )
+    }
+
+    /// Whether the green room is on. What the user picked counts only with fitting presenters.
+    pub fn has_green_room(&self) -> Option<bool> {
+        self.green_room.map(|on| on && self.allows_green_room())
     }
 
     /// Somebody who becomes a co-organizer does not interpret any more.
@@ -710,8 +745,10 @@ mod tests {
         assert_eq!(without.admit_from_lobby, None);
         assert_eq!(without.questions, None);
 
-        let mut locked = option("AttendanceReportEnabled", "Boolean", json!(true));
-        locked["isDisabled"] = json!(true);
+        let mut disabled = option("AttendanceReportEnabled", "Boolean", json!(true));
+        disabled["isDisabled"] = json!(true);
+        let mut locked = option("StagingRoomEnabled", "Boolean", json!(true));
+        locked["isLocked"] = json!(true);
         body["options"].as_array_mut().unwrap().extend([
             option(
                 "UsersCanAdmitFromLobby",
@@ -719,11 +756,13 @@ mod tests {
                 json!("OrganizersAndPresentersOnly"),
             ),
             option("YammerQNAEnabled", "Boolean", json!(false)),
+            disabled,
             locked,
         ]);
         let options = MeetingOptions::from_response(&body).unwrap();
         assert_eq!(options.questions, Some(false));
         assert_eq!(options.attendance_report, None);
+        assert_eq!(options.green_room, None);
         let edited = MeetingOptions {
             admit_from_lobby: Some("OrganizerAndCoOrganizersOnly".into()),
             questions: Some(true),
@@ -745,6 +784,49 @@ mod tests {
                 ("YammerQNAEnabled", "Boolean", json!(true)),
             ]
         );
+    }
+
+    #[test]
+    fn the_green_room_is_never_on_while_everybody_may_present() {
+        let mut body = response();
+        assert_eq!(
+            MeetingOptions::from_response(&body).unwrap().green_room,
+            None
+        );
+        (body["options"].as_array_mut().unwrap()).push(option(
+            "StagingRoomEnabled",
+            "Boolean",
+            json!(false),
+        ));
+        let open = MeetingOptions::from_response(&body).unwrap();
+        assert!(!open.allows_green_room());
+        let mut closed = open.clone();
+        closed.presenters = "OrganizerOnly".into();
+        assert!(closed.allows_green_room());
+        closed.green_room = Some(true);
+        let written = |before: &MeetingOptions, after: &MeetingOptions| -> Vec<_> {
+            (before.changes(after).into_iter())
+                .map(|write| (write.name, write.value))
+                .collect()
+        };
+        assert_eq!(
+            written(&open, &closed),
+            [
+                ("PresenterOption", json!("OrganizerOnly")),
+                ("StagingRoomEnabled", json!(true)),
+            ]
+        );
+        let picks = OptionPicks {
+            presenters: Some("Everyone"),
+            ..Default::default()
+        };
+        let writes: Vec<_> = picks.writes(&closed).iter().map(|w| w.name).collect();
+        assert_eq!(writes, ["StagingRoomEnabled", "PresenterOption"]);
+        let mut there_and_back = closed.clone();
+        there_and_back.presenters = "Everyone".into();
+        assert_eq!(there_and_back.has_green_room(), Some(false));
+        there_and_back.presenters = "SpecifiedPeople".into();
+        assert_eq!(there_and_back.has_green_room(), Some(true));
     }
 
     #[test]
