@@ -13,6 +13,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::message_keys::MessageKeys;
 use super::message_row::{AVATAR_GAP, AVATAR_SIZE, RowAction, day_separator, new_marker, row_id};
 use super::spoken::call_label;
 use super::widgets::symbol;
@@ -434,6 +435,7 @@ pub(super) fn notice_row(
     call: &CallCard,
     directory: &Directory,
     actions: RecapActions,
+    keys: MessageKeys,
 ) -> AnyElement {
     v_flex()
         .w_full()
@@ -445,6 +447,7 @@ pub(super) fn notice_row(
                 .id(row_id(&row.key))
                 .role(Role::ListItem)
                 .aria_label(call_label(row, call))
+                .map(|line| keys.mark(line))
                 .w_full()
                 .child(notice_line(call, directory, actions)),
         )

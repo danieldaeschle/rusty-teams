@@ -21,6 +21,7 @@ use super::jump_highlight::{JumpHighlight, jump_news, jump_tint};
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
 use super::message_appear::{Appear, appear};
+use super::message_keys::MessageKeys;
 use super::policy_dialog::open_policy_dialog;
 use super::profile_card::{opens_profile_by_name, opens_profile_on_avatar};
 use super::reaction_picker::PickHandler;
@@ -141,6 +142,7 @@ pub struct RowSelect {
 }
 
 pub struct RowActions {
+    pub keys: MessageKeys,
     pub select: Option<RowSelect>,
     pub bot: Option<BotIdentity>,
     pub delivery: DeliveryActions,
@@ -1454,11 +1456,18 @@ pub fn render_message_row(
             .w_full()
             .when(selecting, |line| line.pl(px(SELECT_BOX_SIZE + SELECT_GAP)))
             .children(news)
-            .child(call_card_row(row, call, directory, actions.call))
+            .child(call_card_row(
+                row,
+                call,
+                directory,
+                actions.call,
+                actions.keys,
+            ))
             .into_any_element();
     }
     let spoken = spoken_label(row, &actions, directory, cx);
     let RowActions {
+        keys,
         select,
         bot,
         delivery,
@@ -1541,6 +1550,7 @@ pub fn render_message_row(
             .id(row_id(&row.key))
             .role(Role::ListItem)
             .when_some(spoken, |element, spoken| element.aria_label(spoken))
+            .map(|element| keys.mark(element))
             .mx(px(-ROW_PADDING))
             .px(px(ROW_PADDING))
             .pt(spacing)

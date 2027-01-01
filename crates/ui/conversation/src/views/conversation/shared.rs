@@ -1192,13 +1192,14 @@ impl ConversationView {
     }
 
     /// The tabs beside the title in their order there, counted from 0.
-    /// The keyboard stays in the conversation when the message box goes.
+    /// The keyboard stays in the conversation when the message box or the messages go.
     pub fn open_header_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let in_the_box = self.composer.read(cx).has_focus(window, cx);
+        let in_messages = self.message_cursor.list.has_focus(window);
         self.show_header_tab(index, cx);
         let is_gone = self.shared_active() || self.recap_active() || self.web_tab_active();
-        if in_the_box && is_gone {
-            self.focus_messages(window, cx);
+        if (in_the_box || in_messages) && is_gone {
+            self.focus_page(window, cx);
         }
     }
 
@@ -1765,7 +1766,7 @@ impl ConversationView {
         }
     }
 
-    /// Home, End and the page keys move the cursor of the files, or scroll the messages.
+    /// Home, End and the page keys move the cursor of the list with the keyboard, or scroll.
     pub(super) fn on_scroll_key(
         &mut self,
         scroll: MessageScroll,
@@ -1774,7 +1775,9 @@ impl ConversationView {
     ) {
         if self.shared_active() && self.shared_cursor.list.has_focus(window) {
             self.move_shared_cursor(scroll, cx);
-        } else if !self.move_recap_cursor(scroll, window, cx) {
+        } else if !self.move_recap_cursor(scroll, window, cx)
+            && !self.move_message_cursor(scroll, window, cx)
+        {
             self.scroll_messages(scroll, cx);
         }
     }

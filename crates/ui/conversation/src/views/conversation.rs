@@ -74,6 +74,7 @@ pub(in crate::views) use recap::RecapStart;
 mod channel_lock;
 mod chat_request;
 mod jump;
+mod message_cursor;
 mod new_messages;
 mod notes_space;
 mod open;
@@ -535,6 +536,7 @@ pub struct ConversationView {
     focus_handle: FocusHandle,
     shared_cursor: shared::SharedCursor,
     recap_cursor: ListCursor,
+    message_cursor: message_cursor::MessageCursor,
     shared: SharedState,
     demo_library: DemoLibrary,
     new_folder_input: Option<Entity<InputState>>,
@@ -1340,7 +1342,7 @@ impl ConversationView {
         view.popped_out = true;
         view.start_recap(start, cx);
         // It has no message box.
-        view.focus_messages(window, cx);
+        view.focus_page(window, cx);
         view
     }
 
@@ -1575,6 +1577,7 @@ impl ConversationView {
             focus_handle: cx.focus_handle(),
             shared_cursor: shared::SharedCursor::new(cx),
             recap_cursor: ListCursor::new(crate::views::recap_tab::RECAP_FILES_TAG, cx),
+            message_cursor: message_cursor::MessageCursor::new(cx),
             shared: SharedState::default(),
             demo_library: DemoLibrary::default(),
             new_folder_input: None,
@@ -2082,7 +2085,7 @@ impl ConversationView {
     /// Where the focus goes when the conversation opens.
     pub fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.in_feed() {
-            self.focus_messages(window, cx);
+            self.focus_page(window, cx);
         } else {
             self.focus_composer(window, cx);
         }
@@ -2124,7 +2127,8 @@ impl ConversationView {
         }
     }
 
-    pub fn focus_messages(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The keys work on the page, and no message has the keyboard yet.
+    pub(super) fn focus_page(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus_handle, cx);
     }
 
@@ -2899,6 +2903,7 @@ impl Render for ConversationView {
             .bg(background)
             .overflow_hidden()
             .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_message_key))
             .on_action(cx.listener(|this, _: &Copy, window, cx| {
                 let selected = TextSelection::has_selection(window, cx);
                 if selected && is_blocked(cx.entity_id(), cx) {
@@ -2975,6 +2980,7 @@ impl Render for ConversationView {
         }
         self.start_reading_aloud(window, cx);
         self.forget_texts_that_left();
+        let keys = self.message_marks(window, cx);
         let rows = self.rows.clone();
         let rows_seen = self.feed_rows_seen.clone();
         let env = RenderEnv {
@@ -2993,6 +2999,7 @@ impl Render for ConversationView {
             reaction_proposals: self.reaction_proposals.clone(),
             forward_selection: forward_selection.clone(),
             right_press: self.right_press.clone(),
+            keys,
             appearing: self.appear_tracker.entering(Instant::now()),
         };
         let pin_banner = self
@@ -3164,6 +3171,7 @@ impl Render for ConversationView {
         .with_row_style(StyleRefinement::default().px(px(0.)).pb(px(0.)))
         .wheel_mask(false)
         .list_label(tr("search_page.messages"))
+        .keyboard_focus(&self.message_focus(cx), &self.focus_handle)
         // A short thread or Threads channel rests against the composer, like a chat.
         .bottom_aligned(self.posts_rest_at_bottom(in_feed, cx))
         .jump_button(!newest_on_top)
@@ -8241,7 +8249,7 @@ mod tests {
         };
         visual.update(|window, cx| {
             view.update(cx, |view, cx| {
-                view.focus_messages(window, cx);
+                view.focus_page(window, cx);
                 view.react_to_latest(window, cx);
             })
         });

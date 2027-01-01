@@ -23,6 +23,7 @@ pub mod meeting_picker;
 pub mod message_actions;
 pub mod message_appear;
 pub mod message_context_menu;
+pub mod message_keys;
 mod message_picture;
 pub mod message_row;
 pub mod pin_banner;

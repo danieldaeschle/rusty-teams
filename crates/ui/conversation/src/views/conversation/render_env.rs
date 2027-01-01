@@ -9,6 +9,7 @@ use teams_core::{AnnouncementBanner, FileCard, ImageRef, LinkPreview};
 
 use super::channel_lock::WriteLock;
 use super::forward_select::SelectionSnapshot;
+use super::message_cursor::MessageMarks;
 use super::{ConversationView, HoverSlot, PENDING_KEY_PREFIX};
 use crate::agent_api::agent_label;
 use crate::agents::AgentRun;
@@ -65,6 +66,7 @@ pub(super) struct RenderEnv {
     pub reaction_proposals: Rc<RefCell<HashMap<String, ReactionProposal>>>,
     pub forward_selection: Option<SelectionSnapshot>,
     pub right_press: RightPress,
+    pub keys: MessageMarks,
     pub appearing: HashMap<String, Appear>,
 }
 
@@ -534,13 +536,16 @@ impl RenderEnv {
         if let Some(menu) = menu.as_mut().filter(|_| locked) {
             menu.reply = None;
         }
+        let open_context = open_context.filter(|_| !selecting);
+        let open_menu = open_context.as_ref().map(|menu| menu.open.clone());
         RowActions {
             under_author: None,
+            keys: self.keys.of(message, open_menu),
             select,
             bot,
             delivery,
             reply: reply.filter(|_| !selecting && !locked),
-            open_context: open_context.filter(|_| !selecting),
+            open_context,
             right_press: self.right_press.clone(),
             context_menu: context_menu.filter(|_| !selecting),
             hovered: hovered.filter(|_| !selecting),

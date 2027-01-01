@@ -82,6 +82,8 @@ mod menu_speech_tests;
 #[cfg(test)]
 mod message_context_menu_tests;
 #[cfg(test)]
+mod message_key_tests;
+#[cfg(test)]
 mod message_speech_tests;
 #[cfg(test)]
 mod notice_speech_tests;

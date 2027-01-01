@@ -56,15 +56,24 @@ impl ConversationView {
             .is_some_and(|(message, timeline)| end_shows(message, timeline))
     }
 
-    /// A post is one row with its replies, so its messages record their own place.
     fn message_bounds(&self, message_id: &str, cx: &App) -> Option<Bounds<Pixels>> {
         let rows = self.rows.borrow();
         let index = rows
             .iter()
             .position(|row| row.messages().any(|message| message.key == message_id))?;
-        match rows[index] {
+        self.bounds_in_row(message_id, index, cx)
+    }
+
+    /// A post is one row with its replies, so its messages record their own place.
+    pub(super) fn bounds_in_row(
+        &self,
+        message_id: &str,
+        row: usize,
+        cx: &App,
+    ) -> Option<Bounds<Pixels>> {
+        match self.rows.borrow().get(row)? {
             Row::Post(_) => self.post_message_bounds.borrow().get(message_id).copied(),
-            _ => self.scroller.read(cx).item_bounds(index),
+            _ => self.scroller.read(cx).item_bounds(row),
         }
     }
 }

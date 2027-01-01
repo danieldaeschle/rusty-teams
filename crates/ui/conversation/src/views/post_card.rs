@@ -291,6 +291,7 @@ fn message_block(
             .role(gpui_kit::Role::ListItem)
             .children(news)
             .aria_label(label)
+            .map(|line| actions.keys.mark(line))
             .w_full()
             .px(px(CARD_PADDING))
             .pb(px(CARD_PADDING))
@@ -341,6 +342,7 @@ fn message_block(
         open_context,
         right_press,
         context_menu,
+        keys,
         ..
     } = actions;
     let note = delivery_note(row, delivery);
@@ -432,6 +434,7 @@ fn message_block(
         .id(row_id(&row.key))
         .role(gpui_kit::Role::ListItem)
         .when_some(spoken, |block, spoken| block.aria_label(spoken))
+        .map(|block| keys.mark(block))
         .relative()
         .w_full()
         .p(px(CARD_PADDING))

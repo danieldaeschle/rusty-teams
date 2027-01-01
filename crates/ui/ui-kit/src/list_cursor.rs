@@ -217,6 +217,21 @@ impl ListCursor {
         self.focus.is_focused(window)
     }
 
+    /// The row that the keyboard or a click chose.
+    pub fn chosen_row(&self) -> Option<&SharedString> {
+        self.row.as_ref()
+    }
+
+    /// For a list that isn't drawn by `hold`.
+    pub fn tab_stop(&self, has_rows: bool) -> FocusHandle {
+        self.focus.clone().tab_stop(has_rows)
+    }
+
+    /// Opens the menu of the row with the keys.
+    pub fn open_menu(&self) {
+        self.ring.open_menu();
+    }
+
     /// Whether the keyboard or a click chose a row.
     pub fn has_row(&self) -> bool {
         self.row.is_some()
@@ -253,6 +268,12 @@ impl ListCursor {
     /// While the rows load again: the cursor stays at its row, which is shown when it is back.
     pub fn wait_for_rows(&mut self) {
         self.had_focus = false;
+    }
+
+    /// For a row that is in view already: the list doesn't scroll to it.
+    pub fn stay_in_place(&mut self) {
+        self.had_focus = true;
+        self.ring.reveal(false);
     }
 
     /// Call it with the rows of each frame, before the rows in view are chosen.
@@ -450,13 +471,20 @@ impl ListMarks {
         self.row.as_ref().is_some_and(|chosen| chosen == row)
     }
 
+    /// The ring alone, for a row that draws it in itself.
+    pub fn ring(&self, row: &str) -> Option<Div> {
+        (self.is_on(row)).then(|| row_ring(self.tag).top_0().bottom_0())
+    }
+
+    /// For a row that opens its menu itself.
+    pub fn menu_wanted(&self) -> Rc<Cell<bool>> {
+        self.menu_wanted.clone()
+    }
+
     pub fn mark(&self, row: &str, drawn: AnyElement) -> Div {
-        let ring = self.is_on(row).then(|| {
-            let ring = row_ring(self.tag).top_0().bottom_0();
-            match &self.reveal_in {
-                Some(scroll) => revealed(ring, scroll.clone()),
-                None => with_wanted_menu(ring, &self.menu_wanted),
-            }
+        let ring = self.ring(row).map(|ring| match &self.reveal_in {
+            Some(scroll) => revealed(ring, scroll.clone()),
+            None => with_wanted_menu(ring, &self.menu_wanted),
         });
         div()
             .relative()
