@@ -449,6 +449,8 @@ pub struct AppState {
     pub pending_link: Option<crate::call::remote_command::PendingLink>,
     pub cards: CardState,
     pub task_dialog: Option<TaskDialogState>,
+    /// Tells a dialog from the one before it: both can come from the same message.
+    pub(crate) task_dialogs_opened: u64,
     /// An open URL dialog drawn in the main window (Windows, with WebView2).
     pub url_dialog: Option<crate::task_dialog::UrlDialogFrame>,
     /// The window whose shell draws `url_dialog`; its page is placed there.
@@ -1090,6 +1092,7 @@ impl AppState {
             pending_link: None,
             cards: CardState::default(),
             task_dialog: None,
+            task_dialogs_opened: 0,
             url_dialog: None,
             url_dialog_window: None,
             bot_apps: HashMap::new(),

@@ -120,6 +120,7 @@ impl AppState {
             _ => None,
         };
         let purpose = task.purpose();
+        let dialog = self.task_dialogs_opened;
         let answer = self.card_answer(&scope, task, recipient);
         cx.spawn(async move |this, cx| {
             let answer = match answer {
@@ -130,7 +131,7 @@ impl AppState {
                 Some(reaction) if feedback_arrived(&answer) => {
                     state.finish_feedback(&scope, reaction, cx)
                 }
-                _ => state.finish_card_task(scope, action_key, purpose, answer, cx),
+                _ => state.finish_card_task(scope, action_key, purpose, dialog, answer, cx),
             })
             .ok();
         })
@@ -199,9 +200,24 @@ impl AppState {
         scope: CardScope,
         action_key: String,
         purpose: DialogPurpose,
+        dialog: u64,
         answer: CardAnswer,
         cx: &mut Context<Self>,
     ) {
+        let in_dialog = scope.surface == Surface::Dialog;
+        // All dialogs share their keys, so a late answer would change the one opened since.
+        if in_dialog && dialog != self.task_dialogs_opened {
+            match (answer, purpose) {
+                (Ok((CardActionOutcome::Composed(card), _)), DialogPurpose::Command(run)) => {
+                    self.compose_app_card(&run, &card, cx)
+                }
+                (Ok((CardActionOutcome::SignIn(url), _)), _) => {
+                    app_base::open_link::open_url(cx, &url)
+                }
+                _ => {}
+            }
+            return;
+        }
         let (outcome, app) = match answer {
             Ok(answer) => answer,
             Err(reason) => {
@@ -209,7 +225,6 @@ impl AppState {
                 return;
             }
         };
-        let in_dialog = scope.surface == Surface::Dialog;
         match outcome {
             CardActionOutcome::Sent => {
                 self.mark_done(&scope, &action_key, cx);
@@ -463,6 +478,7 @@ impl AppState {
                 card.teams_app_id = app.as_ref().map(|(app, _)| app.app_id.clone());
                 self.cards.clear_card(&CardScope::dialog_key());
                 self.request_card_images(std::slice::from_ref(&card), cx);
+                self.task_dialogs_opened += 1;
                 self.task_dialog = Some(TaskDialogState {
                     title,
                     card,
@@ -540,10 +556,15 @@ impl AppState {
     }
 
     fn close_task_dialog_later(&mut self, cx: &mut Context<Self>) {
+        let dialog = self.task_dialogs_opened;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DIALOG_MESSAGE_HOLD).await;
-            this.update(cx, |state, cx| state.close_task_dialog(cx))
-                .ok();
+            this.update(cx, |state, cx| {
+                if dialog == state.task_dialogs_opened {
+                    state.close_task_dialog(cx);
+                }
+            })
+            .ok();
         })
         .detach();
     }
@@ -685,7 +706,7 @@ fn allowed_fallback(url: &str, fallback_url: String, allowed: impl Fn(&str) -> b
 mod tests {
     use std::sync::Arc;
 
-    use gpui_kit::{AppContext as _, TestAppContext};
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
     use store::Store;
     use teams_core::{CardActionOutcome, TaskDialog, TaskDialogKind};
 
@@ -870,6 +891,112 @@ mod tests {
         let (next, note) = finish(cx, Err("Not connected".into()));
         assert_eq!(next, UrlDialogNext::Close);
         assert_eq!(note.as_deref(), Some("Not connected"));
+    }
+
+    const TYPED: &str = "task-dialog/room";
+
+    /// An open dialog that waits for an answer, and which one it is.
+    fn asked_dialog(cx: &mut TestAppContext) -> (Entity<AppState>, CardScope, u64) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let first = open_card(cx, &app);
+        let asked = app.read_with(cx, |state, _| state.task_dialogs_opened);
+        (app, first, asked)
+    }
+
+    fn open_card(cx: &mut TestAppContext, app: &Entity<AppState>) -> CardScope {
+        let CardActionOutcome::Dialog(dialog) = dialog(TaskDialogKind::Card(ROOM_CARD.into()))
+        else {
+            unreachable!()
+        };
+        app.update(cx, |state, cx| {
+            let scope = CardScope::message("19:chat@thread.v2", "m1", 0);
+            state.close_task_dialog(cx);
+            state.open_task_dialog(&scope, dialog, None, DialogPurpose::Card, cx);
+            state.cards.set_input_value(TYPED, "Typed".into());
+            state.task_dialog.clone().unwrap().scope
+        })
+    }
+
+    const ROOM_CARD: &str =
+        r#"{"type":"AdaptiveCard","body":[{"type":"TextBlock","text":"Room"}]}"#;
+    const OTHER_CARD: &str =
+        r#"{"type":"AdaptiveCard","body":[{"type":"TextBlock","text":"Other"}]}"#;
+
+    fn answer_dialog(
+        cx: &mut TestAppContext,
+        app: &Entity<AppState>,
+        (scope, asked): (&CardScope, u64),
+        answer: CardAnswer,
+    ) {
+        app.update(cx, |state, cx| {
+            let (scope, key) = (scope.clone(), "task-dialog/send".to_owned());
+            state.finish_card_task(scope, key, DialogPurpose::Card, asked, answer, cx)
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_late_answer_leaves_a_newer_dialog_alone(cx: &mut TestAppContext) {
+        let answers: [(&str, fn() -> CardAnswer); 5] = [
+            ("sent", || Ok((CardActionOutcome::Sent, None))),
+            ("replaced", || {
+                Ok((CardActionOutcome::ReplaceCard(OTHER_CARD.into()), None))
+            }),
+            ("next", || {
+                Ok((dialog(TaskDialogKind::Card(OTHER_CARD.into())), None))
+            }),
+            ("message", || {
+                Ok((CardActionOutcome::Message("Saved".into()), None))
+            }),
+            ("failed", || Err("No access".into())),
+        ];
+        let mut changed = Vec::new();
+        for (name, answer) in answers {
+            let (app, scope, asked) = asked_dialog(cx);
+            open_card(cx, &app);
+            let before = app.read_with(cx, |state, _| state.task_dialog.clone());
+            answer_dialog(cx, &app, (&scope, asked), answer());
+            cx.executor().advance_clock(super::DIALOG_MESSAGE_HOLD * 2);
+            cx.run_until_parked();
+            app.read_with(cx, |state, _| {
+                let untouched = state.task_dialog == before
+                    && state.cards.input_value(TYPED) == "Typed"
+                    && state.cards.note("task-dialog").is_none()
+                    && state.cards.phase("task-dialog/send").is_none();
+                if !untouched {
+                    changed.push(name);
+                }
+            });
+        }
+        assert!(changed.is_empty(), "changed by: {changed:?}");
+    }
+
+    #[gpui_kit::test]
+    fn a_message_closes_only_the_dialog_it_was_shown_in(cx: &mut TestAppContext) {
+        for reopen in [false, true] {
+            let (app, scope, asked) = asked_dialog(cx);
+            let message = Ok((CardActionOutcome::Message("Saved".into()), None));
+            answer_dialog(cx, &app, (&scope, asked), message);
+            if reopen {
+                open_card(cx, &app);
+            }
+            cx.executor().advance_clock(super::DIALOG_MESSAGE_HOLD * 2);
+            cx.run_until_parked();
+            let open = app.read_with(cx, |state, _| state.task_dialog.is_some());
+            assert_eq!(open, reopen);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_sent_answer_closes_its_own_dialog(cx: &mut TestAppContext) {
+        let (app, scope, asked) = asked_dialog(cx);
+        answer_dialog(
+            cx,
+            &app,
+            (&scope, asked),
+            Ok((CardActionOutcome::Sent, None)),
+        );
+        assert!(app.read_with(cx, |state, _| state.task_dialog.is_none()));
     }
 
     #[test]
