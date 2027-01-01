@@ -931,6 +931,7 @@ calls:
     room_invite_failed: "Não foi possível adicionar %{room} à reunião"
     spotlight_failed: Não foi possível destacar essa pessoa
     stop_spotlight_failed: Não foi possível parar o destaque
+    manage_rooms_failed: "Não foi possível assumir as salas"
     meeting_timer_failed: "Não foi possível atualizar o temporizador da reunião"
     listen_to_failed: "Não foi possível alterar o idioma de interpretação"
     no_chat: "Ainda não há chat com esta pessoa"
@@ -997,6 +998,11 @@ calls:
     whiteboard: "Microsoft Whiteboard"
     whiteboard_detail: "Trabalhe junto em um quadro branco."
   breakout:
+    assign_managers: "Atribuir apresentadores para gerenciar salas"
+    no_presenters: "Ninguém mais aqui é apresentador. Somente apresentadores podem gerenciar salas."
+    manage: "Gerenciar salas"
+    in_control: "%{name} está gerenciando as salas agora."
+    one_at_a_time: "Somente uma pessoa por vez pode gerenciar as salas."
     action_failed: "Não foi possível concluir."
     add: "Adicionar sala"
     announce: "Fazer um comunicado"

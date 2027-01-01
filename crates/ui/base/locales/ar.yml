@@ -931,6 +931,7 @@ calls:
     room_invite_failed: "تعذّرت إضافة %{room} إلى الاجتماع"
     spotlight_failed: "تعذّر إبراز هذا الشخص"
     stop_spotlight_failed: تعذّر إيقاف الإبراز
+    manage_rooms_failed: "تعذّر تولي إدارة الغرف الفرعية"
     meeting_timer_failed: "تعذّر تحديث مؤقت الاجتماع"
     listen_to_failed: "تعذر تبديل لغة الترجمة الشفهية"
     no_chat: "لا توجد محادثة مع هذا الشخص بعد"
@@ -997,6 +998,11 @@ calls:
     whiteboard: "Microsoft Whiteboard"
     whiteboard_detail: "اعملوا معاً على لوح معلومات."
   breakout:
+    assign_managers: "تعيين مقدّمين لإدارة الغرف"
+    no_presenters: "لا يوجد مقدّم آخر هنا. يمكن للمقدّمين فقط إدارة الغرف."
+    manage: "إدارة الغرف"
+    in_control: "يدير %{name} الغرف الآن."
+    one_at_a_time: "يمكن لشخص واحد فقط إدارة الغرف في الوقت نفسه."
     action_failed: "تعذر تنفيذ ذلك."
     add: "إضافة غرفة"
     announce: "إصدار إعلان"

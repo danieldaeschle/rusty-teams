@@ -425,6 +425,7 @@ mod tests {
             sharing: false,
             hand: None,
             spotlight: None,
+            manages_rooms: None,
             organizer: false,
             role: None,
             limits: Default::default(),

@@ -414,6 +414,7 @@ fn roster_of(people: &[Person], cameras: usize) -> Vec<RosterEntry> {
             sharing: false,
             hand: None,
             spotlight: None,
+            manages_rooms: None,
             role: Some(demo_role(index)),
             limits: demo_limits(index),
             organizer: false,
@@ -966,7 +967,18 @@ async fn speak_until_hangup(
                     control.send(CallUpdate::Roster(roster.clone()));
                     control.send(CallUpdate::MergeResult { succeeded: true });
                 }
+                Some(CallCommand::ManageBreakoutRooms) => {
+                    demo_controller(&mut roster, DEMO_OWN_MRI);
+                    control.send(CallUpdate::Roster(roster.clone()));
+                }
                 Some(CallCommand::BreakoutRooms(request)) => {
+                    // The first manager you choose takes over at once.
+                    if let RoomsRequest::SaveSettings(settings) = &request
+                        && let Some(manager) = settings.managers().first()
+                    {
+                        demo_controller(&mut roster, &manager.mri);
+                        control.send(CallUpdate::Roster(roster.clone()));
+                    }
                     demo_rooms(&mut breakout_rooms, request);
                     control.send(CallUpdate::BreakoutRooms(Ok(breakout_rooms.clone())));
                 }
@@ -1123,6 +1135,18 @@ fn demo_state(id: &str, rank: u64) -> PublishedState {
     PublishedState {
         state_id: id.to_owned(),
         rank,
+    }
+}
+
+fn demo_controller(roster: &mut Vec<RosterEntry>, mri: &str) {
+    if !roster.iter().any(|entry| entry.mri == mri) {
+        roster.push(RosterEntry {
+            mri: mri.to_owned(),
+            ..RosterEntry::default()
+        });
+    }
+    for entry in roster {
+        entry.manages_rooms = (entry.mri == mri).then(|| demo_state("demo-rooms", 1));
     }
 }
 

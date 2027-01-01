@@ -1,4 +1,4 @@
-//! The rooms of a meeting for the person who organizes it: create, fill, open and close them.
+//! The rooms of a meeting for the organizer and the presenters who manage them: create, fill, open and close them.
 
 use serde_json::{Value, json};
 use session::{Method, Request, SPACES, Scope, Session};
@@ -113,6 +113,28 @@ fn minutes_of(duration: &str) -> u32 {
 }
 
 impl RoomSettings {
+    /// The presenters who may manage the rooms as well.
+    pub fn managers(&self) -> Vec<RoomPerson> {
+        let managers = self.managers.as_array().into_iter().flatten();
+        managers.filter_map(RoomPerson::from_wire).collect()
+    }
+
+    /// Leaves what Teams sent for the other managers as it is.
+    pub fn set_manager(&mut self, person: &RoomPerson, manages: bool) {
+        let mut managers = self.managers.as_array().cloned().unwrap_or_default();
+        managers.retain(|manager| manager["mri"] != person.mri.as_str());
+        if manages {
+            managers.push(person.wire());
+        }
+        self.managers = Value::Array(managers);
+    }
+
+    pub fn clear_managers(&mut self) {
+        if self.managers.is_array() {
+            self.managers = json!([]);
+        }
+    }
+
     pub fn from_response(body: &Value) -> Self {
         let extension = &body["extensionData"];
         let unset = RoomSettings::default();
@@ -442,5 +464,32 @@ mod tests {
         let body = settings.body();
         assert_eq!(body["roomDuration"], "01:35:00");
         assert_eq!(RoomSettings::from_response(&body), settings);
+    }
+
+    #[test]
+    fn managers_are_added_and_removed_one_by_one() {
+        let person = |mri: &str| RoomPerson {
+            mri: mri.to_owned(),
+            upn: None,
+        };
+        let mut settings = RoomSettings::default();
+        settings.clear_managers();
+        assert!(settings.body().get("managers").is_none());
+        settings = RoomSettings::from_response(
+            &json!({"managers": [{"mri": "8:orgid:bo", "role": "Presenter"}]}),
+        );
+        settings.set_manager(&person("8:orgid:ana"), true);
+        settings.set_manager(&person("8:orgid:ana"), true);
+        assert_eq!(
+            settings.body()["managers"],
+            json!([
+                {"mri": "8:orgid:bo", "role": "Presenter"},
+                {"mri": "8:orgid:ana", "objectId": "ana"},
+            ])
+        );
+        settings.set_manager(&person("8:orgid:bo"), false);
+        assert_eq!(settings.managers(), [person("8:orgid:ana")]);
+        settings.clear_managers();
+        assert_eq!(settings.body()["managers"], json!([]));
     }
 }

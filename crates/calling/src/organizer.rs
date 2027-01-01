@@ -12,6 +12,7 @@ use crate::trouter_events::{CallbackLinks, find_key};
 /// Teams: `updateParticipantsPropertiesCompletionTimeoutSec`.
 const RENAME_TIMEOUT: Duration = Duration::from_secs(45);
 const SPOTLIGHT: &str = "spotlight";
+const MANAGE_ROOMS: &str = "manageBreakoutRooms";
 const AUDIO: &str = "audio";
 const SPECIFIED: &str = "specified";
 const PRESENTER: &str = "presenter";
@@ -309,6 +310,19 @@ pub fn spotlight_body(from: Value, sequence_number: u32, mri: &str, own_mri: &st
         body["to"] = json!([{"id": mri}]);
     }
     body
+}
+
+/// Takes over the breakout rooms. Only one person controls them at a time.
+pub fn manage_rooms_body(from: Value, sequence_number: u32) -> Value {
+    json!({
+        "from": from,
+        "publishedState": {
+            "stateType": MANAGE_ROOMS,
+            "level": "endpoint",
+            "content": "{}",
+            "sequenceNumber": sequence_number,
+        },
+    })
 }
 
 /// Applies together mode for everyone: a state on the bot that draws it.
