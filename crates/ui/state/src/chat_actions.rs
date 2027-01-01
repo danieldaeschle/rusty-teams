@@ -1472,7 +1472,6 @@ mod tests {
 
     #[gpui_kit::test]
     fn hiding_the_open_chat_opens_the_next_one(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         store
