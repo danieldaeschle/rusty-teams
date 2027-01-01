@@ -60,10 +60,19 @@ pub fn find_people(app: &Entity<AppState>, query: &str, cx: &App) -> Task<Vec<Pi
                 .collect(),
         );
     }
-    let Some(engine) = state.engine.clone() else {
-        return Task::ready(Vec::new());
-    };
     let query = query.to_owned();
+    let Some(engine) = state.engine.clone() else {
+        let Some(session) = state.personal_session.clone() else {
+            return Task::ready(Vec::new());
+        };
+        let receiver = runtime::spawn(async move {
+            let people = chatsvc::personal::search_people(&session, &query).await;
+            (people.unwrap_or_default().into_iter())
+                .map(pick_from_personal)
+                .collect()
+        });
+        return cx.background_spawn(async move { receiver.await.unwrap_or_default() });
+    };
     let receiver = runtime::spawn(async move {
         let users = engine.search_people(&query).await.unwrap_or_default();
         users

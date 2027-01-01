@@ -280,6 +280,7 @@ pub use meeting_join::{
     meeting_link_in_html, meetup_join_url, opened_meeting_link, parse_meeting_link,
 };
 pub use mentions::{MentionInput, apply_mentions, plain_mention_spans};
+pub use message_actions::forward_comment_html;
 pub use message_link::{
     ChannelAddress, ChannelLinkInput, MessageLinkTarget, PlaceLink, channel_link,
     channel_message_link, channel_tab_link, chat_link, chat_message_link, outlook_compose_link,

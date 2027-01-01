@@ -18,6 +18,7 @@ use crate::app_state::{AppState, Selection};
 use crate::i18n::{tr, tr_with};
 use crate::message_actions::{ForwardItem, ForwardRequest, SharedRecap};
 use crate::notice::short_error;
+use crate::outbox::refresh_personal_conversation;
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::window_corners::WindowCorners as _;
@@ -145,6 +146,13 @@ impl ForwardDialog {
         }
         let Some(engine) = state.engine.clone() else {
             match destination {
+                Destination::Existing(target) if state.personal_session.is_some() => {
+                    self.send_personal(target, comment, notice, cx);
+                }
+                Destination::New(_) if state.personal_session.is_some() => {
+                    self.error = Some(tr("state.profile.no_chat_yet"));
+                    cx.notify();
+                }
                 Destination::Existing(target) if state.mode.demo => {
                     let request = self.request.clone();
                     self.app.update(cx, |state, cx| {
@@ -227,6 +235,61 @@ impl ForwardDialog {
                         cx.emit(ForwardDialogEvent::Sent { target, notice })
                     }
                     Err(reason) => this.error = Some(reason),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Teams Free has no engine: the request goes through the page of the account.
+    fn send_personal(
+        &mut self,
+        target: Selection,
+        comment: String,
+        notice: String,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.app.read(cx);
+        let (Some(session), ForwardRequest::Messages(source)) =
+            (state.personal_session.clone(), self.request.clone())
+        else {
+            self.error = Some(tr("forward.not_connected"));
+            cx.notify();
+            return;
+        };
+        let store = state.store.clone();
+        self.sending = true;
+        self.error = None;
+        let target_id = target.conversation_id().to_owned();
+        let receiver = runtime::spawn(async move {
+            chatsvc::personal::messages(&session)
+                .forward_messages(
+                    &source.conversation_id,
+                    &target_id,
+                    &source.message_ids(),
+                    &teams_core::forward_comment_html(&comment),
+                )
+                .await?;
+            refresh_personal_conversation(&session, &store, &target_id).await;
+            Ok::<_, chatsvc::Error>(())
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = receiver.await;
+            this.update(cx, |this, cx| {
+                this.sending = false;
+                match outcome {
+                    Ok(Ok(())) => {
+                        this.app.update(cx, |state, cx| {
+                            state.read_kept_unread(target.conversation_id(), cx);
+                            state.outbox_changed(target.conversation_id().to_owned(), cx);
+                        });
+                        cx.emit(ForwardDialogEvent::Sent { target, notice })
+                    }
+                    Ok(Err(error)) => this.error = Some(short_error(&error)),
+                    Err(_) => this.error = Some(tr("state.cancelled")),
                 }
                 cx.notify();
             })
