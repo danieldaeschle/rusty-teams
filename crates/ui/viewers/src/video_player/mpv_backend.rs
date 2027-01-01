@@ -498,6 +498,10 @@ impl Player {
             PlayerCommand::SeekAbsolute(seconds) => seek(seconds, b"absolute+exact"),
             PlayerCommand::SeekRelative(seconds) => seek(seconds, b"relative+exact"),
             PlayerCommand::ToggleMute => client.command(&[b"cycle", b"mute"]),
+            // libmpv keeps the pitch of voices (`audio-pitch-correction` is on by default).
+            PlayerCommand::SetSpeed(speed) => {
+                client.command(&[b"set", b"speed", speed.to_string().as_bytes()])
+            }
             PlayerCommand::Shutdown => Ok(()),
         };
         if let Err(error) = result {
@@ -592,6 +596,27 @@ mod tests {
             observed.set(id(*property), *value);
         }
         observed
+    }
+
+    #[test]
+    fn libmpv_takes_every_speed_and_keeps_the_pitch() {
+        if crate::video_player::libmpv_missing() {
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("clip.avi");
+        std::fs::write(&path, crate::demo_clip::avi()).unwrap();
+        let mut player = Player::start(&path, &Arc::default()).unwrap();
+        for speed in crate::video_player::SPEEDS {
+            player.apply(PlayerCommand::SetSpeed(speed));
+            let set = player.client.get_string_bytes(c"speed").unwrap();
+            let set: f64 = String::from_utf8(set).unwrap().parse().unwrap();
+            assert!((set - speed).abs() < 0.001, "{set} instead of {speed}");
+        }
+        assert_eq!(
+            player.client.get_flag(c"audio-pitch-correction"),
+            Some(true)
+        );
     }
 
     #[test]
