@@ -1439,7 +1439,7 @@ calls:
     bypass_lobby: "Chi può evitare la sala d'attesa"
     chat: Chat della riunione
     co_organizers: "Co-organizzatori"
-    green_room: "Abilita Anticamera"
+    green_room: "Abilita anticamera"
     green_room_needs_presenters: "Imposta prima \"Chi può presentare\" su \"Solo io\" oppure, in Teams, su persone specifiche."
     green_room_start: "I partecipanti attendono che un relatore avvii la riunione. Per ora è possibile solo in Teams su un computer. Una modifica durante la riunione vale dal prossimo avvio."
     interpretation: "Abilita l'interpretazione della lingua"

@@ -824,7 +824,7 @@ fn the_meeting_options_say_what_they_set(cx: &mut TestAppContext) {
     assert_eq!(green_room("Everyone", true), (true, false));
     assert_eq!(green_room("OrganizerOnly", false), (false, false));
     assert_eq!(green_room("SpecifiedPeople", true), (false, true));
-    let green_room = node(&mut window.visual, "Switch", "Enable Green room");
+    let green_room = node(&mut window.visual, "Switch", "Enable green room");
     assert_eq!(green_room["toggled"], "True");
     // Not while the green room is off limits: a switch cannot say that it is disabled.
     assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());

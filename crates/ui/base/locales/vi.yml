@@ -1439,7 +1439,7 @@ calls:
     bypass_lobby: "Ai có thể bỏ qua phòng chờ"
     chat: "Trò chuyện trong cuộc họp"
     co_organizers: "Người đồng tổ chức"
-    green_room: "Bật phòng xanh"
+    green_room: "Bật phòng chờ"
     green_room_needs_presenters: "Trước tiên, hãy đặt \"Ai có thể trình bày\" thành \"Chỉ tôi\" hoặc, trong Teams, thành những người cụ thể."
     green_room_start: "Người dự chờ đến khi một diễn giả bắt đầu cuộc họp. Hiện tại chỉ làm được điều đó trong Teams trên máy tính. Thay đổi trong cuộc họp có hiệu lực từ lần bắt đầu tiếp theo."
     interpretation: "Bật phiên dịch ngôn ngữ"
