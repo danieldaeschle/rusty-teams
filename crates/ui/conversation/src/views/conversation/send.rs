@@ -1287,6 +1287,7 @@ impl ConversationView {
             self.rebuild(false, cx);
             if let Some(proposal_id) = &proposal_id {
                 crate::agent_api::resolve_reaction_proposal(
+                    &self.store(cx),
                     &conversation_id,
                     &edit.message_id,
                     proposal_id,
@@ -1298,7 +1299,7 @@ impl ConversationView {
         }
         if proposal_id
             .as_ref()
-            .is_some_and(|id| !crate::agent_api::begin_reaction_execution(id, cx))
+            .is_some_and(|id| !crate::agent_api::begin_reaction_execution(&self.store(cx), id, cx))
         {
             return;
         }
@@ -1363,6 +1364,7 @@ impl ConversationView {
             }
         });
         let window_handle = window.window_handle();
+        let agent_store = self.store(cx);
         cx.spawn(async move |this, cx| {
             let saved = receiver.await;
             if let Ok(Err(error)) = &saved {
@@ -1381,10 +1383,11 @@ impl ConversationView {
             if let Some(proposal_id) = &proposal_id {
                 cx.update(|cx| {
                     if failed {
-                        crate::agent_api::release_reaction_execution(proposal_id, cx);
+                        crate::agent_api::release_reaction_execution(&agent_store, proposal_id, cx);
                         return;
                     }
                     crate::agent_api::resolve_reaction_proposal(
+                        &agent_store,
                         &edited_conversation,
                         &message_id,
                         proposal_id,
@@ -1566,8 +1569,11 @@ fn settle_send(
 ) {
     if !send_left_queued(&result) {
         let told = crate::agent_direct::delivery_result(&result);
-        cx.update(|_, cx| crate::agent_api::settle_delivery(id, told, cx))
-            .ok();
+        cx.update(|_, cx| {
+            let store = app.read(cx).store.clone();
+            crate::agent_api::settle_delivery(&store, id, told, cx)
+        })
+        .ok();
     }
     if matches!(result, Ok(Ok(_))) {
         app.update(cx, |state, cx| state.give_sent_edit_access(id, cx));

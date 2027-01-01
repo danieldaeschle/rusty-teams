@@ -634,7 +634,7 @@ fn works_in_team(bots: &Value, bot_id: &str) -> bool {
     })
 }
 
-fn parse_app(definition: &Value) -> Option<ChatApp> {
+pub(crate) fn parse_app(definition: &Value) -> Option<ChatApp> {
     let text = |key: &str| {
         definition
             .get(key)

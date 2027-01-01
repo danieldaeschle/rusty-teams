@@ -93,15 +93,20 @@ impl AppPageView {
                             shown.native.post(directive.to_string());
                         }
                     }
-                    if let Some(Effect::OpenLink(link)) = handled.effect {
-                        open_url(cx, &link);
+                    match handled.effect {
+                        Some(Effect::OpenLink(link)) => open_url(cx, &link),
+                        Some(Effect::Failed) => return false,
+                        _ => {}
                     }
+                    true
                 });
-                if alive.is_err() {
-                    return;
+                match alive {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(_) => return,
                 }
             }
-            // The web view is gone although nobody left the page.
+            // The web view is gone although nobody left the page, or the page cannot work here.
             cx.update(|cx| app.update(cx, |state, cx| state.give_app_page_to_browser(id, cx)));
         });
         self.shown = Some(Shown {

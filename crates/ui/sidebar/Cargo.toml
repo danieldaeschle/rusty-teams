@@ -25,6 +25,7 @@ app-ui-kit.workspace = true
 app-widgets.workspace = true
 chrono.workspace = true
 gpui-kit.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 mcp.workspace = true
 serde_json.workspace = true
 store.workspace = true

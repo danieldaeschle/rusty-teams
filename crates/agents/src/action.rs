@@ -108,6 +108,9 @@ pub struct AgentAction {
     pub prompt_template: String,
     pub ask_extra_instructions: bool,
     pub extra_args: String,
+    /// Teams servers in the config of the agent that a run must not use: those of other accounts.
+    #[serde(skip)]
+    pub servers_off: Vec<String>,
 }
 
 impl AgentAction {
@@ -136,6 +139,7 @@ impl AgentAction {
             prompt_template: ANSWER_TEMPLATE.to_string(),
             ask_extra_instructions: false,
             extra_args: ANSWER_ARGS.to_string(),
+            servers_off: Vec::new(),
         }
     }
 
@@ -148,6 +152,7 @@ impl AgentAction {
             prompt_template: BUILD_TEMPLATE.to_string(),
             ask_extra_instructions: true,
             extra_args: BUILD_ARGS.to_string(),
+            servers_off: Vec::new(),
         }
     }
 

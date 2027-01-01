@@ -10,10 +10,18 @@ mod wsl;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use crate::McpEndpoint;
+pub use entry::SERVER_NAME;
 use entry::ServerEntry;
 pub use error::InstallError;
+
+/// Each change reads a config and writes it as a whole, and several accounts can do that at once.
+fn one_change_at_a_time() -> MutexGuard<'static, ()> {
+    static CHANGE: Mutex<()> = Mutex::new(());
+    CHANGE.lock().unwrap_or_else(|error| error.into_inner())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Target {
@@ -48,25 +56,33 @@ pub enum InstallReport {
 #[derive(Debug, Clone, Default)]
 pub struct Homes {
     pub entries: Vec<(Location, PathBuf)>,
+    /// WSL is there but did not tell its home, so the configs in it are unknown.
+    pub incomplete: bool,
 }
 
 impl Homes {
     pub fn detect() -> Homes {
         let mut entries = Vec::new();
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut incomplete = false;
         #[cfg(windows)]
         {
             if let Some(profile) = std::env::var_os("USERPROFILE") {
                 entries.push((Location::Windows, PathBuf::from(profile)));
             }
-            if let Some((distro, home)) = wsl::default_home() {
-                entries.push((Location::Wsl { distro }, home));
+            match wsl::default_home() {
+                Some((distro, home)) => entries.push((Location::Wsl { distro }, home)),
+                None => incomplete = wsl::has_distro(),
             }
         }
         #[cfg(not(windows))]
         if let Some(home) = std::env::var_os("HOME") {
             entries.push((Location::Native, PathBuf::from(home)));
         }
-        Homes { entries }
+        Homes {
+            entries,
+            incomplete,
+        }
     }
 }
 
@@ -181,19 +197,42 @@ impl Target {
         }
     }
 
-    fn read_entry(self, path: &Path) -> Result<Option<ServerEntry>, InstallError> {
+    fn read_entry(self, path: &Path, name: &str) -> Result<Option<ServerEntry>, InstallError> {
         match self.format() {
-            Format::Json { container } => json_file::read_entry(path, container),
-            Format::Toml => toml_file::read_entry(path),
+            Format::Json { container } => json_file::read_entry(path, container, name),
+            Format::Toml => toml_file::read_entry(path, name),
         }
     }
 
-    fn write_entry(self, path: &Path, entry: &ServerEntry) -> Result<(), InstallError> {
+    fn write_entry(self, path: &Path, name: &str, entry: &ServerEntry) -> Result<(), InstallError> {
         match self.format() {
             Format::Json { container } => {
-                json_file::upsert(path, container, &self.json_entry(entry))
+                json_file::upsert(path, container, name, &self.json_entry(entry))
             }
-            Format::Toml => toml_file::upsert(path, entry),
+            Format::Toml => toml_file::upsert(path, name, entry),
+        }
+    }
+
+    /// Gives the entry `from` the name `to` and the content of `entry`.
+    fn move_entry(
+        self,
+        path: &Path,
+        from: &str,
+        to: &str,
+        entry: &ServerEntry,
+    ) -> Result<(), InstallError> {
+        match self.format() {
+            Format::Json { container } => {
+                json_file::rename(path, container, (from, to), &self.json_entry(entry))
+            }
+            Format::Toml => toml_file::rename(path, from, to, entry),
+        }
+    }
+
+    fn remove_entry(self, path: &Path, name: &str) -> Result<(), InstallError> {
+        match self.format() {
+            Format::Json { container } => json_file::remove(path, container, name),
+            Format::Toml => toml_file::remove(path, name),
         }
     }
 }
@@ -209,7 +248,8 @@ fn binary_on_path(name: &str) -> bool {
     })
 }
 
-pub fn status(target: Target, endpoint: &McpEndpoint, homes: &Homes) -> InstallState {
+/// `name` is the server's name in the config, [`SERVER_NAME`] or the one of another account.
+pub fn status(target: Target, name: &str, endpoint: &McpEndpoint, homes: &Homes) -> InstallState {
     let expected = ServerEntry::expected(endpoint);
     let mut state = InstallState {
         target,
@@ -220,7 +260,7 @@ pub fn status(target: Target, endpoint: &McpEndpoint, homes: &Homes) -> InstallS
     for (location, home) in &homes.entries {
         state.available |= target.is_available_in(location, home);
         let path = target.config_path(location, home);
-        if let Ok(Some(found)) = target.read_entry(&path) {
+        if let Ok(Some(found)) = target.read_entry(&path, name) {
             state.stale |= found != expected;
             state.installed_at.push(location.clone());
         }
@@ -230,19 +270,21 @@ pub fn status(target: Target, endpoint: &McpEndpoint, homes: &Homes) -> InstallS
 
 pub fn install(
     target: Target,
+    name: &str,
     endpoint: &McpEndpoint,
     homes: &Homes,
 ) -> Result<InstallReport, InstallError> {
     let entry = ServerEntry::expected(endpoint);
     if target == Target::VsCode {
-        return Ok(InstallReport::OpenUrl(deeplink::vscode(&entry)));
+        return Ok(InstallReport::OpenUrl(deeplink::vscode(name, &entry)));
     }
     let mut written = Vec::new();
     for (location, home) in &homes.entries {
         if !target.is_available_in(location, home) {
             continue;
         }
-        target.write_entry(&target.config_path(location, home), &entry)?;
+        let _turn = one_change_at_a_time();
+        target.write_entry(&target.config_path(location, home), name, &entry)?;
         written.push(location.clone());
     }
     if written.is_empty() {
@@ -251,30 +293,67 @@ pub fn install(
     Ok(InstallReport::Written(written))
 }
 
-pub fn uninstall(target: Target, homes: &Homes) -> Result<(), InstallError> {
+pub fn uninstall(target: Target, name: &str, homes: &Homes) -> Result<(), InstallError> {
     for (location, home) in &homes.entries {
         let path = target.config_path(location, home);
-        match target.format() {
-            Format::Json { container } => json_file::remove(&path, container)?,
-            Format::Toml => toml_file::remove(&path)?,
-        }
+        let _turn = one_change_at_a_time();
+        target.remove_entry(&path, name)?;
     }
     Ok(())
 }
 
+/// Whether a config that is no valid JSON or TOML names one of the keys. One that cannot be read at
+/// all could.
+fn may_hold(path: &Path, tokens: &[String]) -> bool {
+    std::fs::read(path).map_or(true, |bytes| {
+        let text = String::from_utf8_lossy(&bytes);
+        tokens.iter().any(|token| text.contains(token.as_str()))
+    })
+}
+
+/// Writes a new address or key into the entries that hold one of `own_tokens`. An entry of this name
+/// with another key is not this account's: it can be left from one that signed out. An entry from
+/// when the account had the plain name gets the present one.
 pub fn reinstall_all(
+    name: &str,
+    own_tokens: &[String],
     endpoint: &McpEndpoint,
     homes: &Homes,
 ) -> Vec<(Target, Result<(), InstallError>)> {
     let entry = ServerEntry::expected(endpoint);
+    let own: Vec<String> = (own_tokens.iter())
+        .map(|token| entry::authorization(token))
+        .collect();
+    let names = [name, SERVER_NAME];
+    let names = if name == SERVER_NAME {
+        &names[..1]
+    } else {
+        &names[..]
+    };
     let mut results = Vec::new();
     for target in Target::ALL {
         for (location, home) in &homes.entries {
             let path = target.config_path(location, home);
-            if !matches!(target.read_entry(&path), Ok(Some(_))) {
-                continue;
+            // Until the end of a move, or it could remove what another account wrote meanwhile.
+            let _turn = one_change_at_a_time();
+            for found_name in names {
+                match target.read_entry(&path, found_name) {
+                    Ok(Some(found)) if own.contains(&found.authorization) => {}
+                    Ok(_) => continue,
+                    Err(error) => {
+                        if may_hold(&path, own_tokens) {
+                            results.push((target, Err(error)));
+                        }
+                        break;
+                    }
+                }
+                let result = if *found_name == name {
+                    target.write_entry(&path, name, &entry)
+                } else {
+                    target.move_entry(&path, found_name, name, &entry)
+                };
+                results.push((target, result));
             }
-            results.push((target, target.write_entry(&path, &entry)));
         }
     }
     results

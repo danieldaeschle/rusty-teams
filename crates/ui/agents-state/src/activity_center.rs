@@ -57,8 +57,8 @@ impl ActivityCenter {
         let subscription = cx.subscribe(&app, |this, _, event: &AppEvent, cx| {
             this.on_app_event(event, cx);
         });
-        let proposal_observation =
-            agent_api::handle(cx).map(|api| cx.observe(&api, |this, _, cx| this.on_proposals(cx)));
+        let proposal_observation = agent_api::of_account(app.read(cx), cx)
+            .map(|api| cx.observe(&api, |this, _, cx| this.on_proposals(cx)));
         let feed = feed_of(&snapshot, seen_locally_ms);
         let center = ActivityCenter {
             app,
@@ -171,7 +171,8 @@ impl ActivityCenter {
     }
 
     pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
-        agent_api::mark_all_proposals_seen(cx);
+        let store = agent_api::account_store(self.app.read(cx), cx);
+        agent_api::mark_all_proposals_seen(&store, cx);
         if self.feed.unread_count() == 0 {
             return;
         }
@@ -271,8 +272,9 @@ impl ActivityCenter {
 
     /// The notes have the same id in every org, but only the home org shows the drafts.
     fn mark_proposals_seen(&self, conversation_id: &str, cx: &mut Context<Self>) {
-        if agent_api::owns_store(&self.app.read(cx).store, cx) {
-            agent_api::mark_conversation_proposals_seen(conversation_id, cx);
+        let store = self.app.read(cx).store.clone();
+        if agent_api::owns_store(&store, cx) {
+            agent_api::mark_conversation_proposals_seen(&store, conversation_id, cx);
         }
     }
 
@@ -440,22 +442,22 @@ mod tests {
         cx.run_until_parked();
         cx.update(|_, cx| {
             // The demo has unseen drafts in other chats too.
-            let unseen = agent_api::unseen_proposal_count(cx);
+            let unseen = agent_api::unseen_proposal_count(&home, cx);
             let app = center.read(cx).app.clone();
             app.update(cx, |state, _| {
                 state.selection = Some(Selection::Chat(NOTES.into()));
                 state.orgs.list = vec![org("home", false), org("guest", true)];
             });
             center.update(cx, |center, cx| center.on_selection(cx));
-            assert_eq!(agent_api::unseen_proposal_count(cx), unseen);
+            assert_eq!(agent_api::unseen_proposal_count(&home, cx), unseen);
             center.update(cx, |center, cx| center.on_proposals(cx));
-            assert_eq!(agent_api::unseen_proposal_count(cx), unseen);
+            assert_eq!(agent_api::unseen_proposal_count(&home, cx), unseen);
             assert!(agent_api::open_in_home_org(&app, NOTES, "", cx));
 
-            app.update(cx, |state, _| state.store = home);
+            app.update(cx, |state, _| state.store = home.clone());
             assert!(!agent_api::open_in_home_org(&app, NOTES, "", cx));
             center.update(cx, |center, cx| center.on_selection(cx));
-            assert_eq!(agent_api::unseen_proposal_count(cx), unseen - 1);
+            assert_eq!(agent_api::unseen_proposal_count(&home, cx), unseen - 1);
         });
     }
 

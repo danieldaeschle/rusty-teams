@@ -73,8 +73,10 @@ pub struct Notice {
     pub id: u64,
     pub text: String,
     pub action: Option<NoticeAction>,
-    /// Comes back after a short notice that took its place.
+    /// Comes back after another notice that took its place.
     lasting: bool,
+    /// The same notice in another org: it goes when this one goes.
+    copy: Option<(WeakEntity<AppState>, u64)>,
 }
 
 /// The error text for a toast or a status line: typed errors of the crates without i18n are
@@ -98,6 +100,17 @@ pub fn truncated(text: &str, limit: usize) -> String {
     format!("{}...", kept.trim_end())
 }
 
+fn notice_ended(notice: &Notice, cx: &mut App) {
+    let Some((org, id)) = notice.copy.clone() else {
+        return;
+    };
+    // The other org can be the one that is changing right now.
+    cx.defer(move |cx| {
+        org.update(cx, |state, cx| state.withdraw_notice(id, cx))
+            .ok();
+    });
+}
+
 impl AppState {
     pub fn raise_notice(
         &mut self,
@@ -105,14 +118,11 @@ impl AppState {
         action: Option<NoticeAction>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(lasting) = self.notice.take_if(|notice| notice.lasting) {
-            self.waiting_notice = Some(lasting);
-        }
         self.show_notice(NOTICE_DURATION, false, text, action, cx);
     }
 
     /// For a notice whose action exists nowhere else: the user needs time to see it, and other
-    /// notices only cover it. A new one takes the place of the last.
+    /// notices only cover it, also other lasting ones.
     pub fn raise_lasting_notice(
         &mut self,
         duration: Duration,
@@ -120,7 +130,6 @@ impl AppState {
         action: NoticeAction,
         cx: &mut Context<Self>,
     ) {
-        self.waiting_notice = None;
         self.show_notice(duration, true, text, Some(action), cx);
     }
 
@@ -132,6 +141,11 @@ impl AppState {
         action: Option<NoticeAction>,
         cx: &mut Context<Self>,
     ) {
+        match self.notice.take() {
+            Some(covered) if covered.lasting => self.waiting_notices.push(covered),
+            Some(replaced) => notice_ended(&replaced, cx),
+            None => {}
+        }
         self.notice_count += 1;
         let id = self.notice_count;
         self.notice = Some(Notice {
@@ -139,14 +153,12 @@ impl AppState {
             text,
             action,
             lasting,
+            copy: None,
         });
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(duration).await;
             this.update(cx, |state, cx| {
-                state.waiting_notice.take_if(|notice| notice.id == id);
-                if state.notice.as_ref().is_some_and(|notice| notice.id == id) {
-                    state.dismiss_notice(cx);
-                }
+                state.withdraw_notice(id, cx);
             })
             .ok();
         })
@@ -155,9 +167,28 @@ impl AppState {
         cx.notify();
     }
 
+    /// Takes back one notice, also while another one covers it.
+    pub fn withdraw_notice(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(index) = (self.waiting_notices.iter()).position(|notice| notice.id == id) {
+            let notice = self.waiting_notices.remove(index);
+            notice_ended(&notice, cx);
+        }
+        if self.notice.as_ref().is_some_and(|notice| notice.id == id) {
+            self.dismiss_notice(cx);
+        }
+    }
+
+    /// Ties the notice that was just raised to its copy in another org.
+    pub fn copy_notice_is(&mut self, org: &Entity<AppState>, id: u64) {
+        if let Some(notice) = &mut self.notice {
+            notice.copy = Some((org.downgrade(), id));
+        }
+    }
+
     pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
-        if self.notice.take().is_some() {
-            self.notice = self.waiting_notice.take();
+        if let Some(notice) = self.notice.take() {
+            notice_ended(&notice, cx);
+            self.notice = self.waiting_notices.pop();
             cx.emit(crate::app_state::AppEvent::Status);
             cx.notify();
         }
@@ -167,7 +198,8 @@ impl AppState {
         let Some(notice) = self.notice.take() else {
             return;
         };
-        self.notice = self.waiting_notice.take();
+        notice_ended(&notice, cx);
+        self.notice = self.waiting_notices.pop();
         cx.emit(crate::app_state::AppEvent::Status);
         cx.notify();
         if let Some(action) = notice.action {
@@ -220,6 +252,61 @@ mod tests {
         cx.executor().advance_clock(NOTICE_DURATION);
         cx.run_until_parked();
         assert_eq!(shown(cx), None, "its time ran out behind the other one");
+    }
+
+    #[gpui_kit::test]
+    fn a_lasting_notice_comes_back_after_another_lasting_one(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let raise = |text: &str, cx: &mut TestAppContext| {
+            app.update(cx, |state, cx| {
+                let action = NoticeAction::new("Open", |_, _| {});
+                state.raise_lasting_notice(Duration::from_secs(60), text.into(), action, cx);
+                state.notice.as_ref().unwrap().id
+            })
+        };
+        let shown = |cx: &mut TestAppContext| {
+            app.read_with(cx, |state, _| {
+                state.notice.as_ref().map(|notice| notice.text.clone())
+            })
+        };
+        for name in ["first", "second"] {
+            raise(name, cx);
+        }
+        let third = raise("third", cx);
+        app.update(cx, |state, cx| {
+            state.raise_notice("copied".into(), None, cx)
+        });
+        app.update(cx, |state, cx| state.withdraw_notice(third, cx));
+        assert_eq!(shown(cx).as_deref(), Some("copied"));
+        app.update(cx, |state, cx| state.dismiss_notice(cx));
+        assert_eq!(shown(cx).as_deref(), Some("second"));
+        app.update(cx, |state, cx| state.run_notice_action(cx));
+        assert_eq!(shown(cx).as_deref(), Some("first"));
+        cx.executor().advance_clock(Duration::from_secs(60));
+        cx.run_until_parked();
+        assert_eq!(shown(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_replaced_notice_ends_its_copy(cx: &mut TestAppContext) {
+        let org = |cx: &mut TestAppContext| {
+            let store = Arc::new(store::Store::open_in_memory().unwrap());
+            cx.new(|_| AppState::new(store, Mode::default()))
+        };
+        let (app, other) = (org(cx), org(cx));
+        let raise = |state: &gpui_kit::Entity<AppState>, text: &str, cx: &mut TestAppContext| {
+            state.update(cx, |state, cx| {
+                state.raise_notice(text.into(), None, cx);
+                state.notice.as_ref().unwrap().id
+            })
+        };
+        let copy = raise(&other, "failed", cx);
+        raise(&app, "failed", cx);
+        app.update(cx, |state, _| state.copy_notice_is(&other, copy));
+        raise(&app, "copied", cx);
+        cx.run_until_parked();
+        assert!(other.read_with(cx, |state, _| state.notice.is_none()));
     }
 
     #[test]

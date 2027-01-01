@@ -1522,6 +1522,53 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_app_signs_in_as_itself_and_never_as_teams() {
+        let sign_in = |client_id: &str| {
+            let options = json!({"marginMs": 1000, "forceRefresh": false, "nestedApp": {
+                "clientId": client_id, "scopes": "Tasks.Read", "claims": "{}",
+                "redirectUri": "brk-multihub://app.example",
+                "brokerRedirectUri": "https://teams.example/broker",
+            }});
+            let script = format!(
+                r#"{page}
+                const entries = [['refresh', {{credentialType: 'RefreshToken', secret: 'r',
+                  clientId: 'teams', homeAccountId: 'ada.home', lastUpdatedAt: '1'}}]];
+                let form = null;
+                global.location = {{hostname: 'teams.example', origin: 'https://teams.example'}};
+                global.fetch = async (_, request) => {{
+                  form = Object.fromEntries(new URLSearchParams(request.body));
+                  return {{ok: true, json: async () => ({{access_token: 'a', id_token: 'i',
+                    scope: 'Tasks.Read', expires_in: 3600}})}};
+                }};
+                sealedPage(entries).then(() => ({acquirer})({options}))
+                  .then((acquire) => acquire('https://app.example', 'Tasks.Read'))
+                  .then(({{token, idToken, refreshError}}) => process.stdout.write(
+                    JSON.stringify({{token, idToken, refreshError, form}})));"#,
+                page = include_str!("../tests/sealed_page.js"),
+                acquirer = crate::token_acquirer_script(),
+            );
+            let output = std::process::Command::new("node")
+                .args(["-e", &script])
+                .output()
+                .expect("node runs fetch.js");
+            serde_json::from_slice::<serde_json::Value>(&output.stdout)
+                .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)))
+        };
+        let planner = sign_in("planner");
+        assert_eq!(planner["token"], "a");
+        assert_eq!(planner["idToken"], "i");
+        let form = &planner["form"];
+        assert_eq!(form["client_id"], "planner");
+        assert_eq!(form["brk_client_id"], "teams");
+        assert_eq!(form["redirect_uri"], "brk-multihub://app.example");
+        assert_eq!(form["scope"], "Tasks.Read openid profile offline_access");
+        assert_eq!(form["claims"], "{}");
+
+        let teams = sign_in("Teams");
+        assert!(teams["token"].is_null() && teams["form"].is_null());
+    }
+
+    #[test]
     fn the_fetch_script_uses_the_shared_sign_in_check() {
         assert!(FETCH_SCRIPT.contains(ASKS_FOR_SIGN_IN_SCRIPT));
         assert!(!FETCH_SCRIPT.contains("__ASKS_FOR_SIGN_IN__"));

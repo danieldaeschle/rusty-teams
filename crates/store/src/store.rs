@@ -48,7 +48,7 @@ pub struct Store {
     /// Held while the calendar accounts are saved, and from read to save in an update.
     pub(crate) calendar_accounts_write: Mutex<()>,
     /// A guest org's cache keeps the app's settings in the home org's cache.
-    pub(crate) app_settings: std::sync::OnceLock<std::sync::Arc<Store>>,
+    pub(crate) app_settings: std::sync::OnceLock<crate::app_settings::AppSettings>,
 }
 
 struct ReaderPool {
