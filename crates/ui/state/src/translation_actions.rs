@@ -4,6 +4,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use gpui_kit::*;
 use serde_json::Value;
+use store::Store;
 use teams_core::{
     Language, LanguageSettings, Translation, TranslationBehavior, TranslationStatus,
     TranslationTrigger, authoring_patch, behavior_patch, offered_language, parse_language_settings,
@@ -13,7 +14,7 @@ use teams_core::{
 use crate::app_state::{AppEvent, AppState};
 use crate::notice::short_error;
 use crate::runtime;
-use crate::translation::message_version;
+use crate::translation::{TranslationState, message_version};
 
 const SETTINGS_META_KEY: &str = "translation_settings";
 const LANGUAGES_META_KEY: &str = "translation_languages";
@@ -26,18 +27,16 @@ const META_USER_ID: &str = "me_user_id";
 
 type TranslationOutcome = Result<Vec<Translation>, String>;
 
-impl AppState {
-    pub fn load_cached_translation_settings(&mut self) {
-        self.translation.settings = self
-            .store
+impl TranslationState {
+    /// What the app stored of the account's settings and of the languages Teams offers.
+    pub fn load(&mut self, store: &Store) {
+        self.settings = store
             .meta(SETTINGS_META_KEY)
             .ok()
             .flatten()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|value| parse_language_settings(&value).ok());
-        self.apply_regional_format();
-        self.translation.languages = self
-            .store
+        self.languages = store
             .meta(LANGUAGES_META_KEY)
             .ok()
             .flatten()
@@ -49,13 +48,19 @@ impl AppState {
                     .collect()
             })
             .unwrap_or_default();
-        self.translation.languages_fetched_at = self
-            .store
+        self.languages_fetched_at = store
             .meta(LANGUAGES_AT_META_KEY)
             .ok()
             .flatten()
             .and_then(|text| DateTime::parse_from_rfc3339(&text).ok())
             .map(|time| time.with_timezone(&Utc));
+    }
+}
+
+impl AppState {
+    pub fn load_cached_translation_settings(&mut self) {
+        self.translation.load(&self.store);
+        self.apply_regional_format();
     }
 
     fn save_translation_settings(&self) {

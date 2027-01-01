@@ -268,6 +268,7 @@ impl TagForm {
                 .child(
                     Checkbox::new(SharedString::from(format!("tag-check-{user_id}")))
                         .checked(picked)
+                        .accessibility_label(member.name.clone())
                         .on_click(cx.listener(move |form, _, _, cx| {
                             // Not the row as well.
                             cx.stop_propagation();

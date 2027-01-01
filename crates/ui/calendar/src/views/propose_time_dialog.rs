@@ -1,6 +1,7 @@
 //! "Propose new time": answers a meeting as tentative or declined, with another time for the
 //! organizer to look at.
 
+use app_ui_kit::form_field::labeled;
 use app_ui_kit::spoken::read_news;
 use chatsvc::{CalendarEvent, Reply};
 use chrono::Local;
@@ -14,7 +15,7 @@ use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::new_meeting_dialog::{DATE_FIELD_WIDTH, TIME_FIELD_WIDTH, labeled};
+use super::new_meeting_dialog::{DATE_FIELD_WIDTH, TIME_FIELD_WIDTH};
 use super::widgets::{date_field, time_field};
 use crate::app_state::AppState;
 use crate::calendar;

@@ -17,8 +17,8 @@ use crate::latest::Latest;
 use crate::mask::Mask;
 use crate::matte::{Matte, Planes, refine};
 use crate::motion::{LumaGrid, estimate, propagate, warp};
+use crate::presenter_mode::{Cutout, PresenterMode};
 use crate::segmentation::{LadderSegmenter, PreferredSegmenter};
-use crate::standout::Cutout;
 
 const CHANNELS: usize = 4;
 const FOLLOW_TIME_CONSTANT: Duration = Duration::from_millis(20);
@@ -192,12 +192,14 @@ pub struct BlurSettings {
     background: Mutex<Background>,
     background_activation: AtomicU64,
     light_blur: AtomicBool,
-    standout: AtomicBool,
+    presenter_mode: Mutex<PresenterMode>,
     average_micros: AtomicU32,
     steps: Mutex<EffectSteps>,
     inference_micros: AtomicU64,
     effects: Mutex<CameraEffects>,
     cutout: Mutex<Option<Arc<Cutout>>>,
+    /// Whether the sink of the camera the others see is closed. `None` while they see none.
+    sent_camera: Mutex<Option<Arc<AtomicBool>>>,
     model: Mutex<&'static str>,
     unavailable: AtomicBool,
     composed_on_gpu: AtomicBool,
@@ -255,27 +257,47 @@ impl BlurSettings {
         self.background() != BackgroundMode::Off
     }
 
-    pub fn set_standout(&self, standout: bool) {
-        self.standout.store(standout, Ordering::Relaxed);
-        if !standout {
+    pub fn set_presenter_mode(&self, mode: PresenterMode) {
+        let before = std::mem::replace(
+            &mut *self.presenter_mode.lock().expect("presenter mode lock"),
+            mode,
+        );
+        if before != mode {
             self.set_cutout(None);
         }
     }
 
     /// Whether anything needs to know where the person is.
     pub fn wants_mask(&self) -> bool {
-        self.standout() || self.background() != BackgroundMode::Off || self.effects().needs_mask()
+        self.presenter_mode().cuts_out()
+            || self.background() != BackgroundMode::Off
+            || self.effects().needs_mask()
     }
 
-    pub fn standout(&self) -> bool {
-        self.standout.load(Ordering::Relaxed)
+    pub fn presenter_mode(&self) -> PresenterMode {
+        *self.presenter_mode.lock().expect("presenter mode lock")
     }
 
     pub fn set_cutout(&self, cutout: Option<Arc<Cutout>>) {
         *self.cutout.lock().expect("cutout lock") = cutout;
     }
 
+    /// Only a camera that the others see may show in the shared content. `closed` turns true as
+    /// soon as the user switches it off.
+    pub fn set_sent_camera(&self, closed: Option<Arc<AtomicBool>>) {
+        *self.sent_camera.lock().expect("sent camera lock") = closed;
+    }
+
+    /// The effects run on a thread of their own and can hand in a picture after the camera went
+    /// off, so the camera is asked here and not when the picture comes in.
     pub fn cutout(&self) -> Option<Arc<Cutout>> {
+        let camera = self.sent_camera.lock().expect("sent camera lock");
+        if camera
+            .as_ref()
+            .is_none_or(|closed| closed.load(Ordering::SeqCst))
+        {
+            return None;
+        }
         self.cutout.lock().expect("cutout lock").clone()
     }
 
@@ -307,12 +329,13 @@ impl BlurSettings {
     /// The screen to replace. As in Teams only a picture does that, blur does not.
     pub(crate) fn screen_color(&self) -> Option<ScreenColor> {
         let effects = self.effects();
-        (effects.screen_color)
-            .filter(|_| effects.green_screen && !self.standout() && self.picture().is_some())
+        (effects.screen_color).filter(|_| {
+            effects.green_screen && !self.presenter_mode().cuts_out() && self.picture().is_some()
+        })
     }
 
     pub fn active(&self) -> bool {
-        self.enabled() || self.standout() || self.effects().alters_frame()
+        self.enabled() || self.presenter_mode().cuts_out() || self.effects().alters_frame()
     }
 
     pub fn average_ms(&self) -> f32 {

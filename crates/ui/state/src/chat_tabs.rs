@@ -102,7 +102,7 @@ impl AppState {
     }
 
     /// The name, or "Name (1)" and so on when it is taken, as in Teams.
-    fn free_tab_name(&self, conversation_id: &str, name: &str) -> String {
+    pub(crate) fn free_tab_name(&self, conversation_id: &str, name: &str) -> String {
         std::iter::once(name.to_owned())
             .chain((1..).map(|number| format!("{name} ({number})")))
             .find(|name| !self.tab_name_taken(conversation_id, name, None))
@@ -134,6 +134,16 @@ impl AppState {
     }
 
     pub fn add_tab(&mut self, conversation_id: &str, tab: NewTab, cx: &mut Context<Self>) {
+        self.add_tab_then(conversation_id, tab, cx, |_, _| {});
+    }
+
+    pub(crate) fn add_tab_then(
+        &mut self,
+        conversation_id: &str,
+        tab: NewTab,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
         if self.tab_name_taken(conversation_id, &tab.name, None) {
             return self.raise_notice(tr("chat_tabs.name_taken"), None, cx);
         }
@@ -142,7 +152,7 @@ impl AppState {
         };
         let conversation_id = conversation_id.to_owned();
         let Some(engine) = engine else {
-            let (TabTarget::Link(url) | TabTarget::File { url, .. }) = tab.target;
+            let url = tab.target.content().url.to_owned();
             let mut tabs = self.tabs_of(&conversation_id);
             tabs.push(ChannelTabRecord {
                 tab_id: format!("{conversation_id}-{}", tab.name),
@@ -150,14 +160,18 @@ impl AppState {
                 definition_id: String::new(),
                 open_url: Some(url),
             });
-            return self.set_tabs(&conversation_id, tabs, cx);
+            self.set_tabs(&conversation_id, tabs, cx);
+            return then(self, cx);
         };
         let id = conversation_id.clone();
         self.run_chat_action(
             tr("chat_tabs.add"),
             async move { engine.add_tab(&id, &tab).await },
             |_, _| {},
-            move |_, cx| cx.emit(AppEvent::Pins(conversation_id)),
+            move |state, cx| {
+                cx.emit(AppEvent::Pins(conversation_id));
+                then(state, cx);
+            },
             cx,
         );
     }

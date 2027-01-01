@@ -15,8 +15,8 @@ use crate::luma_effects::{
 use crate::mask::Mask;
 use crate::matte::{Matte, Planes, refine, tighten_edges};
 use crate::motion::{GRID_WIDTH, LumaGrid, propagate};
+use crate::presenter_mode::{Cutout, PresenterMode};
 use crate::send_control::fit_max_fs;
-use crate::standout::Cutout;
 
 pub const SOFT_FOCUS_DEFAULT: u8 = 50;
 const AVERAGE_WEIGHT: f64 = 0.1;
@@ -199,7 +199,17 @@ impl EffectsStage {
         self.apply(buffer, CameraMask::None)
     }
 
-    pub fn apply(&mut self, mut buffer: I420Buffer, camera_mask: CameraMask) -> I420Buffer {
+    pub fn apply(&mut self, buffer: I420Buffer, camera_mask: CameraMask) -> I420Buffer {
+        let mut buffer = self.apply_effects(buffer, camera_mask);
+        // The room shows in this mode, so the picture is the one with blur and background.
+        if self.settings.presenter_mode() == PresenterMode::SideBySide {
+            self.settings
+                .set_cutout(Cutout::whole(&mut buffer).map(Arc::new));
+        }
+        buffer
+    }
+
+    fn apply_effects(&mut self, mut buffer: I420Buffer, camera_mask: CameraMask) -> I420Buffer {
         let effects = self.settings.effects();
         let background = self.settings.background();
         let background_activation = self.settings.background_activation();
@@ -211,10 +221,11 @@ impl EffectsStage {
             self.last_background_activation = background_activation;
         }
         let blur = background != BackgroundMode::Off;
-        let standout = self.settings.standout();
+        let presenter_mode = self.settings.presenter_mode();
+        let cuts_out = presenter_mode.cuts_out();
         let pending = background == BackgroundMode::Pending;
         // Only the screen-share cutout can use camera pixels under the cover.
-        let needs_mask = standout || (!pending && (blur || effects.needs_mask()));
+        let needs_mask = cuts_out || (!pending && (blur || effects.needs_mask()));
         if !needs_mask {
             if let Some(masks) = &mut self.masks {
                 masks.pause();
@@ -228,17 +239,18 @@ impl EffectsStage {
         if background != BackgroundMode::Enabled {
             self.settings.set_composed_on_gpu(false);
         }
-        if pending && !standout {
+        if pending && !cuts_out {
             self.previous_frame = None;
             self.blur.background_only(&mut buffer);
             return buffer;
         }
-        if !blur && !standout && !effects.alters_frame() {
+        if !blur && !cuts_out && !effects.alters_frame() {
             self.previous_frame = None;
             return buffer;
         }
         let started = Instant::now();
-        if background == BackgroundMode::Enabled && !standout {
+        // The shared content shows the picture larger than the camera's own tile.
+        if background == BackgroundMode::Enabled && presenter_mode == PresenterMode::ContentOnly {
             buffer = fit_send_size(buffer, self.settings.send_max_fs());
         }
         let elapsed = self
@@ -266,8 +278,8 @@ impl EffectsStage {
             if effects.soft_focus {
                 self.soften(&mut buffer, width, height, effects.soft_focus_strength);
             }
-            if standout && fresh {
-                self.publish_cutout(&mut buffer);
+            if cuts_out && fresh {
+                self.publish_cutout(&mut buffer, presenter_mode);
             }
         }
         if blur {
@@ -407,9 +419,9 @@ impl EffectsStage {
         fresh
     }
 
-    fn publish_cutout(&self, buffer: &mut I420Buffer) {
+    fn publish_cutout(&self, buffer: &mut I420Buffer, mode: PresenterMode) {
         self.settings
-            .set_cutout(Cutout::from_camera(buffer, &self.shown).map(Arc::new));
+            .set_cutout(Cutout::from_camera(buffer, &self.shown, mode).map(Arc::new));
     }
 
     fn soften(&self, buffer: &mut I420Buffer, width: usize, height: usize, strength: u8) {
@@ -651,6 +663,7 @@ fn copy_frame(buffer: &I420Buffer) -> I420Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::presenter_mode::PresenterOverlay;
 
     fn camera_frame() -> I420Buffer {
         let mut frame = I420Buffer::new(64, 36);
@@ -698,7 +711,8 @@ mod tests {
         let settings = Arc::new(BlurSettings::default());
         let picture = crate::background::BackgroundPicture::from_rgb(vec![255; 12], 2, 2).unwrap();
         settings.set_background(true, Some(Arc::new(picture)));
-        settings.set_standout(true);
+        settings.set_sent_camera(Some(Arc::default()));
+        settings.set_presenter_mode(PresenterMode::Standout);
         let model = TestSegmenter::default();
         *model.0.lock().unwrap() = Some(Mask::filled(16, 9, 1.).into_matte());
         let mut stage = EffectsStage::new(settings.clone());
@@ -761,15 +775,41 @@ mod tests {
         let model = TestSegmenter::default();
         *model.0.lock().unwrap() = Some(Mask::filled(16, 9, 1.));
         stage.masks = Some(MaskSource::with_inference(model.clone()));
-        settings.set_standout(true);
+        settings.set_sent_camera(Some(Arc::default()));
+        settings.set_presenter_mode(PresenterMode::Standout);
         assert_black(frame_until(&mut stage, |_| settings.cutout().is_some()));
-        settings.set_standout(false);
+        settings.set_presenter_mode(PresenterMode::ContentOnly);
         assert_black(stage.apply_i420(camera_frame()));
         // The old cutout can't uncover the room while the first post-pause
         // result is still in flight.
         let _block_inference = model.0.lock().unwrap();
         settings.set_enabled(true);
         assert_black(stage.apply_i420(camera_frame()));
+    }
+
+    #[test]
+    fn side_by_side_never_shows_the_room_behind_a_background() {
+        let settings = Arc::new(BlurSettings::default());
+        settings.set_sent_camera(Some(Arc::default()));
+        settings.set_presenter_mode(PresenterMode::SideBySide);
+        let mut stage = EffectsStage::new(settings.clone());
+        stage.gpu.disable();
+        let shared = |settings: &Arc<BlurSettings>| {
+            let mut overlay = PresenterOverlay::new(settings.clone());
+            let frame = overlay.apply(I420Buffer::new_black(640, 360));
+            let stride = frame.strides().0 as usize;
+            frame.data().0[180 * stride + 512]
+        };
+        stage.apply_i420(camera_frame());
+        assert_eq!(shared(&settings), 77, "the camera as it is");
+
+        let picture = crate::background::BackgroundPicture::from_rgb(vec![255; 12], 2, 2).unwrap();
+        settings.set_background(true, Some(Arc::new(picture)));
+        stage.apply(camera_frame(), CameraMask::Missing);
+        assert!(shared(&settings) > 220, "covered until the person is found");
+        let nobody = Mask::filled(16, 9, 0.).into_tight();
+        stage.apply(camera_frame(), CameraMask::Ready(nobody));
+        assert!(shared(&settings) > 220, "covered where nobody is");
     }
 
     #[test]

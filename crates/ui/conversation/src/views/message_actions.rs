@@ -1,10 +1,12 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use app_ui_kit::key_stops::{key_stop, key_stops_wanted};
 use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::GlobalState;
 use gpui_kit::component::{
+    FocusableExt as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
@@ -19,7 +21,7 @@ use super::reaction_pills::quick_reaction;
 use super::reminder_time_dialog::open_reminder_time;
 use super::toolbar_placement::{HoverChange, TOOLBAR_HEIGHT, toolbar_slot};
 use super::widgets::{icon, symbol};
-use crate::app_state::AppState;
+use crate::app_state::{AppHandle, AppState};
 use crate::emoticons::without_tone;
 use crate::forward_selection::{forward_label, multiple_messages_label, this_message_label};
 use crate::i18n::{tr, tr_with};
@@ -28,6 +30,7 @@ use crate::reminders::ReminderChoice;
 use crate::rows::{ReadBy, reaction_glyph};
 use crate::share_outlook::share_to_outlook_label;
 use crate::theme::{self, ElevatedSurface as _};
+use app_cards::views::dialog_overlay::app_icon;
 use app_widgets::views::delegate_menu::delegate_entries;
 pub use app_widgets::views::delegate_menu::{Action, DelegateEntry};
 
@@ -44,12 +47,22 @@ const QUICK_REACTION_SIZE: f32 = 18.;
 const READ_BY_HEIGHT: f32 = 320.;
 const DELEGATE_AGENT_SIZE: f32 = 11.;
 const REMIND_ITEM_WIDTH: f32 = 188.;
+const APP_ICON_SIZE: f32 = 18.;
+const APP_ICON_RADIUS: f32 = 4.;
 const ADD_REACTION_ICON: f32 = 15.;
 const ADD_REACTION_EXTRA_WIDTH: f32 = 8.;
 
 /// Sets a reminder at the time the menu showed for the picked choice.
 pub type RemindAction = Rc<dyn Fn(chrono::DateTime<chrono::Utc>, &mut Window, &mut App)>;
 pub type OpenChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub struct AppActionEntry {
+    pub title: String,
+    pub app_name: String,
+    pub icon_url: Option<String>,
+    pub start: Action,
+}
 
 pub struct MessageMenu {
     pub app: Entity<AppState>,
@@ -62,6 +75,7 @@ pub struct MessageMenu {
     pub forward_multiple: Option<Action>,
     pub copy_link: Option<Action>,
     pub copy: Action,
+    pub immersive_reader: Option<Action>,
     pub translate: Option<Action>,
     pub translate_label: SharedString,
     pub share_to_outlook: Option<Action>,
@@ -76,11 +90,14 @@ pub struct MessageMenu {
     pub followed: bool,
     pub edit: Option<Action>,
     pub delete: Option<Action>,
+    pub report: Option<Action>,
     pub mark_unread: Option<Action>,
     pub refresh_card: Option<Action>,
     pub read_by: Option<ReadBy>,
     /// Only on a channel post: its thread in a window of its own.
     pub pop_out: Option<Action>,
+    /// What apps offer for the message.
+    pub app_actions: Vec<AppActionEntry>,
     pub delegate: Vec<DelegateEntry>,
     pub manage_agents: Option<Action>,
     pub pin: OpenChange,
@@ -128,6 +145,7 @@ pub(super) fn reaction_button(
     menu: &MessageMenu,
     glyph: &str,
     index: usize,
+    is_in_menu: bool,
     cx: &App,
 ) -> AnyElement {
     let (react, done, picked) = (menu.react.clone(), menu.done.clone(), glyph.to_owned());
@@ -136,6 +154,7 @@ pub(super) fn reaction_button(
         element_id(&format!("quick-reaction-{index}"), &menu.key),
         emoji_name(glyph),
     )
+    .when(is_in_menu, key_stop)
     .aria_toggled(has_reacted(&menu.mine, glyph).into())
     .text_size(px(17.))
     .font_family(theme::EMOJI_FONT_FAMILY)
@@ -222,8 +241,11 @@ fn picker_popover(
         .into_any_element()
 }
 
-pub(super) fn picker_button(menu: &MessageMenu, cx: &App) -> AnyElement {
+/// The Tab key stops at it in a menu, and not in the toolbar that goes when the pointer moves away.
+pub(super) fn picker_button(menu: &MessageMenu, is_in_menu: bool, cx: &App) -> AnyElement {
     let trigger = Button::new(element_id("add-reaction", &menu.key))
+        .tab_stop(is_in_menu)
+        .focus_ring(!is_in_menu)
         .accessibility_label(tr("reactions.choose_emoji"))
         .child(symbol("mood", PICKER_ICON, theme::text_soft()))
         .custom(bar_variant(cx))
@@ -245,6 +267,8 @@ pub(super) fn picker_button(menu: &MessageMenu, cx: &App) -> AnyElement {
 
 pub fn add_reaction_pill(adder: ReactionAdder, height: f32, cx: &App) -> AnyElement {
     let trigger = Button::new(element_id("pill-add-reaction", &adder.key))
+        .tab_stop(key_stops_wanted())
+        .focus_ring(!key_stops_wanted())
         .accessibility_label(tr("reactions.choose_emoji"))
         .child(symbol("mood", ADD_REACTION_ICON, theme::text_muted()))
         .custom(
@@ -276,6 +300,7 @@ pub struct MenuActions {
     forward_multiple: Option<Action>,
     copy_link: Option<Action>,
     copy: Action,
+    immersive_reader: Option<Action>,
     translate: Option<Action>,
     translate_label: SharedString,
     save: Option<Action>,
@@ -289,11 +314,13 @@ pub struct MenuActions {
     followed: bool,
     edit: Option<Action>,
     delete: Option<Action>,
+    report: Option<Action>,
     mark_unread: Option<Action>,
     refresh_card: Option<Action>,
     read_by: Option<ReadBy>,
     pop_out: Option<Action>,
     share_to_outlook: Option<Action>,
+    app_actions: Vec<AppActionEntry>,
     delegate: Vec<DelegateEntry>,
     manage_agents: Option<Action>,
 }
@@ -307,6 +334,7 @@ impl MenuActions {
             forward_multiple: menu.forward_multiple.clone(),
             copy_link: menu.copy_link.clone(),
             copy: menu.copy.clone(),
+            immersive_reader: menu.immersive_reader.clone(),
             translate: menu.translate.clone(),
             translate_label: menu.translate_label.clone(),
             save: menu.save.clone(),
@@ -320,11 +348,13 @@ impl MenuActions {
             followed: menu.followed,
             edit: menu.edit.clone(),
             delete: menu.delete.clone(),
+            report: menu.report.clone(),
             mark_unread: menu.mark_unread.clone(),
             refresh_card: menu.refresh_card.clone(),
             read_by: menu.read_by.clone(),
             pop_out: menu.pop_out.clone(),
             share_to_outlook: menu.share_to_outlook.clone(),
+            app_actions: menu.app_actions.clone(),
             delegate: menu.delegate.clone(),
             manage_agents: menu.manage_agents.clone(),
         }
@@ -505,6 +535,13 @@ impl MenuActions {
                 share_to_outlook,
             ));
         }
+        if let Some(immersive_reader) = self.immersive_reader.clone() {
+            popup = popup.item(item(
+                tr("message_menu.immersive_reader"),
+                IconName::BookOpen,
+                immersive_reader,
+            ));
+        }
         let translate_label = self.translate_label.clone();
         if let Some(translate) = self.translate.clone() {
             popup = popup.submenu_with_icon(
@@ -542,6 +579,19 @@ impl MenuActions {
                 },
             );
         }
+        if !self.app_actions.is_empty() {
+            let entries = self.app_actions.clone();
+            popup = popup.submenu_with_icon(
+                Some(IconName::LayoutGrid.into()),
+                tr("card.more_actions"),
+                window,
+                cx,
+                move |submenu, _, _| entries.iter().cloned().fold(submenu, app_action),
+            );
+        }
+        if let Some(report) = self.report.clone() {
+            popup = popup.item(item(tr("message_menu.report"), IconName::Flag, report));
+        }
         if let Some(delete) = self.delete.clone() {
             popup = popup
                 .separator()
@@ -551,10 +601,39 @@ impl MenuActions {
     }
 }
 
+fn app_action(popup: PopupMenu, entry: AppActionEntry) -> PopupMenu {
+    let AppActionEntry {
+        title,
+        app_name,
+        icon_url,
+        start,
+    } = entry;
+    let spoken = joined([title.clone(), app_name.clone()]);
+    popup.item(
+        PopupMenuItem::element(move |_, cx| {
+            let state = cx.global::<AppHandle>().0.read(cx);
+            h_flex()
+                .gap(px(8.))
+                .items_center()
+                .child(app_icon(
+                    state,
+                    icon_url.as_deref(),
+                    &app_name,
+                    APP_ICON_SIZE,
+                    APP_ICON_RADIUS,
+                ))
+                .child(title.clone())
+        })
+        .aria_label(spoken)
+        .on_click(move |_, window, cx| start(window, cx)),
+    )
+}
+
 fn more_button(menu: &MessageMenu, cx: &App) -> AnyElement {
     let actions = MenuActions::of(menu);
     let pin = menu.pin.clone();
     Button::new(element_id("message-more", &menu.key))
+        .tab_stop(false)
         .accessibility_label(tr("card.more_actions"))
         .child(icon(IconName::Ellipsis, BAR_ICON, theme::text_soft()))
         .custom(bar_variant(cx))
@@ -626,6 +705,7 @@ fn delegate_button(menu: &MessageMenu, cx: &App) -> AnyElement {
         menu.pin.clone(),
     );
     Button::new(element_id("message-delegate", &menu.key))
+        .tab_stop(false)
         .accessibility_label(tr("message_menu.agents"))
         .child(icon(IconName::Bot, BAR_ICON, theme::text_soft()))
         .custom(bar_variant(cx))
@@ -644,9 +724,9 @@ pub fn message_toolbar(menu: MessageMenu, cx: &App) -> AnyElement {
         .quick
         .iter()
         .enumerate()
-        .map(|(index, glyph)| reaction_button(&menu, glyph, index, cx))
+        .map(|(index, glyph)| reaction_button(&menu, glyph, index, false, cx))
         .collect();
-    children.push(picker_button(&menu, cx));
+    children.push(picker_button(&menu, false, cx));
     children.push(
         div()
             .w(px(1.))

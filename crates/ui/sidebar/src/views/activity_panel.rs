@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
+use app_ui_kit::list_cursor::{ListCursor, ListKey, RowSpot, TabStop as _, part_in_view};
 use app_ui_kit::render::elements::emoji_text;
 use app_ui_kit::spoken::{SpokenControl as _, joined, read_heading, read_text};
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
@@ -18,7 +19,7 @@ use store::Sidebar;
 use super::activity_menu::activity_menu;
 use super::avatar::person_avatar;
 use super::image_memory::bounded;
-use super::scroll_edge::{scroll_offset, with_top_edge};
+use super::scroll_edge::with_top_edge;
 use super::sidebar::SIDEBAR_SCROLL_DIVIDER;
 use super::widgets::{Corner, corner_badge, dot, icon, symbol};
 use crate::activity::{Entry, Filter, Kind, event_line};
@@ -51,11 +52,14 @@ const RECAP_GLYPH_SIZE: f32 = 20.;
 const POLICY_ICON: IconName = IconName::TriangleAlert;
 const HEADER_HEIGHT: f32 = 30.;
 const EMPTY_HEIGHT: f32 = 84.;
-const FALLBACK_VIEWPORT: f32 = 900.;
+const LIST_PADDING: f32 = 12.;
 const VIEWPORT_MARGIN: f32 = 300.;
 const SPOKEN_DETAIL_LIMIT: usize = 120;
 const FILTER_KEY: &str = "activity_filter";
 pub const ACTIVITY_PROPOSALS_TAG: &str = "shell/islands/sidebar/activity-proposals";
+pub const ACTIVITY_CURSOR_TAG: &str = "shell/islands/sidebar/activity-cursor";
+const ENTRY_ROW: &str = "activity-row-";
+const PROPOSAL_ROW: &str = "activity-proposal-";
 
 pub enum ActivityPanelEvent {
     OpenSettings,
@@ -77,6 +81,9 @@ pub struct ActivityPanel {
     filter: Filter,
     more_filters_open: bool,
     scroll: ScrollHandle,
+    cursor: ListCursor,
+    /// Where the rows of the last frame lie.
+    spots: Vec<(SharedString, RowSpot)>,
     resolved_names: HashMap<String, String>,
     looked_up: HashSet<String>,
     waiting_images: HashSet<String>,
@@ -145,6 +152,8 @@ impl ActivityPanel {
             filter,
             more_filters_open: false,
             scroll: ScrollHandle::new(),
+            cursor: ListCursor::new(ACTIVITY_CURSOR_TAG, cx),
+            spots: Vec::new(),
             resolved_names: HashMap::new(),
             looked_up: HashSet::new(),
             waiting_images: HashSet::new(),
@@ -200,6 +209,28 @@ impl ActivityPanel {
         cx.emit(event);
     }
 
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.cursor.key(event, &self.spots, window) else {
+            return;
+        };
+        cx.stop_propagation();
+        cx.notify();
+        if let ListKey::Press(row) = key {
+            self.open_row(&row, cx);
+        }
+    }
+
+    fn open_row(&mut self, row: &str, cx: &mut Context<Self>) {
+        if let Some(id) = row.strip_prefix(ENTRY_ROW) {
+            return self.open(id, cx);
+        }
+        let account = agent_api::account_store(self.app.read(cx), cx);
+        let mut proposals = agent_api::pending_proposals(&account, cx).into_iter();
+        if let Some(pending) = proposals.find(|pending| proposal_row_id(pending) == row) {
+            self.open_proposal(&pending, cx);
+        }
+    }
+
     fn filter_pill(&self, filter: Filter, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = filter == self.filter;
         div()
@@ -207,7 +238,8 @@ impl ActivityPanel {
                 format!("activity-filter-{}", filter.label()).into(),
             ))
             .h(px(24.))
-            .px(px(12.))
+            .px(px(10.))
+            .tab_stop_with_ring()
             .flex()
             .flex_none()
             .items_center()
@@ -216,7 +248,9 @@ impl ActivityPanel {
             .cursor_pointer()
             .text_size(theme::text_small())
             .when(selected, |pill| {
-                pill.bg(theme::accent()).text_color(theme::on_accent())
+                pill.bg(theme::accent())
+                    .text_color(theme::on_accent())
+                    .ring_on_accent()
             })
             .when(!selected, |pill| {
                 pill.bg(theme::surface_raised())
@@ -228,6 +262,7 @@ impl ActivityPanel {
             .aria_toggled(Toggled::from(selected))
             .on_press(cx.listener(move |this, _, _, cx| {
                 this.filter = filter;
+                this.cursor.reset();
                 this.say_empty = true;
                 let _ = this.app.read(cx).store.set_meta(FILTER_KEY, filter.key());
                 cx.notify();
@@ -244,6 +279,7 @@ impl ActivityPanel {
         div()
             .id("activity-filter-more")
             .size(px(24.))
+            .tab_stop_with_ring()
             .flex()
             .flex_none()
             .items_center()
@@ -303,8 +339,9 @@ impl ActivityPanel {
                     .child(
                         div()
                             .id("activity-mark-all-read")
-                            .px(px(8.))
+                            .px(px(6.))
                             .h(px(BUTTON_SIZE))
+                            .tab_stop_with_ring()
                             .flex()
                             .items_center()
                             .rounded(px(8.))
@@ -325,6 +362,7 @@ impl ActivityPanel {
                         div()
                             .id("activity-settings")
                             .size(px(BUTTON_SIZE))
+                            .tab_stop_with_ring()
                             .flex()
                             .flex_none()
                             .items_center()
@@ -360,15 +398,13 @@ impl ActivityPanel {
         entry: &Entry,
         text: &RowText,
         picture: Option<RowPicture>,
-        today: NaiveDate,
-        offset: app_base::format::Zone,
-        panel: Entity<ActivityPanel>,
+        list: &RowList,
     ) -> AnyElement {
         let (menu_app, menu_activity) = (self.app.clone(), self.activity.clone());
         let menu_entry = entry.clone();
-        let words = entry_words(entry, text, today, offset, panel);
+        let words = entry_words(entry, text, list);
         // The menu is also around a row without a picture: it is part of the id of what is in it.
-        row_frame(words, text.height(), picture)
+        row_frame(words, text.height(), picture, list)
             .context_menu(move |popup, window, cx| {
                 activity_menu(popup, &menu_app, &menu_activity, &menu_entry, window, cx)
             })
@@ -413,20 +449,20 @@ impl ActivityPanel {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn proposal_row(
         &self,
         pending: &PendingProposal,
+        account: std::sync::Arc<store::Store>,
         sidebar: &Sidebar,
         images: &mut ReactionImages<'_>,
-        today: NaiveDate,
-        offset: app_base::format::Zone,
-        panel: Entity<ActivityPanel>,
+        list: &RowList,
     ) -> AnyElement {
         let group = SharedString::from(format!("activity-proposal-group-{}", pending.id));
         let label = proposal_conversation_label(sidebar, &pending.conversation_id);
         let proposal_id = pending.id.clone();
         let opened = pending.clone();
-        let reader = panel.clone();
+        let (reader, panel) = (list.panel.clone(), list.panel.clone());
         let (marker, detail) = match &pending.kind {
             PendingKind::Reaction { glyph, .. } => {
                 images.render(glyph, pending.detail(), group.clone())
@@ -447,16 +483,16 @@ impl ActivityPanel {
             }
         };
         let words = RowWords {
-            element_id: format!("activity-proposal-{}", pending.id),
+            element_id: proposal_row_id(pending),
             headline: pending.headline(label.as_deref()),
             detail: pending.detail(),
             lines: Vec::new(),
             unread: !pending.seen,
-            time: format::list_time_label(pending.created_at, today, offset),
+            time: format::list_time_label(pending.created_at, list.today, list.offset),
             mark_read: Rc::new(move |cx| {
                 reader.update(cx, |this, cx| {
                     this.say_empty = true;
-                    agent_api::mark_proposal_seen(&proposal_id, cx);
+                    agent_api::mark_proposal_seen(&account, &proposal_id, cx);
                     cx.notify();
                 });
             }),
@@ -470,11 +506,12 @@ impl ActivityPanel {
             alarming: false,
             detail,
         };
-        row_frame(words, ROW_HEIGHT, Some(picture)).into_any_element()
+        row_frame(words, ROW_HEIGHT, Some(picture), list).into_any_element()
     }
 
     fn open_proposal(&mut self, pending: &PendingProposal, cx: &mut Context<Self>) {
-        agent_api::mark_proposal_seen(&pending.id, cx);
+        let account = agent_api::account_store(self.app.read(cx), cx);
+        agent_api::mark_proposal_seen(&account, &pending.id, cx);
         if agent_api::open_in_home_org(
             &self.app,
             &pending.conversation_id,
@@ -489,6 +526,23 @@ impl ActivityPanel {
             link: None,
         });
     }
+}
+
+fn entry_row_id(entry: &Entry) -> String {
+    format!("{ENTRY_ROW}{}", entry.id)
+}
+
+fn proposal_row_id(pending: &PendingProposal) -> String {
+    format!("{PROPOSAL_ROW}{}", pending.id)
+}
+
+/// What every row of a frame needs.
+struct RowList {
+    panel: Entity<ActivityPanel>,
+    today: NaiveDate,
+    offset: app_base::format::Zone,
+    /// The row that the keys work on.
+    with_keys: Option<SharedString>,
 }
 
 /// What a row says and does.
@@ -528,22 +582,16 @@ impl RowWords {
     }
 }
 
-fn entry_words(
-    entry: &Entry,
-    text: &RowText,
-    today: NaiveDate,
-    offset: app_base::format::Zone,
-    panel: Entity<ActivityPanel>,
-) -> RowWords {
+fn entry_words(entry: &Entry, text: &RowText, list: &RowList) -> RowWords {
     let (read_id, open_id) = (entry.id.clone(), entry.id.clone());
-    let reader = panel.clone();
+    let (reader, panel) = (list.panel.clone(), list.panel.clone());
     RowWords {
-        element_id: format!("activity-row-{}", entry.id),
+        element_id: entry_row_id(entry),
         headline: text.headline.clone(),
         detail: detail(entry),
         lines: text.lines.clone(),
         unread: !entry.read,
-        time: format::list_time_label(entry.updated_at, today, offset),
+        time: format::list_time_label(entry.updated_at, list.today, list.offset),
         mark_read: Rc::new(move |cx| reader.update(cx, |this, cx| this.mark_read(&read_id, cx))),
         open: Rc::new(move |cx| panel.update(cx, |this, cx| this.open(&open_id, cx))),
     }
@@ -567,13 +615,22 @@ fn spoken_mark_read(words: &RowWords) -> Option<Stateful<Div>> {
 
 /// Without a picture the row is only there for a screen reader, which goes on past the rows on the
 /// screen without scrolling.
-fn row_frame(words: RowWords, height: f32, picture: Option<RowPicture>) -> Stateful<Div> {
+fn row_frame(
+    words: RowWords,
+    height: f32,
+    picture: Option<RowPicture>,
+    list: &RowList,
+) -> Stateful<Div> {
     let spoken_mark_read = spoken_mark_read(&words);
     let open = words.open.clone();
+    let row = SharedString::from(words.element_id.clone());
+    let has_keys = list.with_keys.as_ref() == Some(&row);
+    let panel = list.panel.clone();
     let button = h_flex()
         .id(ElementId::Name(words.element_id.clone().into()))
         .button_named(words.spoken())
         .on_press(move |_, _, cx| open(cx))
+        .when(has_keys, |button| button.aria_active_descendant())
         .h(px(height))
         .flex_none();
     v_flex()
@@ -583,6 +640,9 @@ fn row_frame(words: RowWords, height: f32, picture: Option<RowPicture>) -> State
         .relative()
         .flex_none()
         .mx(px(6.))
+        .capture_any_mouse_down(move |_, _, cx| {
+            panel.update(cx, |panel, _| panel.cursor.go_to(row.clone()))
+        })
         .child(match picture {
             Some(picture) => draw_row(button, words, picture),
             None => button,
@@ -1248,6 +1308,30 @@ impl Slot<'_> {
     }
 }
 
+/// Where the rows lie in the list, by the ids of their elements.
+fn row_spots(slots: &[Slot<'_>]) -> Vec<(SharedString, RowSpot)> {
+    let mut spots = Vec::new();
+    let mut top = 0.;
+    for slot in slots {
+        match slot {
+            Slot::Proposals(proposals) => {
+                let tops = (0..).map(|index| top + HEADER_HEIGHT + index as f32 * ROW_HEIGHT);
+                spots.extend(proposals.iter().zip(tops).map(|(pending, top)| {
+                    let height = ROW_HEIGHT;
+                    (proposal_row_id(pending).into(), RowSpot { top, height })
+                }));
+            }
+            Slot::Row(entry, text) => {
+                let height = text.height();
+                spots.push((entry_row_id(entry).into(), RowSpot { top, height }));
+            }
+            Slot::Header(_) | Slot::Empty => {}
+        }
+        top += slot.height();
+    }
+    spots
+}
+
 #[derive(Debug, PartialEq)]
 struct VisibleSlots {
     range: Range<usize>,
@@ -1301,7 +1385,6 @@ impl Render for ActivityPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now: DateTime<Local> = Local::now();
         let (today, offset) = (now.date_naive(), app_base::format::Zone::Local);
-        let panel = cx.entity();
         let app = self.app.clone();
         let activity = self.activity.clone();
         let state = app.read(cx);
@@ -1316,7 +1399,8 @@ impl Render for ActivityPanel {
             .shown(f32::from(window.viewport_size().width));
         let text_width = list_width - ROW_CHROME_WIDTH;
         let mut slots: Vec<Slot> = Vec::new();
-        let proposals: Vec<PendingProposal> = agent_api::pending_proposals(cx)
+        let account = agent_api::account_store(state, cx);
+        let proposals: Vec<PendingProposal> = agent_api::pending_proposals(&account, cx)
             .into_iter()
             .filter(|pending| admits_proposal(self.filter, pending))
             .collect();
@@ -1336,17 +1420,14 @@ impl Render for ActivityPanel {
             slots.push(Slot::Empty);
         }
         let heights: Vec<f32> = slots.iter().map(Slot::height).collect();
-        let top = -f32::from(scroll_offset(&self.scroll).y);
-        let measured = f32::from(self.scroll.bounds().size.height);
-        let height = if measured > 1. {
-            measured
-        } else {
-            f32::from(window.viewport_size().height).max(FALLBACK_VIEWPORT)
-        };
+        self.spots = row_spots(&slots);
+        self.cursor.follow(&self.spots, &self.scroll, window);
+        let list_height = heights.iter().sum::<f32>() + LIST_PADDING;
+        let shown = part_in_view(&self.scroll, list_height, window);
         let visible = visible_slots(
             &heights,
-            top - VIEWPORT_MARGIN,
-            top + height + VIEWPORT_MARGIN,
+            shown.start - VIEWPORT_MARGIN,
+            shown.end + VIEWPORT_MARGIN,
         );
         let spoken = window.is_a11y_active();
         let named = if spoken {
@@ -1377,6 +1458,12 @@ impl Render for ActivityPanel {
                 }
             }
         }
+        let list = RowList {
+            panel: cx.entity(),
+            today,
+            offset,
+            with_keys: self.cursor.row_with_the_keys(window).cloned(),
+        };
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut images = ReactionImages {
             directory: &state.directory,
@@ -1398,18 +1485,17 @@ impl Render for ActivityPanel {
                     .children(proposals.iter().map(|pending| {
                         self.proposal_row(
                             pending,
+                            account.clone(),
                             &state.sidebar,
                             &mut images,
-                            today,
-                            offset,
-                            panel.clone(),
+                            &list,
                         )
                     }))
                     .into_any_element(),
                 Slot::Header(label) => group_header(label).into_any_element(),
                 Slot::Row(entry, text) => {
                     let picture = drawn.then(|| self.picture(entry, &text, &mut images));
-                    self.row(entry, &text, picture, today, offset, panel.clone())
+                    self.row(entry, &text, picture, &list)
                 }
                 Slot::Empty => {
                     say_empty = self.say_empty;
@@ -1426,14 +1512,25 @@ impl Render for ActivityPanel {
         if visible.after > 0. && !spoken {
             rows.push(div().h(px(visible.after)).flex_none().into_any_element());
         }
+        let rows = self
+            .cursor
+            .hold(
+                v_flex().w_full().flex_none().children(rows),
+                ("activity-rows", tr("rail.activity")),
+                &self.spots,
+                &self.scroll,
+                window,
+                cx,
+            )
+            .on_key_down(cx.listener(Self::on_key));
         let list = v_flex()
             .id("activity-list")
             .flex_1()
             .min_h_0()
-            .pb(px(12.))
+            .pb(px(LIST_PADDING))
             .overflow_y_scrollbar()
             .track_scroll(&self.scroll)
-            .children(rows);
+            .child(rows);
         v_flex()
             .flex_1()
             .min_h_0()

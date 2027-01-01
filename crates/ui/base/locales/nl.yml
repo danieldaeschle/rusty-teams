@@ -297,6 +297,7 @@ settings:
       detail: Kalenderweken, maanden en datumkiezers beginnen op deze dag
       auto: "Automatisch (%{day})"
   chats:
+    suggested_replies_detail: "Voorgestelde antwoorden weergeven in chat"
     customize_view: "Weergave aanpassen"
     viewing_chats_channels: "Chats en kanalen weergeven"
     viewing_chats_channels_detail: "Kies hoe chats, teams en kanalen worden weergegeven in de zijbalk."
@@ -333,6 +334,15 @@ rail:
   calendar: Agenda
   calls: Gesprekken
   agents: Agents
+  more_apps: "Meer apps"
+  search_apps: "Apps zoeken"
+  no_apps: "Geen resultaten gevonden"
+  pin_app: "Vastmaken"
+  unpin_app: "Losmaken"
+  get_more_apps: "Meer apps downloaden"
+  recent_apps: "Recent"
+  optimized_for_meetings: "Geoptimaliseerd voor vergaderingen"
+  app_not_added: "Er is iets misgegaan en %{app} is niet toegevoegd."
   other_orgs: "Activiteit in andere accounts en organisaties"
   unread_chats: "Ongelezen chatberichten"
   unread_channels: "Teams en kanalen"
@@ -476,6 +486,8 @@ calls:
     response_failed: Je reactie kon niet worden verzonden
     delete_failed: De vergadering kon niet worden verwijderd
     delete_read_only: Vergaderingen kunnen niet worden verwijderd in de alleen-lezenmodus.
+    may_not_share: "U bent niet gemachtigd om inhoud te delen in deze vergadering."
+    app_address_refused: "De URL van de app is ongeldig of niet goedgekeurd. Controleer de koppeling en probeer het opnieuw."
     no_meeting_chat: De chat van deze vergadering is niet beschikbaar
     invite_failed: Die persoon kon niet worden toegevoegd
     no_peer: Dit gesprek kan niet worden uitgebreid
@@ -516,6 +528,7 @@ calls:
     transferring: "Overdragen naar %{detail}..."
     whiteboards_meetings_only: Whiteboards horen bij vergaderingen
     whiteboard_open_failed: Het whiteboard kon niet worden geopend
+    app_share_failed: "Inhoud van deze app kan niet worden gedeeld"
     reaction_failed: De reactie kon niet worden verzonden
     recording_not_started: De opname is niet gestart
     recording_start_failed: De opname kon niet worden gestart
@@ -532,6 +545,7 @@ calls:
     deny_failed: Die persoon kon niet worden geweigerd
     remove_participant_failed: Die persoon kon niet worden verwijderd
     mute_participant_failed: Die persoon kon niet worden gedempt
+    rename_failed: "Kan weergavenaam niet bijwerken"
     mute_all_failed: Niet iedereen kon worden gedempt
     meeting_lock_failed: Het vergrendelen van de vergadering kon niet worden gewijzigd
     change_role_failed: Die rol kon niet worden gewijzigd
@@ -549,6 +563,12 @@ calls:
     speed_dial_empty: "Voeg personen toe aan snelkeuze voor snelle toegang."
     speed_dial_add: "Toevoegen aan snelkeuze"
     pick_one: Kies één persoon om te bellen
+  presenter_mode:
+    title: "Presentatormodus"
+    content_only: "Alleen inhoud"
+    standout: "Inhoud delen op achtergrond"
+    side_by_side: "Naast elkaar"
+    reporter: "Reporter"
   chrome:
     video_call: Videogesprek
     audio_call: Audiogesprek
@@ -580,7 +600,6 @@ calls:
     lobby_waiting: "Wacht in de lobby..."
     include_computer_sound: "Met computergeluid"
     optimize_motion: "Optimaliseren voor het afspelen van video"
-    show_me_over_content: Mij boven mijn inhoud tonen
     camera_on_first: Zet eerst je camera aan
     noise_suppression: Ruisonderdrukking
     music_mode: Muziekmodus
@@ -604,6 +623,8 @@ calls:
     on_hold: In de wacht
     you_on_hold: Je staat in de wacht
     open_in_browser: Openen in browser
+    shares_app: "U deelt inhoud van %{app}"
+    start_sharing: "Starten met delen"
     recording_notice: Deze vergadering wordt opgenomen
     recording_accept_hint: Je microfoon en camera blijven uit tot je accepteert.
     transfer: Doorverbinden
@@ -642,8 +663,10 @@ calls:
     new_title: Nieuwe vergadering
     title_label: Titel
     title_placeholder: Een titel toevoegen
+    err_caldav_series: "Er is niets gewijzigd: de datums van deze reeks kunnen hier niet betrouwbaar worden gelezen. Gebruik een andere agenda-app voor deze vergadering."
     people: Personen
     date: Datum
+    time: Tijd
     start: Begin
     end: Einde
     details: Details
@@ -912,6 +935,10 @@ auth:
     back_to_org: "Terug naar %{name}"
     personal_account_unsupported: "Je bent aangemeld met een persoonlijk Microsoft-account. De app zoekt de bijbehorende Teams Free-sessie. Je kunt je ook aanmelden met een werk- of schoolaccount."
     live_unavailable: Live-updates niet beschikbaar
+    browser_lost: "De verbinding met %{name} is mislukt"
+    next_try_seconds: "Nieuwe poging over %{count} s"
+    next_try_minutes: "Nieuwe poging over %{count} min"
+    trying_again: "Er wordt opnieuw geprobeerd"
     last_synced: "Laatst gesynchroniseerd %{time}"
     sign_in_page: "Aanmeldpagina: %{host}"
 shell:
@@ -1209,8 +1236,11 @@ shared_tab:
 attachments:
   files_external: Bestanden kunnen niet worden verzonden in chats met mensen buiten je organisatie.
 conversation:
+  suggested_replies: "Voorgestelde antwoorden"
+  suggested_file: "Een bestand delen"
   notice:
     message_too_large: "Bericht is te groot voor verzending."
+    schedule_announcement: "Een aankondiging kan nog niet worden gepland"
 chat_pop_out:
   close_again: "Het bestand, spraakbericht, de bewerking of het antwoord in dit venster is nog niet verstuurd. Sluit het venster nog een keer om dit te verwijderen."
   new_window: "Openen in nieuw venster"
@@ -1223,6 +1253,8 @@ members:
   remove_agent_detail: "De app van de agent wordt uit deze chat verwijderd."
   view_in_call: "Deelnemers weergeven"
 errors:
+  session:
+    browser_stuck: "de verbinding met de sessiebrowser is mislukt"
   core:
     no_agent_entitlement: "deze agent heeft geen app in de chat om te verwijderen"
 
@@ -1249,6 +1281,42 @@ team_dialog:
   archive_check: "De SharePoint-site alleen-lezen maken voor teamleden"
   delete_title: "Het team %{team} verwijderen"
   delete_check: "Ik begrijp dat alles wordt verwijderd"
+channel_page:
+  back: "Terug"
+  open_in_browser: "Openen in browser ↗"
+  loading: "Kanaalinstellingen laden..."
+  load_failed: "Kan kanaalinstellingen niet laden."
+  save_failed: "Kan kanaalinstellingen niet opslaan."
+  read_only: "Alleen teameigenaren en kanaalmoderators kunnen deze instellingen wijzigen."
+  moderation: "Voorkeuren voor kanaaltoezicht instellen"
+  who_can_post: "Wie kan een nieuw bericht starten?"
+  post_all: "Iedereen kan een nieuw bericht starten"
+  general_channel: "Algemeen kanaal:"
+  general_anyone_post: "Iedereen kan berichten plaatsen"
+  general_anyone_with_warning: "Iedereen kan berichten plaatsen; waarschuwing geven dat iedereen een bericht ontvangt (aanbevolen voor grote teams)"
+  general_owners_post: "Alleen eigenaren kunnen berichten plaatsen"
+  post_everyone: "Iedereen"
+  post_no_guests: "Iedereen kan een nieuwe post maken, behalve gasten"
+  post_moderators: "Alleen moderators"
+  allow_replies: "Leden toestaan om op kanaalberichten te reageren"
+  allow_pin_posts: "Leden toestaan om kanaalberichten vast te maken"
+  moderators: "Wie zijn de moderators?"
+  moderators_title: "Moderators toevoegen of verwijderen"
+  manage_moderators: "Beheren"
+  moderators_search: "Typ de naam van een persoon"
+  moderators_no_match: "Er zijn geen overeenkomsten gevonden"
+  moderators_not_audited: "Capaciteit van moderator is niet gecontroleerd."
+  remove_moderator: "%{name} verwijderen"
+  moderators_team_owners: "Teameigenaren"
+  moderators_channel_owners: "Kanaaleigenaren"
+  moderators_owner_count: "%{count} personen"
+  error_adding_moderators: "Er is een fout opgetreden bij het toevoegen van moderators."
+  error_removing_moderators: "Er is een fout opgetreden bij het verwijderen van moderators."
+  error_adding_or_removing_moderators: "Er is een fout opgetreden bij het toevoegen of verwijderen van moderators."
+  moderators_loading: "Moderators laden..."
+  allow_bots: "Bots toestaan om kanaalberichten te verzenden"
+  allow_connectors: "Connectors toestaan om kanaalberichten te verzenden"
+
 team_page:
   tags: "Tags"
   create_tag: "Tag maken"
@@ -1342,6 +1410,11 @@ team_page:
   stickers: "Stickers en memes inschakelen"
   memes: "Memes uploaden inschakelen"
 state:
+  call:
+    day_one: "1 dag"
+    day_other: "%{count} dagen"
+    duration_hours: "%{n} u"
+    duration_minutes: "%{n} min"
   tags:
     name_taken: "Het team heeft al een tag met deze naam."
     not_allowed: "Je kunt de tags van dit team niet wijzigen."
@@ -1363,17 +1436,21 @@ workflows_dialog:
 chat_tabs:
   add: "Tabblad toevoegen"
   add_website: "Website toevoegen"
+  apps_failed: "De apps kunnen niet worden geladen"
   invalid_link: "Dat is geen geldige URL."
   link: "Websitekoppeling toevoegen"
   name: "Tabbladnaam"
   name_taken: "Er bestaat al een tabblad met die naam. Probeer een andere naam."
+  page_failed: "Er is iets fout gegaan bij het laden van het dialoogvenster voor tabblad Configuratie, probeer het later opnieuw."
   opens_in_browser: "Deze site wordt toegevoegd als tabblad en wordt geopend in een browservenster."
   remove: "Verwijderen"
   remove_body: "Het tabblad %{name} wordt definitief verwijderd."
   remove_question: "Wilt u dit tabblad verwijderen?"
   remove_yes: "Ja, tabblad verwijderen"
   rename: "Naam wijzigen"
+  save_failed: "Het tabblad is niet opgeslagen. Probeer het opnieuw"
   title: "Websitetitel toevoegen (optioneel)"
+  website: "Website"
 contacts:
   title: "Contacten"
   all: "Alle contacten"
@@ -1421,6 +1498,17 @@ contacts:
 search_page:
   did_you_mean: "Bedoelde u %{suggestion}?"
 composer:
+  schedule:
+    suggestion: "Een bericht verzenden wanneer hun werkuren beginnen op %{day} om %{time}?"
+  apps:
+    title: "Apps"
+    back: "Terug"
+    more: "Meer weergeven"
+    no_results: "Geen resultaten gevonden"
+    search: "Apps zoeken"
+    search_in_app: "Zoeken"
+    sign_in: "Aanmelden"
+    sign_in_needed: "Je moet je eerst aanmelden om %{app} te kunnen gebruiken"
   clip:
     camera: "Camera"
     windows: "Vensters"
@@ -1441,3 +1529,250 @@ composer:
     not_added: "De videoclip is niet toegevoegd: %{detail}"
     pick: "Kies in het venster van je systeem wat je wilt opnemen."
     silent: "De microfoon gaf geen geluid, dus de clip is stil."
+all_teams:
+  title: "Uw teams en kanalen"
+  search: "Teams zoeken"
+  all: "Alle"
+  owned: "Teams waar u eigenaar van bent"
+  channels_hidden: "Teams met verborgen kanalen"
+  channels_shown: "Teams met weergegeven kanalen"
+  archived: "Gearchiveerde Teams"
+  more_filters: "Meer filters"
+  sort: "Sorteren: %{sort}"
+  a_to_z: "A-Z"
+  z_to_a: "Z-A"
+  team_type: "Type team"
+  membership_type: "Type lidmaatschap"
+  visibility_type: "Zichtbaarheidstype"
+  displaying: "%{count} teams weergeven"
+  no_results: "Geen resultaten gevonden."
+  private: "Privé"
+  public: "Openbaar"
+  people: "%{count} personen"
+  channels: "%{count} kanalen"
+  owner: "Eigenaar"
+  member: "Lid"
+  guest: "Gast"
+  archived_team: "Gearchiveerd"
+  all_channels_hidden: "Alle kanalen zijn verborgen"
+  invites: "Openstaande uitnodigingen"
+  analytics: "Analyse"
+  needs_action: "Actie nodig"
+  owner_approval: "Wacht op goedkeuring van eigenaar"
+  no_invites: "Als iemand uw team uitnodigt voor een gedeeld kanaal, verschijnt de uitnodiging hier."
+  invites_failed: "Uw openstaande uitnodigingen konden niet worden opgehaald."
+  sent_by: "Verzonden door"
+  expires_in: "Verloopt over"
+  add_to_team: "Toevoegen aan team"
+  external: "(extern)"
+  validating: "Valideren..."
+  request_denied: "Verzoek geweigerd"
+  remove_invite: "Uitnodiging verwijderen"
+  you_declined: "U hebt de uitnodiging afgewezen"
+  invite_failed: "Uw antwoord op de uitnodiging is niet opgeslagen. Probeer het later opnieuw."
+  last_7_days: "Afgelopen 7 dagen"
+  last_30_days: "Afgelopen 30 dagen"
+  last_90_days: "Afgelopen 90 dagen"
+  people_column: "Personen"
+  active_users: "Actieve gebruikers"
+  active_guests: "Actieve gasten"
+  posts: "Berichten"
+  replies: "Antwoorden"
+  whole_organization: "Hele organisatie"
+  activity_failed: "De analyse kon niet worden geladen. Probeer het later opnieuw."
+  no_own_team: "U bent geen eigenaar van een team waarmee dit kanaal kan worden gedeeld."
+email_post:
+  to: "Aan: %{names}"
+  to_one_more: "Aan: %{names} en 1 ander"
+  to_more: "Aan: %{names} en %{count} anderen"
+  view_original: "Oorspronkelijke e-mail bekijken"
+channel_email:
+  copy_link_and_email: "Link kopiëren en e-mailen"
+  get: "E-mailadressen ophalen"
+  remove: "E-mailadres verwijderen"
+  advanced: "Geavanceerde instellingen"
+  anyone: "Iedereen kan e-mails verzenden naar dit adres"
+  team_members: "Alleen leden van dit team"
+  channel_members: "Alleen leden van dit kanaal"
+  domains: "Alleen e-mails verzonden vanaf deze domeinen:"
+  domains_example: "bijv. microsoft.com, gmail.com"
+  bad_domain: "Voer (een) geldige domein(en) in."
+  too_many_domains: "Je kunt maximaal %{count} domeinen invoeren."
+  remove_title: "Weet u zeker dat u het e-mailadres van dit kanaal wilt verwijderen?"
+  removed: "E-mailadres van kanaal verwijderd"
+  copied: "E-mailadres van kanaal gekopieerd naar klembord"
+  not_ready: "We zijn nog steeds uw team aan het samenstellen."
+  try_later: "Probeer het later opnieuw."
+  forbidden: "U hebt geen toegang."
+  forbidden_help: "Neem contact op met uw beheerder of ondersteuning voor toegang tot de e-mail van het kanaal."
+  ask_educator_title: "Kanaal-e-mail moet worden ingesteld"
+  ask_educator: "Dit kanaal heeft nog geen e-mailadres. Neem contact op met je docent om dit in te stellen."
+  failed: "Kan het e-mailadres van dit kanaal niet ophalen."
+  offline: "Zorg ervoor dat u bent verbonden met internet en probeer het e-mailadres opnieuw op te halen voor het kanaal."
+channel_archive:
+  archive: "Kanaal archiveren"
+  restore: "Kanaal herstellen"
+  title: "Kanaal %{channel} archiveren?"
+  text: "Hierdoor worden alle gesprekken in het kanaal geblokkeerd. U kunt het kanaal op elk gewenst moment herstellen."
+  archived: "Kanaal is gearchiveerd"
+  restored: "Kanaal is hersteld"
+  archive_failed: "Uw kanaal kan niet worden gearchiveerd omdat er iets is misgegaan. Probeer het later opnieuw"
+  restore_failed: "Uw kanaal kan niet worden hersteld omdat er iets is misgegaan. Probeer het later opnieuw"
+channel_share:
+  menu: "Kanaal delen"
+  people: "Met personen"
+  team: "Met team"
+  own_team: "Met een eigen team"
+  title: "Kanaal %{channel} delen"
+  share: "Delen"
+  added: "%{name} is toegevoegd aan het kanaal."
+  several_added: "Toegevoegd aan dit kanaal"
+  not_added: "Kan %{failed} van %{total} leden niet toevoegen aan het %{channel} kanaal."
+  invite_title: "Deel het kanaal %{channel}. Begin met het verzenden van een uitnodiging naar een teameigenaar."
+  owner_hint: "Deze persoon accepteert de uitnodiging namens het team."
+  invite: "Uitnodiging verzenden"
+  invited: "Uitnodigingen zijn verzonden"
+  failed: "De uitnodiging is niet verzonden. Probeer het later opnieuw te verzenden."
+  other_org: "Dit kanaal kan niet worden gedeeld met personen uit deze organisatie. Probeer contact op te nemen met de beheerder."
+  external_policy: "Vanwege het beheerbeleid kunt u geen externe personen toevoegen aan het kanaal."
+  too_many_invites: "%{name} kan geen nieuwe uitnodigingen ontvangen."
+  guest: "Extern geverifieerde gebruikers en gastgebruikers zijn niet toegestaan in gedeelde kanalen."
+  pick_team: "Kies een team om toegang te verlenen tot het %{channel}-kanaal"
+  search_team: "Zoeken naar een team"
+  no_results: "Geen resultaten gevonden."
+  team_refused: "Het kanaal kan niet worden gedeeld met dit team"
+  team_added: "Iedereen in het %{team}-team heeft nu toegang tot het kanaal."
+  all_shared: "Het kanaal %{channel} wordt al gedeeld met alle teams waarvan u de eigenaar bent."
+custom_emoji:
+  add: "Emoji toevoegen"
+  add_own: "Uw eigen emoji toevoegen"
+  add_help: "Voeg uw eigen emoji toe die iedereen in uw organisatie kan gebruiken."
+  info: "De emoji die u toevoegt, is beschikbaar voor iedereen in uw organisatie. Uw identiteit is gekoppeld aan uw emoji en zichtbaar voor iedereen."
+  name: "Naam"
+  name_hint: "Voer een naam in voor uw emoji"
+  preview: "Preview"
+  taken: "Er bestaat al een emoji met die naam. Probeer een andere naam."
+  bad_name: "Namen moeten uit kleine letters bestaan en mogen geen speciale tekens of spaties bevatten."
+  failed: "Er is iets misgegaan. Probeer het opnieuw."
+  full: "Uw organisatie heeft de emojilimiet van %{count} bereikt."
+  added: "%{name} is toegevoegd"
+  sample: "Goede keuze voor de nieuwe emoji."
+  sample_reply: "Bedankt! Ik dacht dat u het leuk zou vinden."
+  delete: "Emoji voor organisatie verwijderen."
+  delete_button: "Verwijderen"
+  delete_check: "Weet u zeker dat u deze wilt verwijderen?"
+  deleted: "%{name} inzichten voor uw organisatie."
+  delete_failed: "Kan niet verwijderen. Probeer het opnieuw."
+  created_by: "Gemaakt door %{person} op %{date}"
+message_menu:
+  immersive_reader: Insluitende lezer
+cross_post:
+  title: "Bericht in andere kanalen plaatsen"
+  description: "Kies de kanalen waar u dit bericht wilt posten. Reacties op het oorspronkelijke bericht worden niet opgenomen."
+  this_channel: "Posten op dit kanaal"
+  several_channels: "Posten op meerdere kanalen"
+  select: "Kanalen voor cross-posting selecteren"
+  channels: "Kanalen voor meerdere post"
+  search: "Typ de naam van een team of kanaal"
+  no_match: "Geen overeenkomsten gevonden"
+  select_all: "Alle resultaten verzenden"
+  source: "%{channel} (bron)"
+  limit_reached: "U hebt het maximum van %{count} geselecteerde kanalen bereikt."
+  limit: "U kunt maximaal %{count} kanalen selecteren."
+  update: "Bijwerken"
+  not_scheduled: "Berichten plannen is niet beschikbaar voor berichten die je naar meerdere kanalen plaatst."
+  posted: "Gepost op meerdere kanalen."
+  posted_in: "Gepost in"
+  failed_in: "Kan niet posten in"
+  hidden_one: "1 verborgen kanaal"
+  hidden: "%{count} verborgen kanalen"
+  selected_one: "1 kanaal geselecteerd"
+  selected: "%{count} kanalen geselecteerd"
+  failed_one: "Posten in 1 kanaal is mislukt."
+  failed: "Posten in %{count} kanalen is mislukt."
+  retry_one: "Posten in 1 kanaal opnieuw proberen"
+  retry: "Posten in %{count} kanalen opnieuw proberen"
+  cancel_one: "Post annuleren in 1 kanaal"
+  cancel: "Posten in %{count} kanalen annuleren"
+  edit_failed_one: "Bewerken naar 1 kanaal is mislukt."
+  edit_failed: "Bewerken naar %{count} kanalen is mislukt."
+  delete_failed_one: "Verwijderen uit 1 kanaal is mislukt."
+  delete_failed: "Verwijderen uit %{count} kanalen is mislukt."
+  delete_all_one: "Verwijderen uit 1 kanaal"
+  delete_all: "Verwijderen uit alle %{count} kanalen"
+  delete_title: "Dit bericht verwijderen?"
+  retry_change_one: "Opnieuw proberen voor 1 kanaal"
+  retry_change: "Opnieuw proberen voor %{count} kanalen"
+  cancel_change_one: "Annuleren voor 1 kanaal"
+  cancel_change: "Annuleren voor %{count} kanalen"
+  delete_everywhere: "Verwijderen uit alle kanalen"
+contact_tags:
+  favorites: "Favorieten"
+  favorite: "Favoriet"
+  add_favorite: "Aan favorieten toevoegen"
+  remove_favorite: "Verwijderen uit favorieten"
+  favorite_added: "Toegevoegd aan favorieten."
+  favorite_removed: "Verwijderd uit favorieten."
+  favorite_add_failed: "Kan niet toevoegen aan favorieten."
+  favorite_remove_failed: "Kan niet verwijderen uit favorieten."
+  no_favorites: "Personen die je favoriet hebt gemaakt, worden hier weergegeven"
+  go_to_all: "Ga naar Alle contactpersonen"
+  categories: "Categorieën"
+  categorize: "Categoriseren"
+  no_categories: "Wanneer u categorieën maakt, worden deze hier weergegeven."
+  empty_category: "U hebt deze categorie niet toegevoegd aan contactpersonen"
+  about: "Met aangepaste categorieën kunt u uw contactpersonen ordenen. Deze zijn alleen zichtbaar voor u."
+  create_or_find: "Een categorie maken of zoeken"
+  create_new: "Nieuwe categorie maken"
+  type_name: "Voer een categorienaam in"
+  create: "%{name} maken"
+  none_found: "Geen categorieën gevonden"
+  clear_one: "Categorie wissen"
+  clear_all: "Categorieën wissen"
+  category_added: "Toegevoegd aan categorie."
+  category_add_failed: "Kan niet toevoegen aan categorie."
+  category_removed: "Verwijderd uit categorie."
+  category_remove_failed: "Kan niet verwijderen uit categorie."
+  block: "Blokkeren"
+  unblock: "Deblokkeren"
+  blocked: "Geblokkeerd"
+  person_blocked: "Contact geblokkeerd."
+  block_failed: "Kan contactpersoon niet blokkeren."
+  person_unblocked: "Contact is gedeblokkeerd."
+  unblock_failed: "Kan contact niet deblokkeren."
+  color_default: "Standaard"
+  color_red: "Rood"
+  color_red_dark: "Donkerrood"
+  color_orange: "Oranje"
+  color_orange_dark: "Donkeroranje"
+  color_peach: "Perzikkleurig"
+  color_green_light: "Lichtgroen"
+  color_green_dark: "Donkergroen"
+  color_teal_light: "Lichtgroenblauw"
+  color_teal_dark: "Donkergroenblauw"
+  color_blue_sky: "Hemelsblauw"
+  color_blue_dark: "Donkerblauw"
+  color_purple_light: "Lichtpaars"
+  color_purple_dark: "Donkerpaars"
+  color_pink: "Roze"
+  color_magenta_dark: "Donkermagenta"
+  color_yellow_light: "Lichtgeel"
+  color_yellow_dark: "Donkergeel"
+  color_olive: "Olijf"
+  color_olive_dark: "Donkerolijfgroen"
+  color_steel_light: "Lichtstaalblauw"
+  color_steel_grey: "Staalblauwgrijs"
+  color_grey_light: "Lichtgrijs"
+  color_grey_dark: "Donkergrijs"
+  color_black: "Zwart"
+  color_brown_medium: "Bruin gemiddeld"
+chat_apps:
+  not_removed: "We konden de app niet verwijderen. Probeer het opnieuw."
+  remove_body: "Hiermee wordt alleen %{name} verwijderd uit %{place}. Dit heeft geen invloed op andere plaatsen in Teams waar u de app mogelijk gebruikt."
+  remove_question: "%{name} verwijderen?"
+  title: "Apps beheren"
+  uninstall: "Verwijderen"
+  view_details: "Details weergeven"
+meet:
+  join_with_id: "Deelnemen met een vergadering-id"
+  title: "Vergaderen"

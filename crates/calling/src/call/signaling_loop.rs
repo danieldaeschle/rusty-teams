@@ -673,6 +673,15 @@ pub(super) async fn promote_escalation(
     Ok(DriveStep::Stay)
 }
 
+/// The ids of the pictures come with the roster, the seats over the data channel, in any order.
+fn send_seats(s: &DriveState, control: &CallControl) {
+    if let Some(bot) = s.roster.together_bot() {
+        control.send(CallUpdate::TogetherSeats(
+            s.seat_plan.seats(bot.compositions),
+        ));
+    }
+}
+
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
 pub(super) async fn on_callback(
     s: &mut DriveState,
@@ -1687,6 +1696,7 @@ pub(super) async fn on_callback(
                 inner.record_recovery(detail);
             }
             follow_interpretation(s, control, &body);
+            follow_green_room(s, control, &body);
             let changed = if snapshot {
                 s.roster.apply_snapshot(&body)
             } else {
@@ -1698,6 +1708,11 @@ pub(super) async fn on_callback(
                     timeline.record("roster", line);
                 }
                 control.send(CallUpdate::Roster(entries));
+                match s.roster.together_bot() {
+                    Some(_) if !s.seat_plan.is_empty() => send_seats(s, control),
+                    Some(_) => commands::ask_for_seats(s),
+                    None => s.seat_plan = SeatPlan::default(),
+                }
                 follow_roster_consent(s, live, control, timeline);
                 let own_server_muted = s
                     .roster
@@ -1766,6 +1781,7 @@ pub(super) async fn on_callback(
                     );
                 }
                 announced_shares::follow(s, options, live, control, timeline);
+                own_board::follow_roster(s);
                 send_receive_change(control, s.video.reselect(&s.roster));
                 if let Some(replacement) = s.roster.transfer_replacement(&s.own_mri)
                     && s.sent_replacement.as_ref() != Some(&replacement)
@@ -1881,6 +1897,9 @@ pub(super) async fn on_callback(
             if let Some(open) = breakout::open_rooms(&body) {
                 control.send(CallUpdate::OpenBreakoutRooms(open));
             }
+            if let Some(managers) = breakout::managers(&body) {
+                control.send(CallUpdate::BreakoutManagers(managers));
+            }
             let moved = s
                 .room_watcher
                 .apply(breakout::room_assignment(&body))
@@ -1901,7 +1920,10 @@ pub(super) async fn on_callback(
         Ok(CallEvent::ContentShareUpdate(body)) => {
             announced_shares::on_update(s, options, live, control, timeline, &body);
         }
+        Ok(CallEvent::AddModalitySuccess(body)) => own_board::on_started(s, body),
+        Ok(CallEvent::AddModalityFailure(body)) => own_board::on_refused(s, body),
         Ok(CallEvent::ContentShareEnd(body)) => {
+            own_board::on_ended(s, &body);
             announced_shares::on_end(s, options, live, control, timeline, &body);
         }
         Ok(CallEvent::Transfer(event)) => match event {
@@ -2171,6 +2193,20 @@ pub(super) async fn on_callback(
                 None => {}
             }
         }
+        Ok(CallEvent::MeetingLiveStateStatus(body)) => {
+            if s.green_room.answered(&body) {
+                timeline.record("meeting start refused", body.to_string());
+                control.send(CallUpdate::Notice(START_MEETING_FAILED_NOTICE.into()));
+            }
+            control.send(CallUpdate::GreenRoom(s.green_room.clone()));
+        }
+        Ok(CallEvent::ParticipantPropertiesStatus(body)) => {
+            s.rename_request = None;
+            if rename_refused(&body) {
+                timeline.record("rename refused", "");
+                control.send(CallUpdate::Notice(RENAME_FAILED_NOTICE.into()));
+            }
+        }
         Ok(_) => {}
         Err(error) => {
             timeline.record("callback not understood", error.to_string());
@@ -2203,6 +2239,17 @@ pub(super) fn follow_interpretation(
     }
     if changed {
         control.send(CallUpdate::Interpretation(s.interpretation.clone()));
+    }
+}
+
+pub(super) fn follow_green_room(
+    s: &mut DriveState,
+    control: &CallControl,
+    body: &serde_json::Value,
+) {
+    let own_endpoint = &s.participant.endpoint_id;
+    if s.green_room.apply(body, &s.own_mri, own_endpoint) {
+        control.send(CallUpdate::GreenRoom(s.green_room.clone()));
     }
 }
 
@@ -2260,6 +2307,7 @@ pub(super) fn apply_conversation_update(
         }
     }
     follow_interpretation(s, control, body);
+    follow_green_room(s, control, body);
     if s.capability.apply(body) {
         control.send(CallUpdate::Capability(s.capability));
     }
@@ -2443,9 +2491,18 @@ pub(super) async fn on_peer_event(
             let message = s.depacketizer.push(&frame);
             if let Some(message) = &message
                 && message.data_id == TOGETHER_DATA_ID
-                && let Some(news) = parse_together_message(&message.payload)
             {
-                control.send(CallUpdate::TogetherScene(news));
+                if let Some(news) = parse_together_message(&message.payload) {
+                    control.send(CallUpdate::TogetherScene(news));
+                }
+                match s.seat_plan.read(&message.payload) {
+                    SeatChange::Changed => send_seats(s, control),
+                    SeatChange::Missed => {
+                        send_seats(s, control);
+                        commands::ask_for_seats(s);
+                    }
+                    SeatChange::None => {}
+                }
             }
             if let Some(message) = message
                 && message.data_id == CAPTIONS_DATA_ID
@@ -2713,12 +2770,12 @@ fn cancel_replacement(pending: NextPeer, negotiator: &mut MediaNegotiator, timel
 
 #[cfg(test)]
 mod share_sync_tests {
+    use super::super::peer_sdp::re_offer_tests::REMOTE_SHARE;
     use super::*;
     use libwebrtc::audio_source::native::NativeAudioSource;
     use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
 
     const OFFER: &str = include_str!("../../tests/fixtures/teams_p2p_offer.sdp");
-    const REMOTE_SHARE: &str = "m=video 1234 RTP/SAVP 107 99\r\nc=IN IP4 192.0.2.1\r\na=mid:video_2\r\na=sendonly\r\na=label:applicationsharing-video\r\na=rtpmap:107 H264/90000\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=107\r\na=ssrc:99001 cname:remote-share\r\n";
 
     async fn answered_direct_share_session() -> (PeerSession, String, OfferPlan) {
         let factory = devices::shared_factory();
@@ -3280,7 +3337,9 @@ mod share_sync_tests {
             direct_share: Some(share_mid.clone()),
         }];
         let line = peer_transceiver(&session.peer, &share_mid).unwrap();
-        line.set_direction(RtpTransceiverDirection::SendOnly)
+        // As `LocalVideo::ensure_send_direction` does. `SendOnly` would offer every H264 profile WebRTC can send,
+        // but the local offer also receives during a takeover, and macOS cannot decode them all.
+        line.set_direction(RtpTransceiverDirection::SendRecv)
             .unwrap();
         let (browser_offer, signaled) = build_same_peer_offer(
             &session.peer,

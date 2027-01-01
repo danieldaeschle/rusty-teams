@@ -92,15 +92,41 @@ pub struct KeptAttachment {
     pub teams_app_id: Option<String>,
 }
 
+/// A card that an app made for the message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutgoingCard {
+    pub id: String,
+    pub app_id: String,
+    pub app_name: String,
+    pub app_icon: Option<String>,
+    pub content_type: String,
+    /// The card as JSON.
+    pub content: String,
+}
+
+impl OutgoingCard {
+    pub fn attachment(&self) -> Value {
+        json!({
+            "id": self.id,
+            "contentType": self.content_type,
+            "content": self.content,
+            "teamsAppId": self.app_id,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MessageExtras {
     pub images: Vec<HostedImage>,
     pub files: Vec<FileReference>,
+    pub cards: Vec<OutgoingCard>,
     /// How many of `files`, from the end, an edit adds to those the message has.
     pub new_file_count: usize,
     /// The URLs of the message's pictures that the edited text has at their place, or no longer
     /// has. An edit puts every other picture back itself.
     pub placed_pictures: Vec<String>,
+    /// The ids of the message's files that an edit takes out.
+    pub removed_files: Vec<String>,
     pub kept: Vec<KeptAttachment>,
     /// Graph `importance`: `"high"` or `"urgent"`, absent for a standard message.
     pub importance: Option<&'static str>,
@@ -108,13 +134,20 @@ pub struct MessageExtras {
     pub links_json: Option<String>,
     /// A reply in a thread that goes to the chat as well.
     pub share_in_main: bool,
+    /// Only the author and the moderators answer the post. Graph cannot send that.
+    pub limit_replies: bool,
+    /// A new post goes to these channels as well. Graph cannot send that.
+    pub cross_post_channels: Vec<String>,
     /// The chat service keeps it with the message, see `Remote::find_posted`.
     pub client_message_id: Option<String>,
 }
 
 impl MessageExtras {
     pub fn is_empty(&self) -> bool {
-        self.images.is_empty() && self.files.is_empty() && self.kept.is_empty()
+        self.images.is_empty()
+            && self.files.is_empty()
+            && self.cards.is_empty()
+            && self.kept.is_empty()
     }
 
     pub fn new_files(&self) -> &[FileReference] {
@@ -125,6 +158,13 @@ impl MessageExtras {
         self.kept
             .iter()
             .map(|kept| format!("<attachment id=\"{}\"></attachment>", kept.id))
+            .collect()
+    }
+
+    pub fn cards_html(&self) -> String {
+        self.cards
+            .iter()
+            .map(|card| format!("<attachment id=\"{}\"></attachment>", card.id))
             .collect()
     }
 
@@ -145,6 +185,7 @@ fn extras_html(html: &str, extras: &MessageExtras) -> String {
             content.push_str(&format!("<p><img {source}></p>"));
         }
     }
+    content.push_str(&extras.cards_html());
     content.push_str(&extras.files_html());
     content
 }
@@ -195,7 +236,11 @@ pub(crate) fn message_body(
                 .collect(),
         );
     }
-    if !extras.files.is_empty() || !extras.kept.is_empty() {
+    if !(extras.files.is_empty()
+        && extras.cards.is_empty()
+        && extras.kept.is_empty()
+        && extras.removed_files.is_empty())
+    {
         let kept = extras.kept.iter().map(|kept| {
             let mut attachment = json!({
                 "id": kept.id,
@@ -209,6 +254,7 @@ pub(crate) fn message_body(
             }
             attachment
         });
+        let cards = extras.cards.iter().map(OutgoingCard::attachment);
         let files = extras.files.iter().map(|file| {
             json!({
                 "id": file.attachment_id,
@@ -217,7 +263,7 @@ pub(crate) fn message_body(
                 "name": file.name,
             })
         });
-        body["attachments"] = Value::Array(kept.chain(files).collect());
+        body["attachments"] = Value::Array(kept.chain(cards).chain(files).collect());
     }
     if let Some(importance) = extras.importance {
         body["importance"] = json!(importance);
@@ -374,6 +420,16 @@ mod tests {
     }
 
     #[test]
+    fn taking_the_last_file_out_clears_the_attachments() {
+        let extras = MessageExtras {
+            removed_files: vec!["f1".into()],
+            ..MessageExtras::default()
+        };
+        let body = message_body("<p>x</p>", &[], &extras);
+        assert_eq!(body["attachments"], json!([]));
+    }
+
+    #[test]
     fn plain_body_has_no_hosted_contents_or_attachments() {
         let body = message_body("<p>x</p>", &[], &MessageExtras::default());
         assert_eq!(
@@ -387,12 +443,16 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            removed_files: Vec::new(),
+            cards: Vec::new(),
             kept: Vec::new(),
             images: vec![image("image/png", &[1, 2, 3]), image("image/jpeg", &[4])],
             files: Vec::new(),
             importance: None,
             links_json: None,
             share_in_main: false,
+            limit_replies: false,
+            cross_post_channels: Vec::new(),
             client_message_id: None,
         };
         let body = message_body("<p>hi</p>", &[], &extras);
@@ -415,6 +475,8 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            removed_files: Vec::new(),
+            cards: Vec::new(),
             kept: Vec::new(),
             images: vec![
                 image("image/png", &[1]),
@@ -425,6 +487,8 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            limit_replies: false,
+            cross_post_channels: Vec::new(),
             client_message_id: None,
         };
         let html = "a <img src=\"../hostedContents/3/$value\"> <img src=\"https://giphy.com/x.gif\"> <img src=\"../hostedContents/1/$value\">";
@@ -437,12 +501,16 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            removed_files: Vec::new(),
+            cards: Vec::new(),
             kept: Vec::new(),
             images: vec![image("image/png", &[1]), image("image/png", &[2])],
             files: Vec::new(),
             importance: None,
             links_json: None,
             share_in_main: false,
+            limit_replies: false,
+            cross_post_channels: Vec::new(),
             client_message_id: None,
         };
         let body = message_body("a <img src=\"../hostedContents/2/$value\"> b", &[], &extras);
@@ -458,6 +526,8 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            removed_files: Vec::new(),
+            cards: Vec::new(),
             kept: Vec::new(),
             images: Vec::new(),
             files: vec![FileReference {
@@ -468,6 +538,8 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            limit_replies: false,
+            cross_post_channels: Vec::new(),
             client_message_id: None,
         };
         let original_image = "<img src=\"https://graph.microsoft.com/v1.0/chats/c/messages/1/hostedContents/9/$value\">";
@@ -485,8 +557,10 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            removed_files: Vec::new(),
             images: Vec::new(),
             files: Vec::new(),
+            cards: Vec::new(),
             kept: vec![KeptAttachment {
                 id: "Q1".into(),
                 content_type: Some("messageReference".into()),
@@ -498,6 +572,8 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            limit_replies: false,
+            cross_post_channels: Vec::new(),
             client_message_id: None,
         };
         let body = message_body("<p>new</p>", &[], &extras);
@@ -514,6 +590,8 @@ mod tests {
         let extras = MessageExtras {
             new_file_count: 0,
             placed_pictures: Vec::new(),
+            removed_files: Vec::new(),
+            cards: Vec::new(),
             kept: Vec::new(),
             images: Vec::new(),
             files: vec![FileReference {
@@ -524,6 +602,8 @@ mod tests {
             importance: None,
             links_json: None,
             share_in_main: false,
+            limit_replies: false,
+            cross_post_channels: Vec::new(),
             client_message_id: None,
         };
         let body = message_body("", &[], &extras);

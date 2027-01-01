@@ -32,7 +32,9 @@ impl AppState {
         self.new_chat = false;
         self.quick_view = None;
         self.manage_team = None;
+        self.manage_channel = None;
         self.join_teams = None;
+        self.all_teams = None;
         self.document = None;
         self.search_page = None;
         self.contacts.open = false;
@@ -273,9 +275,10 @@ mod tests {
             mobile_phone: None,
             manager,
             direct_reports: reports,
-            time_zone: None,
+            calendar: Default::default(),
             availability: None,
             status_message: None,
+            status_mentions: Vec::new(),
             out_of_office: None,
             work_location: None,
         }));

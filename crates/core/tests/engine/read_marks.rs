@@ -358,6 +358,48 @@ async fn a_failed_read_mark_leaves_the_channel_unread() {
     assert!(!unread());
 }
 
+#[tokio::test]
+async fn marking_a_channel_read_also_clears_its_unread_bookmark() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine.mark_read(CHANNEL).await.unwrap();
+    let calls = fake.calls();
+    let horizon = calls
+        .iter()
+        .position(|call| call.starts_with(&format!("read horizon {CHANNEL} ")))
+        .unwrap();
+    let bookmark = calls
+        .iter()
+        .position(|call| call.starts_with(&format!("read bookmark {CHANNEL} 0;")))
+        .expect("the bookmark is cleared as Teams web does");
+    assert!(horizon < bookmark, "{calls:?}");
+    assert!(calls[bookmark].ends_with(";0"), "{}", calls[bookmark]);
+}
+
+#[tokio::test]
+async fn a_failed_bookmark_write_does_not_fail_the_read_of_a_channel() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    engine
+        .store()
+        .apply_channel_read_states(&[store::ChannelReadState {
+            channel_id: CHANNEL.into(),
+            unread: true,
+            last_message_at: None,
+            read_until: None,
+        }])
+        .unwrap();
+    *fake.read_bookmark_fails.lock().unwrap() = true;
+    engine.mark_read(CHANNEL).await.unwrap();
+    assert!(!engine.store().channel(CHANNEL).unwrap().unwrap().unread);
+    assert!(
+        !fake
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("read bookmark "))
+    );
+}
+
 /// The newest post in the channel is the reply at minute 31; the listing has the channel read up to `read` with its newest
 /// post at `last_message`.
 fn list_channel(fake: &Fake, last_message: i64, read: i64) {
@@ -385,7 +427,9 @@ async fn a_channel_marked_read_before_the_next_refresh_is_read_up_to_the_new_pos
     engine.mark_read(CHANNEL).await.unwrap();
 
     let new_post = base() + Duration::minutes(31);
-    let call = fake.calls().last().unwrap().clone();
+    let call = (fake.calls().into_iter())
+        .find(|call| call.starts_with("read horizon "))
+        .unwrap();
     assert!(
         call.starts_with(&format!(
             "read horizon {CHANNEL} {};",

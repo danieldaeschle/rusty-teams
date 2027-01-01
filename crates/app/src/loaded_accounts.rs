@@ -133,6 +133,15 @@ pub fn call_or_shown(cx: &App) -> Option<Entity<AppState>> {
     call_holder(cx).or_else(|| Some(handle(cx)?.read(cx).shown(cx)))
 }
 
+/// An account beside the first one gets agent access of its own, which is off until the user turns
+/// it on there. Before its views and its connection, which look for it.
+fn start_agents(home: &Entity<AppState>, cx: &mut App) {
+    if home.read(cx).mode.capabilities().mcp_agents {
+        crate::agent_api::install(home, cx);
+        crate::agent_direct::install(home.clone(), cx);
+    }
+}
+
 impl LoadedAccounts {
     /// Loads an account beside the others. The window shows the first one.
     fn add(&mut self, home: Entity<AppState>, setup: GuestSetup, cx: &mut Context<Self>) {
@@ -159,7 +168,9 @@ impl LoadedAccounts {
         others: Vec<OpenedAccount>,
         cx: &mut Context<Self>,
     ) {
+        crate::agent_api::keep_ports(others.iter().map(|other| &other.home), cx);
         for other in others {
+            start_agents(&other.home, cx);
             let (home, guests) = other.begin(cx);
             self.add(home, guests, cx);
         }
@@ -195,7 +206,9 @@ impl LoadedAccounts {
         let first = self.accounts[0].orgs.read(cx).home();
         session.share_app_settings(&first.read(cx).store);
         session.start(&opener.arguments, &opener.user_input);
-        let (home, guests) = OpenedAccount::new(session, false, cx).begin(cx);
+        let opened = OpenedAccount::new(session, false, cx);
+        start_agents(&opened.home, cx);
+        let (home, guests) = opened.begin(cx);
         self.add(home, guests, cx);
         self.show_slot(&slot, cx);
     }

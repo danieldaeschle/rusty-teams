@@ -1,5 +1,6 @@
 //! How a new meeting repeats: the "Recurring" part of the event form of Teams.
 
+use app_ui_kit::spoken::joined;
 use chatsvc::{MonthDay, Repeat, week_of_month};
 use chrono::{Datelike as _, Days, Months, NaiveDate, NaiveTime, Weekday, WeekdaySet};
 use gpui_kit::assets::IconName;
@@ -457,6 +458,10 @@ impl SeriesField {
             .outline()
             .small()
             .label(current.to_string())
+            .accessibility_label(joined([
+                tr("calls.meeting.repeat_every"),
+                current.to_string(),
+            ]))
             .icon(IconName::ChevronDown)
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.max_h(px(MENU_HEIGHT)).scrollable(true);
@@ -483,6 +488,7 @@ impl SeriesField {
             .outline()
             .small()
             .label(unit.label())
+            .accessibility_label(joined([tr("calls.meeting.repeat_every"), unit.label()]))
             .icon(IconName::ChevronDown)
             .dropdown_menu(move |menu, _, _| {
                 Unit::ALL.into_iter().fold(menu, |menu, choice| {
@@ -588,6 +594,12 @@ impl Render for SeriesField {
         let until = self.until(cx);
         let end_date = self.end_date.read(cx).date().start().unwrap_or(date);
         let text = summary(self.repeat, (date, end_date), times, until);
+        // Without an end date only the placeholder is drawn, so it is part of the name.
+        let no_end = tr("calls.meeting.repeat_no_end");
+        let until_name = match until {
+            Some(_) => tr("calls.meeting.repeat_until"),
+            None => joined([tr("calls.meeting.repeat_until"), no_end.clone()]),
+        };
         let muted = |text: String| {
             div()
                 .text_size(px(LABEL_SIZE))
@@ -614,8 +626,9 @@ impl Render for SeriesField {
                             .w(px(DATE_FIELD_WIDTH))
                             .child(
                                 DatePicker::new(&self.until)
+                                    .accessibility_label(until_name)
                                     .cleanable(true)
-                                    .placeholder(tr("calls.meeting.repeat_no_end")),
+                                    .placeholder(no_end),
                             ),
                     ),
             )

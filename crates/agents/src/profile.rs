@@ -296,6 +296,16 @@ impl AgentProfile {
         )
     }
 
+    pub fn gemini() -> Self {
+        Self::open_ai(
+            "gemini",
+            "Gemini",
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            "",
+            "",
+        )
+    }
+
     pub fn openai_compatible() -> Self {
         Self::open_ai(
             "openai-compatible",

@@ -123,19 +123,29 @@ fn blocked_items(
     popup
 }
 
-pub fn transcript_and_settings_items(popup: PopupMenu, app: &Entity<AppState>) -> PopupMenu {
+pub fn transcript_and_settings_items(
+    mut popup: PopupMenu,
+    app: &Entity<AppState>,
+    model: &CallModel,
+) -> PopupMenu {
     let (transcript_app, settings_app) = (app.clone(), app.clone());
-    popup
-        .item(
+    // The panel lists the captions, so without them it stays empty.
+    let captions = model.captions_allowed() || model.captions_on();
+    if captions {
+        popup = popup.item(
             PopupMenuItem::new(tr("calls.record.show_transcript"))
                 .icon(IconName::LayoutList)
                 .on_click(move |_, window, cx| open_transcript(&transcript_app, window, cx)),
-        )
-        .item(
+        );
+    }
+    if captions || model.transcribing {
+        popup = popup.item(
             PopupMenuItem::new(tr("calls.record.captions_settings"))
                 .icon(IconName::Settings)
                 .on_click(move |_, window, cx| open_captions_settings(&settings_app, window, cx)),
-        )
+        );
+    }
+    popup
 }
 
 fn open_transcript(app: &Entity<AppState>, window: &mut Window, cx: &mut App) {

@@ -251,6 +251,9 @@ pub struct OnlineMeetingInfo {
     pub tenant_id: Option<String>,
     #[serde(default)]
     pub organizer_id: Option<String>,
+    /// `Scheduled`, `Recurring`, `MeetNow` and so on. Only the Teams chat service tells it.
+    #[serde(default)]
+    pub meeting_type: Option<String>,
 }
 
 impl Chat {

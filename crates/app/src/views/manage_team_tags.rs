@@ -1,5 +1,6 @@
 //! The tags on the page of a team.
 
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined, open_words, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
@@ -11,7 +12,7 @@ use state::manage_team_tags::{TagPeople, TagsLoad};
 use teams_core::{TagChange, TeamTag};
 
 use super::avatar::person_avatar;
-use super::manage_team_page::{ManageTeamPage, notice};
+use super::manage_team_page::{ManageTeamPage, no_match, notice};
 use super::tag_dialog::{open_add_to_tag, open_rename_tag};
 use super::widgets::icon;
 use crate::app_state::AppState;
@@ -38,7 +39,8 @@ pub(super) fn tags_body(
         TagsLoad::Loaded { .. } => {
             let tags = team.sorted_tags(query);
             if tags.is_empty() {
-                tr_with("team_page.no_tag_match", &[("query", query.trim())])
+                let text = tr_with("team_page.no_tag_match", &[("query", query.trim())]);
+                return vec![no_match(text).into_any_element()];
             } else {
                 let me = app.read(cx).directory.me.as_ref();
                 let may_change = team.may_change_tags(me.map(|me| me.user_id.as_str()));
@@ -47,6 +49,10 @@ pub(super) fn tags_body(
                     .map(|tag| {
                         let open = team.open_tags.contains(&tag.tag_id);
                         v_flex()
+                            .id(SharedString::from(format!(
+                                "team-tag-section-{}",
+                                tag.tag_id
+                            )))
                             .w_full()
                             .child(tag_row(app, tag, open, may_change))
                             .when(open, |section| {
@@ -61,7 +67,7 @@ pub(super) fn tags_body(
     vec![notice(text).into_any_element()]
 }
 
-fn people_count(count: u32) -> String {
+pub(super) fn people_count(count: u32) -> String {
     let count = count.to_string();
     let key = if count == "1" {
         "team_page.tag_person"
@@ -96,6 +102,34 @@ fn tag_row(app: &Entity<AppState>, tag: &TeamTag, open: bool, may_change: bool) 
             14.,
             theme::text_muted(),
         ))
+        .child(tag_name(app, tag, open))
+        .when(may_change, |row| row.child(tag_menu(app, tag)))
+        .on_click(move |_, _, cx| toggled.update(cx, |state, cx| state.toggle_tag(&tag_id, cx)))
+}
+
+fn tag_is_open(app: &Entity<AppState>, tag_id: &str, cx: &App) -> bool {
+    let team = app.read(cx).manage_team.as_ref();
+    team.is_some_and(|team| team.open_tags.contains(tag_id))
+}
+
+/// The button of the row for screen readers. The whole row can be clicked, but a button around
+/// the menu would hide the menu from them.
+fn tag_name(app: &Entity<AppState>, tag: &TeamTag, open: bool) -> Stateful<Div> {
+    let (asked, asked_id) = (app.clone(), tag.tag_id.clone());
+    let (toggled, tag_id) = (app.clone(), tag.tag_id.clone());
+    let people = tag.member_count.map(people_count);
+    let spoken = [
+        tag.tag_name.clone(),
+        people.clone().unwrap_or_default(),
+        open_words(open),
+    ];
+    h_flex()
+        .id("tag-name")
+        .button_named(joined(spoken))
+        .flex_1()
+        .min_w_0()
+        .gap(px(8.))
+        .items_center()
         .child(
             div()
                 .min_w_0()
@@ -103,17 +137,24 @@ fn tag_row(app: &Entity<AppState>, tag: &TeamTag, open: bool, may_change: bool) 
                 .text_size(theme::text_body())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
-                .child(name),
+                .child(tag.tag_name.clone()),
         )
         .child(
             div()
                 .flex_1()
                 .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .children(tag.member_count.map(people_count)),
+                .children(people),
         )
-        .when(may_change, |row| row.child(tag_menu(app, tag)))
-        .on_click(move |_, _, cx| toggled.update(cx, |state, cx| state.toggle_tag(&tag_id, cx)))
+        .on_fold(
+            open,
+            move |cx| tag_is_open(&asked, &asked_id, cx),
+            move |_, _, cx| {
+                // Not the row as well.
+                cx.stop_propagation();
+                toggled.update(cx, |state, cx| state.toggle_tag(&tag_id, cx))
+            },
+        )
 }
 
 fn tag_menu(app: &Entity<AppState>, tag: &TeamTag) -> impl IntoElement + use<> {
@@ -129,6 +170,7 @@ fn tag_menu(app: &Entity<AppState>, tag: &TeamTag) -> impl IntoElement + use<> {
                 .small()
                 .icon(IconName::Ellipsis)
                 .tooltip(tr("sidebar.more_options"))
+                .accessibility_label(counted(&tr("sidebar.more_options"), &tag.tag_name))
                 .dropdown_menu(move |menu, _, _| {
                     let item =
                         |label: &str, image: IconName| PopupMenuItem::new(tr(label)).icon(image);
@@ -190,19 +232,27 @@ fn people_rows(
     may_change: bool,
     cx: &Context<ManageTeamPage>,
 ) -> Vec<AnyElement> {
-    let hint = |key: &str| {
-        div()
-            .pl(px(PERSON_INDENT))
+    let hint = |text: Stateful<Div>| {
+        text.pl(px(PERSON_INDENT))
             .py(px(8.))
             .text_size(theme::text_label())
             .text_color(theme::text_muted())
-            .child(tr(key))
             .into_any_element()
     };
     let people = match team.tag_people.get(&tag.tag_id) {
         Some(TagPeople::Loaded(people)) => people,
-        Some(TagPeople::Failed) => return vec![hint("state.team.members_failed")],
-        Some(TagPeople::Loading) | None => return vec![hint("team_page.loading")],
+        Some(TagPeople::Failed) => {
+            let spoken = counted(&tag.tag_name, tr("state.team.members_failed"));
+            let failed = div().id("tag-people-notice").text_reading(spoken);
+            let failed = failed.aria_live_polite();
+            return vec![hint(failed.child(tr("state.team.members_failed")))];
+        }
+        Some(TagPeople::Loading) | None => {
+            return vec![hint(read_text(
+                "tag-people-notice",
+                tr("team_page.loading"),
+            ))];
+        }
     };
     let members = match &team.members {
         MembersLoad::Loaded(members) => members.as_slice(),
@@ -250,13 +300,15 @@ fn people_rows(
                     AVATAR_SIZE,
                 )))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(theme::text_body())
-                        .text_color(theme::text())
-                        .child(name.clone()),
+                    read_text(
+                        SharedString::from(format!("tag-person-{user_id}")),
+                        name.clone(),
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme::text_body())
+                    .text_color(theme::text()),
                 )
                 .when(may_change, |row| {
                     row.child(remove_from_tag(app, tag, user_id, &name, last).disabled(waiting))

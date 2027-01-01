@@ -137,6 +137,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_personal_account_forwards_through_its_own_host() {
+        let transport = Canned {
+            status: 200,
+            body: json!([{"statusCode": 201, "threadId": "19:b@thread.v2", "messageId": "2"}]),
+            requests: Mutex::new(Vec::new()),
+        };
+        let messages = Messages::for_personal(transport);
+        messages
+            .forward_messages("19:a@thread.v2", "19:b@thread.v2", &ids(&["1"]), "")
+            .await
+            .unwrap();
+        let requests = messages.transport.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].url,
+            "https://teams.live.com/api/chatsvc/consumer/v1/users/ME/conversations/19%3Aa%40thread.v2/messages/forward"
+        );
+        assert_eq!(
+            requests[0].body.as_ref().unwrap()["targetThreadIds"],
+            json!(["19:b@thread.v2"])
+        );
+    }
+
+    #[tokio::test]
     async fn posts_forward_body_to_encoded_source() {
         let messages = canned(
             200,

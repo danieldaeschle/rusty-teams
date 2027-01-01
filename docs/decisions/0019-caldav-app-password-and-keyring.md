@@ -17,6 +17,8 @@ Connect CalDAV with server URL, username, and app password (Basic auth). Credent
 
 RSVP updates the local `PARTSTAT` when the user is an attendee. The UI treats the response as delivered to organizers only when the server advertises scheduling (RFC 6638 schedule-outbox). One write target sends invitations: Outlook when it is among the targets, otherwise CalDAV alone.
 
+An answer to one meeting of a series goes into an overridden component with its `RECURRENCE-ID`, and the series keeps its own answer. An answer to the entire series goes into the series and its overridden components, except those cancelled or already over (RFC 6638 section 3.2.2.1). Where the file does not tell for sure which meeting a date is, such as in an unknown time zone, nothing is written and the app says so.
+
 Digest auth (Baïkal default) is unsupported; the connect error says so. HTTPS must not downgrade to HTTP on redirect. TLS uses the system trust store; there is no «ignore certificate» switch.
 
 ## Consequences

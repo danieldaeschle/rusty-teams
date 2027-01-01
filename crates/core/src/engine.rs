@@ -154,6 +154,8 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// Makes a refresh's check and its cache store one step against a write's own store.
     pub(crate) folder_write_lock: tokio::sync::Mutex<()>,
     pub(crate) channel_layout_lock: tokio::sync::Mutex<()>,
+    /// Each write sends the whole app bar that it read before.
+    pub(crate) app_bar_lock: tokio::sync::Mutex<()>,
     /// The newest expand or collapse of each section, so an older one never stores over it.
     pub(crate) folder_toggles: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     /// Per section, when its last expand or collapse started or finished, on `folder_toggle_seq`.
@@ -172,6 +174,9 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// Channels whose `rcmetadata` list is being read right now: a second read of one waits for
     /// nothing and does not start, so an older answer never lands after a newer one.
     pub(crate) rc_in_flight: Mutex<HashSet<String>>,
+    /// Threads whose read marker is being written (`channel`, a newline, `root`): a second open of
+    /// one does not write it twice.
+    pub(crate) thread_reads: crate::thread_read::ThreadReads,
     /// Group pictures this app just set, by chat id: a chat listing fetched before the change landed
     /// would otherwise put the old picture back.
     pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
@@ -202,6 +207,7 @@ pub struct SyncEngine<R: Remote = Graph> {
     pub(crate) discard_lock: tokio::sync::Mutex<()>,
     pub(crate) chat_apps: Mutex<HashMap<String, Vec<ChatApp>>>,
     pub(crate) user_apps: OnceCell<Vec<ChatApp>>,
+    pub(crate) meeting_catalog: OnceCell<Vec<crate::meeting_apps::OfferedApp>>,
     /// Per chat: when the `@` picker may read its apps again. One lock per chat, so a slow chat holds up only itself.
     pub(crate) chat_apps_due:
         Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<tokio::time::Instant>>>>>,
@@ -257,6 +263,7 @@ impl<R: Remote> SyncEngine<R> {
             settings_writes: UserWrites::default(),
             folder_write_lock: tokio::sync::Mutex::new(()),
             channel_layout_lock: tokio::sync::Mutex::new(()),
+            app_bar_lock: tokio::sync::Mutex::new(()),
             folder_toggles: std::sync::Mutex::default(),
             folder_toggles_touched: std::sync::Mutex::default(),
             folder_toggle_seq: AtomicU64::new(0),
@@ -269,6 +276,7 @@ impl<R: Remote> SyncEngine<R> {
             feed_read: Mutex::new(HashSet::new()),
             rc_read_at: Mutex::new(HashMap::new()),
             rc_in_flight: Mutex::new(HashSet::new()),
+            thread_reads: Default::default(),
             set_privacy: Mutex::new(HashMap::new()),
             set_pictures: Mutex::new(HashMap::new()),
             chat_changes: Mutex::default(),
@@ -289,6 +297,7 @@ impl<R: Remote> SyncEngine<R> {
             discard_lock: tokio::sync::Mutex::new(()),
             chat_apps: Mutex::new(HashMap::new()),
             user_apps: OnceCell::new(),
+            meeting_catalog: OnceCell::new(),
             chat_apps_due: Mutex::new(HashMap::new()),
             link_previews: Mutex::new(HashMap::new()),
             links_backfilled: Mutex::new(HashSet::new()),

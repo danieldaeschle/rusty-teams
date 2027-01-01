@@ -38,6 +38,40 @@ iframe { display: block; width: 100%; height: 100%; border: 0; }
     }
     postToChild({id, uuidAsString, args});
   };
+  const refusalStatus = (reason) => {
+    if (/^(interaction_required|invalid_grant|login_required|consent_required)/.test(reason)) return 'USER_INTERACTION_REQUIRED';
+    if (/^TypeError/.test(reason)) return 'NO_NETWORK';
+    return 'PERSISTENT_ERROR';
+  };
+  const answerNestedToken = async ({id, uuidAsString, requestId, clientId, scope, claims, interactive, account}) => {
+    const respond = (answer) => postToChild({id, uuidAsString,
+      args: [null, JSON.stringify({messageType: 'NestedAppAuthResponse', requestId, ...answer})]});
+    let reason = 'tokenFailed';
+    try {
+      // Microsoft only accepts the address that the app has registered, so it has to come from the frame itself.
+      const nestedApp = {clientId, scopes: scope, claims, redirectUri: 'brk-multihub://' + new URL(childOrigin).host,
+        brokerRedirectUri: location.origin + '/v2/authv2'};
+      const acquire = await makeAcquirer({marginMs: config.marginMs, forceRefresh: Boolean(claims), nestedApp});
+      const {token, refreshError, idToken, expires} = await acquire(childOrigin, scope);
+      if (token && idToken) {
+        const owner = {...account, username: '', name: ''};
+        const payload = idToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+        const bytes = Uint8Array.from(atob(payload), (character) => character.charCodeAt(0));
+        const person = JSON.parse(new TextDecoder().decode(bytes));
+        owner.username = person.preferred_username || '';
+        owner.name = person.name || '';
+        respond({success: true, account: owner, token: {access_token: token, id_token: idToken,
+          expires_in: Math.floor((expires - Date.now()) / 1000), scope, account: owner}});
+        return;
+      }
+      reason = refreshError || reason;
+    } catch (error) {
+      reason = String(error);
+    }
+    const status = refusalStatus(reason);
+    respond({success: false, error: {status, code: status, subError: '', description: reason}});
+    if (interactive && status === 'USER_INTERACTION_REQUIRED') toHost({kind: 'signInNeeded'});
+  };
   window.addEventListener('message', (event) => {
     if (event.source !== frame.contentWindow || event.origin !== childOrigin) return;
     if (event.data && typeof event.data === 'object') toHost({kind: 'sdk', message: event.data});
@@ -46,6 +80,7 @@ iframe { display: block; width: 100%; height: 100%; border: 0; }
     const directive = event.data || {};
     if (directive.kind === 'post') postToChild(directive.message);
     else if (directive.kind === 'authToken') answerAuthToken(directive);
+    else if (directive.kind === 'nestedToken') answerNestedToken(directive);
     else if (directive.kind === 'load') load(directive.url);
   });
   load(config.url);

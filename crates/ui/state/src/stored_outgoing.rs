@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui_kit::{Image, ImageFormat};
 use serde::{Deserialize, Serialize};
 use store::{AttachmentImage, MessageImportance};
-use teams_core::{AnnouncementBanner, Draft, DraftLine, LinkPreview, MentionInput};
+use teams_core::{AnnouncementBanner, Draft, DraftLine, LinkPreview, MentionInput, OutgoingCard};
 
 use crate::outgoing::{InlineImage, Outgoing, OutgoingFile, OutgoingImage, ReplyPreview};
 use crate::remote_image::{RemoteImage, RemoteKind};
@@ -72,6 +72,12 @@ struct Payload {
     banner: Option<String>,
     #[serde(default)]
     share_in_main: bool,
+    #[serde(default)]
+    limit_replies: bool,
+    #[serde(default)]
+    cross_post_channels: Vec<String>,
+    #[serde(default)]
+    cards: Vec<OutgoingCard>,
 }
 
 pub struct StoredOutgoing {
@@ -146,6 +152,9 @@ pub fn encode_payload(outgoing: &Outgoing) -> Option<String> {
         importance: outgoing.importance.stored().map(str::to_owned),
         banner: outgoing.banner.as_ref().map(AnnouncementBanner::content),
         share_in_main: outgoing.share_in_main,
+        limit_replies: outgoing.limit_replies,
+        cross_post_channels: outgoing.cross_post_channels.clone(),
+        cards: outgoing.cards.clone(),
     })
     .ok()
 }
@@ -186,6 +195,9 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         importance,
         banner,
         share_in_main,
+        limit_replies,
+        cross_post_channels,
+        cards,
     } = serde_json::from_str(payload).ok()?;
     let mut inline = images.iter();
     let mut alts = alts.into_iter();
@@ -224,6 +236,9 @@ pub fn decode(payload: &str, images: &[AttachmentImage]) -> Option<Outgoing> {
         importance: MessageImportance::from_stored(importance.as_deref()),
         banner: banner.as_deref().and_then(AnnouncementBanner::parse),
         share_in_main,
+        limit_replies,
+        cross_post_channels,
+        cards,
     })
 }
 
@@ -290,6 +305,9 @@ mod tests {
                 background: teams_core::BannerBackground::Color("rose".to_owned()),
             }),
             share_in_main: false,
+            limit_replies: true,
+            cross_post_channels: vec!["19:other@thread.tacv2".into()],
+            cards: Vec::new(),
         }
     }
 
@@ -309,6 +327,8 @@ mod tests {
         assert_eq!(restored.draft.to_html(), original.draft.to_html());
         assert!(restored.draft.to_html().contains("<b>"));
         assert_eq!(restored.subject, original.subject);
+        assert!(restored.limit_replies);
+        assert_eq!(restored.cross_post_channels, ["19:other@thread.tacv2"]);
         assert_eq!(restored.mentions, original.mentions);
         assert_eq!(restored.replies, original.replies);
         assert_eq!(restored.images, original.images);

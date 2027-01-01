@@ -9,6 +9,10 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{RoleOverride, h_flex, v_flex};
 use gpui_kit::*;
 
+use app_ui_kit::spoken::{
+    SpokenControl as _, announcement, counted, joined, read_heading, read_text,
+};
+
 use super::widgets::{icon, symbol};
 use crate::app_state::AppState;
 use crate::downloads::{
@@ -65,6 +69,15 @@ pub fn downloads_button(
             .children(peek)
             .into_any_element(),
     )
+}
+
+/// Said when a download starts and when the last one ends, wherever the list is.
+pub(super) fn downloads_news(app: &AppState) -> Option<impl IntoElement> {
+    let news = app.download_news()?;
+    Some(announcement(
+        ("downloads-news", news.number),
+        news.words.clone(),
+    ))
 }
 
 /// The list Teams shows for a moment when a download starts. Unlike the popover it is an overlay
@@ -274,12 +287,11 @@ impl DownloadsDialog {
             .border_b(px(1.))
             .border_color(theme::border())
             .child(
-                div()
+                read_heading("downloads-title", tr("downloads.title"))
                     .flex_1()
                     .pl(px(4.))
                     .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr("downloads.title")),
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
                 Button::new("downloads-folder")
@@ -306,20 +318,20 @@ impl DownloadsDialog {
                     .rounded_full()
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::popup_hover()))
-                    .aria_label(tr("common.close"))
+                    .button_named(tr("common.close"))
                     .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
                     .child(symbol("close", 16., theme::text_muted())),
             )
     }
 
     fn row(&self, entry: &DownloadEntry, index: usize, cx: &mut Context<Self>) -> Stateful<Div> {
-        let state = self.state_view(entry, index, cx);
+        let state = self.state_view(entry, cx);
         let failed_reason = match &entry.state {
             DownloadState::Failed(reason) => Some(reason.clone()),
             _ => None,
         };
         h_flex()
-            .id(SharedString::from(row_selector(index)))
+            .id(row_id(&entry.key))
             .debug_selector(move || row_selector(index))
             .flex_none()
             .w_full()
@@ -331,6 +343,8 @@ impl DownloadsDialog {
             .child(icon(IconName::Download, ICON_SIZE, theme::text_muted()))
             .child(
                 v_flex()
+                    .id("downloads-row-text")
+                    .text_reading(self.row_words(entry, cx))
                     .flex_1()
                     .min_w_0()
                     .gap(px(ROW_GAP))
@@ -359,12 +373,22 @@ impl DownloadsDialog {
             .child(state)
     }
 
-    fn state_view(
-        &self,
-        entry: &DownloadEntry,
-        index: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn row_words(&self, entry: &DownloadEntry, cx: &App) -> String {
+        let stopping = self.app.read(cx).folder_archive_stopping(&entry.key);
+        let state = match &entry.state {
+            DownloadState::Saving(_) if stopping => tr("shared_tab.folder_archive_stopping"),
+            DownloadState::Saving(percent) => {
+                counted(&tr("base.download.saving"), percent_label(*percent))
+            }
+            DownloadState::Saved(_) => tr("shared_tab.saved"),
+            DownloadState::Failed(reason) => {
+                tr_with("downloads.failed", &[("reason", reason.as_str())])
+            }
+        };
+        joined([entry.name.clone(), entry.source.clone(), state])
+    }
+
+    fn state_view(&self, entry: &DownloadEntry, cx: &mut Context<Self>) -> AnyElement {
         match &entry.state {
             DownloadState::Saving(percent) => {
                 if self.app.read(cx).folder_archive_stopping(&entry.key) {
@@ -410,7 +434,8 @@ impl DownloadsDialog {
                     .child(progress)
                     .children(can_cancel.then(|| {
                         action_button(
-                            format!("downloads-cancel-archive-{index}"),
+                            "downloads-cancel-archive",
+                            &entry.name,
                             IconName::X,
                             tr("common.cancel"),
                             cx.listener(move |this, _, _, cx| {
@@ -428,13 +453,15 @@ impl DownloadsDialog {
                     .flex_none()
                     .gap(px(4.))
                     .child(action_button(
-                        format!("downloads-open-{index}"),
+                        "downloads-open",
+                        &entry.name,
                         IconName::ExternalLink,
                         tr("common.open"),
                         move |_, _, cx| open_download(&open_path, cx),
                     ))
                     .child(action_button(
-                        format!("downloads-reveal-{index}"),
+                        "downloads-reveal",
+                        &entry.name,
                         IconName::FolderOpen,
                         tr("downloads.show_in_folder"),
                         move |_, _, cx| reveal_download(&reveal_path, cx),
@@ -447,7 +474,8 @@ impl DownloadsDialog {
                 }
                 let key = entry.key.clone();
                 action_button(
-                    format!("downloads-retry-{index}"),
+                    "downloads-retry",
+                    &entry.name,
                     IconName::RefreshCw,
                     tr("common.retry"),
                     cx.listener(move |this, _, _, cx| this.retry(key.clone(), cx)),
@@ -471,7 +499,7 @@ impl DownloadsDialog {
                 .py(px(32.))
                 .text_size(theme::text_label())
                 .text_color(theme::text_muted())
-                .child(tr("downloads.empty"))
+                .child(read_text("downloads-empty", tr("downloads.empty")))
                 .into_any_element();
         }
         v_flex()
@@ -507,13 +535,20 @@ fn reveal_download(path: &Path, cx: &mut App) {
     }
 }
 
+/// Newer downloads move a row down, so it is not known by its place.
+fn row_id(key: &DownloadKey) -> ElementId {
+    SharedString::from(format!("{key:?}")).into()
+}
+
 fn action_button(
-    id: String,
+    id: &'static str,
+    file: &str,
     icon_name: IconName,
     label: String,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    Button::new(SharedString::from(id))
+    Button::new(id)
+        .accessibility_label(counted(&label, file))
         .ghost()
         .compact()
         .flex_none()

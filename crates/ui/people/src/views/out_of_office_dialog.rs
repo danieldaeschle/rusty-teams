@@ -1,4 +1,4 @@
-use app_ui_kit::spoken::{read_news, read_text};
+use app_ui_kit::spoken::{joined, read_news, read_text};
 use chrono::{DateTime, Local, NaiveDate, Timelike, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::Disableable as _;
@@ -425,7 +425,7 @@ impl OutOfOfficeForm {
         .detach();
     }
 
-    fn message_box(input: &Entity<TextareaState>, disabled: bool) -> Div {
+    fn message_box(name: String, input: &Entity<TextareaState>, disabled: bool) -> Div {
         div()
             .w_full()
             .px(px(10.))
@@ -434,6 +434,7 @@ impl OutOfOfficeForm {
             .bg(theme::popup_hover())
             .child(
                 Textarea::new(input)
+                    .aria_label(name)
                     .disabled(disabled)
                     .appearance(false)
                     .bordered(false),
@@ -446,6 +447,14 @@ impl OutOfOfficeForm {
         time: &Entity<TimeFieldState>,
         disabled: bool,
     ) -> Div {
+        let named = |part: &str| joined([label.clone(), tr(part)]);
+        let date = DatePicker::new(date)
+            .accessibility_label(named("calls.meeting.date"))
+            .disabled(disabled)
+            .cleanable(false);
+        let time = TimeField::new(time)
+            .accessibility_label(named("calls.meeting.time"))
+            .disabled(disabled);
         h_flex()
             .w_full()
             .items_center()
@@ -457,16 +466,8 @@ impl OutOfOfficeForm {
                     .text_color(theme::text_muted())
                     .child(label),
             )
-            .child(
-                div()
-                    .w(px(DATE_FIELD_WIDTH))
-                    .child(DatePicker::new(date).disabled(disabled).cleanable(false)),
-            )
-            .child(
-                div()
-                    .w(px(TIME_FIELD_WIDTH))
-                    .child(TimeField::new(time).disabled(disabled)),
-            )
+            .child(div().w(px(DATE_FIELD_WIDTH)).child(date))
+            .child(div().w(px(TIME_FIELD_WIDTH)).child(time))
     }
 }
 
@@ -582,7 +583,11 @@ impl Render for OutOfOfficeForm {
                                         .child(icon(IconName::Info, 14., theme::text_muted())),
                                 ),
                         )
-                        .child(Self::message_box(&self.internal_input, fields_disabled)),
+                        .child(Self::message_box(
+                            tr("out_of_office.message_label"),
+                            &self.internal_input,
+                            fields_disabled,
+                        )),
                 )
                 .child(
                     div()
@@ -629,7 +634,11 @@ impl Render for OutOfOfficeForm {
                                         cx.notify();
                                     })),
                             )
-                            .child(Self::message_box(&self.external_input, fields_disabled)),
+                            .child(Self::message_box(
+                                tr("out_of_office.external_placeholder"),
+                                &self.external_input,
+                                fields_disabled,
+                            )),
                     )
                 })
                 .child(

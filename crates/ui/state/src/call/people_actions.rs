@@ -19,6 +19,7 @@ impl AppState {
             call.meeting_info_open = false;
             self.transcript_panel = None;
             self.breakout_panel = None;
+            self.meeting_apps.open = None;
         }
         cx.emit(AppEvent::Call);
         cx.notify();
@@ -168,11 +169,18 @@ impl AppState {
             .collect()
     }
 
+    /// A 1:1 call becomes a group call through a new group chat, which the app cannot create on a
+    /// personal account.
+    pub fn can_invite_to(&self, model: &super::model::CallModel) -> bool {
+        let needs_group = model.kind == CallKind::Direct && !self.mode.demo;
+        model.can_invite() && !(needs_group && self.personal_session.is_some())
+    }
+
     pub fn open_invite_picker(&mut self, picker: AnyView, cx: &mut Context<Self>) {
         if self
             .call
             .as_ref()
-            .is_some_and(|call| call.model.can_invite())
+            .is_some_and(|call| self.can_invite_to(&call.model))
         {
             self.transfer_picker = Some(picker);
             cx.notify();
@@ -282,6 +290,30 @@ mod tests {
 
     use crate::app_state::{AppState, Mode};
     use crate::call::{ActiveCall, CallModel, TransferCandidate};
+
+    #[gpui_kit::test]
+    fn a_personal_account_invites_nobody_into_a_call_of_two(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let session = crate::app_state::test_engine(store.clone())
+            .remote()
+            .session()
+            .clone();
+        let connected = CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        });
+        let mut two = CallModel::people("Ana", &[("8:live:ana".into(), "Ana".into())]);
+        two.apply(connected.clone());
+        let mut meeting = CallModel::meeting("Standup", true);
+        meeting.apply(connected);
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        app.update(cx, |state, _| {
+            assert!(state.can_invite_to(&two));
+            state.personal_session = Some(session);
+            assert!(!state.can_invite_to(&two));
+            assert!(state.can_invite_to(&meeting));
+        });
+    }
 
     fn app_with_meeting(
         cx: &mut TestAppContext,

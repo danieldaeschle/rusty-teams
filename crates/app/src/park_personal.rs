@@ -1,4 +1,4 @@
-//! The light page of a personal account (Teams Free): like `linux_park`, the hidden tab moves to
+//! The light page of a personal account (Teams Free): like a parked work tab, the hidden one moves to
 //! a static page of its own origin, but here every request runs in that page, so it is in use all
 //! the time. What differs from a work account:
 //!
@@ -19,9 +19,9 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use session::{App, TabControl};
+use session::{App, BoxFuture, OpenedTab, ParkClock, TabControl};
 
-use crate::linux_park::{Attempt, PARK_WAIT, ParkClock, landed_on};
+use crate::park_landing::{Attempt, PARK_WAIT, landed};
 
 const POLL: Duration = Duration::from_secs(15);
 /// The web app renews a token in the last five minutes before it ends.
@@ -306,19 +306,76 @@ impl Unreadable {
     }
 }
 
+/// The page of a personal account, wherever it is loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonalPage {
+    /// Another one after a restart of the browser.
+    pub id: String,
+    pub parked: bool,
+}
+
+pub trait PageHost: Send + Sync {
+    /// A sign-in window is open, or the browser starts or stops.
+    fn in_use(&self) -> bool;
+
+    /// `None` when it cannot be told, `Some(None)` without a page, e.g. while the browser
+    /// restarts or signs in.
+    fn page(&self) -> BoxFuture<'_, Option<Option<PersonalPage>>>;
+
+    /// Unlike `Transport::open` this is no use of the page that keeps it loaded.
+    fn open(&self) -> BoxFuture<'_, session::Result<Option<OpenedTab>>>;
+
+    /// Where to go for the light page.
+    fn way_to_light_page(&self) -> String {
+        App::Personal.park_url(false).to_owned()
+    }
+}
+
+/// A page of no site that goes on to `url` by itself after two seconds. In that time
+/// [`Page::end_old_process`] ends the process of the web app, so `url` gets a new one. A page of
+/// the same site would get the old one again, with some 200 MB that no garbage collection of the
+/// page gives back.
+#[cfg(any(windows, target_os = "macos"))]
+fn in_new_process(url: &str) -> String {
+    format!("data:text/html,<script>setTimeout(()=>location.replace('{url}'),2000)</script>")
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+impl PageHost for webview::WebViewTransport {
+    fn in_use(&self) -> bool {
+        self.login_visible()
+    }
+
+    fn page(&self) -> BoxFuture<'_, Option<Option<PersonalPage>>> {
+        Box::pin(async move {
+            let page = self.loaded_page(App::Personal);
+            Some(page.map(|(load, url)| PersonalPage {
+                id: load.to_string(),
+                parked: App::Personal.is_park_url(&url),
+            }))
+        })
+    }
+
+    fn open(&self) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
+        Box::pin(self.open_unnoticed(App::Personal, false))
+    }
+
+    /// Only where this was measured.
+    fn way_to_light_page(&self) -> String {
+        match cfg!(windows) {
+            true => in_new_process(App::Personal.park_url(false)),
+            false => App::Personal.park_url(false).to_owned(),
+        }
+    }
+}
+
 pub fn spawn(
     clock: Arc<ParkClock>,
-    browser: browser::Browser,
-    endpoint: &str,
+    host: Arc<dyn PageHost>,
     log: app_base::diagnostics::SessionDiagnostics,
 ) {
     let keep_full = std::env::var_os(FULL_PAGE_VARIABLE).is_some_and(|value| value == "1");
-    let page = Page {
-        transport: browser::session_transport(&browser, endpoint),
-        browser,
-        clock,
-        log,
-    };
+    let page = Page { host, clock, log };
     app_base::runtime::handle().spawn(async move {
         let mut watch = Watch::default();
         loop {
@@ -333,8 +390,7 @@ pub fn spawn(
 }
 
 struct Page {
-    transport: Arc<dyn session::Transport>,
-    browser: browser::Browser,
+    host: Arc<dyn PageHost>,
     clock: Arc<ParkClock>,
     log: app_base::diagnostics::SessionDiagnostics,
 }
@@ -344,14 +400,9 @@ impl Page {
         self.log.record(format!("personal page: {line}"));
     }
 
-    /// A sign-in window is open, or the browser starts or stops.
-    fn browser_in_use(&self) -> bool {
-        self.browser.is_busy() || self.browser.is_visible_managed()
-    }
-
     /// For a tab that an earlier run of the app left light. True once the full page can be read.
     async fn leave_light(&self, watch: &mut Watch) -> bool {
-        if self.browser_in_use() {
+        if self.host.in_use() {
             return false;
         }
         let Some(tab) = self.tab().await else {
@@ -377,7 +428,7 @@ impl Page {
     }
 
     async fn poll(&self, watch: &mut Watch) {
-        if self.browser_in_use() {
+        if self.host.in_use() {
             return;
         }
         let Some(tab) = self.tab().await else {
@@ -440,22 +491,20 @@ impl Page {
         }
     }
 
-    /// `None` without a personal tab, e.g. while the browser restarts or signs in.
-    async fn tab(&self) -> Option<browser::Tab> {
-        let tabs = self.browser.tabs().await.ok()?;
-        tabs.into_iter()
-            .find(|tab| tab.app == Some(browser::App::Personal))
+    async fn tab(&self) -> Option<PersonalPage> {
+        self.host.page().await?
     }
 
     /// Whether `tab` is still the one in use. A browser that restarted meanwhile has a new tab,
-    /// which starts up by itself. `Browser::tabs` also refuses a port that another browser took.
-    async fn still_has(&self, tab: &browser::Tab) -> bool {
+    /// which starts up by itself.
+    async fn still_has(&self, tab: &PersonalPage) -> bool {
         self.tab().await.is_some_and(|now| now.id == tab.id)
     }
 
     async fn control(&self) -> Option<TabControl> {
-        let opening = self.transport.open(App::Personal, false);
-        let opened = tokio::time::timeout(CONTROL_WAIT, opening).await.ok()?;
+        let opened = tokio::time::timeout(CONTROL_WAIT, self.host.open())
+            .await
+            .ok()?;
         Some(opened.ok()??.0)
     }
 
@@ -475,7 +524,7 @@ impl Page {
         loop {
             if let Some(claim) = self.clock.try_claim_page() {
                 // A call or a sign-in window that came in meanwhile keeps its page.
-                let free = !self.clock.held() && !self.browser_in_use();
+                let free = !self.clock.held() && !self.host.in_use();
                 return free.then_some(claim);
             }
             if self.clock.held() || Instant::now() >= deadline {
@@ -492,7 +541,7 @@ impl Page {
         navigate_unless_held(&self.clock, answer, stop).await
     }
 
-    async fn lighten(&self, tab: &browser::Tab) -> Attempt {
+    async fn lighten(&self, tab: &PersonalPage) -> Attempt {
         let attempt = self.clock.mark_use();
         let Some(_page) = self.claim().await else {
             return Attempt::Inconclusive;
@@ -503,24 +552,50 @@ impl Page {
         if !self.still_has(tab).await || !self.clock.may_navigate(attempt) {
             return Attempt::Inconclusive;
         }
-        match self.navigate(&control, App::Personal.park_url(false)).await {
+        let way = self.host.way_to_light_page();
+        match self.navigate(&control, &way).await {
             Navigation::Loaded => {}
             Navigation::Failed => return Attempt::Failed,
             Navigation::Held => return Attempt::Inconclusive,
         }
-        let read_tabs = || async { self.browser.tabs().await.ok() };
-        let app = browser::App::Personal;
-        landed_on(app, read_tabs, &self.clock, attempt, PARK_WAIT).await
+        if way != App::Personal.park_url(false) {
+            self.end_old_process(&control).await;
+            self.until_light().await;
+        }
+        let read_page = || async {
+            let page = self.host.page().await?;
+            Some(page.map(|page| page.parked))
+        };
+        landed(read_page, &self.clock, attempt, PARK_WAIT).await
+    }
+
+    /// The service worker of the web app outlives its page by half a minute and keeps the process
+    /// for as long. Stopping it works only once the page is gone. Should that fail, the light page
+    /// runs in the old process, which costs memory and nothing else.
+    async fn end_old_process(&self, control: &TabControl) {
+        for method in ["ServiceWorker.enable", "ServiceWorker.stopAllWorkers"] {
+            let _ = tokio::time::timeout(CONTROL_WAIT, control.call(method, json!({}))).await;
+        }
+    }
+
+    /// Scripts wait meanwhile: the page of no site has neither storage nor sign-in.
+    async fn until_light(&self) {
+        let light = async {
+            while self.tab().await.is_some_and(|tab| !tab.parked) {
+                tokio::time::sleep(SETTLE_STEP).await;
+            }
+        };
+        let _ = tokio::time::timeout(NAVIGATE_WAIT, light).await;
     }
 
     /// Whether the light page was found working. One that does not work gives way to the full
     /// page; a call or a missing network says nothing, and the next poll checks again.
-    async fn check(&self, tab: &browser::Tab, with_calls: bool) -> bool {
+    async fn check(&self, tab: &PersonalPage, with_calls: bool) -> bool {
         let deadline = Instant::now() + CONNECT_WAIT;
         let mut sockets = Sockets::default();
         while Instant::now() < deadline {
             tokio::time::sleep(CHECK_STEP).await;
-            if self.clock.held() || self.browser_in_use() {
+            if self.clock.held() || self.host.in_use() {
                 return false;
             }
             // An answer after the deadline does not count.
@@ -549,8 +624,8 @@ impl Page {
         false
     }
 
-    /// The light page runs in the web app's old process, which keeps some 200 MB of it until the
-    /// next garbage collection. On an idle page that may never come.
+    /// Without a new process the light page runs in the web app's old process, which keeps some
+    /// 200 MB of it until the next garbage collection. On an idle page that may never come.
     async fn release_memory(&self) {
         if let Some(control) = self.control().await {
             let collect = control.call("HeapProfiler.collectGarbage", json!({}));
@@ -558,7 +633,7 @@ impl Page {
         }
     }
 
-    async fn failed(&self, tab: &browser::Tab, reason: &str) {
+    async fn failed(&self, tab: &PersonalPage, reason: &str) {
         match self.full_page(tab, reason).await {
             Return::NotTried => {}
             // Counts as well. The next polls try the full page again.
@@ -577,7 +652,7 @@ impl Page {
 
     /// Loads the web app again, unless a call or a running script needs the page; the next poll
     /// tries again then. The quiet period starts over.
-    async fn full_page(&self, tab: &browser::Tab, reason: &str) -> Return {
+    async fn full_page(&self, tab: &PersonalPage, reason: &str) -> Return {
         let Some(_page) = self.claim().await else {
             return Return::NotTried;
         };
@@ -834,5 +909,76 @@ mod tests {
         for name in ["__chatsvcPersonalTrouter", "__callingTrouter"] {
             assert!(SOCKETS_EXPRESSION.contains(name));
         }
+    }
+
+    /// A tab that reaches the light page two seconds after the navigation, as on Windows. Somebody
+    /// asks for the page at the same moment.
+    struct ForwardingHost {
+        clock: Arc<ParkClock>,
+        sent: Arc<std::sync::Mutex<Vec<String>>>,
+        left: Arc<std::sync::Mutex<Option<tokio::time::Instant>>>,
+    }
+
+    impl PageHost for ForwardingHost {
+        fn in_use(&self) -> bool {
+            false
+        }
+
+        fn page(&self) -> BoxFuture<'_, Option<Option<PersonalPage>>> {
+            let left = *self.left.lock().unwrap();
+            let parked = left.is_some_and(|left| left.elapsed() >= Duration::from_secs(2));
+            let id = "1".to_owned();
+            Box::pin(async move { Some(Some(PersonalPage { id, parked })) })
+        }
+
+        fn open(&self) -> BoxFuture<'_, session::Result<Option<OpenedTab>>> {
+            let mut tab = session::TabChannel::new(false);
+            let (clock, sent, left) = (self.clock.clone(), self.sent.clone(), self.left.clone());
+            Box::pin(async move {
+                tokio::spawn(async move {
+                    while let Some(call) = tab.commands.recv().await {
+                        if call.method == "Page.navigate" {
+                            *left.lock().unwrap() = Some(tokio::time::Instant::now());
+                            clock.touch();
+                        }
+                        let left = *left.lock().unwrap();
+                        if left.is_some_and(|left| left.elapsed() < Duration::from_secs(2)) {
+                            sent.lock().unwrap().push(call.method.to_string());
+                        }
+                        call.respond(Ok(json!({})));
+                    }
+                });
+                Ok(Some((tab.control, tab.events)))
+            })
+        }
+
+        fn way_to_light_page(&self) -> String {
+            "data:text/html,".to_owned()
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_old_process_ends_and_scripts_wait_until_the_light_page_is_there() {
+        let clock = ParkClock::new();
+        let (sent, left) = (Arc::default(), Arc::default());
+        let host = ForwardingHost {
+            clock: clock.clone(),
+            sent: Arc::clone(&sent),
+            left,
+        };
+        let page = Page {
+            host: Arc::new(host),
+            clock,
+            log: app_base::diagnostics::SessionDiagnostics::default(),
+        };
+        let tab = page.tab().await.unwrap();
+        page.lighten(&tab).await;
+        assert!(page.tab().await.unwrap().parked);
+        let before_the_light_page = [
+            "Page.navigate",
+            "ServiceWorker.enable",
+            "ServiceWorker.stopAllWorkers",
+        ];
+        assert_eq!(*sent.lock().unwrap(), before_the_light_page);
     }
 }

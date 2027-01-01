@@ -18,6 +18,10 @@ impl OccurrenceSlot {
         }
     }
 
+    pub fn instant(self) -> DateTime<Utc> {
+        self.instant
+    }
+
     pub(super) fn is_targeted_by(self, exception: Self) -> bool {
         if let (Some((zone, at)), Some((exception_zone, local))) =
             (self.wall_time, exception.wall_time)
@@ -62,6 +66,8 @@ pub struct ParsedEvent {
 pub struct ParsedAttendee {
     pub cn: Option<String>,
     pub mailto: String,
+    /// The EMAIL parameter, for a value that is no mail address (RFC 7986 6.2).
+    pub email: Option<String>,
     pub partstat: Option<String>,
     pub role: Option<String>,
 }
@@ -88,7 +94,7 @@ pub fn parse_calendar(ics: &str) -> Vec<ParsedEvent> {
     events
 }
 
-fn unfold(ics: &str) -> String {
+pub(super) fn unfold(ics: &str) -> String {
     let mut out = String::with_capacity(ics.len());
     let mut chars = ics.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -108,7 +114,7 @@ fn unfold(ics: &str) -> String {
     out
 }
 
-fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
+pub(super) fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
     let mut uid = String::new();
     let mut summary = String::new();
     let mut description = None;
@@ -261,7 +267,19 @@ fn parse_vevent(lines: &[String]) -> Option<ParsedEvent> {
     })
 }
 
-fn split_property(line: &str) -> (String, Vec<(String, String)>, String) {
+pub(super) fn split_property(line: &str) -> (String, Vec<(String, String)>, String) {
+    let (segments, value) = property_segments(line);
+    let mut segments = segments.into_iter();
+    let name = segments.next().unwrap_or("").to_owned();
+    let params = segments
+        .filter_map(|part| part.split_once('='))
+        .map(|(key, value)| (key.to_ascii_uppercase(), value.trim_matches('"').to_owned()))
+        .collect();
+    (name, params, value.to_owned())
+}
+
+/// The name and the parameters of a property as they are written, and its value.
+pub(super) fn property_segments(line: &str) -> (Vec<&str>, &str) {
     // A quoted parameter value may hold `:` and `;` (`SENT-BY="mailto:a@b"`, `CN="Doe; Jane"`).
     // RFC 5545 3.1 lets a quoted value start only right after `=` or `,` and end only before
     // `;`, `:` or `,`, so any other `"` (`CN=O"Brien`) is a plain character.
@@ -269,7 +287,6 @@ fn split_property(line: &str) -> (String, Vec<(String, String)>, String) {
     let mut in_quotes = false;
     let mut segments = Vec::new();
     let mut segment_start = 0;
-    let mut left_end = None;
     for (index, &byte) in bytes.iter().enumerate() {
         match byte {
             b'"' if !in_quotes => {
@@ -283,45 +300,28 @@ fn split_property(line: &str) -> (String, Vec<(String, String)>, String) {
                 segment_start = index + 1;
             }
             b':' if !in_quotes => {
-                left_end = Some(index);
-                break;
+                segments.push(&line[segment_start..index]);
+                return (segments, &line[index + 1..]);
             }
             _ => {}
         }
     }
-    let Some(left_end) = left_end else {
-        // A quote that never closes is broken input: split as if it held no delimiters.
-        return split_unquoted(line);
-    };
-    segments.push(&line[segment_start..left_end]);
-    let mut segments = segments.into_iter();
-    let name = segments.next().unwrap_or("").to_owned();
-    let params = segments
-        .filter_map(|part| part.split_once('='))
-        .map(|(key, value)| (key.to_ascii_uppercase(), value.trim_matches('"').to_owned()))
-        .collect();
-    (name, params, line[left_end + 1..].to_owned())
-}
-
-fn split_unquoted(line: &str) -> (String, Vec<(String, String)>, String) {
+    // A quote that never closes is broken input: split as if it held no delimiters.
     let (left, value) = line.split_once(':').unwrap_or((line, ""));
-    let mut parts = left.split(';');
-    let name = parts.next().unwrap_or("").to_owned();
-    let params = parts
-        .filter_map(|part| part.split_once('='))
-        .map(|(key, value)| (key.to_ascii_uppercase(), value.trim_matches('"').to_owned()))
-        .collect();
-    (name, params, value.to_owned())
+    (left.split(';').collect(), value)
 }
 
-fn param<'a>(params: &'a [(String, String)], key: &str) -> Option<&'a str> {
+pub(super) fn param<'a>(params: &'a [(String, String)], key: &str) -> Option<&'a str> {
     params
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(key))
         .map(|(_, v)| v.as_str())
 }
 
-fn parse_date_value(params: &[(String, String)], value: &str) -> Option<(DateTime<Utc>, bool)> {
+pub(super) fn parse_date_value(
+    params: &[(String, String)],
+    value: &str,
+) -> Option<(DateTime<Utc>, bool)> {
     let value_param = param(params, "VALUE").unwrap_or("");
     let tzid = param(params, "TZID");
     if value_param.eq_ignore_ascii_case("DATE") || (value.len() == 8 && !value.contains('T')) {
@@ -471,7 +471,7 @@ fn parse_cal_address(params: &[(String, String)], value: &str) -> (String, Optio
     (cn.unwrap_or_else(|| mailto.clone()), Some(mailto))
 }
 
-fn parse_attendee(params: &[(String, String)], value: &str) -> ParsedAttendee {
+pub(super) fn parse_attendee(params: &[(String, String)], value: &str) -> ParsedAttendee {
     let mailto = value
         .trim()
         .trim_start_matches("mailto:")
@@ -480,6 +480,7 @@ fn parse_attendee(params: &[(String, String)], value: &str) -> ParsedAttendee {
     ParsedAttendee {
         cn: param(params, "CN").map(str::to_owned),
         mailto,
+        email: param(params, "EMAIL").map(str::to_owned),
         partstat: param(params, "PARTSTAT").map(str::to_owned),
         role: param(params, "ROLE").map(str::to_owned),
     }

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use calling::CameraDevice;
 use calling::call::VideoReport;
 use calling::timeline::TimelineEntry;
-use calling::together::{TOGETHER_BOT_MRI, TogetherNews};
+use calling::together::{Seat, Seats, TOGETHER_BOT_MRI, TOGETHER_PANORAMA, TogetherNews};
 use calling::video_frame::surface_from_i420;
 use calling::video_pattern::{PatternKind, pattern_frame};
 use calling::{
@@ -75,6 +75,19 @@ const DEMO_CAPTIONS: [(usize, &str); 4] = [
 ];
 const GUEST_PHASE: u32 = 37;
 const SELF_PHASE: u32 = 211;
+
+fn demo_green_room(phase: &str) -> serde_json::Value {
+    serde_json::json!({
+        "meetingCapability": {
+            "stagingRoomEnabled": true,
+            "meetingLiveState": {"phase": phase, "seqNum": 1},
+        },
+        "participants": {DEMO_OWN_MRI: {"endpoints": {"demo": {
+            "meetingGroupDetails": {"groups": {"greenGroup": [{"id": "green"}]}},
+        }}}},
+    })
+}
+
 fn demo_language_groups() -> serde_json::Value {
     let groups: Vec<_> = ["de", "fr", "pt-br"]
         .map(|label| serde_json::json!({"id": format!("demo-{label}"), "label": label}))
@@ -115,6 +128,7 @@ pub enum DemoScene {
     Consent,
     Timer,
     Interpretation,
+    GreenRoom,
     Hold,
     Held,
     Consult,
@@ -145,6 +159,7 @@ impl DemoScene {
             "consent" => DemoScene::Consent,
             "timer" => DemoScene::Timer,
             "interpretation" => DemoScene::Interpretation,
+            "green-room" => DemoScene::GreenRoom,
             "hold" => DemoScene::Hold,
             "held" => DemoScene::Held,
             "consult" => DemoScene::Consult,
@@ -406,6 +421,7 @@ fn roster_of(people: &[Person], cameras: usize) -> Vec<RosterEntry> {
         .map(|(index, (mri, name))| RosterEntry {
             mri: mri.clone(),
             display_name: name.clone(),
+            renamed: None,
             muted: index % 3 == 1,
             on_hold: false,
             in_lobby: false,
@@ -413,10 +429,12 @@ fn roster_of(people: &[Person], cameras: usize) -> Vec<RosterEntry> {
             sharing: false,
             hand: None,
             spotlight: None,
+            manages_rooms: None,
             role: Some(demo_role(index)),
             limits: demo_limits(index),
             organizer: false,
             together_for_all: None,
+            has_panorama: false,
         })
         .collect()
 }
@@ -538,6 +556,43 @@ fn publish_together_picture(control: &CallControl, tick: u32) {
     if let Some(surface) = surface_from_i420(frame, key.max_width(), false) {
         control.video.publish_surface(key, surface);
     }
+    let (width, height) = (1280u32, 192u32);
+    let bgra = (0..height)
+        .flat_map(|y| (0..width).map(move |x| [90 + (x / 16) as u8, 70 + (y / 4) as u8, 60, 255]))
+        .flatten()
+        .collect();
+    let wide = VideoPicture {
+        width,
+        height,
+        bgra,
+    };
+    (control.video).publish(VideoKey::Person(TOGETHER_PANORAMA.to_owned()), wide);
+}
+
+/// The people in two rows, the later ones in front.
+fn demo_seats(people: &[Person]) -> Seats {
+    let row = |left: f32, top: f32, width: f32, height: f32, step: f32| {
+        move |(index, mri): (usize, String)| Seat {
+            mri,
+            left: left + step * index as f32,
+            top,
+            width,
+            height,
+        }
+    };
+    let everyone = std::iter::once(DEMO_OWN_MRI.to_owned())
+        .chain(people.iter().map(|(mri, _)| mri.clone()))
+        .take(8)
+        .collect::<Vec<_>>();
+    let (back, front) = everyone.split_at(everyone.len() / 2);
+    let scene = (back.iter().cloned().enumerate())
+        .map(row(0.1, 0.1, 0.24, 0.42, 0.2))
+        .chain((front.iter().cloned().enumerate()).map(row(0.02, 0.5, 0.26, 0.46, 0.23)))
+        .collect();
+    let panorama = (everyone.iter().cloned().enumerate())
+        .map(row(0.01, 0.1, 0.12, 0.88, 0.123))
+        .collect();
+    Seats { scene, panorama }
 }
 
 fn publish_demo_video(
@@ -627,6 +682,7 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
         | DemoScene::Removed
         | DemoScene::Dropped
         | DemoScene::Interpretation
+        | DemoScene::GreenRoom
         | DemoScene::Plain => {}
     }
 }
@@ -681,6 +737,8 @@ fn scene_tick(control: &CallControl, scene: DemoScene, ticks: u32, people: &[Per
                 subject: "Whiteboard".to_owned(),
                 url: Some(DEMO_BOARD_URL.to_owned()),
                 whiteboard: true,
+                app_id: None,
+                pass_through: None,
             })))
         }
         DemoScene::Document if ticks == WHITEBOARD_AT_TICKS => {
@@ -690,6 +748,8 @@ fn scene_tick(control: &CallControl, scene: DemoScene, ticks: u32, people: &[Per
                 subject: "Q3 Roadmap.pptx".to_owned(),
                 url: Some(DEMO_DOCUMENT_URL.to_owned()),
                 whiteboard: false,
+                app_id: None,
+                pass_through: None,
             })))
         }
         _ => {}
@@ -722,10 +782,18 @@ async fn speak_until_hangup(
     let mut output = DeviceChoice::SystemDefault;
     let mut ticks = 0u32;
     let mut share_sound = false;
-    let mut capability = MeetingCapability::default();
+    let mut capability = MeetingCapability {
+        renaming: true,
+        ..MeetingCapability::default()
+    };
     if scene == DemoScene::Recording {
         capability.sensitivity_label = Some(DEMO_SENSITIVITY_LABEL);
-        control.send(CallUpdate::Capability(capability));
+    }
+    control.send(CallUpdate::Capability(capability));
+    let mut green_room = calling::GreenRoom::default();
+    if scene == DemoScene::GreenRoom {
+        green_room.apply(&demo_green_room("staging"), DEMO_OWN_MRI, "demo");
+        control.send(CallUpdate::GreenRoom(green_room.clone()));
     }
     let mut interpretation = calling::Interpretation::default();
     if scene == DemoScene::Interpretation {
@@ -865,6 +933,18 @@ async fn speak_until_hangup(
                     roster.iter_mut().filter(|entry| entry.mri == mri).for_each(|entry| entry.muted = true);
                     control.send(CallUpdate::Roster(roster.clone()));
                 }
+                Some(CallCommand::RenameSelf(name)) => {
+                    let renamed = Some(name).filter(|name| !name.is_empty());
+                    match roster.iter_mut().find(|entry| entry.mri == DEMO_OWN_MRI) {
+                        Some(own) => own.renamed = renamed,
+                        None => roster.push(RosterEntry { mri: DEMO_OWN_MRI.to_owned(), renamed, ..RosterEntry::default() }),
+                    }
+                    control.send(CallUpdate::Roster(roster.clone()));
+                }
+                Some(CallCommand::StartMeeting) => {
+                    green_room.apply(&demo_green_room("live"), DEMO_OWN_MRI, "demo");
+                    control.send(CallUpdate::GreenRoom(green_room.clone()));
+                }
                 Some(CallCommand::MuteAll) => {
                     roster.iter_mut().filter(|entry| entry.mri != DEMO_OWN_MRI).for_each(|entry| entry.muted = true);
                     control.send(CallUpdate::Roster(roster.clone()));
@@ -897,14 +977,33 @@ async fn speak_until_hangup(
                     for callee in callees {
                         roster.push(RosterEntry { mri: callee.mri, display_name: callee.display_name, role: Some(MeetingRole::Attendee), ..RosterEntry::default() });
                     }
+                    let bot = roster.iter_mut().find(|entry| entry.mri == TOGETHER_BOT_MRI);
+                    let seats = bot.map(|bot| {
+                        bot.has_panorama = true;
+                        demo_seats(&people)
+                    });
                     control.send(CallUpdate::Roster(roster.clone()));
+                    if let Some(seats) = seats {
+                        control.send(CallUpdate::TogetherSeats(seats));
+                    }
                 }
                 Some(CallCommand::Merge { callee, .. }) => {
                     roster.push(RosterEntry { mri: callee.mri, display_name: callee.display_name, ..RosterEntry::default() });
                     control.send(CallUpdate::Roster(roster.clone()));
                     control.send(CallUpdate::MergeResult { succeeded: true });
                 }
+                Some(CallCommand::ManageBreakoutRooms) => {
+                    demo_controller(&mut roster, DEMO_OWN_MRI);
+                    control.send(CallUpdate::Roster(roster.clone()));
+                }
                 Some(CallCommand::BreakoutRooms(request)) => {
+                    // The first manager you choose takes over at once.
+                    if let RoomsRequest::SaveSettings(settings) = &request
+                        && let Some(manager) = settings.managers().first()
+                    {
+                        demo_controller(&mut roster, &manager.mri);
+                        control.send(CallUpdate::Roster(roster.clone()));
+                    }
                     demo_rooms(&mut breakout_rooms, request);
                     control.send(CallUpdate::BreakoutRooms(Ok(breakout_rooms.clone())));
                 }
@@ -947,7 +1046,7 @@ async fn speak_until_hangup(
                     people.iter().for_each(|(mri, _)| control.video.forget(&VideoKey::Person(mri.clone())));
                     control.send(CallUpdate::IncomingVideo(enabled));
                 }
-                Some(CallCommand::SetCameraEffects(_) | CallCommand::SetVideoQuality(_) | CallCommand::SetVideoWants(_) | CallCommand::SetShareMotion(_) | CallCommand::SetShareStandout(_)) => {}
+                Some(CallCommand::SetCameraEffects(_) | CallCommand::SetVideoQuality(_) | CallCommand::SetVideoWants(_) | CallCommand::SetShareMotion(_) | CallCommand::SetPresenterMode(_)) => {}
                 Some(CallCommand::StartRecording { kind, language, .. }) => {
                     control.send(CallUpdate::SpokenLanguage(language));
                     recording_on = kind != RecordingKind::TranscriptOnly;
@@ -992,6 +1091,26 @@ async fn speak_until_hangup(
                     return;
                 }
                 Some(CallCommand::OpenWhiteboard { .. }) => control.send(CallUpdate::WhiteboardUrl(DEMO_BOARD_URL.to_owned())),
+                Some(CallCommand::ShareBoard { .. }) => control.send(CallUpdate::OwnBoard(Some(ContentShare {
+                    session_id: "own-board".into(),
+                    presenter: None,
+                    subject: String::new(),
+                    url: Some(DEMO_BOARD_URL.to_owned()),
+                    whiteboard: true,
+                    app_id: None,
+                    pass_through: None,
+                }))),
+                Some(CallCommand::ShareApp(app)) => control.send(CallUpdate::OwnBoard(Some(ContentShare {
+                    session_id: "own-app".into(),
+                    presenter: None,
+                    subject: app.name,
+                    url: Some(app.url),
+                    whiteboard: false,
+                    app_id: Some(app.app_id),
+                    pass_through: None,
+                }))),
+                Some(CallCommand::StopBoard) => control.send(CallUpdate::OwnBoard(None)),
+                Some(CallCommand::BoardAddress(_)) => {}
                 Some(CallCommand::ListenTo(group)) => {
                     interpretation.choose(group);
                     control.send(CallUpdate::Interpretation(interpretation.clone()));
@@ -1041,6 +1160,18 @@ fn demo_state(id: &str, rank: u64) -> PublishedState {
     PublishedState {
         state_id: id.to_owned(),
         rank,
+    }
+}
+
+fn demo_controller(roster: &mut Vec<RosterEntry>, mri: &str) {
+    if !roster.iter().any(|entry| entry.mri == mri) {
+        roster.push(RosterEntry {
+            mri: mri.to_owned(),
+            ..RosterEntry::default()
+        });
+    }
+    for entry in roster {
+        entry.manages_rooms = (entry.mri == mri).then(|| demo_state("demo-rooms", 1));
     }
 }
 
@@ -1103,6 +1234,7 @@ pub fn demo_options() -> MeetingOptions {
         option("WhoCanAccessTranscriptAndRecording", serde_json::json!("Default")),
         option("YammerQNAEnabled", serde_json::json!(false)),
         option("AttendanceReportEnabled", serde_json::json!(true)),
+        option("StagingRoomEnabled", serde_json::json!(false)),
         option("IsGroupCopilotEnabled", serde_json::json!(false)),
         serde_json::json!({
             "name": "CoOrganizers",
@@ -1213,7 +1345,9 @@ fn set_demo_hand(roster: &mut Vec<RosterEntry>, mri: &str, raised: bool) {
         if let Some(entry) = roster.iter_mut().find(|entry| entry.mri == mri) {
             entry.hand = None;
         }
-        roster.retain(|entry| entry.mri != DEMO_OWN_MRI || entry.hand.is_some());
+        roster.retain(|entry| {
+            entry.mri != DEMO_OWN_MRI || entry.hand.is_some() || entry.renamed.is_some()
+        });
         return;
     }
     match roster.iter_mut().find(|entry| entry.mri == mri) {

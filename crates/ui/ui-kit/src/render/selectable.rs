@@ -16,7 +16,7 @@ use super::hooks::{open_link, open_profile_link};
 use super::link_menu::LinkContextMenu;
 use super::link_tooltip::LinkTooltip;
 use super::rich_copy::RichText;
-use super::spoken_links::{LinkControls, SpokenLink};
+use super::spoken_links::{LinkControls, SpokenLink, TextLinks};
 use crate::copy_guard::{is_blocked, views_of};
 
 /// No-break space: it stays on the last word's line (GPUI wraps it as glue), and Google Sans Flex has it,
@@ -94,7 +94,7 @@ pub struct SelectableRichText {
     styled_text: StyledText,
     styles: Vec<(Range<usize>, HighlightStyle)>,
     links: Vec<(Range<usize>, String)>,
-    spoken_links: Vec<SpokenLink>,
+    spoken_links: TextLinks,
     pills: Vec<Pill>,
     inline_images: Vec<(Range<usize>, Resource)>,
     emoji_glyphs: Vec<Range<usize>>,
@@ -114,7 +114,7 @@ impl SelectableRichText {
             styles: highlights,
             text,
             links: Vec::new(),
-            spoken_links: Vec::new(),
+            spoken_links: TextLinks::default(),
             pills: Vec::new(),
             inline_images: Vec::new(),
             emoji_glyphs: Vec::new(),
@@ -141,7 +141,7 @@ impl SelectableRichText {
     }
 
     pub(super) fn spoken_links(mut self, links: Vec<SpokenLink>) -> Self {
-        self.spoken_links = links;
+        self.spoken_links = TextLinks::of(links);
         self
     }
 

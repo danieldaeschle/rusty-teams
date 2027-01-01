@@ -3,11 +3,14 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::i18n::{tr, tr_with};
+use app_ui_kit::key_stops::with_key_stops;
 use gpui_kit::*;
 use mcp::{MessageAction, ReactionProposal};
 use teams_core::{AnnouncementBanner, FileCard, ImageRef, LinkPreview};
 
+use super::channel_lock::WriteLock;
 use super::forward_select::SelectionSnapshot;
+use super::message_cursor::MessageMarks;
 use super::{ConversationView, HoverSlot, PENDING_KEY_PREFIX};
 use crate::agent_api::agent_label;
 use crate::agents::AgentRun;
@@ -25,6 +28,7 @@ use crate::views::attachments::{FileActions, ImageActions};
 use crate::views::call_card::CallActions;
 use crate::views::call_notice::{RecapActions, RecapShare};
 use crate::views::composer::Composer;
+use crate::views::email_post::offers_original;
 use crate::views::jump_highlight::JumpHighlight;
 use crate::views::message_appear::Appear;
 use crate::views::message_context_menu::message_context_menu;
@@ -63,6 +67,7 @@ pub(super) struct RenderEnv {
     pub reaction_proposals: Rc<RefCell<HashMap<String, ReactionProposal>>>,
     pub forward_selection: Option<SelectionSnapshot>,
     pub right_press: RightPress,
+    pub keys: MessageMarks,
     pub appearing: HashMap<String, Appear>,
 }
 
@@ -358,11 +363,11 @@ impl RenderEnv {
         let open_context = actionable.then(|| {
             let (view, key) = (view.clone(), message.key.clone());
             let open = Rc::new(
-                move |position: Point<Pixels>, window: &Window, cx: &mut App| {
+                move |position: Point<Pixels>, window: &mut Window, cx: &mut App| {
                     let selection =
                         gpui_kit::base::TextSelection::selected_text_at(position, window, cx);
                     view.update(cx, |this, cx| {
-                        this.open_context_menu(&key, position, selection, cx)
+                        this.open_context_menu(&key, position, selection, window, cx)
                     })
                     .ok();
                 },
@@ -394,6 +399,9 @@ impl RenderEnv {
                             .ok();
                     }));
                 }
+                if this.answer_lock(message, cx).is_some() {
+                    menu.reply = None;
+                }
                 let (closing, outside) = (view.clone(), view.clone());
                 Some((menu, open, closing, outside))
             })
@@ -402,14 +410,14 @@ impl RenderEnv {
                 message_context_menu(
                     menu,
                     &open,
-                    Rc::new(move |cx| {
+                    Rc::new(move |window, cx| {
                         closing
-                            .update(cx, |this, cx| this.close_context_menu(false, cx))
+                            .update(cx, |this, cx| this.close_context_menu(false, window, cx))
                             .ok();
                     }),
-                    Rc::new(move |cx| {
+                    Rc::new(move |window, cx| {
                         outside
-                            .update(cx, |this, cx| this.close_context_menu(true, cx))
+                            .update(cx, |this, cx| this.close_context_menu(true, window, cx))
                             .ok();
                     }),
                     window,
@@ -448,6 +456,20 @@ impl RenderEnv {
                     )
                 }
             });
+        let original = (message.email.as_ref())
+            .filter(|_| is_real && offers_original(message))
+            .and_then(|email| email.original(message.subject.as_deref()));
+        let email = original.zip(view.upgrade()).map(|(original, entity)| {
+            let state = self.app.read(cx);
+            entity.read(cx).file_actions(
+                &state.downloads,
+                &message.key,
+                &[original],
+                view.clone(),
+                None,
+                cx,
+            )
+        });
         let open_image = (is_real
             && !message.deleted
             && (!message.images.is_empty() || !message.adaptive_cards.is_empty()))
@@ -500,28 +522,25 @@ impl RenderEnv {
             .as_ref()
             .map(|snapshot| self.row_select(snapshot, message));
         let selecting = select.is_some();
-        let voice = (!message.deleted)
-            .then_some(&message.voice_notes)
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .map(|(index, note)| {
-                let id = format!("voice-{}-{index}", message.key);
-                voice_note_card(&self.app, note, &id, !selecting, cx)
-            })
-            .collect();
         let locked = self.reply_lock(cx).is_some();
         let mut menu = menu;
         if let Some(menu) = menu.as_mut().filter(|_| locked) {
             menu.reply = None;
         }
+        let open_context = open_context.filter(|_| !selecting);
+        let open_menu = open_context.as_ref().map(|menu| menu.open.clone());
+        let keys = self.keys.of(message, open_menu);
+        let voice = with_key_stops(keys.is_inside(), || {
+            self.voice_cards(message, !selecting, cx)
+        });
         RowActions {
             under_author: None,
+            keys,
             select,
             bot,
             delivery,
             reply: reply.filter(|_| !selecting && !locked),
-            open_context: open_context.filter(|_| !selecting),
+            open_context,
             right_press: self.right_press.clone(),
             context_menu: context_menu.filter(|_| !selecting),
             hovered: hovered.filter(|_| !selecting),
@@ -531,6 +550,7 @@ impl RenderEnv {
             reaction_controls,
             add_reaction: add_reaction.filter(|_| !selecting),
             files: files.filter(|_| !selecting),
+            email: email.filter(|_| !selecting),
             open_image: open_image.filter(|_| !selecting),
             voice,
             highlight: self
@@ -566,6 +586,19 @@ impl RenderEnv {
             status_icons: self.app.read(cx).status_icons,
             appear: self.appearing.get(&message.key).cloned(),
         }
+    }
+
+    fn voice_cards(&self, message: &MessageRow, can_play: bool, cx: &App) -> Vec<AnyElement> {
+        if message.deleted {
+            return Vec::new();
+        }
+        let notes = message.voice_notes.iter().enumerate();
+        notes
+            .map(|(index, note)| {
+                let id = format!("voice-{}-{index}", message.key);
+                voice_note_card(&self.app, note, &id, can_play, cx)
+            })
+            .collect()
     }
 
     fn row_select(&self, snapshot: &SelectionSnapshot, message: &MessageRow) -> RowSelect {
@@ -773,7 +806,10 @@ impl RenderEnv {
             .as_ref()
             .filter(|(open_root, _)| *open_root == root_key)
             .map(|(_, composer)| self.inline_reply_editor(composer));
-        let reply_lock = self.reply_lock(cx);
+        let post_lock = (self.view.upgrade())
+            .and_then(|view| view.read(cx).post_lock(&post.root, cx))
+            .map(WriteLock::text);
+        let reply_lock = self.reply_lock(cx).or(post_lock);
         let mut root = self.message_actions(&post.root, window, cx);
         root.new_post = post.is_new;
         let mut replies: Vec<RowActions> = post
@@ -785,6 +821,14 @@ impl RenderEnv {
             for actions in std::iter::once(&mut root).chain(replies.iter_mut()) {
                 if actions.reply.is_some() {
                     actions.reply = Some(self.reply_in_thread(root_key.clone(), window));
+                }
+            }
+        }
+        if reply_lock.is_some() {
+            for actions in std::iter::once(&mut root).chain(replies.iter_mut()) {
+                actions.reply = None;
+                if let Some(menu) = actions.menu.as_mut() {
+                    menu.reply = None;
                 }
             }
         }

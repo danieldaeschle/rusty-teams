@@ -8,8 +8,8 @@ use crate::client::{Client, Extent};
 use crate::event::EventVerb;
 use crate::failure::Failure;
 use crate::meeting::{
-    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, MeetingVerb, ParticipantVerb,
-    RecordingVerb, ShareVerb, TranscriptVerb,
+    AttendanceVerb, AvailabilityVerb, CalendarVerb, CallVerb, DeviceVerb, MeetingVerb,
+    ParticipantVerb, RecordingVerb, ShareVerb, TranscriptVerb,
 };
 use crate::output::{Format, Printer, fields, moment, text_of};
 use crate::write::{self, Review};
@@ -157,6 +157,11 @@ pub enum Noun {
     Participant {
         #[command(subcommand)]
         verb: ParticipantVerb,
+    },
+    /// Microphones, speakers and cameras on this computer.
+    Device {
+        #[command(subcommand)]
+        verb: DeviceVerb,
     },
     /// Recordings of a meeting.
     Recording {
@@ -703,6 +708,23 @@ pub enum MessageVerb {
         message: String,
         #[command(flatten)]
         review: Review,
+    },
+    /// Brings back a message of yours that you deleted here in the last 24 hours.
+    ///
+    /// The others see it again, so you confirm it in the app.
+    Restore {
+        conversation: String,
+        message: String,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Shows a message in another language. Only you see the translation.
+    Translate {
+        conversation: String,
+        message: String,
+        /// Such as fr or pt-BR. Without it the one from Settings.
+        #[arg(long, value_name = "CODE")]
+        language: Option<String>,
     },
     /// Searches what the app has stored. Every word can be the start of a word.
     Search {
@@ -1412,6 +1434,24 @@ pub async fn message(verb: MessageVerb, printer: &mut Printer) -> Result<(), Fai
             let asked = json!({"conversation": conversation, "message": message});
             write::run(&client, ["message", "delete"], &asked, &review, printer).await
         }
+        MessageVerb::Restore {
+            conversation,
+            message,
+            review,
+        } => {
+            let asked = json!({"conversation": conversation, "message": message});
+            write::run(&client, ["message", "restore"], &asked, &review, printer).await
+        }
+        MessageVerb::Translate {
+            conversation,
+            message,
+            language,
+        } => {
+            let asked =
+                json!({"conversation": conversation, "message": message, "language": language});
+            let item = client.ask("message", "translate", &asked).await?;
+            printer.single(&item, fields)
+        }
         MessageVerb::Search {
             query,
             conversation,
@@ -1619,11 +1659,21 @@ mod tests {
             "teams message forward 19:x 1 --to 19:y --comment see"
         ));
         assert!(!parses("teams message forward 19:x 1"));
+        assert!(parses("teams message restore 19:x 1 --no-wait"));
+        assert!(!parses("teams message restore 19:x"));
+        assert!(parses("teams message translate 19:x 1 --language fr"));
+        assert!(!parses("teams message translate 19:x 1 --no-wait"));
         assert!(parses("teams recording list 19:meeting_x --limit 3"));
+        assert!(parses("teams recording get 19:meeting_x 1 --to ./"));
+        assert!(!parses("teams recording get 19:meeting_x 1"));
+        assert!(parses("teams recording delete 19:meeting_x 1 --no-wait"));
+        assert!(!parses("teams recording delete 19:meeting_x"));
         assert!(parses("teams attendance get 19:meeting_x"));
         assert!(parses("teams call list --missed"));
         assert!(parses("teams call set --mic off"));
-        assert!(!parses("teams call set --mic on"));
+        assert!(parses("teams call set --mic on --hand off --no-wait"));
+        assert!(parses("teams call set --hold on --timeout 1m"));
+        assert!(!parses("teams call set --hold off --mic on"));
         assert!(!parses("teams call set"));
         assert!(parses("teams call leave"));
         assert!(parses("teams call start 19:x --video --timeout 1m"));
@@ -1757,5 +1807,18 @@ mod tests {
         assert!(parses("teams participant admit 8:orgid:g"));
         assert!(parses("teams participant deny 8:orgid:g"));
         assert!(!parses("teams participant deny"));
+    }
+
+    #[test]
+    fn parses_call_transfer_react_and_device_commands() {
+        let parses = |line: &str| Arguments::try_parse_from(line.split(' ')).is_ok();
+        assert!(parses("teams call transfer 8:orgid:a"));
+        assert!(parses("teams call transfer 8:orgid:a --no-wait"));
+        assert!(!parses("teams call transfer"));
+        assert!(parses("teams call react like"));
+        assert!(parses("teams call react like --no-wait"));
+        assert!(!parses("teams call react"));
+        assert!(parses("teams device list"));
+        assert!(!parses("teams device"));
     }
 }

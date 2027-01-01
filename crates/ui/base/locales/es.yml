@@ -308,6 +308,7 @@ settings:
       detail: Las semanas, los meses y los selectores de fecha del calendario empiezan este día
       auto: "Automático (%{day})"
   chats:
+    suggested_replies_detail: "Mostrar respuestas sugeridas en el chat"
     customize_view: "Personalizar vista"
     viewing_chats_channels: "Visualización de chats y canales"
     viewing_chats_channels_detail: "Elige cómo se muestran los chats, equipos y canales en la barra lateral."
@@ -344,6 +345,15 @@ rail:
   calendar: Calendario
   calls: Llamadas
   agents: Agentes
+  more_apps: "Más aplicaciones"
+  search_apps: "Buscar aplicaciones"
+  no_apps: "No se ha encontrado ningún resultado"
+  pin_app: "Anclar"
+  unpin_app: "Desanclar"
+  get_more_apps: "Obtener más aplicaciones"
+  recent_apps: "Reciente"
+  optimized_for_meetings: "Optimizado para reuniones"
+  app_not_added: "Se produjo un error y no pudimos agregar %{app}."
   other_orgs: "Actividad en otras cuentas y organizaciones"
   unread_chats: "Mensajes de chat no leídos"
   unread_channels: "Equipos y canales"
@@ -487,6 +497,8 @@ calls:
     response_failed: No se ha podido enviar tu respuesta
     delete_failed: No se ha podido eliminar la reunión
     delete_read_only: Las reuniones no se pueden eliminar en el modo de solo lectura.
+    may_not_share: "No tiene permiso para compartir contenido en esta reunión."
+    app_address_refused: "La dirección URL de la aplicación no es válida o no está aprobada. Compruebe el vínculo e inténtelo de nuevo."
     no_meeting_chat: El chat de esta reunión no está disponible
     invite_failed: No se ha podido añadir a esa persona
     no_peer: Esta llamada no se puede ampliar
@@ -527,6 +539,7 @@ calls:
     transferring: "Transfiriendo a %{detail}..."
     whiteboards_meetings_only: Las pizarras pertenecen a las reuniones
     whiteboard_open_failed: No se ha podido abrir la pizarra
+    app_share_failed: "No se pudo compartir el contenido de la aplicación"
     reaction_failed: No se ha podido enviar la reacción
     recording_not_started: La grabación no ha empezado
     recording_start_failed: No se ha podido iniciar la grabación
@@ -543,6 +556,7 @@ calls:
     deny_failed: No se ha podido denegar a esa persona
     remove_participant_failed: No se ha podido quitar a esa persona
     mute_participant_failed: No se ha podido silenciar a esa persona
+    rename_failed: "No se pudo actualizar el nombre para mostrar"
     mute_all_failed: No se ha podido silenciar a todo el mundo
     meeting_lock_failed: No se ha podido cambiar el bloqueo de la reunión
     change_role_failed: No se ha podido cambiar ese rol
@@ -560,6 +574,12 @@ calls:
     speed_dial_empty: "Agregue personas a la marcación rápida para obtener acceso rápido."
     speed_dial_add: "Agregar a marcación rápida"
     pick_one: Elige una persona a la que llamar
+  presenter_mode:
+    title: "Modo de moderador"
+    content_only: "Solo contenido"
+    standout: "Fondo de contenido compartido"
+    side_by_side: "Lado a lado"
+    reporter: "Reportero"
   chrome:
     video_call: Videollamada
     audio_call: Llamada de audio
@@ -591,7 +611,6 @@ calls:
     lobby_waiting: Esperando en la sala de espera...
     include_computer_sound: "Incluir sonido del equipo"
     optimize_motion: "Optimizar para la reproducción de vídeo"
-    show_me_over_content: Mostrarme sobre mi contenido
     camera_on_first: Enciende primero la cámara
     noise_suppression: Supresión de ruido
     music_mode: Modo música
@@ -615,6 +634,8 @@ calls:
     on_hold: En espera
     you_on_hold: Estás en espera
     open_in_browser: Abrir en el navegador
+    shares_app: "Compartirá contenido de %{app}"
+    start_sharing: "Comenzar a compartir"
     recording_notice: Esta reunión se está grabando
     recording_accept_hint: El micrófono y la cámara siguen apagados hasta que aceptes.
     transfer: Transferir
@@ -654,8 +675,10 @@ calls:
     new_title: Nueva reunión
     title_label: Título
     title_placeholder: "Agregar un título"
+    err_caldav_series: "No se cambió nada: las fechas de esta serie no se pueden leer aquí de forma fiable. Usa otra aplicación de calendario para esta reunión."
     people: Personas
     date: Fecha
+    time: Hora
     start: Inicio
     end: Fin
     details: Detalles
@@ -924,6 +947,10 @@ auth:
     back_to_org: "Volver a %{name}"
     personal_account_unsupported: "Has iniciado sesión con una cuenta personal de Microsoft. La aplicación está buscando su sesión de Teams Free. También puedes iniciar sesión con una cuenta profesional o educativa."
     live_unavailable: Actualizaciones en directo no disponibles
+    browser_lost: "Error al conectar con %{name}"
+    next_try_seconds: "Nuevo intento en %{count} s"
+    next_try_minutes: "Nuevo intento en %{count} min"
+    trying_again: "Reintentando"
     last_synced: "Última sincronización %{time}"
     sign_in_page: "Página de inicio de sesión: %{host}"
 shell:
@@ -1224,8 +1251,11 @@ proposal:
   composer_busy: Termina o borra el borrador actual antes de editar este.
   needs_review: "ahora necesita tu revisión"
 conversation:
+  suggested_replies: "Respuestas sugeridas"
+  suggested_file: "Compartir un archivo"
   notice:
     message_too_large: "El mensaje es demasiado grande para enviarlo."
+    schedule_announcement: "Todavía no se puede programar un anuncio"
 chat_pop_out:
   close_again: "El archivo, el mensaje de voz, la edición o la respuesta de esta ventana aún no se ha enviado. Ciérrala de nuevo para descartarlo."
   new_window: "Abrir en una ventana nueva"
@@ -1238,6 +1268,8 @@ members:
   remove_agent_detail: "La aplicación del agente se elimina de este chat."
   view_in_call: "Ver participantes"
 errors:
+  session:
+    browser_stuck: "error al conectar con el navegador de la sesión"
   core:
     no_agent_entitlement: "este agente no tiene ninguna aplicación en el chat que eliminar"
 
@@ -1264,6 +1296,42 @@ team_dialog:
   archive_check: "Hacer que el sitio de SharePoint sea de solo lectura para los miembros del equipo"
   delete_title: "Eliminar el equipo \"%{team}\""
   delete_check: "Soy consciente de que todo se eliminará"
+channel_page:
+  back: "Atrás"
+  open_in_browser: "Abrir en el navegador ↗"
+  loading: "Cargando configuración del canal..."
+  load_failed: "No se pudo cargar la configuración del canal."
+  save_failed: "No se pudo guardar la configuración del canal."
+  read_only: "Solo los propietarios del equipo y los moderadores del canal pueden cambiar esta configuración."
+  moderation: "Establecer preferencias de moderación del canal"
+  who_can_post: "¿Quién puede iniciar una publicación nueva?"
+  post_all: "Todos pueden iniciar una publicación nueva"
+  general_channel: "Canal general:"
+  general_anyone_post: "Cualquier persona puede publicar mensajes"
+  general_anyone_with_warning: "Cualquier persona puede publicar; se muestra una alerta indicando que, al publicar, se enviarán notificaciones a todos los usuarios (recomendado para equipos grandes)"
+  general_owners_post: "Solo los propietarios pueden publicar mensajes"
+  post_everyone: "Todos"
+  post_no_guests: "Todos excepto los invitados pueden iniciar una publicación nueva"
+  post_moderators: "Solo moderadores"
+  allow_replies: "Permitir a los miembros responder a los mensajes del canal"
+  allow_pin_posts: "Permitir a los miembros anclar los mensajes del canal"
+  moderators: "¿Quiénes son los moderadores?"
+  moderators_title: "Agregar o quitar moderadores"
+  manage_moderators: "Administrar"
+  moderators_search: "Escriba el nombre de una persona"
+  moderators_no_match: "No se han encontrado coincidencias."
+  moderators_not_audited: "No se ha auditado la capacidad del moderador"
+  remove_moderator: "Quitar a %{name}"
+  moderators_team_owners: "Propietarios de equipo"
+  moderators_channel_owners: "Propietarios de canal"
+  moderators_owner_count: "%{count} usuarios"
+  error_adding_moderators: "Se produjo un error al agregar moderadores."
+  error_removing_moderators: "Se produjo un error al quitar moderadores."
+  error_adding_or_removing_moderators: "Se produjo un error al agregar o quitar moderadores."
+  moderators_loading: "Cargando moderadores..."
+  allow_bots: "Permitir a los bots enviar mensajes del canal"
+  allow_connectors: "Permitir a los conectores enviar mensajes del canal"
+
 team_page:
   tags: "Etiquetas"
   create_tag: "Crear etiqueta"
@@ -1357,6 +1425,11 @@ team_page:
   stickers: "Permitir adhesivos y memes"
   memes: "Permitir cargar memes"
 state:
+  call:
+    day_one: "1 día"
+    day_other: "%{count} días"
+    duration_hours: "%{n} h"
+    duration_minutes: "%{n} min"
   tags:
     name_taken: "El equipo ya tiene una etiqueta con este nombre."
     not_allowed: "No puedes cambiar las etiquetas de este equipo."
@@ -1378,17 +1451,21 @@ workflows_dialog:
 chat_tabs:
   add: "Agregar una pestaña"
   add_website: "Agregar sitio web"
+  apps_failed: "No se han podido cargar las aplicaciones"
   invalid_link: "Esa dirección URL no es válida."
   link: "Agregar vínculo del sitio web"
   name: "Nombre de la pestaña"
   name_taken: "Ya tienes una pestaña con ese nombre. Prueba con otro."
+  page_failed: "Se produjo algún error al cargar el cuadro de diálogo de configuración de pestaña, vuelva a intentarlo más tarde."
   opens_in_browser: "Este sitio se agregará como una pestaña y se abrirá en una ventana del explorador."
   remove: "Quitar"
   remove_body: "La pestaña %{name} se eliminará de forma permanente."
   remove_question: "¿Quiere quitar esta pestaña?"
   remove_yes: "Sí, quitar pestaña"
   rename: "Cambiar nombre"
+  save_failed: "No pudimos guardar la pestaña. Inténtelo de nuevo"
   title: "Agregar título de sitio web (opcional)"
+  website: "Sitio web"
 contacts:
   title: "Contactos"
   all: "Todos los contactos"
@@ -1436,6 +1513,17 @@ contacts:
 search_page:
   did_you_mean: "¿Quiso decir %{suggestion}?"
 composer:
+  schedule:
+    suggestion: "¿Desea enviar un mensaje cuando su horario laboral comience el %{day} a las %{time}?"
+  apps:
+    title: "Aplicaciones"
+    back: "Atrás"
+    more: "Ver más"
+    no_results: "No se encontraron resultados"
+    search: "Buscar aplicaciones"
+    search_in_app: "Buscar"
+    sign_in: "Iniciar sesión"
+    sign_in_needed: "Tendrás que iniciar sesión para usar %{app}"
   clip:
     camera: "Cámara"
     windows: "Ventanas"
@@ -1456,3 +1544,250 @@ composer:
     not_added: "No se agregó el clip de vídeo: %{detail}"
     pick: "Elija qué grabar en la ventana del sistema."
     silent: "El micrófono no dio sonido, por lo que el clip no tiene audio."
+all_teams:
+  title: "Sus equipos y canales"
+  search: "Buscar equipos"
+  all: "Todo"
+  owned: "Equipos de su propiedad"
+  channels_hidden: "Teams con canales ocultos"
+  channels_shown: "Teams con canales mostrados"
+  archived: "Equipos archivados"
+  more_filters: "Más filtros"
+  sort: "Ordenar: %{sort}"
+  a_to_z: "A-Z"
+  z_to_a: "Z-A"
+  team_type: "Tipo de equipo:"
+  membership_type: "Tipo de suscripción"
+  visibility_type: "Tipo de visibilidad"
+  displaying: "Mostrando %{count} equipos"
+  no_results: "No se ha encontrado ningún resultado."
+  private: "Privado"
+  public: "Público"
+  people: "%{count} personas"
+  channels: "%{count} canales"
+  owner: "Propietario"
+  member: "Miembro"
+  guest: "Invitado"
+  archived_team: "Archivados"
+  all_channels_hidden: "Todos los canales están ocultos"
+  invites: "Invitaciones pendientes"
+  analytics: "Análisis"
+  needs_action: "Requiere acción"
+  owner_approval: "Pendiente de la aprobación del propietario"
+  no_invites: "Cuando alguien invite a su equipo a un canal compartido, la invitación aparecerá aquí."
+  invites_failed: "No se pudieron obtener sus invitaciones pendientes."
+  sent_by: "Enviada por"
+  expires_in: "Caduca en"
+  add_to_team: "Agregar al equipo"
+  external: "(externo)"
+  validating: "Validando..."
+  request_denied: "Solicitud denegada"
+  remove_invite: "Quitar invitación"
+  you_declined: "Rechazó la invitación"
+  invite_failed: "No se guardó su respuesta a la invitación. Inténtelo más tarde."
+  last_7_days: "Últimos 7 días"
+  last_30_days: "Últimos 30 días"
+  last_90_days: "Últimos 90 días"
+  people_column: "Personas"
+  active_users: "Usuarios activos"
+  active_guests: "Invitados activos"
+  posts: "Publicaciones"
+  replies: "Respuestas"
+  whole_organization: "Toda la organización"
+  activity_failed: "No se pudieron cargar los análisis. Inténtelo más tarde."
+  no_own_team: "No es propietario de ningún equipo con el que se pueda compartir este canal."
+email_post:
+  to: "Para: %{names}"
+  to_one_more: "Para: %{names} y 1 más"
+  to_more: "Para: %{names} y %{count} personas más"
+  view_original: "Ver el correo electrónico original"
+channel_email:
+  copy_link_and_email: "Copiar vínculo y correo electrónico"
+  get: "Obtener dirección de correo electrónico"
+  remove: "Quitar dirección de correo electrónico"
+  advanced: "Configuración avanzada"
+  anyone: "Cualquier persona puede enviar correos a esta dirección"
+  team_members: "Solo los miembros de este equipo"
+  channel_members: "Solo los miembros de este canal"
+  domains: "Solo correo electrónico enviado desde estos dominios:"
+  domains_example: "por ejemplo, microsoft.com, gmail.com"
+  bad_domain: "Inserte un dominio válido."
+  too_many_domains: "Puede introducir hasta %{count} dominios."
+  remove_title: "¿Está seguro de que desea quitar la dirección de correo electrónico de este canal?"
+  removed: "Dirección de correo electrónico del canal quitada"
+  copied: "Dirección de correo electrónico del canal copiada en el Portapapeles"
+  not_ready: "Todavía estamos configurando su equipo."
+  try_later: "Vuelva a intentarlo más tarde."
+  forbidden: "Lo sentimos, pero no tiene acceso."
+  forbidden_help: "Póngase en contacto con su administrador o TI para obtener acceso al correo electrónico del canal."
+  ask_educator_title: "Es necesario configurar el correo electrónico del canal"
+  ask_educator: "Este canal aún no tiene una dirección de correo electrónico. Póngase en contacto con su formador para configurarlo."
+  failed: "No se pudo obtener la dirección de correo electrónico de este canal."
+  offline: "Asegúrese de que tiene conexión a Internet y vuelva a intentar obtener la dirección de correo electrónico del canal."
+channel_archive:
+  archive: "Archivar canal"
+  restore: "Restaurar canal"
+  title: "¿Archivar el canal de %{channel} ?"
+  text: "Esto inmovilizará todas las conversaciones del canal. Puedes restaurar el canal en cualquier momento."
+  archived: "Canal archivado correctamente"
+  restored: "El canal se restauró correctamente"
+  archive_failed: "No pudimos archivar el canal porque se produjo un error. Vuelve a intentarlo más tarde."
+  restore_failed: "Un error impidió restaurar el canal. Inténtelo de nuevo más tarde"
+channel_share:
+  menu: "Compartir canal"
+  people: "Con personas"
+  team: "Con equipo"
+  own_team: "Con un equipo de su propiedad"
+  title: "Compartir el canal %{channel}"
+  share: "Compartir"
+  added: "%{name} se ha agregado al canal."
+  several_added: "Agregado a este canal"
+  not_added: "No se pudo agregar %{failed} de %{total} miembros al canal %{channel}."
+  invite_title: "Comparta el canal de %{channel}. Para empezar, envíe una invitación al propietario del equipo."
+  owner_hint: "Esta persona aceptará la invitación en nombre de su equipo."
+  invite: "Enviar invitación"
+  invited: "Invitaciones enviadas"
+  failed: "No pudimos enviar la invitación. Intente enviarla de nuevo más tarde."
+  other_org: "No se puede compartir este canal con personas de esta organización. Intente ponerse en contacto con su administrador."
+  external_policy: "Debido a la directiva de administración, no puede agregar personas externas al canal."
+  too_many_invites: "%{name} no puede recibir invitaciones nuevas."
+  guest: "No se permiten usuarios autenticados externamente ni usuarios invitados en canales compartidos."
+  pick_team: "Elija un equipo para conceder acceso al canal %{channel}"
+  search_team: "Buscar un equipo"
+  no_results: "No se ha encontrado ningún resultado."
+  team_refused: "El canal no se puede compartir con este equipo"
+  team_added: "Todos los miembros del equipo %{team} ahora tienen acceso al canal."
+  all_shared: "El canal %{channel} ya está compartido con todos los equipos de su propiedad."
+custom_emoji:
+  add: "Agregar emoji"
+  add_own: "Agregar el propio emoji"
+  add_help: "Agregue sus propios emoji para que todos los miembros de su organización los puedan usar."
+  info: "Los emojis que agregue estarán disponibles para todos los miembros de la organización. Su identidad está vinculada a su emoji y es visible para todos los usuarios."
+  name: "Nombre"
+  name_hint: "Escribe un nombre para el emoji"
+  preview: "Vista previa"
+  taken: "Ya existe un emoji con ese nombre. Prueba con otro nombre."
+  bad_name: "Los nombres deben estar en minúscula y no pueden contener caracteres especiales ni espacios."
+  failed: "Ha habido un problema. Vuelva a intentarlo."
+  full: "Su organización ha alcanzado el límite de emojis (%{count})."
+  added: "Se ha agregado %{name}"
+  sample: "Excelente elección en el nuevo emoji."
+  sample_reply: "¡Gracias! He pensado que te gustaría."
+  delete: "Eliminar emoji para la organización."
+  delete_button: "Eliminar"
+  delete_check: "¿Estás seguro de que quieres eliminarlo?"
+  deleted: "%{name} se ha eliminado para su organización."
+  delete_failed: "No se puede eliminar. Vuelva a intentarlo."
+  created_by: "Creado por %{person} el %{date}"
+message_menu:
+  immersive_reader: Lector inmersivo
+cross_post:
+  title: "Publicar en otros canales"
+  description: "Seleccione los canales en los que desea publicar este mensaje. Las respuestas a la publicación original no se incluirán."
+  this_channel: "Publicar en este canal"
+  several_channels: "Publicar en varios canales"
+  select: "Seleccionar canales de publicación cruzada"
+  channels: "Canales de publicación cruzada"
+  search: "Escriba un nombre de equipo o de canal"
+  no_match: "No se encontraron coincidencias"
+  select_all: "Seleccionar todos los resultados"
+  source: "%{channel} (origen)"
+  limit_reached: "Ha alcanzado el máximo de %{count} canales seleccionados."
+  limit: "Puede seleccionar un máximo de %{count} canales."
+  update: "Actualizar"
+  not_scheduled: "La programación de mensajes no está disponible para mensajes publicados cruzadamente."
+  posted: "Publicado en varios canales."
+  posted_in: "Publicado en"
+  failed_in: "No se ha podido publicar en"
+  hidden_one: "1 canal oculto"
+  hidden: "%{count} canales ocultos"
+  selected_one: "1 canal seleccionado"
+  selected: "%{count} canales seleccionados"
+  failed_one: "No se pudo publicar en el canal 1."
+  failed: "No se pudo publicar en %{count} canales."
+  retry_one: "Reintentar publicación en 1 canal"
+  retry: "Reintentar publicación en %{count} canales"
+  cancel_one: "Cancelar publicación en 1 canal"
+  cancel: "Cancelar publicación en %{count} canales"
+  edit_failed_one: "No se pudo editar en el canal 1."
+  edit_failed: "No se pudo editar en %{count} canales."
+  delete_failed_one: "No se pudo eliminar del canal 1."
+  delete_failed: "No se pudo eliminar de %{count} canales."
+  delete_all_one: "Eliminarlo de 1 canal"
+  delete_all: "Eliminarlo de todos los %{count} canales"
+  delete_title: "¿Desea eliminar este mensaje?"
+  retry_change_one: "Reintentar para 1 canal"
+  retry_change: "Reintentar para %{count} canales"
+  cancel_change_one: "Cancelar para 1 canal"
+  cancel_change: "Cancelar para %{count} canales"
+  delete_everywhere: "Eliminar de todos los canales"
+contact_tags:
+  favorites: "Favoritos"
+  favorite: "Favorito"
+  add_favorite: "Agregar a favoritos"
+  remove_favorite: "Quitar de favoritos"
+  favorite_added: "Se ha agregado a Favoritos."
+  favorite_removed: "Se ha quitado de Favoritos."
+  favorite_add_failed: "No se pudo agregar a Favoritos."
+  favorite_remove_failed: "No se pudo quitar de Favoritos."
+  no_favorites: "Los contactos que marque como favoritos se mostrarán aquí"
+  go_to_all: "Ir a Todos los contactos"
+  categories: "Categorías"
+  categorize: "Clasificar"
+  no_categories: "Cuando cree categorías, aparecerán aquí."
+  empty_category: "No ha agregado esta categoría a ningún contacto"
+  about: "Las categorías personalizadas le ayudan a organizar los contactos. Solo son visibles para usted."
+  create_or_find: "Crear o buscar una categoría"
+  create_new: "Crear nueva categoría"
+  type_name: "Indique un nombre de categoría"
+  create: "Crear %{name}"
+  none_found: "No se ha encontrado ninguna categoría"
+  clear_one: "Borrar categoría"
+  clear_all: "Borrar categorías"
+  category_added: "Se ha agregado a la categoría."
+  category_add_failed: "No se pudo agregar a la categoría."
+  category_removed: "Se ha quitado de la categoría."
+  category_remove_failed: "No se pudo quitar de la categoría."
+  block: "Bloquear"
+  unblock: "Desbloquear"
+  blocked: "Bloqueado"
+  person_blocked: "Contacto bloqueado."
+  block_failed: "No se pudo bloquear el contacto."
+  person_unblocked: "Contacto desbloqueado."
+  unblock_failed: "No se pudo desbloquear el contacto."
+  color_default: "Predeterminado"
+  color_red: "Rojo"
+  color_red_dark: "Rojo oscuro"
+  color_orange: "Naranja"
+  color_orange_dark: "Naranja oscuro"
+  color_peach: "Melocotón"
+  color_green_light: "Verde claro"
+  color_green_dark: "Verde oscuro"
+  color_teal_light: "Verde azulado claro"
+  color_teal_dark: "Verde azulado oscuro"
+  color_blue_sky: "Azul cielo"
+  color_blue_dark: "Azul oscuro"
+  color_purple_light: "Púrpura claro"
+  color_purple_dark: "Púrpura oscuro"
+  color_pink: "Rosa"
+  color_magenta_dark: "Magenta oscuro"
+  color_yellow_light: "Amarillo claro"
+  color_yellow_dark: "Amarillo oscuro"
+  color_olive: "Oliva"
+  color_olive_dark: "Oliva oscuro"
+  color_steel_light: "Acero claro"
+  color_steel_grey: "Gris acero"
+  color_grey_light: "Gris claro"
+  color_grey_dark: "Gris oscuro"
+  color_black: "Negro"
+  color_brown_medium: "Marrón medio"
+chat_apps:
+  not_removed: "No pudimos quitar la aplicación. Vuelva a intentarlo."
+  remove_body: "Esto quitará %{name} solo de %{place}. No afectará a ningún otro lugar en el que pueda estar usando la aplicación en Teams."
+  remove_question: "¿Quitar %{name}?"
+  title: "Administrar aplicaciones"
+  uninstall: "Desinstalar"
+  view_details: "Ver detalles"
+meet:
+  join_with_id: "Unirse con un id. de reunión"
+  title: "Reunirse"

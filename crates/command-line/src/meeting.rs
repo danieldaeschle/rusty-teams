@@ -1,13 +1,15 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use chrono::{DateTime, Local, NaiveTime, Utc};
 use clap::{Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 use crate::arguments::{Extents, Off, Switch, asked, list, word};
-use crate::client::Client;
+use crate::client::{Client, Extent};
 use crate::failure::Failure;
 use crate::output::{Printer, fields, moment, text_of};
+use crate::save;
 use crate::time;
 use crate::write::{self, Review};
 
@@ -180,14 +182,65 @@ pub enum CallVerb {
         #[command(flatten)]
         review: Review,
     },
-    /// Turns the microphone or the camera off. On is only possible in the app.
+    /// Changes what you do in the call. You confirm in the app what the others notice.
     #[command(group = clap::ArgGroup::new("part").required(true).multiple(true))]
     Set {
-        #[arg(long, value_name = "off", group = "part")]
-        mic: Option<Off>,
-        #[arg(long, value_name = "off", group = "part")]
-        camera: Option<Off>,
+        #[arg(
+            long,
+            value_name = "on|off",
+            hide_possible_values = true,
+            group = "part"
+        )]
+        mic: Option<Switch>,
+        #[arg(
+            long,
+            value_name = "on|off",
+            hide_possible_values = true,
+            group = "part"
+        )]
+        camera: Option<Switch>,
+        /// Raises or lowers your hand.
+        #[arg(
+            long,
+            value_name = "on|off",
+            hide_possible_values = true,
+            group = "part"
+        )]
+        hand: Option<Switch>,
+        /// Live captions, for you only.
+        #[arg(
+            long,
+            value_name = "on|off",
+            hide_possible_values = true,
+            group = "part"
+        )]
+        captions: Option<Switch>,
+        /// Holds a call of two or goes on with it.
+        #[arg(long, value_name = "on|off", hide_possible_values = true, group = "part",
+              conflicts_with_all = ["mic", "camera", "hand", "captions"])]
+        hold: Option<Switch>,
+        #[command(flatten)]
+        review: Review,
     },
+    /// Transfers the active call to another person. You confirm it in the app.
+    Transfer {
+        person: String,
+        #[command(flatten)]
+        review: Review,
+    },
+    /// Sends a reaction in the active call. You confirm it in the app.
+    React {
+        /// like, heart, applause, laugh or surprised, or the emoji of it.
+        emoji: String,
+        #[command(flatten)]
+        review: Review,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DeviceVerb {
+    /// Microphones, speakers and cameras on this computer.
+    List,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -283,6 +336,23 @@ pub enum RecordingVerb {
         conversation: String,
         #[command(flatten)]
         extents: Extents,
+    },
+    /// Saves the video of one.
+    Get {
+        conversation: String,
+        /// The id from `recording list`.
+        recording: String,
+        /// A file, a folder (ends with /) or - for the output. Nothing is overwritten.
+        #[arg(long, value_name = "PATH")]
+        to: String,
+    },
+    /// Deletes one of a meeting you organized, for everybody. You confirm it in the app.
+    Delete {
+        conversation: String,
+        /// The id from `recording list`.
+        recording: String,
+        #[command(flatten)]
+        review: Review,
     },
 }
 
@@ -520,13 +590,61 @@ pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> 
             let asked = json!({"conversation": conversation, "video": video});
             return write::run(&client, ["call", "start"], &asked, &review, printer).await;
         }
-        CallVerb::Set { mic, camera } => {
-            let off = |part: Option<Off>| part.map(|Off::Off| false);
-            ("set", json!({"mic": off(mic), "camera": off(camera)}))
+        CallVerb::Set {
+            mic,
+            camera,
+            hand,
+            captions,
+            hold,
+            review,
+        } => {
+            let on = |part: Option<Switch>| part.map(|part| part == Switch::On);
+            let asked = json!({
+                "mic": on(mic),
+                "camera": on(camera),
+                "hand": on(hand),
+                "captions": on(captions),
+                "hold": on(hold),
+            });
+            return write::run(&client, ["call", "set"], &asked, &review, printer).await;
+        }
+        CallVerb::Transfer { person, review } => {
+            let asked = json!({"person": person});
+            return write::run(&client, ["call", "transfer"], &asked, &review, printer).await;
+        }
+        CallVerb::React { emoji, review } => {
+            let asked = json!({"emoji": emoji});
+            return write::run(&client, ["call", "react"], &asked, &review, printer).await;
         }
     };
     let call = client.ask("call", verb, &request).await?;
     printer.single(&call, fields)
+}
+
+pub async fn device(verb: DeviceVerb, printer: &mut Printer) -> Result<(), Failure> {
+    let client = Client::new()?;
+    match verb {
+        DeviceVerb::List => {
+            let mut answer = client.ask("device", "list", &json!({})).await?;
+            let Value::Array(items) = answer["items"].take() else {
+                return Err(Failure::internal("the app answered without a list"));
+            };
+            printer.items(items, |item| {
+                let selected = if item["selected"] == true {
+                    " (selected)"
+                } else {
+                    ""
+                };
+                format!(
+                    "{}  {}  {}{selected}",
+                    text_of(item, "id"),
+                    text_of(item, "kind"),
+                    text_of(item, "name"),
+                )
+            })?;
+            printer.end(None)
+        }
+    }
 }
 
 pub async fn share(verb: ShareVerb, printer: &mut Printer) -> Result<(), Failure> {
@@ -681,11 +799,56 @@ async fn calls(
 }
 
 pub async fn recording(verb: RecordingVerb, printer: &mut Printer) -> Result<(), Failure> {
-    let RecordingVerb::List {
-        conversation,
-        extents,
-    } = verb;
     let client = Client::new()?;
+    let (conversation, extents) = match verb {
+        RecordingVerb::List {
+            conversation,
+            extents,
+        } => (conversation, extents),
+        RecordingVerb::Get {
+            conversation,
+            recording,
+            to,
+        } => {
+            // A recording loads for minutes, so a target that is taken is said first.
+            let named = asked([("conversation", json!(conversation))]);
+            let mut name = None;
+            client
+                .list("recording", "list", named, &Extent::default(), |items| {
+                    let found = items.iter().find(|item| item["id"] == json!(recording));
+                    name = name
+                        .take()
+                        .or_else(|| found?["name"].as_str().map(str::to_owned));
+                    Ok(())
+                })
+                .await?;
+            if let Some(name) = name {
+                save::prepare(&to, &name)?;
+            }
+            let asked = json!({"conversation": conversation, "recording": recording});
+            let saved = client.ask("recording", "get", &asked).await?;
+            let part = |field: &str| saved[field].as_str().unwrap_or_default();
+            return match save::take(Path::new(part("path")), &to, part("name"))? {
+                Some(path) => {
+                    let item = json!({
+                        "id": saved["id"],
+                        "path": path.to_string_lossy(),
+                        "size": saved["size"],
+                    });
+                    printer.single(&item, |item| text_of(item, "path"))
+                }
+                None => Ok(()),
+            };
+        }
+        RecordingVerb::Delete {
+            conversation,
+            recording,
+            review,
+        } => {
+            let asked = json!({"conversation": conversation, "recording": recording});
+            return write::run(&client, ["recording", "delete"], &asked, &review, printer).await;
+        }
+    };
     let asked = asked([("conversation", json!(conversation))]);
     list(
         &client,

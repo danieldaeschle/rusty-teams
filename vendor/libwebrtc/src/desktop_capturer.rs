@@ -239,6 +239,12 @@ impl DesktopFrame {
         self.sys_handle.top()
     }
 
+    /// False when the picture is the same as in the frame before. Only the capturers of macOS
+    /// report that reliably; elsewhere it is always true.
+    pub fn changed(&self) -> bool {
+        !cfg!(target_os = "macos") || self.sys_handle.changed()
+    }
+
     pub fn data(&self) -> &[u8] {
         self.sys_handle.data()
     }

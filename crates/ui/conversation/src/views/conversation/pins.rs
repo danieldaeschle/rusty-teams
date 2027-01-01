@@ -17,6 +17,7 @@ use crate::rows::{Row, reply_excerpt};
 use crate::runtime;
 use crate::views::message_actions::Action;
 use crate::views::pin_banner::{PinBannerActions, PinBannerData, cycle_pin, render_pin_banner};
+use crate::views::report_dialog::open_report_dialog;
 
 pub(super) struct PinPreview {
     author: Option<String>,
@@ -256,6 +257,33 @@ impl ConversationView {
                 state.copy_message_link(&conversation_id, message_id, cx)
             });
         }
+    }
+
+    pub(super) fn report_message(
+        &mut self,
+        message_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conversation_id) = self.conversation_id() else {
+            return;
+        };
+        let in_chat = self.chat_id().is_some();
+        let reasons = self.rows.borrow().iter().find_map(|row| {
+            let message = row.messages().find(|message| message.key == message_id)?;
+            Some(self.app.read(cx).report_reasons(message, in_chat))
+        });
+        let Some(reasons) = reasons.filter(|reasons| !reasons.is_empty()) else {
+            return;
+        };
+        open_report_dialog(
+            self.app.clone(),
+            conversation_id,
+            message_id.to_owned(),
+            reasons,
+            window,
+            cx,
+        );
     }
 
     pub(super) fn share_to_outlook(&mut self, message_id: &str, cx: &mut Context<Self>) {

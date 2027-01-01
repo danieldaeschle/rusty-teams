@@ -1064,7 +1064,7 @@ pub fn is_one_on_one(chat: &ChatRecord) -> bool {
     chat.kind.eq_ignore_ascii_case("oneOnOne")
 }
 
-fn other_members<'a>(
+pub fn other_members<'a>(
     chat: &'a ChatRecord,
     me: Option<&'a Person>,
 ) -> impl Iterator<Item = &'a store::MemberRecord> {
@@ -1152,7 +1152,7 @@ pub fn me(store: &Store) -> Option<Person> {
     })
 }
 
-fn folder_kind(kind: &str) -> FolderKind {
+pub fn folder_kind(kind: &str) -> FolderKind {
     let lowered = kind.to_ascii_lowercase();
     if lowered.contains(FAVORITES_KIND_MARKER) {
         FolderKind::Favorites

@@ -1,11 +1,13 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use app_base::ui_locale::{tr, tr_with};
 use gpui_kit::*;
 use mcp::{MeetingOutcome, MeetingProposal, TeamsSource};
+use store::Store;
 
-use super::handle;
-use crate::app_state::AppHandle;
+use super::{app_of, of};
+use crate::app_state::AppState;
 use crate::notice::NoticeAction;
 
 pub fn unannounced<'a>(
@@ -18,10 +20,7 @@ pub fn unannounced<'a>(
         .collect()
 }
 
-pub fn announce(proposal: &MeetingProposal, cx: &mut App) {
-    let Some(handle) = cx.try_global::<AppHandle>() else {
-        return;
-    };
+pub fn announce(proposal: &MeetingProposal, app: &Entity<AppState>, cx: &mut App) {
     let text = tr_with(
         "agent_api.proposes_meeting",
         &[
@@ -32,20 +31,17 @@ pub fn announce(proposal: &MeetingProposal, cx: &mut App) {
     let action = NoticeAction::new(&tr("agents.toast.review"), |state, cx| {
         state.open_calendar(cx)
     });
-    handle
-        .0
-        .clone()
-        .update(cx, |state, cx| state.raise_notice(text, Some(action), cx));
+    super::notices::raise(app, text, Some(action), None, cx);
 }
 
-pub fn pending_meetings(cx: &App) -> Vec<MeetingProposal> {
-    handle(cx)
+pub fn pending_meetings(store: &Arc<Store>, cx: &App) -> Vec<MeetingProposal> {
+    of(store, cx)
         .map(|api| api.read(cx).hub.pending_meetings())
         .unwrap_or_default()
 }
 
-pub fn discard_meeting(proposal_id: &str, cx: &mut App) {
-    let Some(api) = handle(cx) else {
+pub fn discard_meeting(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
+    let Some(api) = of(store, cx) else {
         return;
     };
     api.update(cx, |api, cx| {
@@ -55,8 +51,8 @@ pub fn discard_meeting(proposal_id: &str, cx: &mut App) {
     });
 }
 
-pub fn create_meeting(proposal_id: &str, cx: &mut App) {
-    let Some(api) = handle(cx) else {
+pub fn create_meeting(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
+    let Some(api) = of(store, cx) else {
         return;
     };
     let (hub, source, demo) = {
@@ -70,6 +66,7 @@ pub fn create_meeting(proposal_id: &str, cx: &mut App) {
     if !hub.policy().can_organize_meetings() {
         hub.resolve_meeting(&proposal.id, MeetingOutcome::Discarded, None);
         raise(
+            store,
             tr_with(
                 "agent_api.meetings_off",
                 &[("subject", proposal.draft.subject.as_str())],
@@ -82,6 +79,7 @@ pub fn create_meeting(proposal_id: &str, cx: &mut App) {
         hub.resolve_meeting(&proposal.id, MeetingOutcome::Created, None);
         return;
     }
+    let store = store.clone();
     let draft = proposal.draft.clone();
     let receiver = crate::runtime::spawn(async move { source.create_meeting(draft).await });
     cx.spawn(async move |cx| match receiver.await {
@@ -101,18 +99,15 @@ pub fn create_meeting(proposal_id: &str, cx: &mut App) {
                     ("reason", reason.as_str()),
                 ],
             );
-            cx.update(|cx| raise(text, cx));
+            cx.update(|cx| raise(&store, text, cx));
         }
     })
     .detach();
 }
 
-fn raise(text: String, cx: &mut App) {
-    if let Some(handle) = cx.try_global::<AppHandle>() {
-        handle
-            .0
-            .clone()
-            .update(cx, |state, cx| state.raise_notice(text, None, cx));
+fn raise(store: &Arc<Store>, text: String, cx: &mut App) {
+    if let Some(app) = app_of(store, cx) {
+        super::notices::raise(&app, text, None, None, cx);
     }
 }
 

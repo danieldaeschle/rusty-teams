@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak, atomic::AtomicBool};
 use std::time::Instant;
 
+use chatsvc::custom_emojis::CustomEmojis;
 use chatsvc::{
     Confirmed, PresenceUpdate, Realtime, RealtimeConfig, RealtimeEvent, StatusKind, TypingEvent,
 };
@@ -158,6 +159,11 @@ pub enum AppEvent {
     Directory,
     Cards(String),
     TaskDialog,
+    /// An app made a card for the message box that asked for it.
+    AppCard {
+        run: Box<crate::app_commands::CommandRun>,
+        card: teams_core::OutgoingCard,
+    },
     Typing,
     LocalPreviews,
     /// Drafts from another Teams client replaced local ones.
@@ -173,6 +179,8 @@ pub enum AppEvent {
     },
     Scheduled,
     Pins(String),
+    /// Teams suggests other answers in this chat.
+    SuggestedReplies(String),
     Saved,
     /// A local message reminder was set, removed or came due.
     Reminders,
@@ -328,6 +336,10 @@ pub struct AppState {
     offering_saved_custom_emoji: bool,
     /// False after the custom emoji list failed to save, so the next fetch saves it even unchanged.
     custom_emoji_saved: bool,
+    /// Who added the emoji of the organization and when, by key.
+    pub(crate) emoji_origins: std::collections::HashMap<String, crate::org_emoji::EmojiOrigin>,
+    pub(crate) may_add_emoji: bool,
+    pub(crate) may_delete_emoji: bool,
     presence_refresh_task: Option<Task<()>>,
     /// Personal Teams Free page-fetch session (ADR 0031); set once personal sync connects.
     pub personal_session: Option<session::Session>,
@@ -354,11 +366,15 @@ pub struct AppState {
     pub(crate) work_read_marks: crate::read_receipt::WorkReadMarks,
     pub(crate) account_settings_failed: bool,
     pub sidebar: Sidebar,
+    /// Where the user is an owner or a moderator.
+    pub moderated_channels: HashSet<String>,
+    /// The General channels that say before a post how many people it reaches.
+    pub warning_channels: HashMap<String, usize>,
     pub selection: Option<Selection>,
     pub late_arrivals: LateArrivals,
     pub acked_urgent: std::collections::HashSet<String>,
     pub new_chat: bool,
-    /// A started new chat waits behind another one, so the list shows its row.
+    /// A new chat that was left waits, so the list shows its row.
     pub new_chat_kept: bool,
     /// The open new chat closes without being kept.
     pub new_chat_discarded: bool,
@@ -379,6 +395,8 @@ pub struct AppState {
     pub connection: ConnectionState,
     pub browser_sign_in: BrowserSignInState,
     pub sign_in_host: Option<String>,
+    pub(crate) browser_restart: Option<crate::connection_banner::BrowserRestart>,
+    pub(crate) browser_restart_countdown: Option<Task<()>>,
     pub(crate) login_ended: bool,
     pub live: LiveState,
     pub last_sync: Option<DateTime<Utc>>,
@@ -392,6 +410,7 @@ pub struct AppState {
     pub copilot_refused: bool,
     /// Whether the licence includes Copilot: what Teams last said, `None` before it ever did.
     pub copilot_licence: Option<bool>,
+    pub send_suggestions: crate::send_suggestion::SendSuggestions,
     pub directory: Directory,
     pub collapsed: HashSet<String>,
     pub expanded_lists: HashSet<String>,
@@ -436,10 +455,14 @@ pub struct AppState {
     pub url_dialog_window: Option<AnyWindowHandle>,
     pub bot_apps: HashMap<String, Vec<ChatApp>>,
     pub bot_apps_pending: HashSet<String>,
+    /// The apps with an action on a message by conversation, `None` while they are read.
+    pub message_apps: HashMap<String, Option<Vec<ChatApp>>>,
     /// Empty while loading.
     pub user_apps: Option<Vec<ChatApp>>,
     pub notice: Option<Notice>,
-    pub(crate) waiting_notice: Option<Notice>,
+    pub(crate) waiting_notices: Vec<Notice>,
+    /// The last notice about a recording or transcript somebody started.
+    pub(crate) capture_notice: Option<u64>,
     pub connection_banner: crate::connection_banner::BannerTiming,
     pub live_retry: Option<Arc<tokio::sync::Notify>>,
     pub notice_count: u64,
@@ -448,6 +471,8 @@ pub struct AppState {
     pub followed_changes: Vec<(String, String)>,
     /// Chats marked as unread that stay so while they are open, here or in a window of their own.
     pub(crate) keep_unread: HashSet<String>,
+    /// The chats with a request to mark them as unread on its way.
+    pub(crate) unread_marks: HashMap<String, crate::chat_actions::UnreadMark>,
     /// The main window shows a page such as the calendar in place of the selected conversation.
     pub conversation_covered: bool,
     pub restorable_deletes: crate::restorable_deletes::RestorableDeletes,
@@ -461,12 +486,16 @@ pub struct AppState {
     pub quick_view: Option<QuickView>,
     /// The main window can show Office files and PDFs itself.
     pub shows_documents: bool,
-    pub document: Option<crate::documents::OpenDocument>,
+    pub document: Option<crate::documents::OpenPage>,
     pub app_page: Option<crate::app_page::AppPage>,
     pub(crate) app_pages_opened: u64,
     pub manage_team: Option<crate::manage_team::ManageTeam>,
+    pub manage_channel: Option<crate::manage_channel::ManageChannel>,
+    pub manage_channel_saving: std::collections::BTreeSet<String>,
     pub(crate) channel_about: Option<crate::channel_about::ChannelAbout>,
     pub join_teams: Option<crate::join_teams::JoinTeams>,
+    pub page_news: crate::page_news::RecentNews,
+    pub all_teams: Option<crate::all_teams::AllTeams>,
     /// `None` when the organization does not let the user create teams, or did not tell yet.
     pub team_creation: Option<teams_core::TeamCreation>,
     pub(crate) team_creation_known: bool,
@@ -478,7 +507,9 @@ pub struct AppState {
     pub search_page: Option<crate::search_page::SearchPage>,
     pub organization: Option<crate::organization::OrganizationView>,
     pub contacts: crate::contacts::Contacts,
+    pub personal_apps: crate::personal_apps::PersonalApps,
     pub scheduled: Vec<ScheduledDraft>,
+    pub failed_edits: crate::failed_edits::FailedEdits,
     pub scheduled_polling: bool,
     pub(crate) draft_sync: crate::draft_sync::DraftSyncLock,
     pub(crate) draft_sync_timer: Option<Task<()>>,
@@ -495,6 +526,7 @@ pub struct AppState {
     /// Teams shows the title bar Downloads button while a download runs and for 10 s after the last one ends.
     pub downloads_in_title: bool,
     pub(crate) downloads_title_generation: u64,
+    pub(crate) download_news: crate::download_news::DownloadNews,
     /// The list Teams shows for 3 s when a download starts, without taking focus.
     pub downloads_peek: bool,
     pub(crate) downloads_peek_generation: u64,
@@ -580,6 +612,15 @@ pub struct AppState {
     pub workplace: crate::workplace_link::Workplace,
     pub allow_priority_messages: bool,
     pub allow_video_messages: bool,
+    pub may_block_colleagues: bool,
+    /// Without an engine, in the demo, everything can be reported.
+    pub(crate) reports: chatsvc::message_report::ReportRights,
+    pub allow_immersive_reader: bool,
+    pub(crate) allow_channel_email: bool,
+    pub(crate) suggests_replies: bool,
+    /// By chat, what Teams last suggested there.
+    pub(crate) suggested_replies: HashMap<String, teams_core::SuggestedReplies>,
+    pub(crate) student: bool,
     pub(crate) safe_links: crate::safe_links::SafeLinks,
     /// The user ids of the people who come through "Do not disturb".
     pub priority_contacts: std::collections::HashSet<String>,
@@ -597,13 +638,13 @@ pub struct AppState {
     pub quick_view_displays: crate::quick_view_display::QuickViewDisplays,
     /// The app bar is folded into the menu button at every window width.
     pub app_bar_auto_collapse: bool,
-    rail_order: Option<String>,
+    pub(crate) rail_order: Option<String>,
     app_bar_save_task: Option<Task<()>>,
     app_bar_save_in_flight: bool,
     app_bar_save_pending: Option<(String, Vec<String>)>,
     pub demo_chat_desktop: HashMap<String, teams_core::DesktopNotifications>,
     pub call_share_motion: bool,
-    pub call_share_standout: bool,
+    pub call_presenter_mode: calling::PresenterMode,
     pub call_report_enabled: bool,
     pub call_report_dir: std::path::PathBuf,
     /// Call reports a quit may still have to write.
@@ -649,6 +690,7 @@ pub struct AppState {
     pub transcript_panel: Option<AnyView>,
     /// The breakout rooms of the organizer are open beside the call.
     pub breakout_panel: Option<AnyView>,
+    pub meeting_apps: crate::call::meeting_apps::MeetingApps,
     pub rings: Rings,
     pub live_meetings: HashMap<String, LiveMeeting>,
     pub(crate) live_session: Option<Arc<session::Session>>,
@@ -800,6 +842,8 @@ impl AppState {
         self.refresh_sound_settings(cx);
         self.refresh_chat_settings(cx);
         self.refresh_app_bar_order(cx);
+        self.refresh_personal_apps(cx);
+        self.refresh_last_used_apps(cx);
     }
 
     pub fn refresh_app_bar_order(&mut self, cx: &mut Context<Self>) {
@@ -895,6 +939,9 @@ impl AppState {
                 state.app_bar_save_in_flight = false;
                 if let Some((next_order, next_visible)) = state.app_bar_save_pending.take() {
                     state.flush_app_bar_order(next_order, next_visible, cx);
+                } else {
+                    // The apps between the parts of Teams have other neighbours now.
+                    state.refresh_personal_apps(cx);
                 }
             });
         })
@@ -913,6 +960,8 @@ impl AppState {
         let rail_order = store.meta(teams_core::META_RAIL_ORDER).ok().flatten();
         let mut sidebar = store.sidebar().unwrap_or_default();
         name_general_channels(&mut sidebar);
+        let moderated_channels = crate::sidebar_load::moderated_channels(&store);
+        let warning_channels = crate::sidebar_load::warning_channels(&store);
         let speed_dial = crate::call::speed_dial::load(&store);
         let restorable_deletes = crate::restorable_deletes::RestorableDeletes::load(&store);
         let chat_list_width = crate::chat_list_width::ChatListWidth::load(&store);
@@ -962,6 +1011,9 @@ impl AppState {
             custom_emoji_deferred: false,
             offering_saved_custom_emoji: false,
             custom_emoji_saved: true,
+            emoji_origins: std::collections::HashMap::new(),
+            may_add_emoji: false,
+            may_delete_emoji: false,
             presence_refresh_task: None,
             personal_session: None,
             personal_chat_settings_lock: std::sync::Arc::new(tokio::sync::Mutex::new(())),
@@ -983,6 +1035,8 @@ impl AppState {
             work_read_marks: Default::default(),
             account_settings_failed: false,
             sidebar,
+            moderated_channels,
+            warning_channels,
             selection: None,
             late_arrivals: LateArrivals::default(),
             acked_urgent: Default::default(),
@@ -1002,6 +1056,8 @@ impl AppState {
             },
             browser_sign_in: BrowserSignInState::Idle,
             sign_in_host: None,
+            browser_restart: None,
+            browser_restart_countdown: None,
             login_ended: false,
             live: LiveState::Off,
             last_sync: None,
@@ -1010,6 +1066,7 @@ impl AppState {
             mode,
             copilot_refused: false,
             copilot_licence,
+            send_suggestions: Default::default(),
             directory: Directory::default(),
             collapsed: HashSet::new(),
             expanded_lists: HashSet::new(),
@@ -1037,9 +1094,11 @@ impl AppState {
             url_dialog_window: None,
             bot_apps: HashMap::new(),
             bot_apps_pending: HashSet::new(),
+            message_apps: HashMap::new(),
             user_apps: None,
             notice: None,
-            waiting_notice: None,
+            waiting_notices: Vec::new(),
+            capture_notice: None,
             connection_banner: Default::default(),
             live_retry: None,
             notice_count: 0,
@@ -1047,6 +1106,7 @@ impl AppState {
             dismissed_absence_notices: Default::default(),
             followed_changes: Vec::new(),
             keep_unread: HashSet::new(),
+            unread_marks: HashMap::new(),
             conversation_covered: false,
             restorable_deletes,
             typing: TypingState::default(),
@@ -1062,8 +1122,12 @@ impl AppState {
             app_page: None,
             app_pages_opened: 0,
             manage_team: None,
+            manage_channel: None,
+            manage_channel_saving: std::collections::BTreeSet::new(),
             channel_about: None,
             join_teams: None,
+            page_news: Default::default(),
+            all_teams: None,
             team_creation: None,
             team_creation_known: false,
             tag_policy: None,
@@ -1072,7 +1136,9 @@ impl AppState {
             search_page: None,
             organization: None,
             contacts: crate::contacts::Contacts::default(),
+            personal_apps: Default::default(),
             scheduled: Vec::new(),
+            failed_edits: Default::default(),
             scheduled_polling: false,
             draft_sync: Default::default(),
             draft_sync_timer: None,
@@ -1088,6 +1154,7 @@ impl AppState {
             downloads_open_in_title: false,
             downloads_in_title: false,
             downloads_title_generation: 0,
+            download_news: Default::default(),
             downloads_peek: false,
             downloads_peek_generation: 0,
             download_requests: HashMap::new(),
@@ -1157,6 +1224,16 @@ impl AppState {
             workplace: Default::default(),
             allow_priority_messages: true,
             allow_video_messages: false,
+            may_block_colleagues: false,
+            reports: match mode.demo {
+                true => chatsvc::message_report::ReportRights::all(),
+                false => Default::default(),
+            },
+            allow_immersive_reader: true,
+            allow_channel_email: false,
+            suggests_replies: false,
+            suggested_replies: HashMap::new(),
+            student: false,
             safe_links: Default::default(),
             priority_contacts: Default::default(),
             priority_contacts_task: None,
@@ -1173,7 +1250,7 @@ impl AppState {
             app_bar_auto_collapse,
             demo_chat_desktop: HashMap::new(),
             call_share_motion: false,
-            call_share_standout: false,
+            call_presenter_mode: Default::default(),
             call_report_enabled: true,
             call_report_dir: crate::call::actions::default_report_directory(),
             call_reports: Vec::new(),
@@ -1226,6 +1303,7 @@ impl AppState {
             transfer_picker: None,
             transcript_panel: None,
             breakout_panel: None,
+            meeting_apps: Default::default(),
             rings: Rings::default(),
             live_meetings: HashMap::new(),
             live_session: None,
@@ -1245,8 +1323,7 @@ impl AppState {
         state.call_share_sound = crate::call::load_share_sound(&state.store);
         state.call_share_motion =
             crate::call::load_flag(&state.store, crate::call::SHARE_MOTION_META_KEY);
-        state.call_share_standout =
-            crate::call::load_flag(&state.store, crate::call::SHARE_STANDOUT_META_KEY);
+        state.call_presenter_mode = crate::call::load_presenter_mode(&state.store);
         state.call_report_enabled = crate::call::load_report_enabled(&state.store);
         state.call_view = crate::call::ViewSettings::load(&state.store);
         state.call_background = crate::call::load_background(&state.store);
@@ -1345,13 +1422,7 @@ impl AppState {
             .filter(|chat| chat.unread)
             .map(|chat| chat.id.clone())
             .collect();
-        let mut changed = false;
-        for conversation_id in unread {
-            changed |= self.read_chat(&conversation_id, cx);
-        }
-        if changed {
-            self.reload_sidebar(cx);
-        }
+        self.read_chats(&unread, cx);
     }
 
     pub fn older_chats(&self) -> (bool, bool) {
@@ -2077,6 +2148,27 @@ impl AppState {
         self.engine.clone()
     }
 
+    /// After an emoji was added or deleted. A list still on its way may be older, so it is read again.
+    pub(crate) fn change_custom_emoji(
+        &mut self,
+        change: impl FnOnce(&mut Vec<String>),
+        cx: &mut Context<Self>,
+    ) {
+        let mut keys = self.custom_emoji.clone();
+        change(&mut keys);
+        if self.mode.demo {
+            self.custom_emoji = keys;
+        } else {
+            let was_loading = self.custom_emoji_task.is_some();
+            self.finish_custom_emoji(Some(keys), Instant::now());
+            if was_loading {
+                self.custom_emoji_next_request = None;
+                self.load_custom_emoji(cx);
+            }
+        }
+        cx.emit(AppEvent::CustomEmoji);
+    }
+
     fn finish_custom_emoji(&mut self, keys: Option<Vec<String>>, now: Instant) {
         use std::time::Duration;
         self.custom_emoji_task = None;
@@ -2111,11 +2203,12 @@ impl AppState {
             return;
         };
         let receiver = crate::runtime::spawn(async move {
-            chatsvc::custom_emojis::reaction_keys(engine.remote().session()).await
+            CustomEmojis::new(engine.remote().session()).catalog().await
         });
         self.custom_emoji_task = Some(cx.spawn(async move |this, cx| {
-            let keys = receiver.await.ok().and_then(Result::ok);
+            let emojis = receiver.await.ok().and_then(Result::ok);
             this.update(cx, |this, cx| {
+                let keys = emojis.map(|emojis| this.keep_emoji_origins(emojis));
                 this.finish_custom_emoji(keys, Instant::now());
                 cx.emit(AppEvent::CustomEmoji);
             })
@@ -2397,14 +2490,18 @@ impl AppState {
         let left_contacts = std::mem::take(&mut self.contacts.open);
         let left_quick_view = self.quick_view.take().is_some();
         let left_manage_team = self.manage_team.take().is_some();
+        let left_manage_channel = self.manage_channel.take().is_some();
         let left_join_teams = self.join_teams.take().is_some();
+        let left_all_teams = self.all_teams.take().is_some();
         let left_search_page = self.search_page.take().is_some();
         let left_organization = self.organization.take().is_some();
         let left_document = self.document.take().is_some();
         let left_app_page = self.app_page.take().is_some();
         left_quick_view
             || left_manage_team
+            || left_manage_channel
             || left_join_teams
+            || left_all_teams
             || left_search_page
             || left_organization
             || left_contacts
@@ -3216,12 +3313,32 @@ impl AppState {
     }
 
     pub fn mark_chat_read(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
-        if self.read_chat(conversation_id, cx) {
-            self.reload_sidebar(cx);
+        self.read_chats(&[conversation_id.to_owned()], cx);
+    }
+
+    fn read_chats(&mut self, conversation_ids: &[String], cx: &mut Context<Self>) {
+        let personal = self.personal_session.is_some()
+            || self.mode.context == crate::account_context::TeamsContext::Personal;
+        if !self.mode.demo && !self.mode.read_only && !personal {
+            for conversation_id in conversation_ids {
+                self.stop_keeping_unread(conversation_id);
+            }
+            self.send_work_read_marks(conversation_ids, cx);
+            return;
+        }
+        let mut changed = false;
+        for conversation_id in conversation_ids {
+            changed |= self.read_chat(conversation_id, cx);
+        }
+        match conversation_ids {
+            _ if !changed => {}
+            [conversation_id] => self.show_changed_chat(conversation_id, cx),
+            _ => self.reload_sidebar(cx),
         }
     }
 
-    /// Clears the badge in the store and sends the receipt. True when the sidebar must reload.
+    /// In demo mode and for a personal account: clears the badge in the store and sends the
+    /// receipt. True when the sidebar must reload.
     fn read_chat(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
         self.stop_keeping_unread(conversation_id);
         if self.mode.demo {
@@ -3239,12 +3356,6 @@ impl AppState {
             return true;
         }
         if self.mode.read_only {
-            return false;
-        }
-        let personal = self.personal_session.is_some()
-            || self.mode.context == crate::account_context::TeamsContext::Personal;
-        if !personal {
-            self.send_work_read_mark(conversation_id, cx);
             return false;
         }
         // Personal Teams Free lists no read state, so the local mark is all the badge has; the
@@ -3311,13 +3422,26 @@ impl AppState {
         true
     }
 
+    /// Clearing the badges walks the whole list, so it happens once for all marks.
+    fn send_work_read_marks(&mut self, conversation_ids: &[String], cx: &mut Context<Self>) {
+        let mut sent = false;
+        for conversation_id in conversation_ids {
+            sent |= self.send_work_read_mark(conversation_id, cx);
+        }
+        if sent {
+            self.clear_badges_of_read_marks_on_their_way();
+            cx.emit(AppEvent::Sidebar);
+            cx.notify();
+        }
+    }
+
     /// The badge goes at once, as in Teams, but the store keeps the conversation unread until
     /// Teams has the read mark (`mark_read` stores it then), so a failed one brings the badge
     /// back. Without a connection nothing is sent; the open conversation is read again when it
-    /// is back.
-    fn send_work_read_mark(&mut self, conversation_id: &str, cx: &mut Context<Self>) {
+    /// is back. True when the mark is on its way.
+    fn send_work_read_mark(&mut self, conversation_id: &str, cx: &mut Context<Self>) -> bool {
         let Some(engine) = self.engine.clone() else {
-            return;
+            return false;
         };
         if matches!(
             self.connection,
@@ -3326,11 +3450,8 @@ impl AppState {
             .work_read_marks
             .begin(conversation_id, std::time::Instant::now())
         {
-            return;
+            return false;
         }
-        self.clear_badges_of_read_marks_on_their_way();
-        cx.emit(AppEvent::Sidebar);
-        cx.notify();
         let conversation_id = conversation_id.to_owned();
         let request_id = conversation_id.clone();
         let reader = engine.clone();
@@ -3372,6 +3493,7 @@ impl AppState {
             .ok();
         })
         .detach();
+        true
     }
 
     fn clear_badges_of_read_marks_on_their_way(&mut self) {
@@ -3425,15 +3547,21 @@ impl AppState {
     }
 
     pub fn mark_channel_read(&mut self, channel_id: &str, cx: &mut Context<Self>) {
-        if self.mode.read_only {
+        self.read_channels(&[channel_id.to_owned()], cx);
+    }
+
+    fn read_channels(&mut self, channel_ids: &[String], cx: &mut Context<Self>) {
+        if self.mode.read_only || channel_ids.is_empty() {
             return;
         }
-        if !self.mode.demo {
-            self.send_work_read_mark(channel_id, cx);
+        if self.mode.demo {
+            for channel_id in channel_ids {
+                let _ = self.store.mark_channel_read(channel_id);
+            }
+            self.reload_sidebar(cx);
             return;
         }
-        let _ = self.store.mark_channel_read(channel_id);
-        self.reload_sidebar(cx);
+        self.send_work_read_marks(channel_ids, cx);
     }
 
     /// Reads the channels that sit in a chat folder, such as the favorite ones.
@@ -3449,9 +3577,7 @@ impl AppState {
             })
             .map(|channel| channel.id.clone())
             .collect();
-        for channel_id in unread {
-            self.mark_channel_read(&channel_id, cx);
-        }
+        self.read_channels(&unread, cx);
     }
 
     pub fn mark_all_channels_read(&mut self, cx: &mut Context<Self>) {
@@ -3486,6 +3612,7 @@ impl AppState {
         self.new_chat = false;
         self.search_page = None;
         self.organization = None;
+        self.all_teams = None;
         self.contacts.open = false;
         self.document = None;
         self.app_page = None;
@@ -3510,6 +3637,7 @@ impl AppState {
         self.quick_view = None;
         self.search_page = None;
         self.organization = None;
+        self.all_teams = None;
         self.contacts.open = false;
         self.document = None;
         self.app_page = None;
@@ -3520,7 +3648,7 @@ impl AppState {
         cx.emit(AppEvent::ShowConversation);
     }
 
-    /// Throws a started new chat away, open or waiting.
+    /// Throws one new chat away: the open one, or else the one that would open next.
     pub fn discard_new_chat(&mut self, cx: &mut Context<Self>) {
         self.new_chat_kept = false;
         if self.new_chat {
@@ -3679,6 +3807,7 @@ impl AppState {
         {
             selected.clone_from(&new_id);
         }
+        self.failed_edits.rekey(old_id, &new_id);
         cx.emit(AppEvent::ChatRekeyed {
             old_id: old_id.to_owned(),
             new_id,
@@ -3778,6 +3907,7 @@ impl AppState {
         self.sidebar_load.local_change();
         if let Ok(sidebar) = self.store.sidebar() {
             self.sidebar = sidebar;
+            self.refresh_all_teams();
             name_general_channels(&mut self.sidebar);
             self.clear_badges_of_read_marks_on_their_way();
             self.apply_bot_titles();
@@ -3792,12 +3922,52 @@ impl AppState {
         cx.notify();
     }
 
+    /// Shows a change that an action here made to one chat in the store. The other chats did not
+    /// change, so they are not read again.
+    pub(crate) fn show_changed_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        self.sidebar_load.local_change();
+        let Ok(stored) = self.store.chat(chat_id) else {
+            self.reload_sidebar_after_sync(cx);
+            return;
+        };
+        let chats = &mut self.sidebar.chats;
+        chats.retain(|chat| chat.id != chat_id);
+        if let Some(chat) = stored {
+            // The order of `Store::recent_chats`.
+            let index = chats.partition_point(|other| {
+                (chat.last_message_at.cmp(&other.last_message_at))
+                    .then_with(|| other.id.cmp(&chat.id))
+                    .is_lt()
+            });
+            chats.insert(index, chat);
+        }
+        self.clear_badges_of_read_marks_on_their_way();
+        self.apply_bot_titles();
+        self.calls_list.invalidate();
+        if !self.mode.demo {
+            let changed = self.sidebar.chats.iter().find(|chat| chat.id == chat_id);
+            let unread = crate::sidebar_load::unread_of(
+                self.engine.as_deref(),
+                changed.map_or(&[], std::slice::from_ref),
+            );
+            self.directory.unread_counts.remove(chat_id);
+            self.directory.unread_importance.remove(chat_id);
+            self.directory.unread_counts.extend(unread.counts);
+            self.directory.unread_importance.extend(unread.importance);
+        }
+        cx.emit(AppEvent::Sidebar);
+        cx.notify();
+    }
+
     pub(crate) fn adopt_loaded_sidebar(
         &mut self,
         loaded: crate::sidebar_load::LoadedSidebar,
         cx: &mut Context<Self>,
     ) {
         self.sidebar = loaded.sidebar;
+        self.moderated_channels = loaded.moderated_channels;
+        self.warning_channels = loaded.warning_channels;
+        self.refresh_all_teams();
         name_general_channels(&mut self.sidebar);
         self.clear_badges_of_read_marks_on_their_way();
         self.apply_bot_titles();
@@ -3913,6 +4083,7 @@ impl AppState {
                     cx.notify();
                 }
             }
+            BackendEvent::BrowserRestart(restart) => self.set_browser_restart(restart, cx),
             BackendEvent::LiveRetry(retry) => {
                 self.live_retry = Some(retry);
                 cx.notify();
@@ -3973,7 +4144,9 @@ impl AppState {
                 self.refresh_team_creation(cx);
                 self.refresh_tag_policy(cx);
                 self.refresh_account_settings(cx);
-                let waiting = self.directory.waiting_presence_ids();
+                let mut waiting = self.directory.waiting_presence_ids();
+                // Its notifications follow it, also when the window never showed this org.
+                waiting.extend(self.directory.me.as_ref().map(|me| me.user_id.clone()));
                 self.request_presence(waiting, cx);
                 let waiting_avatars = self.directory.take_avatars_waiting_refresh();
                 self.fetch_avatars_from_backend(waiting_avatars, cx);
@@ -4010,6 +4183,10 @@ impl AppState {
                 conversation_id,
                 message_ids,
             }) => self.late_arrivals.insert(&conversation_id, message_ids),
+            BackendEvent::Core(CoreEvent::SuggestedReplies {
+                conversation_id,
+                replies,
+            }) => self.keep_suggested_replies(&conversation_id, replies, cx),
             BackendEvent::Core(CoreEvent::DraftsChanged) => self.sync_drafts_soon(true, cx),
             BackendEvent::Core(CoreEvent::PinsChanged { conversation_id }) => {
                 self.refresh_pins(&conversation_id, cx);
@@ -4118,6 +4295,9 @@ impl AppState {
                 self.live = live;
                 if matches!(live, LiveState::Live | LiveState::MessageLoss) {
                     self.rediscover_meetings();
+                    if let Some(Selection::Chat(chat_id)) = self.selection.clone() {
+                        self.refresh_suggested_replies(&chat_id, cx);
+                    }
                 } else {
                     self.rediscover_sooner(Utc::now());
                 }
@@ -4797,6 +4977,22 @@ fn personal_image_extension(content_type: &str, bytes: &[u8]) -> &'static str {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn test_engine(store: Arc<Store>) -> Arc<Engine> {
+    test_engine_without_browser(session::SessionConfig::default(), store)
+}
+
+/// An engine whose requests fail at once. Those of [`test_engine`] wait a minute for a token.
+#[cfg(any(test, feature = "test-support"))]
+pub fn failing_test_engine(store: Arc<Store>) -> Arc<Engine> {
+    let config = session::SessionConfig {
+        token_wait: std::time::Duration::ZERO,
+        token_poll: std::time::Duration::from_millis(1),
+        ..Default::default()
+    };
+    test_engine_without_browser(config, store)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn test_engine_without_browser(config: session::SessionConfig, store: Arc<Store>) -> Arc<Engine> {
     struct NoBrowser;
 
     impl session::Transport for NoBrowser {
@@ -4824,7 +5020,7 @@ pub fn test_engine(store: Arc<Store>) -> Arc<Engine> {
         }
     }
 
-    test_engine_in(Arc::new(NoBrowser), store)
+    test_engine_with(Arc::new(NoBrowser), config, store)
 }
 
 /// Whose AppState a test looks at.
@@ -4866,18 +5062,24 @@ impl AppState {
 }
 
 /// An engine whose Teams page is `browser`.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn test_engine_in(
     browser: Arc<dyn session::Transport>,
+    store: Arc<Store>,
+) -> Arc<Engine> {
+    test_engine_with(browser, session::SessionConfig::default(), store)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn test_engine_with(
+    browser: Arc<dyn session::Transport>,
+    config: session::SessionConfig,
     store: Arc<Store>,
 ) -> Arc<Engine> {
     let session = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
-        .block_on(session::Session::with_transport(
-            browser,
-            session::SessionConfig::default(),
-        ))
+        .block_on(session::Session::with_transport(browser, config))
         .unwrap();
     Arc::new(Engine::new(graph::Graph::new(session), store))
 }
@@ -4888,7 +5090,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use chatsvc::TypingEvent;
-    use chrono::{Duration, Utc};
+    use chrono::{DateTime, Duration, TimeZone as _, Utc};
     use gpui_kit::{AppContext as _, TestAppContext};
     use store::{
         ChannelRecord, ChatRecord, MemberRecord, MessageRecord, SidebarTeam, Store, TeamRecord,
@@ -5499,6 +5701,23 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_own_presence_is_asked_for_without_a_window(cx: &mut TestAppContext) {
+        // The engine answers from the network thread.
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let app = offline_with_custom_emoji(folder.path(), cx);
+        app.update(cx, |state, cx| {
+            state.directory.me = Some(Person {
+                user_id: "me".into(),
+                display_name: "Me".into(),
+            });
+            let engine = super::test_engine(state.store.clone());
+            state.apply(BackendEvent::Engine(engine), cx);
+            assert!(state.directory.presence_requested.contains_key("me"));
+        });
+    }
+
+    #[gpui_kit::test]
     fn offline_without_saved_pictures_no_custom_emoji_is_offered(cx: &mut TestAppContext) {
         let folder = tempfile::tempdir().unwrap();
         let app = offline_with_custom_emoji(folder.path(), cx);
@@ -5655,6 +5874,7 @@ mod tests {
             state.app_page = Some(crate::app_page::AppPage {
                 id: 1,
                 link: crate::app_page::AppLink::parse(link).unwrap(),
+                whole_window: false,
                 page: None,
             });
             state.jump_to_message(Selection::Chat("chat".into()), "message".into(), cx);
@@ -5814,6 +6034,8 @@ mod tests {
                     crate::sidebar_load::LoadedSidebar {
                         sidebar: Sidebar::default(),
                         unread: Default::default(),
+                        moderated_channels: Default::default(),
+                        warning_channels: Default::default(),
                     },
                     cx,
                 )
@@ -6074,6 +6296,41 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn marking_all_chats_read_clears_every_badge_in_one_update(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .upsert_chats(&[
+                chat("c1", "First", true),
+                chat("c2", "Second", true),
+                chat("c3", "Third", false),
+            ])
+            .unwrap();
+        let engine = super::test_engine(store.clone());
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        let sidebar_events = Arc::new(AtomicUsize::new(0));
+        let counter = sidebar_events.clone();
+        cx.update(|cx| {
+            cx.subscribe(&app, move |_, event: &AppEvent, _| {
+                if matches!(event, AppEvent::Sidebar) {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+            })
+            .detach();
+            app.update(cx, |state, cx| {
+                state.engine = Some(engine);
+                state.connection = crate::backend::ConnectionState::Online;
+                state.mark_all_chats_read(cx);
+                assert!(state.sidebar.chats.iter().all(|chat| !chat.unread));
+                for (id, sent) in [("c1", true), ("c2", true), ("c3", false)] {
+                    assert_eq!(state.work_read_marks.is_on_its_way(id), sent, "{id}");
+                }
+            });
+        });
+        assert_eq!(sidebar_events.load(Ordering::SeqCst), 1);
+    }
+
+    #[gpui_kit::test]
     fn coming_online_asks_the_open_chat_to_be_read_again(cx: &mut TestAppContext) {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
@@ -6175,6 +6432,124 @@ mod tests {
             cx.run_until_parked();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_mark_as_unread_puts_back_what_the_chat_was(cx: &mut TestAppContext) {
+        // The engine answers from the network thread.
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let at = |minute| Utc.with_ymd_and_hms(2026, 3, 2, 9, minute, 0).unwrap();
+        let listed = |id: &str, unread, read_at| ChatRecord {
+            last_message_at: Some(at(30)),
+            last_read_at: read_at,
+            ..chat(id, id, unread)
+        };
+        store
+            .upsert_chats(&[
+                listed("read", false, Some(at(30))),
+                listed("unread", true, Some(at(20))),
+                listed("kept", true, Some(at(20))),
+                listed("never-read", true, None),
+                listed("read-meanwhile", true, Some(at(20))),
+                listed("read-on-its-way", true, Some(at(20))),
+                listed("new-message", false, Some(at(30))),
+            ])
+            .unwrap();
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store.clone(), Mode::default())));
+        app.update(cx, |state, _| state.follow_unread_mark("kept".into(), true));
+        let mut mark_unread = |id: &str, meanwhile: &dyn Fn()| {
+            app.update(cx, |state, cx| {
+                state.engine = Some(super::test_engine_in(Arc::new(NoTokens), store.clone()));
+                state.reload_sidebar(cx);
+                if id == "read-on-its-way" {
+                    let chats = &mut state.sidebar.chats;
+                    let shown = chats.iter_mut().find(|chat| chat.id == id).unwrap();
+                    shown.unread = false;
+                }
+                state.notice = None;
+                state.mark_chat_unread_from(id, Some(at(10)), cx);
+                assert!(state.keeps_unread(id));
+                meanwhile();
+            });
+            let deadline = Instant::now() + std::time::Duration::from_secs(10);
+            while app.read_with(cx, |state, _| state.notice.is_none()) {
+                assert!(Instant::now() < deadline, "no answer for {id}");
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let chat = store.chat(id).unwrap().unwrap();
+            let kept = app.read_with(cx, |state, _| state.keeps_unread(id));
+            (chat.unread, chat.last_read_at, kept)
+        };
+
+        let nothing = || {};
+        let unread_as_before = (true, Some(at(20)), false);
+        assert_eq!(mark_unread("read", &nothing), (false, Some(at(30)), false));
+        assert_eq!(mark_unread("unread", &nothing), unread_as_before);
+        assert!(mark_unread("never-read", &nothing).0);
+        assert_eq!(mark_unread("kept", &nothing), (true, Some(at(20)), true));
+        assert_eq!(mark_unread("read-on-its-way", &nothing), unread_as_before);
+        // Read on another device.
+        let read = || store.mark_chat_read("read-meanwhile", at(30)).unwrap();
+        assert_eq!(
+            mark_unread("read-meanwhile", &read),
+            (false, Some(at(30)), false)
+        );
+        let arrives = || {
+            let newer = ChatRecord {
+                last_message_at: Some(at(40)),
+                ..listed("new-message", true, Some(at(5)))
+            };
+            store.upsert_chats(&[newer]).unwrap();
+        };
+        assert_eq!(
+            mark_unread("new-message", &arrives),
+            (true, Some(at(30)), false)
+        );
+
+        // Two messages in a row. The requests fail, unless `sent` says that one arrived.
+        let (first, second) = (at(10), at(5));
+        let mut mark_two = |sent: Option<DateTime<Utc>>, read_meanwhile: bool| {
+            app.update(cx, |state, cx| {
+                state.keep_unread.remove("read");
+                store.mark_chat_read("read", at(30)).unwrap();
+                state.reload_sidebar(cx);
+                state.mark_chat_unread_from("read", Some(first), cx);
+                state.mark_chat_unread_from("read", Some(second), cx);
+                if let Some(sent) = sent {
+                    let marked_at = sent - Duration::milliseconds(1);
+                    store.mark_chat_unread("read", marked_at).unwrap();
+                    // A third request, so that the two failures are both waited for.
+                    state.unread_marks.get_mut("read").unwrap().on_their_way += 1;
+                    state.unread_mark_sent("read", marked_at);
+                }
+                if read_meanwhile {
+                    store.mark_chat_read("read", at(30)).unwrap();
+                }
+            });
+            let deadline = Instant::now() + std::time::Duration::from_secs(10);
+            while app.read_with(cx, |state, _| !state.unread_marks.is_empty()) {
+                assert!(Instant::now() < deadline, "no answer for the two marks");
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let chat = store.chat("read").unwrap().unwrap();
+            let kept = app.read_with(cx, |state, _| state.keeps_unread("read"));
+            (chat.unread, chat.last_read_at, kept)
+        };
+        let just_before = |message| Some(message - Duration::milliseconds(1));
+        assert_eq!(mark_two(None, false), (false, Some(at(30)), false));
+        assert_eq!(
+            mark_two(Some(first), false),
+            (true, just_before(first), true)
+        );
+        assert_eq!(
+            mark_two(Some(second), false),
+            (true, just_before(second), true)
+        );
+        assert_eq!(mark_two(Some(first), true), (false, Some(at(30)), false));
     }
 
     #[gpui_kit::test]

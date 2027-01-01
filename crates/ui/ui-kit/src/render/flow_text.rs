@@ -15,7 +15,7 @@ use super::rich_copy::RichText;
 use super::selectable::{
     HIT_SLOP, PILL_INSET_Y, PILL_OUTSET, Participant, Pill, TIME_ROOM, horizontal_stretches,
 };
-use super::spoken_links::{LinkControls, SpokenLink};
+use super::spoken_links::{LinkControls, SpokenLink, TextLinks};
 
 const WRAP_TOLERANCE: f32 = 0.5;
 const TEXT_EDGE_TOLERANCE: f32 = 1.;
@@ -467,7 +467,7 @@ pub struct FlowText {
     text: SharedString,
     segments: Vec<FlowSegment>,
     links: Vec<(Range<usize>, String)>,
-    spoken_links: Vec<SpokenLink>,
+    spoken_links: TextLinks,
     pills: Vec<Pill>,
 }
 
@@ -482,7 +482,7 @@ impl FlowText {
             text: text.into(),
             segments,
             links: Vec::new(),
-            spoken_links: Vec::new(),
+            spoken_links: TextLinks::default(),
             pills: Vec::new(),
         }
     }
@@ -493,7 +493,7 @@ impl FlowText {
     }
 
     pub(super) fn spoken_links(mut self, links: Vec<SpokenLink>) -> Self {
-        self.spoken_links = links;
+        self.spoken_links = TextLinks::of(links);
         self
     }
 

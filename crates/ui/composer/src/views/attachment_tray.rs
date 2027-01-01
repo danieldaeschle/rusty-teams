@@ -702,6 +702,18 @@ impl AttachmentTray {
         })
     }
 
+    /// The attachment id of a file that is ready to go out.
+    pub fn file_id(&self, id: u64) -> Option<String> {
+        let item = self.items.iter().find(|item| item.id == id)?;
+        match &item.kind {
+            ItemKind::File {
+                upload: UploadState::Done(done),
+                ..
+            } => Some(done.reference.attachment_id.clone()),
+            _ => None,
+        }
+    }
+
     /// Returns the uploaded file of the removed item, which was never sent.
     pub fn remove(&mut self, id: u64) -> Option<UploadedFile> {
         self.notice = None;
@@ -907,8 +919,21 @@ pub fn display_name(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-pub fn discard_uploaded(engine: Option<Arc<crate::backend::Engine>>, files: Vec<UploadedFile>) {
+pub fn discard_uploaded(
+    engine: Option<Arc<crate::backend::Engine>>,
+    personal: Option<session::Session>,
+    files: Vec<UploadedFile>,
+) {
     let Some(engine) = engine else {
+        let Some(session) = personal else {
+            return;
+        };
+        for file in files {
+            let session = session.clone();
+            drop(crate::runtime::spawn(async move {
+                let _ = chatsvc::personal::delete_file(&session, &file.item_id).await;
+            }));
+        }
         return;
     };
     for file in files {

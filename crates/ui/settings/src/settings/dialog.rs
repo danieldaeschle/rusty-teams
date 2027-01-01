@@ -229,7 +229,11 @@ impl SettingsDialog {
                 // A drive can come back or go away while Settings is open.
                 Some(form) => form.update(cx, |form, cx| form.refresh_availability(window, cx)),
                 None => {
-                    self.sign_in_browser = Some(cx.new(|cx| SignInBrowserForm::new(window, cx)));
+                    let state = self.app.read(cx);
+                    let profile = state.mode.context.chrome_profile_name();
+                    let profile = state.account.scoped(profile).into_owned();
+                    self.sign_in_browser =
+                        Some(cx.new(|cx| SignInBrowserForm::new(profile, window, cx)));
                 }
             }
         }
@@ -545,7 +549,7 @@ impl Render for SettingsDialog {
                             .h_full()
                             .child(self.header(metrics, cx))
                             .when(self.section == SettingsSection::Mcp, |panel| {
-                                panel.children(super::mcp::save_warning(cx))
+                                panel.children(super::mcp::save_warning(&self.app, cx))
                             })
                             .child(with_top_edge(body, &self.body_scroll, BODY_SCROLL_DIVIDER)),
                     ),

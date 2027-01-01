@@ -51,6 +51,11 @@ impl PostFolds {
             .is_some_and(|height| *height > limit)
     }
 
+    /// Whether the lower end of the post is hidden.
+    pub fn cuts(&self, key: &str, limit: f32) -> bool {
+        self.is_long(key, limit) && !self.is_open(key)
+    }
+
     /// True when the post turned from short to long or back.
     fn measured(&self, key: &str, height: f32, limit: f32) -> bool {
         let before = self.is_long(key, limit);

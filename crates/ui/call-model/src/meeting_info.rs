@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use calling::MeetingTarget;
 use calling::meeting::LiveMeeting;
 pub use chatsvc::format_meeting_id;
@@ -7,9 +5,6 @@ use chatsvc::{CalendarEvent, DialIn, join_info_text_with_details, normalize_join
 use chrono::{DateTime, NaiveDate, Utc};
 
 const CHANNEL_THREAD_SUFFIX: &str = "@thread.tacv2";
-
-/// How long "Copy join info" shows its confirmation state before returning to the default label.
-pub const JOIN_INFO_COPIED_DURATION: Duration = Duration::from_secs(2);
 
 /// Meeting invitation, join link, meeting ID/passcode, and phone dial-in details shown in the
 /// in-call Meeting info side panel.

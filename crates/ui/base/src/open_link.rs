@@ -3,7 +3,7 @@ use percent_encoding::percent_decode_str;
 use url::Url;
 
 const WEB_SCHEMES: [&str; 2] = ["https", "http"];
-const PLAIN_SCHEMES: [&str; 5] = ["mailto", "tel", "sip", "callto", "msteams"];
+const PLAIN_SCHEMES: [&str; 6] = ["mailto", "tel", "sip", "callto", "msteams", "web+msteams"];
 const OFFICE_SCHEMES: [&str; 8] = [
     "ms-word",
     "ms-excel",
@@ -350,6 +350,7 @@ mod tests {
             "mailto:someone@example.com",
             "tel:+491234",
             "msteams:/l/chat/0/0",
+            "web+msteams:/meet/123?p=abc",
             "onenote:https://contoso.sharepoint.com/n.one",
             "ms-word:ofe|u|https://contoso.sharepoint.com/a.docx",
             "ms-word:ofe|ofc|u|https://contoso.sharepoint.com/a.docx",
@@ -528,6 +529,7 @@ mod tests {
             "ms-word:|u|https://contoso.sharepoint.com/a.docx",
             "ms-word:ofe|u|http://203.0.113.5/a.docx",
             "mailto:\\\\203.0.113.5\\s",
+            "web+msteams:\\\\203.0.113.5\\s",
             "onenote:\\\\203.0.113.5\\s\\n.one",
             "onenote://203.0.113.5/s/n.one",
             "onenote:file:///C:/n.one",

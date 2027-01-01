@@ -16,6 +16,9 @@ use gpui_kit::*;
 use teams_core::Gif;
 
 use super::emoji_popup::custom_image;
+use super::org_emoji::{
+    add_button, add_prompt, choose_org_emoji, confirm_delete, emoji_menu, has_emoji_menu,
+};
 use super::skin_tone_choices::{tone_badge, tone_choices};
 use super::sticker_editor::{StickerEditor, StickerEditorEvent};
 use super::widgets::symbol;
@@ -132,6 +135,8 @@ pub struct FunPicker {
     popover: Option<WeakEntity<PopoverState>>,
     skin_tone: u8,
     tone_menu: Option<(String, Point<Pixels>)>,
+    /// The right click menu of an org emoji.
+    org_menu: Option<(String, Point<Pixels>)>,
     emoji_rows: Vec<EmojiRow>,
     emoji_scroll: UniformListScrollHandle,
     /// The section last clicked and where its list lands. A short last section never reaches the top.
@@ -302,6 +307,7 @@ impl FunPicker {
             popover: None,
             skin_tone,
             tone_menu: None,
+            org_menu: None,
             emoji_scroll: UniformListScrollHandle::new(),
             clicked_section: None,
             gifs: GifState::Loading,
@@ -339,9 +345,35 @@ impl FunPicker {
         self.set_tab(Tab::Gif, window, cx);
     }
 
-    /// An account without org emoji has no switch for them.
+    /// Without org emoji, and without the right to add one, there is no switch for them.
     fn has_custom_emoji(&self, cx: &App) -> bool {
-        self.app.read(cx).has_custom_emoji_switch()
+        let app = self.app.read(cx);
+        app.has_custom_emoji_switch() || app.may_add_org_emoji()
+    }
+
+    fn add_org_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss(window, cx);
+        choose_org_emoji(self.app.clone(), window, cx);
+    }
+
+    fn render_org_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (key, position) = self.org_menu.clone()?;
+        let view = cx.entity().downgrade();
+        let deleted = key.clone();
+        let delete = cx.listener(move |this: &mut Self, _: &ClickEvent, window, cx| {
+            this.org_menu = None;
+            this.dismiss(window, cx);
+            confirm_delete(this.app.clone(), deleted.clone(), window, cx);
+        });
+        let dismiss = Rc::new(move |_: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                this.org_menu = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        let app = self.app.read(cx);
+        Some(emoji_menu(&key, position, app, Box::new(delete), dismiss))
     }
 
     fn set_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
@@ -367,6 +399,7 @@ impl FunPicker {
 
     fn refresh(&mut self, debounce: bool, cx: &mut Context<Self>) {
         self.tone_menu = None;
+        self.org_menu = None;
         match self.tab {
             Tab::Emoji => {
                 self.rebuild_emoji_rows(cx);
@@ -398,6 +431,8 @@ impl FunPicker {
                 self.rebuild_emoji_rows(cx);
                 cx.notify();
             }
+            // The name of who added the emoji can arrive.
+            AppEvent::Refresh if self.org_menu.is_some() => cx.notify(),
             AppEvent::Images(_) if self.app.read(cx).has_offered_custom_emoji() => cx.notify(),
             _ => {}
         }
@@ -735,6 +770,7 @@ impl FunPicker {
             EmojiRow::Cells(glyphs) => glyphs,
         };
         let cells = row.iter().enumerate().map(|(column, glyph)| {
+            let org_key = chatsvc::custom_emoji(glyph).map(|_| glyph.clone());
             let cell_id = index * EMOJI_COLUMNS + column;
             let toneable = emoticons::is_toneable(glyph);
             let shown = emoticons::with_tone(glyph, self.skin_tone);
@@ -771,6 +807,18 @@ impl FunPicker {
                         }),
                     )
                 })
+                .when_some(org_key, |cell, key| {
+                    cell.on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if has_emoji_menu(&key, &this.app, cx) {
+                                this.org_menu = Some((key.clone(), event.position));
+                                cx.notify();
+                            }
+                        }),
+                    )
+                })
                 .on_press(cx.listener(move |this, _, _, cx| this.pick_emoji(&picked, cx)))
         });
         h_flex()
@@ -782,6 +830,12 @@ impl FunPicker {
 
     fn render_emoji(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         if self.emoji_rows.is_empty() {
+            let app = self.app.read(cx);
+            let none_yet = self.custom_only && self.query.is_empty() && !app.custom_emoji_loading();
+            if none_yet && app.may_add_org_emoji() {
+                let press = cx.listener(|this, _, window, cx| this.add_org_emoji(window, cx));
+                return add_prompt(Box::new(press)).into_any_element();
+            }
             let text = if !self.query.is_empty() {
                 tr_with("fun_picker.no_emoji_results", &[("query", &self.query)])
             } else if self.app.read(cx).custom_emoji_loading() {
@@ -1091,6 +1145,9 @@ impl Render for FunPicker {
         let tabs = Tab::ALL.map(|tab| self.tab_button(tab, cx));
         let categories = (self.tab == Tab::Emoji && self.has_custom_emoji(cx))
             .then(|| [false, true].map(|custom_only| self.category(custom_only, cx)));
+        let may_add = self.app.read(cx).may_add_org_emoji();
+        let add = cx.listener(|this, _, window, cx| this.add_org_emoji(window, cx));
+        let add = may_add.then(|| add_button(self.app.read(cx), Box::new(add)));
         let body = match self.tab {
             Tab::Emoji => self.render_emoji(window, cx),
             Tab::Gif => self.render_gifs(cx),
@@ -1111,8 +1168,11 @@ impl Render for FunPicker {
                     .text_size(theme::text_small())
                     .text_color(theme::text_muted())
                     .children(categories)
+                    .child(div().flex_1())
+                    .children(add)
             }))
             .children(self.render_tone_menu(cx))
+            .children(self.render_org_menu(cx))
             .when(self.tab == Tab::Gif, |picker| {
                 picker.child(
                     div()
@@ -1245,6 +1305,39 @@ mod tests {
                 .flatten()
                 .any(|sticker| sticker.id == "Octocorn_Coffee")
         );
+    }
+
+    #[gpui_kit::test]
+    fn who_may_not_add_an_emoji_sees_no_switch_for_none(cx: &mut gpui_kit::TestAppContext) {
+        use super::{AppState, FunPicker};
+        use crate::app_state::Mode;
+        use gpui_kit::AppContext as _;
+        use std::sync::Arc;
+        use store::Store;
+
+        cx.update(gpui_kit::init);
+        for demo in [false, true] {
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            let mode = Mode {
+                demo,
+                ..Mode::default()
+            };
+            let (picker, cx) = cx.add_window_view(|window, cx| {
+                let app = cx.new(|_| {
+                    let mut state = AppState::new(store.clone(), mode);
+                    state.custom_emoji.clear();
+                    state
+                });
+                FunPicker::new(app, window, cx)
+            });
+            picker.update(cx, |picker, cx| {
+                picker.custom_only = true;
+                picker.refresh(false, cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("add-org-emoji").is_some(), demo);
+            assert_eq!(cx.debug_bounds("add-first-org-emoji").is_some(), demo);
+        }
     }
 
     #[gpui_kit::test]

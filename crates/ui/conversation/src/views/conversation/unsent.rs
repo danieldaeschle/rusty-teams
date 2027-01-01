@@ -41,8 +41,8 @@ impl ConversationView {
             || self.has_unsent_reply(cx)
             || self.send_in_flight()
             || self.has_draft_pending()
-            || self.unsent_new_chat.is_some()
-            || self.app.read(cx).new_chat_kept
+            || !self.kept_new_chats.is_empty()
+            || self.app.read(cx).holds_failed_text()
     }
 
     /// Saves what is typed here and in the thread beside it. False when that fails, or when a
@@ -66,6 +66,7 @@ impl ConversationView {
             || !self.saving_edits.is_empty()
             || !self.scheduled_in_flight.is_empty()
             || self.has_unsent_reply(cx)
+            || self.has_draft_pending()
             || composer.has_voice_clip(cx)
             || composer.has_content_without_draft(cx)
             || composer.has_uncommitted_start(cx)
@@ -93,13 +94,16 @@ mod tests {
 
     use chrono::Utc;
     use gpui_kit::{
-        AnyWindowHandle, App, AppContext as _, Context, Entity, TestAppContext, WindowOptions,
+        AnyWindowHandle, App, AppContext as _, Context, Entity, TestAppContext, Window,
+        WindowOptions,
     };
     use store::Store;
 
     use super::any_unsent_message;
     use crate::app_state::{AppState, Mode, Selection};
-    use crate::views::composer::ComposerEvent;
+    use crate::data::others;
+    use crate::views::composer::{ComposerEvent, Outgoing};
+    use crate::views::conversation::send::{KeptNewChat, NewChatResult};
     use crate::views::conversation::{ConversationView, Delivery};
     use crate::views::new_chat::Pick;
 
@@ -283,6 +287,60 @@ mod tests {
         .unwrap();
     }
 
+    /// A new chat in a window of its own, over a main window that shows `CHANNEL`.
+    fn open_new_chat_window(
+        cx: &mut TestAppContext,
+    ) -> (Entity<AppState>, AnyWindowHandle, Entity<ConversationView>) {
+        let (app, ..) = open_channel(cx);
+        let shown = app.clone();
+        let (window, view) = cx
+            .update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                    cx.new(|cx| ConversationView::new_chat_window(shown, window, cx))
+                })
+            })
+            .unwrap();
+        (app, window, view)
+    }
+
+    #[gpui_kit::test]
+    fn a_first_message_that_waits_or_failed_holds_its_window(cx: &mut TestAppContext) {
+        let (_, window, view) = open_new_chat_window(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(view.save_all_typed(cx), "nothing typed");
+                view.set_composer_text("Hello", window, cx);
+                let message = view.composer.read(cx).unsent(cx).unwrap();
+                view.set_composer_text("", window, cx);
+                let key = view.next_pending_key();
+                view.push_pending(key.clone(), Utc::now(), &message, None, cx);
+                assert!(!view.save_all_typed(cx), "it is being sent");
+                view.pending[0].delivery = Delivery::Failed("no network".into());
+                assert!(!view.save_all_typed(cx), "it failed");
+                view.delete_pending(&key, cx);
+                assert!(view.save_all_typed(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn text_typed_while_the_first_message_failed_stays_in_the_window(cx: &mut TestAppContext) {
+        let (app, window, view) = open_new_chat_window(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.set_composer_text("typed meanwhile", window, cx);
+                view.show_failed_first_message("19:new".into(), window, cx);
+                assert_eq!(view.conversation_id().as_deref(), Some("19:new"));
+                let text = view.composer.read(cx).unsent(cx).unwrap();
+                assert_eq!(text.text(), "typed meanwhile");
+            });
+        })
+        .unwrap();
+        let selection = app.read_with(cx, |state, _| state.selection.clone());
+        assert_eq!(selection, Some(Selection::Channel(CHANNEL.into())));
+    }
+
     #[gpui_kit::test]
     fn a_started_new_chat_waits_until_it_is_opened_again(cx: &mut TestAppContext) {
         let (_, window, view) = open_channel(cx);
@@ -312,6 +370,413 @@ mod tests {
             });
         })
         .unwrap();
+    }
+
+    fn person(name: &str) -> Pick {
+        Pick {
+            user_id: name.into(),
+            name: name.into(),
+            mail: None,
+            aliases: Vec::new(),
+            organization: None,
+        }
+    }
+
+    fn write_to(
+        view: &mut ConversationView,
+        people: &[Pick],
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<ConversationView>,
+    ) {
+        view.draft
+            .update(cx, |draft, cx| draft.set_chips(people.to_vec(), cx));
+        view.set_composer_text(text, window, cx);
+    }
+
+    /// A first message on its way: its row, its people and what it says.
+    type FirstMessage = (String, KeptNewChat, Outgoing);
+
+    fn send_first(
+        view: &mut ConversationView,
+        window: &mut Window,
+        cx: &mut Context<ConversationView>,
+    ) -> FirstMessage {
+        let message = view.composer.read(cx).unsent(cx).unwrap();
+        view.set_composer_text("", window, cx);
+        let key = view.next_pending_key();
+        view.push_pending(key.clone(), Utc::now(), &message, None, cx);
+        let draft = view.draft.read(cx);
+        let started = KeptNewChat {
+            recipients: draft.chips().to_vec(),
+            group_name: draft.group_name(cx),
+            ..Default::default()
+        };
+        (key, started, message)
+    }
+
+    fn end_first(
+        view: &mut ConversationView,
+        (key, started, message): FirstMessage,
+        result: NewChatResult,
+        window: &mut Window,
+        cx: &mut Context<ConversationView>,
+    ) {
+        view.finish_new_chat(&key, started, message, Ok(result), window, cx);
+    }
+
+    const JONAS_CHAT: &str = "demo-chat-jonas";
+
+    fn sent() -> NewChatResult {
+        NewChatResult::Sent {
+            requested: JONAS_CHAT.into(),
+            chat_id: JONAS_CHAT.into(),
+            kept_target_draft: false,
+        }
+    }
+
+    fn not_created() -> NewChatResult {
+        NewChatResult::Failed {
+            created: None,
+            error: "no network".into(),
+        }
+    }
+
+    /// The people, the failed messages and the text in the box.
+    fn new_chat_on_screen(view: &ConversationView, cx: &App) -> [String; 3] {
+        let failed = view.pending.iter().filter_map(|row| match row.delivery {
+            Delivery::Failed(_) => Some(view.pending_outgoing[&row.key].text()),
+            _ => None,
+        });
+        let text = view.composer.read(cx).unsent(cx);
+        [
+            view.drafted_people(cx).unwrap_or_default().join(", "),
+            failed.collect::<Vec<_>>().join(", "),
+            text.map_or_else(String::new, |text| text.text().to_owned()),
+        ]
+    }
+
+    fn go_to_mara(
+        view: &mut ConversationView,
+        window: &mut Window,
+        cx: &mut Context<ConversationView>,
+    ) {
+        view.leave_draft(window, cx);
+        view.open(Selection::Chat("demo-chat-mara".into()), window, cx);
+    }
+
+    fn reopen_new_chat(
+        view: &mut ConversationView,
+        window: &mut Window,
+        cx: &mut Context<ConversationView>,
+    ) -> [String; 3] {
+        go_to_mara(view, window, cx);
+        view.enter_draft(window, cx);
+        new_chat_on_screen(view, cx)
+    }
+
+    #[gpui_kit::test]
+    fn text_typed_after_a_failed_first_message_waits_with_it(cx: &mut TestAppContext) {
+        let (_, window, view) = open_channel(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.enter_draft(window, cx);
+                write_to(view, &[person("Ada")], "Hello", window, cx);
+                let hello = send_first(view, window, cx);
+                end_first(view, hello, not_created(), window, cx);
+                view.set_composer_text("And more", window, cx);
+                let all = ["Ada", "Hello", "And more"];
+                assert_eq!(reopen_new_chat(view, window, cx), all);
+
+                // The same while the first message is still on its way.
+                let key = view.pending[0].key.clone();
+                view.delete_pending(&key, cx);
+                view.set_composer_text("Hello", window, cx);
+                let hello = send_first(view, window, cx);
+                view.set_composer_text("And more", window, cx);
+                go_to_mara(view, window, cx);
+                end_first(view, hello, not_created(), window, cx);
+                view.enter_draft(window, cx);
+                assert_eq!(new_chat_on_screen(view, cx), all);
+            });
+        })
+        .unwrap();
+    }
+
+    /// The first message to Ada fails while, or after, a new chat to Ben is written.
+    fn a_second_new_chat_keeps_its_people(left_before: bool, cx: &mut TestAppContext) {
+        let (_, window, view) = open_channel(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.enter_draft(window, cx);
+                write_to(view, &[person("Ada")], "Hello Ada", window, cx);
+                let hello = send_first(view, window, cx);
+                assert_eq!(reopen_new_chat(view, window, cx), ["", "", ""]);
+
+                let to_ben = ["Ben", "", "Hello Ben"];
+                write_to(view, &[person("Ben")], "Hello Ben", window, cx);
+                if left_before {
+                    // No other chat was open before.
+                    view.leave_draft(window, cx);
+                    end_first(view, hello, not_created(), window, cx);
+                } else {
+                    end_first(view, hello, not_created(), window, cx);
+                    // New chat pressed once more.
+                    view.enter_draft(window, cx);
+                    assert_eq!(new_chat_on_screen(view, cx), to_ben);
+                    view.leave_draft(window, cx);
+                }
+                view.enter_draft(window, cx);
+                assert_eq!(new_chat_on_screen(view, cx), to_ben, "left last");
+                assert!(view.app.read(cx).new_chat_kept, "the one to Ada waits");
+                write_to(view, &[], "", window, cx);
+                assert_eq!(reopen_new_chat(view, window, cx), ["Ada", "Hello Ada", ""]);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_first_message_that_fails_meanwhile_leaves_the_next_new_chat(cx: &mut TestAppContext) {
+        a_second_new_chat_keeps_its_people(false, cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_waiting_new_chat_does_not_go_to_the_people_of_a_failed_one(cx: &mut TestAppContext) {
+        a_second_new_chat_keeps_its_people(true, cx);
+    }
+
+    /// Ben is picked in place of Ada while the first message to Ada is on its way.
+    fn ben_takes_the_place_of_ada(
+        left: bool,
+        result: NewChatResult,
+        cx: &mut TestAppContext,
+    ) -> (AnyWindowHandle, Entity<ConversationView>) {
+        let (_, window, view) = open_channel(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.enter_draft(window, cx);
+                write_to(view, &[person("Ada")], "Hello Ada", window, cx);
+                let hello = send_first(view, window, cx);
+                write_to(view, &[person("Ben")], "Hello Ben", window, cx);
+                (view.draft).update(cx, |draft, cx| draft.set_group_name("Launch", window, cx));
+                if left {
+                    go_to_mara(view, window, cx);
+                }
+                end_first(view, hello, result, window, cx);
+                if left {
+                    view.enter_draft(window, cx);
+                }
+                let to_ben = ["Ben", "", "Hello Ben"];
+                assert_eq!(new_chat_on_screen(view, cx), to_ben);
+                assert_eq!(view.draft.read(cx).group_name(cx), "Launch");
+                assert!(view.pending.is_empty(), "Ben can be written to");
+            });
+        })
+        .unwrap();
+        (window, view)
+    }
+
+    fn a_failed_message_stays_with_ada(left: bool, cx: &mut TestAppContext) {
+        let (window, view) = ben_takes_the_place_of_ada(left, not_created(), cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                write_to(view, &[], "", window, cx);
+                (view.draft).update(cx, |draft, cx| draft.set_group_name("", window, cx));
+                let to_ada = ["Ada", "Hello Ada", ""];
+                assert_eq!(reopen_new_chat(view, window, cx), to_ada);
+                // Picked after it failed: it can still be sent to the people that are shown.
+                write_to(view, &[person("Ben")], "", window, cx);
+                view.on_draft_changed(window, cx);
+                assert_eq!(new_chat_on_screen(view, cx), ["Ben", "Hello Ada", ""]);
+                // Another message starts the chat, or there is one already.
+                view.send_new_chat(Outgoing::from_markdown("Hello Ben"), window, cx);
+                write_to(view, &[], "", window, cx);
+                assert_eq!(reopen_new_chat(view, window, cx), to_ada);
+                let chats = &view.app.read(cx).sidebar.chats;
+                let jonas = chats.iter().find(|chat| chat.id == JONAS_CHAT).unwrap();
+                let people = others(jonas, None);
+                let jonas = people.iter().find(|(_, name)| name.starts_with("Jonas"));
+                let jonas = Pick {
+                    user_id: jonas.unwrap().0.clone().unwrap(),
+                    ..person("Jonas")
+                };
+                write_to(view, &[jonas], "", window, cx);
+                view.on_draft_changed(window, cx);
+                assert_eq!(view.conversation_id().as_deref(), Some(JONAS_CHAT));
+                assert_eq!(new_chat_on_screen(view, cx)[1], "");
+                write_to(view, &[], "", window, cx);
+                view.on_draft_changed(window, cx);
+                assert_eq!(reopen_new_chat(view, window, cx), to_ada);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_first_message_stays_with_its_people_when_others_are_picked(cx: &mut TestAppContext) {
+        a_failed_message_stays_with_ada(false, cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_first_message_stays_with_its_people_when_others_wait(cx: &mut TestAppContext) {
+        a_failed_message_stays_with_ada(true, cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_waiting_group_keeps_its_name_when_another_chat_starts(cx: &mut TestAppContext) {
+        ben_takes_the_place_of_ada(true, sent(), cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_first_message_on_its_way_is_there_again(cx: &mut TestAppContext) {
+        let (app, window, view) = open_channel(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.enter_draft(window, cx);
+                write_to(view, &[person("Ada")], "Hello", window, cx);
+                let hello = send_first(view, window, cx);
+                view.set_composer_text("And more", window, cx);
+                reopen_new_chat(view, window, cx);
+                assert!(view.has_draft_pending(), "no second chat is created");
+                end_first(view, hello, not_created(), window, cx);
+                let all = ["Ada", "Hello", "And more"];
+                assert_eq!(new_chat_on_screen(view, cx), all);
+
+                let more = send_first(view, window, cx);
+                view.set_composer_text("The rest", window, cx);
+                go_to_mara(view, window, cx);
+                app.update(cx, |state, _| state.sidebar.chats.clear());
+                end_first(view, more, sent(), window, cx);
+                let chats = &app.read(cx).sidebar.chats;
+                assert!(!chats.is_empty(), "the chat is in the list");
+                // All of it goes into that chat, and not into another one with the same people.
+                assert!(view.kept_new_chats.is_empty());
+                let store = &app.read(cx).store;
+                let draft = store.draft(JONAS_CHAT).unwrap().unwrap();
+                assert_eq!(draft.preview, "The rest");
+                let waiting = store.outbox_for_conversation(JONAS_CHAT).unwrap();
+                assert_eq!(waiting.len(), 1);
+                assert_eq!(waiting[0].state, store::OutboxState::Failed);
+            });
+        })
+        .unwrap();
+    }
+
+    /// A group is written to. One message failed, and another is sent instead of trying again.
+    fn a_group_that_starts(result: NewChatResult, cx: &mut TestAppContext) {
+        let (app, window, view) = open_channel(cx);
+        app.update(cx, |state, cx| state.start_new_chat(cx));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                let group = [person("Ada"), person("Ben")];
+                write_to(view, &group, "Hello", window, cx);
+                let hello = send_first(view, window, cx);
+                end_first(view, hello, not_created(), window, cx);
+                view.set_composer_text("Hello again", window, cx);
+                let again = send_first(view, window, cx);
+                end_first(view, again, result, window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.conversation_id().as_deref(), Some(JONAS_CHAT));
+            assert!(
+                view.kept_new_chats.is_empty(),
+                "it would start a second group"
+            );
+            let store = &app.read(cx).store;
+            let waiting = store.outbox_for_conversation(JONAS_CHAT).unwrap();
+            assert_eq!(waiting.len(), 1, "the one that failed before");
+            assert_eq!(waiting[0].state, store::OutboxState::Failed);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_first_message_follows_into_the_chat(cx: &mut TestAppContext) {
+        a_group_that_starts(sent(), cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_group_whose_first_message_failed_is_not_started_twice(cx: &mut TestAppContext) {
+        let result = NewChatResult::Failed {
+            created: Some(JONAS_CHAT.into()),
+            error: "no network".into(),
+        };
+        a_group_that_starts(result, cx);
+    }
+
+    #[gpui_kit::test]
+    fn trying_again_offline_leaves_the_box_alone(cx: &mut TestAppContext) {
+        let (app, window, view) = open_channel(cx);
+        app.update(cx, |state, _| state.mode.demo = false);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.enter_draft(window, cx);
+                write_to(view, &[person("Ada")], "Hello", window, cx);
+                let hello = send_first(view, window, cx);
+                let key = hello.0.clone();
+                end_first(view, hello, not_created(), window, cx);
+                view.set_composer_text("And more", window, cx);
+                view.retry(&key, window, cx);
+                assert!(view.notice.is_some());
+                let all = ["Ada", "Hello", "And more"];
+                assert_eq!(new_chat_on_screen(view, cx), all);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn discarding_takes_the_new_chat_that_opens_next(cx: &mut TestAppContext) {
+        let (app, window, view) = open_channel(cx);
+        let go = |cx: &mut TestAppContext, step: fn(&mut AppState, &mut Context<AppState>)| {
+            app.update(cx, step);
+            cx.run_until_parked();
+            let row = app.read_with(cx, |state, _| state.new_chat || state.new_chat_kept);
+            (view.read_with(cx, new_chat_on_screen), row)
+        };
+        let start = |state: &mut AppState, cx: &mut Context<AppState>| state.start_new_chat(cx);
+        let leave = |state: &mut AppState, cx: &mut Context<AppState>| state.close_new_chat(cx);
+        let discard = |state: &mut AppState, cx: &mut Context<AppState>| state.discard_new_chat(cx);
+        let mut first = Vec::new();
+        for name in ["Ada", "Ben", "Cem"] {
+            go(cx, start);
+            let message = cx.update_window(window, |_, window, cx| {
+                view.update(cx, |view, cx| {
+                    write_to(view, &[person(name)], "Hello", window, cx);
+                    send_first(view, window, cx)
+                })
+            });
+            first.push(message.unwrap());
+            go(cx, leave);
+        }
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                // The order they were left in counts, not the one they fail in.
+                for message in first.into_iter().rev() {
+                    end_first(view, message, not_created(), window, cx);
+                }
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let hello_to = |name: &str| ([name.to_owned(), "Hello".into(), String::new()], true);
+        assert_eq!(go(cx, start), hello_to("Cem"));
+        go(cx, leave);
+        assert!(go(cx, discard).1);
+        assert_eq!(go(cx, start), hello_to("Ben"));
+        // Saved covers the open one: the row stands for Ada.
+        go(cx, |state, cx| {
+            state.open_quick_view(crate::app_state::QuickView::Saved, cx)
+        });
+        assert!(!go(cx, discard).1);
+        go(cx, start);
+        assert!(go(cx, leave).1, "the one to Ben");
+        assert!(!go(cx, discard).1);
+        view.read_with(cx, |view, _| assert!(view.kept_new_chats.is_empty()));
     }
 
     #[gpui_kit::test]

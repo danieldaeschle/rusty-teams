@@ -1,7 +1,7 @@
 //! "New contact" and "Edit contact", and the question before a contact is deleted.
 
 use app_ui_kit::spoken::read_news;
-use chatsvc::outlook_contacts::Contact;
+use chatsvc::contact_book::Contact;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -366,7 +366,7 @@ pub fn confirm_delete_contact(
 
 #[cfg(test)]
 mod tests {
-    use chatsvc::outlook_contacts::Contact;
+    use chatsvc::contact_book::Contact;
 
     use super::{Field, filled, is_email};
 

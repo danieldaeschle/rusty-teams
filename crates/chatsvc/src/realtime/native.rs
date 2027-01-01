@@ -58,6 +58,7 @@ const CALLBACK_PREFIX: &str = "callAgent/";
 const MAX_PRESENCE_ENTRIES: usize = 1000;
 const MAX_PRESENCE_FIELD: usize = 128;
 const MAX_SENDER_NAME: usize = 256;
+const MAX_SUGGESTED_REPLIES: usize = 256 * 1024;
 const MAX_RESOURCE_TYPE: usize = 64;
 const MAX_LOSS_DETAIL: usize = 200;
 
@@ -271,6 +272,17 @@ pub(super) fn notification_payload(
         .filter(|value| !value.is_empty())
         .unwrap_or(if path.is_empty() { "unknown" } else { path });
     let resource_type = cut(resource_type, MAX_RESOURCE_TYPE);
+    if path == "messaging"
+        && resource_type == "ConversationUpdate"
+        && let Some(resource) = resource
+        && let Some(augmentation) = crate::suggested_replies_of(resource)
+        && augmentation.len() <= MAX_SUGGESTED_REPLIES
+    {
+        return Some(json!({
+            "channel": "suggested_replies", "conversationId": conversation_of(resource),
+            "augmentation": augmentation,
+        }));
+    }
     let message_type = resource
         .and_then(|resource| resource.get("messagetype"))
         .and_then(Value::as_str)
@@ -2101,6 +2113,24 @@ mod tests {
             decode_payload(&payload.to_string()),
             Ok(RealtimeEvent::Message(_))
         ));
+    }
+
+    #[test]
+    fn a_changed_chat_brings_its_suggested_replies() {
+        let update = |properties: Value| {
+            let body = json!({"resourceType": "ConversationUpdate",
+                "resource": {"id": "19:abc@thread.v2", "properties": properties}});
+            let payload = notification_payload("messaging", Some(&body), 5).unwrap();
+            decode_payload(&payload.to_string()).unwrap()
+        };
+        let RealtimeEvent::SuggestedReplies(event) =
+            update(json!({"quickReplyAugmentation": "{\"suggestedActivities\":[]}"}))
+        else {
+            panic!("the suggestions are read");
+        };
+        assert_eq!(event.conversation_id, "19:abc@thread.v2");
+        assert_eq!(event.augmentation, "{\"suggestedActivities\":[]}");
+        assert!(matches!(update(json!({})), RealtimeEvent::Message(_)));
     }
 
     #[test]

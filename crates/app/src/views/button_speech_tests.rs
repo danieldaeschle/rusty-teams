@@ -2,8 +2,14 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{AccessibleAction, TestAppContext, VisualTestContext, point, px};
+use gpui_kit::{
+    AccessibleAction, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, point,
+    px,
+};
 use serde_json::Value;
+use state::manage_team_settings::JoinCodeLoad;
+use state::manage_team_tags::TeamPageTab;
+use state::notice::short_error;
 
 use super::chat_list_speech_tests::{change, node, nodes, offers, press, spoken_texts, tree};
 use super::message_speech_tests::opened;
@@ -18,18 +24,19 @@ fn chat() -> Selection {
     Selection::Chat(CHAT.into())
 }
 
-/// The buttons and menu entries that say nothing, or can neither be pressed nor say that they are off.
+/// The buttons, fields and menu entries that say nothing, or can neither be pressed nor say that they are off.
 pub(super) fn mute_controls(visual: &mut VisualTestContext) -> Vec<Value> {
     let is_pressed = |role: &str| {
         role.starts_with("MenuItem")
             || ["Button", "Switch", "CheckBox", "RadioButton"].contains(&role)
     };
+    let is_field = |role: &str| role.ends_with("Input") || role == "ComboBox";
     let is_mute = |aria: &&Value| {
         let role = aria["role"].as_str().unwrap_or_default();
         let named = aria["label"].as_str().is_some_and(|name| !name.is_empty());
         let is_chosen = role == "RadioButton" && aria["toggled"] == "True";
         let usable = offers(aria, "Click") || aria["disabled"] == true || is_chosen;
-        (is_pressed(role) && !(named && usable)) || (role.ends_with("Input") && !named)
+        (is_pressed(role) && !(named && usable)) || (is_field(role) && !named)
     };
     let nodes = tree(visual);
     let controls = nodes.values().map(|node| &node["aria"]);
@@ -230,7 +237,7 @@ fn the_card_of_a_person_is_read_and_its_buttons_can_be_pressed(cx: &mut TestAppC
     let mut read = spoken_texts(&mut visual);
     read.retain(|text| text != "Release 42 rollout");
     assert!(
-        read[0].contains("local time, Engineering Manager"),
+        read[0].contains("Work hours: ") && read[0].contains("local time, Engineering Manager"),
         "{read:?}"
     );
     assert_eq!(read[1..], ["Office: Berlin, Building A"]);
@@ -266,6 +273,157 @@ fn the_card_of_a_person_is_read_and_its_buttons_can_be_pressed(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
+fn the_card_says_the_pronouns_and_offers_the_recorded_name(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, chat(), 1280.);
+    for (user, pronouns, recorded) in [
+        (demo::MARA_ID, "She/Her, ", 1),
+        (demo::JONAS_ID, "He/Him, ", 0),
+    ] {
+        change(&mut visual, &app, |state, cx| {
+            let profile = demo_profiles::profile(user).map(Arc::new);
+            let entry = state.profiles.entry(user.to_owned()).or_default();
+            (entry.profile, entry.fetching) = (profile, true);
+            state.open_profile_card(user, point(px(600.), px(200.)), cx)
+        });
+        let card = node(&mut visual, "Dialog", "");
+        let details = card["description"].as_str().unwrap_or_default();
+        assert!(details.starts_with(pronouns), "{card}");
+        let play = nodes(&mut visual, "Button", "Play name pronunciation");
+        assert_eq!(play.len(), recorded, "{user}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_own_card_changes_the_pronouns_and_the_recorded_name(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, chat(), 1280.);
+    let open_card = |visual: &mut VisualTestContext| {
+        change(visual, &app, |state, cx| {
+            let entry = state.profiles.entry(demo::DEMO_USER_ID.into()).or_default();
+            entry.fetching = true;
+            state.open_profile_card(demo::DEMO_USER_ID, point(px(600.), px(200.)), cx)
+        })
+    };
+    let click = |visual: &mut VisualTestContext, tag: &'static str| {
+        // A dialog slides in by the clock on the wall, so its buttons move for a moment.
+        let mut place = visual.debug_bounds(tag).unwrap_or_else(|| panic!("{tag}"));
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            let now = visual.debug_bounds(tag).unwrap();
+            if now == place {
+                break;
+            }
+            place = now;
+        }
+        visual.simulate_click(place.center(), Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    let pronouns = |visual: &mut VisualTestContext| {
+        visual.update(|_, cx| {
+            let name = &app.read(cx).profiles[demo::DEMO_USER_ID].name;
+            name.pronouns.clone()
+        })
+    };
+    open_card(&mut visual);
+    assert_eq!(nodes(&mut visual, "Button", "Add pronouns").len(), 1);
+    let record = nodes(&mut visual, "Button", "Record name pronunciation");
+    assert_eq!(record.len(), 1);
+
+    // By keyboard alone: the microphone, then the pronouns.
+    for (tabs, form) in [("tab", "recorded-name-form"), ("tab tab", "pronouns-form")] {
+        open_card(&mut visual);
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        visual.simulate_keystrokes(&format!("{tabs} enter"));
+        let keystroke = Keystroke::parse("enter").unwrap();
+        visual.simulate_event(KeyUpEvent { keystroke });
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(visual.debug_bounds(form).is_some(), "{form}");
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+    }
+
+    open_card(&mut visual);
+    click(&mut visual, "profile-pronouns");
+    click(&mut visual, "pronouns-They/Them");
+    click(&mut visual, "pronouns-save");
+    assert_eq!(pronouns(&mut visual).as_deref(), Some("They/Them"));
+    assert!(visual.debug_bounds("name-preview").is_some());
+    click(&mut visual, "pronouns-done");
+    assert!(visual.debug_bounds("pronouns-form").is_none());
+
+    open_card(&mut visual);
+    assert_eq!(
+        nodes(&mut visual, "Button", "Edit pronouns, They/Them").len(),
+        1
+    );
+    click(&mut visual, "profile-pronouns");
+    visual.simulate_keystrokes("secondary-a backspace enter");
+    visual.run_until_parked();
+    assert_eq!(pronouns(&mut visual), None);
+    visual.simulate_keystrokes("escape");
+
+    open_card(&mut visual);
+    click(&mut visual, "profile-record-name");
+    assert!(visual.debug_bounds("recorded-name-start").is_some());
+    visual.update(|window, cx| {
+        let start = window.focused(cx).unwrap();
+        window.focus_next(cx);
+        assert_ne!(window.focused(cx), Some(start));
+    });
+    visual.simulate_keystrokes("enter");
+    let keystroke = Keystroke::parse("enter").unwrap();
+    visual.simulate_event(KeyUpEvent { keystroke });
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(visual.debug_bounds("recorded-name-stop").is_some());
+    // The button that had the keyboard is gone; the dialog still answers, and asks first.
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    visual.simulate_keystrokes("escape");
+    click(&mut visual, "recorded-name-keep");
+    assert!(visual.debug_bounds("recorded-name-drop").is_none());
+    assert!(visual.debug_bounds("recorded-name-again").is_some());
+
+    let recorded = |visual: &mut VisualTestContext| {
+        visual.update(|_, cx| {
+            let name = &app.read(cx).profiles[demo::DEMO_USER_ID].name;
+            name.recording.is_some()
+        })
+    };
+    click(&mut visual, "recorded-name-save");
+    assert!(recorded(&mut visual));
+    assert!(visual.debug_bounds("recorded-name-form").is_none());
+
+    open_card(&mut visual);
+    click(&mut visual, "profile-record-name");
+    click(&mut visual, "recorded-name-delete");
+    click(&mut visual, "recorded-name-delete-confirm");
+    assert!(!recorded(&mut visual));
+
+    for way_out in ["recorded-name-cancel", "dialog-close"] {
+        click(&mut visual, "recorded-name-start");
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        match way_out {
+            "dialog-close" => press(&mut visual, "Close", AccessibleAction::Click),
+            tag => click(&mut visual, tag),
+        }
+        assert!(
+            visual.debug_bounds("recorded-name-form").is_some(),
+            "{way_out}"
+        );
+        click(&mut visual, "recorded-name-drop");
+        assert!(
+            visual.debug_bounds("recorded-name-form").is_none(),
+            "{way_out}"
+        );
+        open_card(&mut visual);
+        click(&mut visual, "profile-record-name");
+    }
+}
+
+#[gpui_kit::test]
 fn the_source_behind_a_number_is_read(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let (mut visual, _) = opened(cx, Selection::Chat("demo-chat-wiki-bot".into()), 1280.);
@@ -295,4 +453,55 @@ fn the_card_of_a_person_and_of_a_source_take_the_place_of_each_other(cx: &mut Te
 
 fn text(aria: &Value) -> String {
     aria["label"].as_str().unwrap_or_default().to_owned()
+}
+
+/// The words "Copied" are said once and the button keeps its name.
+fn copies(visual: &mut VisualTestContext, button: &str) -> String {
+    click(visual, button);
+    let said = spoken_texts(visual);
+    let times = said.iter().filter(|text| *text == "Copied").count();
+    assert_eq!(times, 1, "{button}: {said:?}");
+    let named = nodes(visual, "Button", button);
+    assert!(named.iter().any(|node| node["label"] == button));
+    let copied = visual.read_from_clipboard().and_then(|item| item.text());
+    copied.unwrap_or_default()
+}
+
+#[gpui_kit::test]
+fn the_error_of_a_pop_up_is_copied_out_loud(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    // A pop-up that still slides in can be outside the window, where nothing is clicked.
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (mut visual, app) = opened(cx, chat(), 1280.);
+    let error = short_error(&"The disk is full".to_owned());
+    change(&mut visual, &app, |state, cx| {
+        state.raise_notice(error, None, cx)
+    });
+    assert_eq!(copies(&mut visual, "Copy"), "The disk is full");
+
+    change(&mut visual, &app, |state, cx| state.dismiss_notice(cx));
+    let said = spoken_texts(&mut visual);
+    assert!(!said.contains(&"Copied".to_owned()), "said while it closes");
+}
+
+#[gpui_kit::test]
+fn a_new_team_code_is_not_the_copied_one(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, chat(), 1280.);
+    let show_code = |visual: &mut VisualTestContext, code: &str| {
+        change(visual, &app, |state, cx| {
+            let page = state.manage_team.as_mut().expect("the page is open");
+            page.settings.code = JoinCodeLoad::Loaded(Some(code.into()));
+            cx.notify();
+        })
+    };
+    change(&mut visual, &app, |state, cx| {
+        let team_id = state.sidebar.teams[0].team.id.clone();
+        state.open_manage_team(&team_id, cx);
+        state.show_team_tab(TeamPageTab::Settings, cx);
+    });
+    show_code(&mut visual, "ab12cd3");
+    assert_eq!(copies(&mut visual, "Team code: Copy"), "ab12cd3");
+    show_code(&mut visual, "ef45gh6");
+    assert!(!spoken_texts(&mut visual).contains(&"Copied".to_owned()));
 }

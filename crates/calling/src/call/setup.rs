@@ -100,6 +100,7 @@ pub(super) struct DriveState {
     pub(super) own_hand: Option<String>,
     pub(super) depacketizer: Depacketizer,
     pub(super) together_messages: u32,
+    pub(super) seat_plan: SeatPlan,
     pub(super) caption_flow: CaptionFlow,
     pub(super) caption_deadline: Option<Instant>,
     pub(super) recording_flow: CaptionFlow,
@@ -111,7 +112,9 @@ pub(super) struct DriveState {
     pub(super) capture_notice: crate::recording::CaptureNotice,
     pub(super) meeting_timer: crate::meeting_timer::MeetingTimerWatcher,
     pub(super) interpretation: Interpretation,
+    pub(super) green_room: GreenRoom,
     pub(super) group_request: Option<GroupRequest>,
+    pub(super) rename_request: Option<RenameRequest>,
     pub(super) bot_pending: bool,
     pub(super) admit_notices: AdmitNotices,
     pub(super) consent: ConsentGate,
@@ -153,6 +156,7 @@ pub(super) struct DriveState {
     pub(super) remote_direct_share: Option<String>,
     pub(super) content_share: Option<whiteboard::ContentShare>,
     pub(super) announced_shares: AnnouncedShares,
+    pub(super) own_board: Option<super::own_board::OwnBoard>,
     pub(super) joined_shares_tx: mpsc::UnboundedSender<JoinedShare>,
     pub(super) joined_shares: mpsc::UnboundedReceiver<JoinedShare>,
     pub(super) sent_replacement: Option<Replacement>,
@@ -564,8 +568,12 @@ pub(super) async fn prepare(
     }
     let (mut media_description_request, description_outcomes) = DescriptionRequests::new(1);
 
-    let wants_data_channel =
-        options.data_channel && spec.as_ref().is_some_and(CallSpec::is_meeting);
+    let wants_data_channel = options.data_channel
+        && match (&spec, &incoming_media) {
+            (Some(spec), _) => spec.starts_as_conference(),
+            (None, Some((_, attached))) => attached.offer_sdp.as_deref().is_some_and(offers_data),
+            (None, None) => false,
+        };
     let mut current = open_peer(&factory, &grant, &options.relay_host, wants_data_channel)?;
     live.peers.push(current.peer.clone());
 
@@ -1234,6 +1242,7 @@ pub(super) async fn prepare(
         own_hand,
         depacketizer,
         together_messages: 0,
+        seat_plan: SeatPlan::default(),
         caption_flow,
         caption_deadline,
         recording_flow,
@@ -1245,7 +1254,9 @@ pub(super) async fn prepare(
         capture_notice: Default::default(),
         meeting_timer,
         interpretation: Interpretation::default(),
+        green_room: GreenRoom::default(),
         group_request: None,
+        rename_request: None,
         bot_pending,
         admit_notices: AdmitNotices::default(),
         consent,
@@ -1280,6 +1291,7 @@ pub(super) async fn prepare(
         remote_direct_share,
         content_share: None,
         announced_shares: AnnouncedShares::default(),
+        own_board: None,
         joined_shares_tx,
         joined_shares,
         sent_replacement,
@@ -1290,6 +1302,7 @@ pub(super) async fn prepare(
     });
     if let Some(roster) = conversation.roster.as_ref() {
         super::signaling_loop::follow_interpretation(&mut drive_state, control, roster);
+        super::signaling_loop::follow_green_room(&mut drive_state, control, roster);
     }
     if let Some(meeting_state) = conversation.meeting_state.as_ref() {
         super::signaling_loop::apply_conversation_update(

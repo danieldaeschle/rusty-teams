@@ -95,7 +95,7 @@ pub(crate) struct Aside<'a> {
 }
 
 const TRANSCRIPT_INFO: &str = "transcript_info";
-const CLIP_SHARING_MODE: &str = "Unknown";
+const UNKNOWN_SHARING_MODE: &str = "Unknown";
 /// Teams web sends a clip in parts of this size.
 const PART_BYTES: usize = 4 * 1024 * 1024;
 
@@ -136,7 +136,10 @@ pub(crate) fn create_body(
     let mut body = json!({
         "type": kind.object,
         "permissions": { conversation_id: ["read"] },
-        "sharingMode": if kind == CLIP_UPLOAD { CLIP_SHARING_MODE } else { "Inline" },
+        "sharingMode": match kind {
+            CLIP_UPLOAD | EMOJI_UPLOAD => UNKNOWN_SHARING_MODE,
+            _ => "Inline",
+        },
     });
     if let Some(filename) = filename {
         body["filename"] = json!(filename);
@@ -160,6 +163,13 @@ pub(crate) const IMAGE_UPLOAD: UploadKind = UploadKind {
     object: "pish/image",
     content: "imgpsh",
     view: "imgpsh_fullsize",
+};
+
+/// An emoji of the organization, which everyone in it can read.
+const EMOJI_UPLOAD: UploadKind = UploadKind {
+    object: "pish/image",
+    content: "imgpsh",
+    view: "imgt2_anim",
 };
 
 pub(crate) const VOICE_UPLOAD: UploadKind = UploadKind {
@@ -243,6 +253,12 @@ impl Ams {
             &clip.asides(),
         )
         .await
+    }
+
+    /// The picture of an emoji for everyone in the organization.
+    pub async fn upload_emoji(&self, tenant_id: &str, bytes: &[u8]) -> Result<AmsImage> {
+        let everyone = format!("*:tid:{tenant_id}");
+        self.upload(EMOJI_UPLOAD, &everyone, bytes, None, &[]).await
     }
 
     async fn upload(
@@ -424,7 +440,8 @@ impl Ams {
         let _ = self.session.access_token(App::Teams, &scope, false).await?;
         let objects = format!("{base}v1/objects/");
         let sharing_mode =
-            (create_body["sharingMode"].as_str()).filter(|_| content_slot == CLIP_UPLOAD.content);
+            (create_body["sharingMode"].as_str()).filter(|mode| *mode == UNKNOWN_SHARING_MODE);
+        let resumable = content_slot == CLIP_UPLOAD.content;
         let mut created = None;
         let mut created_with = None;
         for attempt in 0..2 {
@@ -485,7 +502,7 @@ impl Ams {
         for (first, last) in parts(content_slot, bytes.len()) {
             let range = format!("bytes {first}-{last}/{}", bytes.len());
             let mut headers = vec![("Content-Range".to_owned(), range)];
-            headers.extend(sharing_mode.map(|_| {
+            headers.extend(resumable.then(|| {
                 (
                     "X-AMS-Resumable-Upload-Supported".to_owned(),
                     "true".to_owned(),
@@ -571,6 +588,14 @@ mod tests {
 
     #[test]
     fn a_clip_is_created_as_teams_does_and_goes_up_in_parts() {
+        assert_eq!(
+            create_body(EMOJI_UPLOAD, "*:tid:tenant-1", None),
+            json!({
+                "type": "pish/image",
+                "permissions": {"*:tid:tenant-1": ["read"]},
+                "sharingMode": "Unknown",
+            })
+        );
         let body = create_body(CLIP_UPLOAD, "19:chat@thread.v2", None);
         assert_eq!(
             body,

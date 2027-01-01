@@ -35,7 +35,7 @@ pub use schedule::{
     series_move_body, split_event_body,
 };
 
-const QUERY_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
+pub(crate) const QUERY_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%SZ";
 const NAIVE_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.f";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -69,6 +69,8 @@ pub enum CalendarSource {
     /// Read-only: another calendar of the mailbox (holidays, shared) or a Microsoft 365 group
     /// calendar, read through Graph.
     OutlookOther,
+    /// The calendar of Teams Free. Read-only until the requests that change it are known.
+    Personal,
 }
 
 impl CalendarSource {
@@ -79,12 +81,16 @@ impl CalendarSource {
             CalendarSource::CalDav => "CalDAV",
             CalendarSource::Ics => "ICS",
             CalendarSource::OutlookOther => "Outlook calendars",
+            CalendarSource::Personal => "Teams",
         }
     }
 
     /// Events the app can show but not answer, change or delete.
     pub fn is_read_only(self) -> bool {
-        matches!(self, CalendarSource::Ics | CalendarSource::OutlookOther)
+        matches!(
+            self,
+            CalendarSource::Ics | CalendarSource::OutlookOther | CalendarSource::Personal
+        )
     }
 
     pub fn is_outlook(self) -> bool {
@@ -484,11 +490,7 @@ impl<T: CardTransport> Calendar<T> {
                 answer.body,
             )));
         }
-        // Without a list, the events are unknown and not gone.
-        if event_list(&answer.body).is_none() {
-            return Err(Error::UnexpectedAnswer(format!("{route}: no event list")));
-        }
-        Ok(parse_calendar_events(&answer.body))
+        events_of(&answer.body, &route)
     }
 
     pub async fn view_response(
@@ -634,6 +636,14 @@ pub fn meet_now_join_url(body: &Value) -> Option<String> {
         .or_else(|| value.get("meetingUrl"))
         .and_then(Value::as_str)
         .map(str::to_owned)
+}
+
+/// Without a list, the events are unknown and not gone.
+pub(crate) fn events_of(body: &Value, route: &str) -> Result<Vec<CalendarEvent>> {
+    match event_list(body) {
+        Some(_) => Ok(parse_calendar_events(body)),
+        None => Err(Error::UnexpectedAnswer(format!("{route}: no event list"))),
+    }
 }
 
 fn event_list(body: &Value) -> Option<&Vec<Value>> {

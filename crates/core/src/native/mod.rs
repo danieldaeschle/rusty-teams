@@ -143,4 +143,38 @@ mod event_tests {
         assert!(line("ThreadActivity/RetentionDeleted", "").is_some());
         assert!(line("ThreadActivity/PartialHistoryShared", "").is_some());
     }
+
+    #[test]
+    fn changed_names_of_a_meeting_read_like_teams_writes_them() {
+        let line = |message_type: &str, content: &str| {
+            let detail = event_detail(message_type, content, "19:meeting_x@thread.v2", None)?;
+            let event = RosterEvent::from_graph(&detail, None)?;
+            Some(event.text(|user_id, _| user_id.unwrap_or("nobody").to_owned()))
+        };
+        let renamed = |members: &str| {
+            let content = format!(r#"{{"eventtime":1,"members":[{members}]}}"#);
+            line("ThreadActivity/MemberRenamed", &content)
+        };
+        let ann = r#"{"id":"8:orgid:ann","displayNameOverride":"Annie"}"#;
+        let ben = r#"{"id":"8:orgid:ben","priorDisplayNameOverride":"Benny","displayNameOverride":"Ben B"}"#;
+        assert_eq!(
+            renamed(ann).as_deref(),
+            Some("ann changed their display name to Annie.")
+        );
+        assert_eq!(
+            renamed(ben).as_deref(),
+            Some("Benny changed their display name to Ben B.")
+        );
+        assert_eq!(
+            renamed(&format!("{ben},{ann}")).as_deref(),
+            Some("Benny and 1 other changed their display names.")
+        );
+        assert_eq!(renamed(""), None);
+        assert_eq!(renamed(r#"{"id":"8:orgid:ann"}"#), None);
+        assert_eq!(line("ThreadActivity/MemberRenamed", "<x/>"), None);
+        assert_eq!(
+            line("ThreadActivity/OriginalDisplayNamesRestored", "").as_deref(),
+            Some("Original display names have been restored.")
+        );
+    }
 }

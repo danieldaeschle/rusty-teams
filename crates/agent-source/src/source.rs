@@ -14,22 +14,23 @@ use mcp::{
     AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CalendarInfo, CallInfo, ConversationKind,
     CreatedMeeting, DirectoryPerson, DraftInfo, EncodedImage, FolderEdit, Invitation, ListChange,
     Meeting, MeetingAnswer, MeetingAttendee, MeetingDraft, MeetingEdit, MessageExtras,
-    PersonAvailability, PersonDetails, PresenceInfo, ProposalMention, ReadReceiptInfo,
-    ReceiptReaderInfo, ReviewedChange, SavedFile, SavedInfo, ScheduledInfo, SourceError,
-    SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    MessageTranslation, PersonAvailability, PersonDetails, PresenceInfo, ProposalMention,
+    ReadReceiptInfo, ReceiptReaderInfo, ReviewedChange, SavedFile, SavedInfo, ScheduledInfo,
+    SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
 };
 use serde_json::Value;
 use store::{MessageRecord, SavedRecording, Store};
-use teams_core::{CallDirection, CallOutcome, CoreEvent, FolderChange, MentionInput};
+use teams_core::{
+    CallDirection, CallOutcome, CoreEvent, FolderChange, MentionInput, Translation,
+    TranslationStatus, TranslationTrigger,
+};
 
-use super::image_scale::downscale;
-use super::meeting_options;
-use crate::activity::{Kind, server::feed_of};
-use crate::backend::Engine;
+use crate::AppParts;
+use crate::image_scale::downscale;
+use chatsvc::{conversation_of, pending_drafts, thread_root_of};
 use mcp::extras::{attached_files, image_kind, message_extras_with_names};
-use state::call::schedule::options_target;
-use state::draft_sync::{draft_text, text_draft};
-use state::scheduled::{conversation_of, pending_drafts, thread_root_of};
+
+pub type Engine = teams_core::SyncEngine<graph::Graph>;
 
 /// Meeting details asked for at the same time: a busy two months can hold hundreds.
 const DETAIL_REQUESTS: usize = 6;
@@ -38,29 +39,17 @@ const GUEST_ORG_NO_CALENDAR: &str = "the calendar is not available while a guest
 
 pub struct AppSource {
     store: Arc<Store>,
+    parts: Arc<dyn AppParts>,
     engine: OnceLock<Arc<Engine>>,
     personal: Mutex<Option<session::Session>>,
     files_folder: OnceLock<PathBuf>,
 }
 
-fn activity_kind(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Mention => "mention",
-        Kind::Reply => "reply",
-        Kind::Reaction => "reaction",
-        Kind::MissedCall => "missed_call",
-        Kind::Call => "call",
-        Kind::Posted => "post",
-        Kind::Team => "team",
-        Kind::App => "app",
-        Kind::Other => "other",
-    }
-}
-
 impl AppSource {
-    pub fn new(store: Arc<Store>) -> Self {
+    pub fn new(store: Arc<Store>, parts: Arc<dyn AppParts>) -> Self {
         AppSource {
             store,
+            parts,
             engine: OnceLock::new(),
             personal: Mutex::default(),
             files_folder: OnceLock::new(),
@@ -75,7 +64,7 @@ impl AppSource {
         self.engine.set(engine).is_ok()
     }
 
-    pub(super) fn set_personal_session(&self, session: Option<session::Session>) {
+    pub fn set_personal_session(&self, session: Option<session::Session>) {
         *self.personal.lock().unwrap() = session;
     }
 
@@ -105,9 +94,8 @@ impl AppSource {
         let mut event = chatsvc::CalendarEvent::default();
         apply_event_details(&mut event, &current);
         let (original, edited) = edited_event(event, edit);
-        let patch = chatsvc::event_update_body(&original, &edited, &current).ok_or_else(|| {
-            SourceError::Failed(app_base::ui_locale::tr("calls.meeting.err_edit_outdated"))
-        })?;
+        let patch = chatsvc::event_update_body(&original, &edited, &current)
+            .ok_or_else(|| SourceError::Failed(self.parts.outdated_meeting()))?;
         (calendar.update_event(&graph_id, patch).await).map_err(failed)
     }
 
@@ -116,20 +104,10 @@ impl AppSource {
         meeting_id: &str,
         changes: &BTreeMap<String, String>,
     ) -> Result<(), SourceError> {
-        let failed = |error: calling::Error| SourceError::Failed(error.to_string());
-        let event = self.chosen_event(meeting_id).await?;
-        let target = event.as_ref().and_then(options_target).ok_or_else(|| {
-            SourceError::Failed(app_base::ui_locale::tr("calls.meeting.err_edit_outdated"))
-        })?;
+        let event = (self.chosen_event(meeting_id).await?)
+            .ok_or_else(|| SourceError::Failed(self.parts.outdated_meeting()))?;
         let session = self.engine()?.remote().session();
-        let before = calling::meeting_options::fetch(session, &target)
-            .await
-            .map_err(failed)?;
-        let writes = before.changes(&meeting_options::edited(before.clone(), changes));
-        calling::meeting_options::save(session, &target, &writes)
-            .await
-            .map(drop)
-            .map_err(failed)
+        (self.parts.set_meeting_options(session, &event, changes)).await
     }
 
     /// The event with this id, of yesterday or the next two months.
@@ -188,11 +166,13 @@ impl TeamsSource for AppSource {
     }
 
     fn me_id(&self) -> Option<String> {
-        crate::data::me(&self.store).map(|person| person.user_id)
+        self.store.meta("me_user_id").ok().flatten()
     }
 
     fn connected(&self) -> bool {
-        self.engine().is_ok()
+        // A personal account has a session of its own and no work connection.
+        let personal = self.personal.lock().unwrap();
+        self.engine().is_ok() || (personal.as_ref()).is_some_and(|session| !session.is_revoked())
     }
 
     fn person<'a>(&'a self, user_id: &'a str) -> SourceFuture<'a, PersonDetails> {
@@ -208,7 +188,7 @@ impl TeamsSource for AppSource {
                 work_phones: profile.work_phones,
                 mobile_phone: profile.mobile_phone,
                 manager: profile.manager.and_then(|manager| manager.display_name),
-                time_zone: profile.time_zone,
+                time_zone: profile.calendar.time_zone,
                 status_message: profile.status_message,
                 out_of_office: profile.out_of_office,
             })
@@ -289,7 +269,7 @@ impl TeamsSource for AppSource {
     }
 
     fn image_dimensions(&self, bytes: &[u8]) -> Option<(u32, u32)> {
-        crate::inline_image::dimensions_of(bytes)
+        self.parts.image_dimensions(bytes)
     }
 
     fn rendered_text(&self, markdown: &str) -> String {
@@ -350,8 +330,9 @@ impl TeamsSource for AppSource {
                 .clone();
             let (picture, bytes) = self.stored_picture(message, image_id).await?;
             let name = message.message_id.clone();
+            let parts = self.parts.clone();
             tokio::task::spawn_blocking(move || {
-                super::files::save_picture(&folder, &name, &picture.url, &bytes)
+                parts.save_picture(&folder, &name, &picture.url, &bytes)
             })
             .await
             .map_err(|error| SourceError::Failed(error.to_string()))?
@@ -374,7 +355,7 @@ impl TeamsSource for AppSource {
                 .into_iter()
                 .find(|(id, _)| id.as_deref() == Some(file_id))
                 .ok_or_else(|| SourceError::Failed(format!("unknown file_id {file_id}")))?;
-            super::files::download(engine, &card, folder, max_edge).await
+            (self.parts.download_file(engine, &card, folder, max_edge)).await
         })
     }
 
@@ -386,19 +367,12 @@ impl TeamsSource for AppSource {
                 if session.is_revoked() {
                     return Err(SourceError::NotConnected);
                 }
-                let mut loaded = true;
+                let mut result = Ok(());
                 for id in &conversation_ids {
-                    loaded &=
-                        state::outbox::refresh_personal_conversation(&session, &self.store, id)
-                            .await;
+                    let loaded = self.parts.refresh_personal(&session, &self.store, id).await;
+                    result = result.and(loaded);
                 }
-                return if loaded {
-                    Ok(())
-                } else {
-                    Err(SourceError::Failed(
-                        "the messages were not loaded".to_owned(),
-                    ))
-                };
+                return result;
             }
             let engine = self.engine()?;
             let mut result = Ok(());
@@ -425,10 +399,10 @@ impl TeamsSource for AppSource {
             let personal = self.personal.lock().unwrap().clone();
             if let Some(session) = personal {
                 let store = self.store.clone();
-                return state::personal_sync::load_older_personal(session, store, conversation_id)
-                    .await
-                    .map(drop)
-                    .map_err(|error| SourceError::Failed(error.to_string()));
+                return (self
+                    .parts
+                    .load_older_personal(session, store, conversation_id))
+                .await;
             }
             match self.engine()?.load_older(&conversation_id).await {
                 // Teams creates a new chat with its first message.
@@ -520,7 +494,7 @@ impl TeamsSource for AppSource {
 
     fn gifs(&self, query: String) -> SourceFuture<'_, Vec<store::GifRecord>> {
         Box::pin(async move {
-            let language = app_base::ui_locale::active_language();
+            let language = self.parts.language();
             let found = self.engine()?.search_gifs(&query, &language).await;
             let found = found.map_err(|error| SourceError::Failed(error.to_string()))?;
             Ok(found
@@ -733,6 +707,47 @@ impl TeamsSource for AppSource {
         })
     }
 
+    fn translate_message<'a>(
+        &'a self,
+        conversation_id: &'a str,
+        message_id: &'a str,
+        language: Option<&'a str>,
+    ) -> SourceFuture<'a, MessageTranslation> {
+        Box::pin(async move {
+            let failed = |error: String| SourceError::Failed(error);
+            let engine = self.engine()?;
+            let target = self.parts.translation_target(&self.store, language);
+            let target = target.ok_or_else(|| {
+                let asked = language.unwrap_or_default();
+                SourceError::Argument(format!("Teams does not translate into {asked}"))
+            })?;
+            let ids = [message_id.to_owned()];
+            let found = engine
+                .translate_messages(
+                    conversation_id,
+                    &ids,
+                    &target,
+                    &TranslationTrigger::OnDemand,
+                )
+                .await
+                .map_err(|error| failed(error.to_string()))?
+                .into_iter()
+                .find(|translation| translation.message_id == message_id);
+            translation_of(found, target)
+        })
+    }
+
+    fn recording_file(&self, recording: SavedRecording) -> SourceFuture<'_, SavedFile> {
+        Box::pin(async move {
+            let engine = self.engine()?;
+            let folder = self
+                .files_folder
+                .get()
+                .ok_or_else(|| SourceError::Failed("there is no folder for files".to_owned()))?;
+            (self.parts.download_recording(engine, &recording, folder)).await
+        })
+    }
+
     fn message_link<'a>(
         &'a self,
         conversation_id: &'a str,
@@ -768,34 +783,7 @@ impl TeamsSource for AppSource {
     }
 
     fn activity(&self) -> Result<Vec<ActivityInfo>, SourceError> {
-        let Some(snapshot) = teams_core::stored_activity_feed(&self.store) else {
-            return Ok(Vec::new());
-        };
-        let feed = feed_of(&snapshot, 0);
-        let mut entries: Vec<ActivityInfo> = feed
-            .entries()
-            .iter()
-            .map(|entry| {
-                let sender = entry.latest_actor();
-                ActivityInfo {
-                    id: entry.id.clone(),
-                    kind: activity_kind(entry.kind),
-                    conversation_id: entry.conversation_id.clone(),
-                    message_id: entry.source_message_id().to_owned(),
-                    sender: sender
-                        .filter(|sender| !sender.is_unresolved())
-                        .map(|sender| sender.name.clone()),
-                    sender_id: sender.and_then(|sender| sender.user_id.clone()),
-                    preview: entry.preview.clone(),
-                    emojis: entry.glyphs.clone(),
-                    count: entry.count,
-                    time: entry.updated_at,
-                    read: entry.read,
-                }
-            })
-            .collect();
-        entries.sort_by_key(|entry| std::cmp::Reverse(entry.time));
-        Ok(entries)
+        Ok(self.parts.activity(&self.store))
     }
 
     fn mark_activity_read<'a>(&'a self, id: &'a str) -> SourceFuture<'a, ()> {
@@ -944,19 +932,8 @@ impl TeamsSource for AppSource {
                 .await
                 .map_err(|error| SourceError::Failed(error.to_string()))?;
             apply_event_details(&mut event, &details);
-            let options = match options_target(&event) {
-                Some(target) => {
-                    let session = self.engine()?.remote().session();
-                    match calling::meeting_options::fetch(session, &target).await {
-                        Ok(options) => meeting_options::named(&options),
-                        Err(error) => {
-                            log::warn!("meeting options not read: {error}");
-                            BTreeMap::new()
-                        }
-                    }
-                }
-                None => BTreeMap::new(),
-            };
+            let session = self.engine()?.remote().session();
+            let options = self.parts.meeting_options(session, &event).await?;
             Ok(Some(Meeting {
                 options,
                 ..meeting_from_event(event, true)
@@ -988,18 +965,7 @@ impl TeamsSource for AppSource {
             let replies = (mailbox.automatic_replies.as_ref())
                 .ok_or_else(|| failed("Outlook did not send the automatic replies".to_owned()))?;
             let zone = (mailbox.working_hours.as_ref()).and_then(|it| it.time_zone.as_deref());
-            let settings = state::out_of_office::from_mailbox(replies, zone, Utc::now());
-            let windowed =
-                settings.scheduled && !settings.start_unresolved && !settings.end_unresolved;
-            Ok(AbsenceInfo {
-                enabled: settings.enabled,
-                reply: settings.internal_message,
-                external_reply: settings
-                    .send_outside_org
-                    .then_some(settings.external_message),
-                since: windowed.then_some(settings.start),
-                until: windowed.then_some(settings.end),
-            })
+            Ok(self.parts.absence(replies, zone))
         })
     }
 
@@ -1044,6 +1010,36 @@ impl TeamsSource for AppSource {
                 } => engine.pin_message(conversation_id, &message_id).await,
                 ReviewedChange::PinMessage { message_id, .. } => {
                     unpin(engine.as_ref(), conversation_id, &message_id).await
+                }
+                ReviewedChange::RestoreMessage {
+                    conversation_id,
+                    message_id,
+                    ..
+                } => {
+                    engine
+                        .undo_soft_delete_message(&conversation_id, &message_id)
+                        .await
+                }
+                ReviewedChange::DeleteRecording {
+                    conversation_id,
+                    message_id,
+                    url,
+                    ..
+                } => {
+                    let recording = (self.store)
+                        .saved_recording(&conversation_id, &message_id)
+                        .map_err(|error| SourceError::Failed(error.to_string()))?
+                        .filter(|recording| recording.url == url)
+                        .ok_or_else(recording_gone)?;
+                    let recap = chatsvc::Recap::new(engine.remote().session());
+                    let deleted = async {
+                        let file = recap.details(&occurrence_of(recording)).await?;
+                        recap.delete_recording(&file).await
+                    };
+                    return deleted.await.map_err(|error| match error {
+                        chatsvc::TranscriptError::NoRecording => recording_gone(),
+                        error => SourceError::Failed(error.to_string()),
+                    });
                 }
                 ReviewedChange::NewChat { people, title } => {
                     let ids: Vec<String> =
@@ -1095,6 +1091,9 @@ impl TeamsSource for AppSource {
                 ReviewedChange::Call { .. }
                 | ReviewedChange::CallShare { .. }
                 | ReviewedChange::CallParticipants { .. }
+                | ReviewedChange::CallTransfer { .. }
+                | ReviewedChange::CallSet { .. }
+                | ReviewedChange::CallReact { .. }
                 | ReviewedChange::SetStatus(_)
                 | ReviewedChange::ResetStatus
                 | ReviewedChange::SetAbsence(_)
@@ -1113,7 +1112,7 @@ impl TeamsSource for AppSource {
         };
         // One this version cannot read may hold anything.
         let (text, has_more) =
-            draft_text(&record).unwrap_or_else(|| (record.preview.clone(), true));
+            (self.parts.draft_text(&record)).unwrap_or_else(|| (record.preview.clone(), true));
         Ok(Some(DraftInfo {
             text,
             updated_at: record.updated_at,
@@ -1132,7 +1131,7 @@ impl TeamsSource for AppSource {
                 let mentions = (mentions.iter())
                     .map(|mention| MentionInput::user(&mention.user_id, &mention.name))
                     .collect();
-                text_draft(conversation_id, markdown, mentions)
+                (self.parts.text_draft(conversation_id, markdown, mentions))
                     .ok_or_else(|| SourceError::Failed("the draft cannot be stored".to_owned()))
             })
             .transpose()?;
@@ -1171,15 +1170,7 @@ impl TeamsSource for AppSource {
                     engine.move_to_folder(conversation_id, &folder, None).await
                 }
                 ListChange::Folder(None) => {
-                    let current = crate::data::folders(&self.store)
-                        .into_iter()
-                        .find(|folder| {
-                            folder.kind == crate::data::FolderKind::UserCreated
-                                && folder
-                                    .conversation_ids
-                                    .iter()
-                                    .any(|id| id == conversation_id)
-                        });
+                    let current = self.parts.user_folder_of(&self.store, conversation_id);
                     match current {
                         Some(folder) => {
                             engine.remove_from_folder(conversation_id, &folder.id).await
@@ -1191,15 +1182,9 @@ impl TeamsSource for AppSource {
                     engine.set_channel_pinned(conversation_id, pinned).await
                 }
                 ListChange::Pinned(pinned) => {
-                    let favorites = crate::data::folders(&self.store)
-                        .into_iter()
-                        .find(|folder| {
-                            folder.kind == crate::data::FolderKind::Favorites
-                                && folder.id != crate::data::FAVORITES_PLACEHOLDER_ID
-                        })
-                        .ok_or_else(|| {
-                            SourceError::Failed("the chat list is still loading".to_owned())
-                        })?;
+                    let favorites = self.parts.favorites(&self.store).ok_or_else(|| {
+                        SourceError::Failed("the chat list is still loading".to_owned())
+                    })?;
                     let inside = favorites
                         .conversation_ids
                         .iter()
@@ -1261,12 +1246,31 @@ async fn wait_for_image(events: &mut tokio::sync::broadcast::Receiver<CoreEvent>
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use super::{
+        CalendarEvent, Translation, TranslationStatus, apply_event_details, meeting_from_event,
+        new_event, translation_of,
+    };
 
-    use mcp::TeamsSource;
-    use store::Store;
-
-    use super::{AppSource, CalendarEvent, apply_event_details, meeting_from_event, new_event};
+    #[test]
+    fn only_a_finished_translation_or_nothing_to_translate_is_an_answer() {
+        let answer = |status, html: Option<&str>| {
+            let found = Translation {
+                message_id: "1".to_owned(),
+                version: None,
+                status,
+                content_html: html.map(str::to_owned),
+                subject: None,
+                title: None,
+            };
+            translation_of(Some(found), "fr".to_owned()).map(|found| found.html)
+        };
+        let done = answer(TranslationStatus::Done, Some("<p>oui</p>"));
+        assert_eq!(done.unwrap().as_deref(), Some("<p>oui</p>"));
+        assert_eq!(answer(TranslationStatus::NotNeeded, None).unwrap(), None);
+        assert!(answer(TranslationStatus::Done, None).is_err());
+        assert!(answer(TranslationStatus::Failed, None).is_err());
+        assert!(translation_of(None, "fr".to_owned()).is_err());
+    }
 
     #[test]
     fn a_changed_meeting_writes_only_what_changes_and_keeps_its_people() {
@@ -1360,55 +1364,6 @@ mod tests {
         assert_eq!(names, ["Anna Berg", "ext@example.org"]);
     }
 
-    fn source() -> AppSource {
-        AppSource::new(Arc::new(Store::open_in_memory().unwrap()))
-    }
-
-    #[test]
-    fn a_personal_account_uses_its_own_session_without_a_work_engine() {
-        let source = source();
-        let engine = crate::app_state::test_engine(source.store.clone());
-        let session = engine.remote().session().clone();
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let lookup = || runtime.block_on(source.presences(&["user-ada".to_owned()]));
-        source.set_personal_session(Some(session.clone()));
-        // The test transport has no browser tab, so the lookup reaches the transport and fails.
-        assert!(matches!(lookup(), Err(mcp::SourceError::Failed(_))));
-        let refresh = || runtime.block_on(source.refresh_recent(vec!["19:chat".to_owned()]));
-        assert!(matches!(refresh(), Err(mcp::SourceError::Failed(_))));
-        session.revoke();
-        assert!(matches!(lookup(), Err(mcp::SourceError::NotConnected)));
-        assert!(matches!(refresh(), Err(mcp::SourceError::NotConnected)));
-        source.set_personal_session(None);
-        assert!(matches!(lookup(), Err(mcp::SourceError::NotConnected)));
-    }
-
-    fn spans(markdown: &str, name: &str, ignore_case: bool) -> usize {
-        source()
-            .plain_mention_spans(markdown, &[name.to_owned()], ignore_case)
-            .remove(0)
-            .len()
-    }
-
-    #[test]
-    fn mention_spans_follow_the_real_plain_text_rule() {
-        assert_eq!(spans("**hi @Ada** and `@Bo`", "Ada", false), 1);
-        assert_eq!(spans("**hi @Ada** and `@Bo`", "Bo", false), 0);
-        assert_eq!(spans("@Ada hi", "Ada", false), 1);
-        assert_eq!(spans("@ada hi", "Ada", true), 1);
-        assert_eq!(spans("@ada hi", "Ada", false), 0);
-        assert_eq!(spans("[x](https://e.com/@Ada) ops@Ada", "Ada", false), 0);
-        let both = source().plain_mention_spans(
-            "@Ada and @Bo",
-            &["Ada".to_owned(), "Bo".to_owned()],
-            false,
-        );
-        assert_eq!(both, [vec![0..4], vec![9..12]]);
-    }
-
     #[test]
     fn meeting_details_keep_the_whole_description_and_series_master() {
         let mut event = chatsvc::CalendarEvent {
@@ -1443,20 +1398,6 @@ mod tests {
         assert_eq!(bare.is_series_master, None);
         assert_eq!(bare.cancelled, None);
         assert!(bare.attendees.is_empty());
-    }
-
-    #[test]
-    fn the_other_trait_methods_do_real_work() {
-        let source = source();
-        assert_eq!(source.rendered_text("**bold** @Ada"), "bold @Ada");
-        assert!(source.reaction_supported("\u{1F44D}"));
-        assert!(!source.reaction_supported("not an emoji"));
-        let mut png = Vec::new();
-        image::RgbaImage::new(3, 2)
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .unwrap();
-        assert_eq!(source.image_dimensions(&png), Some((3, 2)));
-        assert_eq!(source.image_dimensions(b"nope"), None);
     }
 }
 
@@ -1554,6 +1495,49 @@ async fn add_files(
             .await?;
     }
     Ok(())
+}
+
+fn recording_gone() -> SourceError {
+    SourceError::Failed("the recording is not there any more".to_owned())
+}
+
+fn occurrence_of(recording: SavedRecording) -> chatsvc::Occurrence {
+    chatsvc::Occurrence {
+        message_id: recording.message_id,
+        started_at: recording.began_at,
+        recording_url: recording.url,
+        recording_name: recording.name,
+        duration_seconds: recording.duration_seconds,
+        organizer_id: recording.organizer_id,
+        audio_only: false,
+        file: None,
+    }
+}
+
+fn translation_of(
+    found: Option<Translation>,
+    language: String,
+) -> Result<MessageTranslation, SourceError> {
+    match found {
+        Some(found) if found.status == TranslationStatus::NotNeeded => Ok(MessageTranslation {
+            language,
+            html: None,
+            subject: None,
+        }),
+        Some(Translation {
+            status: TranslationStatus::Done,
+            content_html: Some(html),
+            subject,
+            ..
+        }) => Ok(MessageTranslation {
+            language,
+            html: Some(html),
+            subject,
+        }),
+        _ => Err(SourceError::Failed(
+            "Teams did not translate this message".to_owned(),
+        )),
+    }
 }
 
 /// The pin itself has to be named too, and only Teams knows it.

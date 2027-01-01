@@ -151,6 +151,11 @@ pub(crate) struct Fake {
     /// When set, `channel_delta_at` fails with this HTTP status (e.g., 503/429/410/0).
     pub(crate) delta_error_status: Mutex<Option<u16>>,
     pub(crate) channel_delta_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// Holds the next thread read write until it is notified.
+    pub(crate) thread_read_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// The store the reply chain write looks into: how many messages `CHANNEL` had then.
+    pub(crate) store_probe: Mutex<Option<Arc<Store>>>,
+    pub(crate) stored_at_reply_chain_write: Mutex<Vec<usize>>,
     /// While set, a delta read from a link links on to this page and never completes.
     pub(crate) delta_next: Mutex<Option<String>>,
     /// When a chat message or channel post was sent, instead of the fixed time.
@@ -164,6 +169,7 @@ pub(crate) struct Fake {
     pub(crate) mentions_sent: Mutex<Vec<Vec<OutgoingMention>>>,
     pub(crate) extras_sent: Mutex<Vec<MessageExtras>>,
     pub(crate) subjects_sent: Mutex<Vec<Option<String>>>,
+    pub cross_post_failures: Mutex<chatsvc::cross_posts::FailedChannels>,
     pub(crate) chatsvc_posts: Mutex<Vec<(String, String, String, serde_json::Value)>>,
     pub(crate) folder_requests: Mutex<usize>,
     pub(crate) directory_users: Mutex<Vec<User>>,
@@ -185,6 +191,7 @@ pub(crate) struct Fake {
     pub(crate) user_apps_fail: Mutex<bool>,
     pub(crate) user_apps_delay: Mutex<std::time::Duration>,
     pub(crate) app_bar_pinned: Mutex<Vec<chatsvc::PinnedApp>>,
+    pub(crate) personal_apps: Mutex<Vec<chatsvc::PersonalApp>>,
     pub(crate) app_bar_pinned_fail: Mutex<bool>,
     pub(crate) app_bar_pinned_strict_fail: Mutex<bool>,
     pub(crate) saved_app_bar_pinned: Mutex<Vec<Vec<chatsvc::PinnedApp>>>,
@@ -197,6 +204,7 @@ pub(crate) struct Fake {
     pub(crate) apps_slow_chat: Mutex<Option<String>>,
     pub(crate) invokes: Mutex<Vec<chatsvc::InvokeRequest>>,
     pub(crate) invoke_answer: Mutex<Option<chatsvc::InvokeResponse>>,
+    pub(crate) extension_answer: Mutex<Option<teams_core::ExtensionAnswer>>,
     pub(crate) muted_states: Mutex<Vec<(String, bool)>>,
     pub(crate) hidden_states: Mutex<Vec<(String, bool)>>,
     /// Chats hidden at a time (chatsvc `hiddenTime`), without the hidden flag.
@@ -219,6 +227,8 @@ pub(crate) struct Fake {
     pub(crate) link_page_calls: Mutex<Vec<String>>,
     pub(crate) link_page_gate: Mutex<Option<Arc<tokio::sync::Notify>>>,
     pub(crate) emotion_page_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
+    /// The page of the chat service that starts at this message.
+    pub(crate) emotion_pages: Mutex<HashMap<String, serde_json::Value>>,
     pub(crate) links_put: Mutex<Vec<(String, String)>>,
     pub(crate) link_info_calls: Mutex<usize>,
     pub(crate) translate_calls: Mutex<Vec<String>>,
@@ -240,6 +250,12 @@ pub(crate) struct Fake {
     pub(crate) chat_pictures: Mutex<Vec<SentPicture>>,
     pub(crate) allow_paste_internet_image: Mutex<Option<bool>>,
     pub(crate) next_post_error: Mutex<Option<Error>>,
+    /// Every `set_read_bookmark` fails while it is set.
+    pub(crate) read_bookmark_fails: Mutex<bool>,
+    /// The next `set_thread_read` fails with it.
+    pub(crate) next_thread_read_error: Mutex<Option<Error>>,
+    /// The client message id of each chatsvc post, in order.
+    pub(crate) chatsvc_client_ids: Mutex<Vec<Option<String>>>,
     pub(crate) created_one_on_one_id: Mutex<Option<String>>,
     /// Optional `(entered, release)` gates to pause specific async remote calls deterministically.
     pub(crate) pause_newest_chat_fetch:
@@ -883,14 +899,77 @@ impl Remote for Handle {
         Ok(known.then(|| "77".to_owned()))
     }
 
+    async fn retry_cross_post(&self, id: &str) -> Result<chatsvc::cross_posts::FailedChannels> {
+        self.record(format!("retry cross post {id}"));
+        Ok(self.cross_post_failures.lock().unwrap().clone())
+    }
+
+    async fn repeat_cross_post_edit(
+        &self,
+        id: &str,
+        _channel_id: &str,
+        message_id: &str,
+    ) -> Result<chatsvc::cross_posts::FailedChannels> {
+        self.record(format!("repeat edit {id} {message_id}"));
+        Ok(self.cross_post_failures.lock().unwrap().clone())
+    }
+
+    async fn cross_post_channels(&self, _id: &str) -> Result<Vec<String>> {
+        Ok(vec![
+            "19:general@thread.tacv2".into(),
+            "19:other@thread.tacv2".into(),
+        ])
+    }
+
+    async fn delete_cross_post(&self, id: &str) -> Result<chatsvc::cross_posts::FailedChannels> {
+        self.record(format!("delete cross post {id}"));
+        Ok(self.cross_post_failures.lock().unwrap().clone())
+    }
+
+    async fn delete_cross_post_in(&self, id: &str, channel_id: &str, user_id: &str) -> Result<()> {
+        self.record(format!(
+            "delete cross post {id} in {channel_id} of {user_id}"
+        ));
+        Ok(())
+    }
+
+    async fn create_cross_post(
+        &self,
+        post: &chatsvc::cross_posts::NewCrossPost<'_>,
+    ) -> Result<chatsvc::cross_posts::CrossPost> {
+        self.record(format!(
+            "cross post {} and {}",
+            post.channel_id,
+            post.other_channels.join(" ")
+        ));
+        self.chatsvc_posts.lock().unwrap().push((
+            post.channel_id.to_owned(),
+            post.html.to_owned(),
+            post.display_name.to_owned(),
+            post.properties.clone(),
+        ));
+        Ok(chatsvc::cross_posts::CrossPost {
+            id: "cross-1".to_owned(),
+            message_id: "1727203440000".to_owned(),
+            failed: chatsvc::cross_posts::FailedChannels {
+                channel_ids: post.other_channels[1..].to_vec(),
+                can_retry: true,
+            },
+        })
+    }
+
     async fn post_chatsvc_message(
         &self,
-        _client_message_id: Option<&str>,
+        client_message_id: Option<&str>,
         conversation: &chatsvc::ConversationRef,
         html: &str,
         display_name: &str,
         properties: &serde_json::Value,
     ) -> Result<String> {
+        self.chatsvc_client_ids
+            .lock()
+            .unwrap()
+            .push(client_message_id.map(str::to_owned));
         let conversation_id = conversation.conversation_id();
         self.record(format!("chatsvc post {conversation_id}"));
         if let Some(error) = self.next_post_error.lock().unwrap().take() {
@@ -1113,6 +1192,9 @@ impl Remote for Handle {
     }
 
     async fn set_read_bookmark(&self, conversation_id: &str, bookmark: &str) -> Result<()> {
+        if *self.read_bookmark_fails.lock().unwrap() {
+            return Err(Error::Unsupported("a bookmark that the test refuses"));
+        }
         self.record(format!("read bookmark {conversation_id} {bookmark}"));
         Ok(())
     }
@@ -1174,7 +1256,7 @@ impl Remote for Handle {
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
         subject: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<chatsvc::cross_posts::FailedChannels> {
         self.record(format!("edit {} {html}", describe(target)));
         self.subjects_sent
             .lock()
@@ -1182,7 +1264,7 @@ impl Remote for Handle {
             .push(subject.map(str::to_owned));
         self.mentions_sent.lock().unwrap().push(mentions.to_vec());
         self.extras_sent.lock().unwrap().push(extras.clone());
-        Ok(())
+        Ok(self.cross_post_failures.lock().unwrap().clone())
     }
 
     async fn cloud_file_reference(&self, _file: &graph::CloudFile) -> Result<UploadedFile> {
@@ -1500,6 +1582,41 @@ impl Remote for Handle {
         Ok(None)
     }
 
+    async fn set_thread_read(
+        &self,
+        channel_id: &str,
+        root_id: &str,
+        mark: chatsvc::ThreadReadMark,
+    ) -> Result<()> {
+        if let Some(error) = self.next_thread_read_error.lock().unwrap().take() {
+            return Err(error);
+        }
+        let gate = self.thread_read_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+        let mark = match mark {
+            chatsvc::ThreadReadMark::Newest(ch) => format!("ch {ch}"),
+            chatsvc::ThreadReadMark::NewestAndClearUnread(ch) => format!("ch {ch} chb 0"),
+            chatsvc::ThreadReadMark::ClearUnread => "chb 0".to_owned(),
+        };
+        self.record(format!("thread read {channel_id} {root_id} {mark}"));
+        Ok(())
+    }
+
+    async fn set_reply_chain_horizon(&self, channel_id: &str, horizon: &str) -> Result<()> {
+        let store = self.store_probe.lock().unwrap().clone();
+        if let Some(store) = store {
+            let stored = store.message_count(channel_id).unwrap_or(0);
+            self.stored_at_reply_chain_write
+                .lock()
+                .unwrap()
+                .push(stored);
+        }
+        self.record(format!("rclch {channel_id} {horizon}"));
+        Ok(())
+    }
+
     async fn add_channel_tab(
         &self,
         team_id: &str,
@@ -1649,6 +1766,11 @@ impl Remote for Handle {
         Ok(self.app_bar_pinned.lock().unwrap().clone())
     }
 
+    async fn personal_apps(&self) -> Result<(Vec<chatsvc::PersonalApp>, Vec<chatsvc::PinnedApp>)> {
+        let apps = self.personal_apps.lock().unwrap().clone();
+        Ok((apps, self.app_bar_pinned().await?))
+    }
+
     async fn app_bar_pinned_strict(&self) -> Result<Vec<chatsvc::PinnedApp>> {
         if *self.app_bar_pinned_strict_fail.lock().unwrap() {
             return Err(teams_core::Error::Unsupported("incomplete pinned apps"));
@@ -1738,6 +1860,15 @@ impl Remote for Handle {
         })
     }
 
+    async fn ask_extension(
+        &self,
+        invoke: chatsvc::InvokeRequest,
+    ) -> Result<teams_core::ExtensionAnswer> {
+        self.invokes.lock().unwrap().push(invoke);
+        let answer = self.extension_answer.lock().unwrap().clone();
+        Ok(answer.unwrap_or(teams_core::ExtensionAnswer::Nothing))
+    }
+
     async fn invoke_card(&self, invoke: chatsvc::InvokeRequest) -> Result<chatsvc::InvokeResponse> {
         self.invokes.lock().unwrap().push(invoke);
         Ok(self
@@ -1797,9 +1928,12 @@ impl Remote for Handle {
     async fn message_emotions(
         &self,
         _conversation: &chatsvc::ConversationRef,
-        _newest_message_id: &str,
+        newest_message_id: &str,
         _page_size: usize,
     ) -> Result<Vec<chatsvc::MessageEmotions>> {
+        if let Some(page) = self.emotion_pages.lock().unwrap().get(newest_message_id) {
+            return Ok(chatsvc::parse_message_emotions(page));
+        }
         let gate = self.emotion_page_gate.lock().unwrap().clone();
         if let Some(gate) = gate {
             self.record("message_emotions".to_owned());
@@ -1992,5 +2126,45 @@ pub(crate) fn store_alpha_team(engine: &SyncEngine<Handle>) {
             channel("19:general@thread.tacv2", "General", Some("standard")),
             channel("19:secret@thread.tacv2", "Secret", Some("private")),
         ])
+        .unwrap();
+}
+
+/// The team's General channel, which is not the channel under test: the feed takes the team's
+/// thread id and the channel id, and the two must not be mixed up.
+pub(crate) const GENERAL: &str = "19:general@thread.tacv2";
+
+/// The channel is laid out as Threads in the store, as the sidebar refresh stores it from Teams.
+pub(crate) fn make_threaded(engine: &SyncEngine<Handle>) {
+    engine
+        .store()
+        .upsert_channels(&[store::ChannelRecord {
+            id: GENERAL.into(),
+            team_id: "team-1".into(),
+            name: "General".into(),
+            membership_type: Some("standard".into()),
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+    let layout = |channel_id: &str, general, threaded| store::ChannelLayoutRecord {
+        channel_id: channel_id.into(),
+        general,
+        hidden: false,
+        tabs: Vec::new(),
+        notifications: store::ChannelNotifications::default(),
+        substrate_group_id: None,
+        threaded,
+        external_members: false,
+        access: Default::default(),
+    };
+    engine
+        .store()
+        .replace_team_layout(&[store::TeamLayoutRecord {
+            team_id: "team-1".into(),
+            copy_blocked: false,
+            hidden: false,
+            rights: store::TeamRights::default(),
+            channels: vec![layout(GENERAL, true, false), layout(CHANNEL, false, true)],
+        }])
         .unwrap();
 }

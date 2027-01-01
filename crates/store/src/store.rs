@@ -48,7 +48,7 @@ pub struct Store {
     /// Held while the calendar accounts are saved, and from read to save in an update.
     pub(crate) calendar_accounts_write: Mutex<()>,
     /// A guest org's cache keeps the app's settings in the home org's cache.
-    pub(crate) app_settings: std::sync::OnceLock<std::sync::Arc<Store>>,
+    pub(crate) app_settings: std::sync::OnceLock<crate::app_settings::AppSettings>,
 }
 
 struct ReaderPool {
@@ -193,6 +193,7 @@ impl Store {
         connection.pragma_update(None, "cache_size", WRITER_CACHE_SIZE_KIB)?;
         connection.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT_BYTES)?;
         migrations::migrate(&mut connection)?;
+        connection.pragma_update(None, "secure_delete", "ON")?;
         Ok(Self::with_connection(connection))
     }
 

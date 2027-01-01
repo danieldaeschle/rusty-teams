@@ -56,6 +56,10 @@ impl ChatFilterPill {
     ];
     pub const OVERFLOW: [ChatFilterPill; 2] = [ChatFilterPill::Mentions, ChatFilterPill::Muted];
 
+    pub fn hides_when_off(self) -> bool {
+        Self::OVERFLOW.contains(&self)
+    }
+
     pub fn label(self) -> String {
         match self {
             ChatFilterPill::Unread => app_base::ui_locale::tr("sidebar.pill.unread"),

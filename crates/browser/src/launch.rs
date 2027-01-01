@@ -1213,15 +1213,11 @@ mod tests {
         assert!(ports.iter().all(|port| PRIVATE_PORTS.contains(port)));
     }
 
-    /// `FIREFOX=/path/to/firefox cargo t a_real_firefox -- --ignored`. Opens no web page.
     #[cfg(target_os = "linux")]
-    #[tokio::test]
-    #[ignore = "starts the Firefox named in FIREFOX"]
-    async fn a_real_firefox_is_found_again_on_its_random_port() {
-        let folder = tempfile::tempdir().unwrap();
+    fn real_firefox_config(folder: &std::path::Path) -> Config {
         let inputs = crate::ConfigInputs {
             windows_variables: Default::default(),
-            linux_data_dir: Some(folder.path().to_path_buf()),
+            linux_data_dir: Some(folder.to_path_buf()),
             home_dir: None,
             to_local: &str::to_owned,
         };
@@ -1230,10 +1226,20 @@ mod tests {
         config.search =
             crate::config::BrowserSearch::Files(vec![std::env::var_os("FIREFOX").unwrap().into()]);
         let port = firefox_port(&config).unwrap();
-        let config = config.with_port(port);
+        config.with_port(port)
+    }
+
+    /// `FIREFOX=/path/to/firefox cargo t a_real_firefox -- --ignored`. Opens no web page.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "starts the Firefox named in FIREFOX"]
+    async fn a_real_firefox_is_found_again_on_its_random_port() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = real_firefox_config(folder.path());
 
         let browser = crate::Browser::with_apps(config.clone(), &[]);
         browser.ensure_running().await.unwrap();
+        let port = config.port();
         assert!(matches!(
             crate::bidi::Bidi::new(port.into()).connect().await,
             Err(BrowserError::SessionTaken(_))
@@ -1246,6 +1252,39 @@ mod tests {
         next_start.stop_or_kill().await.unwrap();
         assert!(!listening(port));
         assert_ne!(firefox_port(&config), Some(port));
+    }
+
+    /// `FIREFOX=/path/to/firefox cargo t a_real_firefox -- --ignored`. Opens no web page.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "starts the Firefox named in FIREFOX"]
+    async fn a_real_firefox_whose_session_was_lost_is_restarted() {
+        use crate::watchdog::{BrowserEvent, Watchdog, WatchdogConfig};
+
+        let folder = tempfile::tempdir().unwrap();
+        let config = real_firefox_config(folder.path());
+        let lost = crate::Browser::with_apps(config.clone(), &[]);
+        lost.ensure_running().await.unwrap();
+        // Firefox keeps the session of a connection that is gone.
+        drop(lost);
+
+        let browser = crate::Browser::with_apps(config, &[]);
+        let watchdog_config = WatchdogConfig {
+            probe_interval: Duration::from_secs(1),
+            ..WatchdogConfig::default()
+        };
+        let mut watchdog = Watchdog::spawn(browser.clone(), watchdog_config);
+        for expected in [
+            BrowserEvent::Started,
+            BrowserEvent::Hung,
+            BrowserEvent::Restarted,
+        ] {
+            let event = tokio::time::timeout(Duration::from_secs(60), watchdog.events.recv());
+            assert_eq!(event.await.unwrap(), Some(expected));
+        }
+        browser.bidi().unwrap().connect().await.unwrap();
+        watchdog.stop();
+        browser.stop_or_kill().await.unwrap();
     }
 
     #[test]

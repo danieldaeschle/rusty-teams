@@ -217,12 +217,12 @@ mod tests {
         );
         let line = host_load_line(
             &first,
-            "blur=off standout=off framing=off brightness=off soft_focus=off",
+            "blur=off presenter=content_only framing=off brightness=off soft_focus=off",
             "nominal",
         );
         assert_eq!(
             line,
-            "camera 40ms, camera effects 5ms; blur=off standout=off framing=off brightness=off soft_focus=off; thermal nominal"
+            "camera 40ms, camera effects 5ms; blur=off presenter=content_only framing=off brightness=off soft_focus=off; thermal nominal"
         );
         let second = cpu_deltas(
             &[
@@ -287,12 +287,12 @@ mod tests {
         busy.push(("idle".into(), 0));
         let line = host_load_line(
             &busy,
-            "blur=off standout=off framing=off brightness=off soft_focus=off",
+            "blur=off presenter=content_only framing=off brightness=off soft_focus=off",
             "unknown",
         );
         assert_eq!(
             line,
-            "t0 10ms, t1 9ms, t2 8ms, t3 7ms, t4 6ms, t5 5ms, t6 4ms, t7 3ms, others 3ms; blur=off standout=off framing=off brightness=off soft_focus=off; thermal unknown"
+            "t0 10ms, t1 9ms, t2 8ms, t3 7ms, t4 6ms, t5 5ms, t6 4ms, t7 3ms, others 3ms; blur=off presenter=content_only framing=off brightness=off soft_focus=off; thermal unknown"
         );
     }
 

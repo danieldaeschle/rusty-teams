@@ -62,7 +62,8 @@ pub fn render(
     let state = calendar_state.read(cx);
     let accounts = state.calendar_accounts();
     let prefs = &state.calendar_prefs;
-    let people_offered = !state.people_calendars.list.on_premises;
+    let is_work = app.read(cx).mode.capabilities().changes_calendar();
+    let people_offered = is_work && !state.people_calendars.list.on_premises;
     let mut column = v_flex()
         .id("calendar-picker")
         .overflow_y_scroll()
@@ -87,6 +88,7 @@ pub fn render(
         .child(add_calendar_row(app, calendar_state, people_offered))
         .child(outlook_group(
             calendar_state,
+            if is_work { "Outlook" } else { "Teams" },
             &accounts,
             prefs.group_collapsed(OUTLOOK_GROUP),
             people_offered,
@@ -261,6 +263,7 @@ fn add_calendar_row(
 
 fn outlook_group(
     calendar_state: &Entity<CalendarState>,
+    own_name: &str,
     accounts: &CalendarAccounts,
     collapsed: bool,
     people_offered: bool,
@@ -308,7 +311,7 @@ fn outlook_group(
     }
     body = body.child(calendar_row(
         "calendar-picker-outlook",
-        "Outlook".to_owned(),
+        own_name.to_owned(),
         None,
         on,
         theme::calendar_color(0),

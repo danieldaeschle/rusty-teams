@@ -95,6 +95,31 @@ impl Store {
         Ok(())
     }
 
+    /// Keeps a thread read here: the newest reply seen moves forward (never back) and the unread
+    /// mark is gone. The follow state stays as it was. A thread the lists never told of gets a row
+    /// with these two values only.
+    ///
+    /// A list or feed answer that was asked before the read reached Teams can still carry the old
+    /// unread mark and put it back here until the next read of the thread. The same gap exists for
+    /// a follow made in the app.
+    pub fn set_thread_read(
+        &self,
+        conversation_id: &str,
+        root_id: &str,
+        seen_reply_id: i64,
+    ) -> Result<()> {
+        self.lock()?.execute(
+            "INSERT INTO thread_state (conversation_id, root_id, seen_reply_id, unread_after)
+             VALUES (?1, ?2, ?3, NULL)
+             ON CONFLICT (conversation_id, root_id) DO UPDATE SET
+                 seen_reply_id = max(coalesce(seen_reply_id, excluded.seen_reply_id),
+                                     excluded.seen_reply_id),
+                 unread_after = NULL",
+            params![conversation_id, root_id, seen_reply_id],
+        )?;
+        Ok(())
+    }
+
     /// Where the next read of the channel's `rcmetadata` list starts (`startTime`); `0` for a
     /// channel that was never read.
     pub fn thread_state_since(&self, conversation_id: &str) -> Result<i64> {
@@ -118,6 +143,19 @@ impl Store {
             params![conversation_id, since_ms],
         )?;
         Ok(())
+    }
+
+    /// Whether the channel is laid out as Threads, as the sidebar refresh stored it.
+    pub fn channel_is_threaded(&self, channel_id: &str) -> Result<bool> {
+        let connection = self.read()?;
+        Ok(connection
+            .query_row(
+                "SELECT threaded FROM channel_layout WHERE channel_id = ?1",
+                params![channel_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()?
+            .unwrap_or(false))
     }
 
     pub fn thread_state(
@@ -179,6 +217,22 @@ mod tests {
             seen_reply_id: Some(50),
             unread_after,
         }
+    }
+
+    #[test]
+    fn a_channel_is_threaded_when_its_layout_says_so() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO channel_layout (channel_id, threaded) VALUES ('a', 1), ('b', 0)",
+                [],
+            )
+            .unwrap();
+        assert!(store.channel_is_threaded("a").unwrap());
+        assert!(!store.channel_is_threaded("b").unwrap());
+        assert!(!store.channel_is_threaded("unknown").unwrap());
     }
 
     #[test]
@@ -270,6 +324,64 @@ mod tests {
             store.thread_state("19:a", "8").unwrap(),
             Some(state("8", Some(3), Some(40)))
         );
+    }
+
+    #[test]
+    fn reading_a_thread_moves_the_newest_reply_forward_clears_the_mark_and_keeps_the_follow() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .upsert_thread_states("19:a", &[state("1", Some(3), Some(40))])
+            .unwrap();
+        store.set_thread_read("19:a", "1", 90).unwrap();
+        assert_eq!(
+            store.thread_state("19:a", "1").unwrap(),
+            Some(ThreadStateRecord {
+                root_id: "1".to_owned(),
+                follow: Some(3),
+                seen_reply_id: Some(90),
+                unread_after: None,
+            })
+        );
+        // An older reply never moves it back.
+        store.set_thread_read("19:a", "1", 60).unwrap();
+        assert_eq!(
+            store
+                .thread_state("19:a", "1")
+                .unwrap()
+                .unwrap()
+                .seen_reply_id,
+            Some(90)
+        );
+        // Other threads and other channels stay as they were.
+        store
+            .upsert_thread_states("19:a", &[state("2", None, Some(40))])
+            .unwrap();
+        store.set_thread_read("19:a", "1", 95).unwrap();
+        assert_eq!(
+            store.thread_state("19:a", "2").unwrap(),
+            Some(state("2", None, Some(40)))
+        );
+        assert_eq!(store.thread_state("19:b", "1").unwrap(), None);
+    }
+
+    #[test]
+    fn a_thread_the_lists_never_listed_gets_a_row_with_what_was_read() {
+        let store = Store::open_in_memory().unwrap();
+        store.set_thread_read("19:a", "7", 70).unwrap();
+        assert_eq!(
+            store.thread_state("19:a", "7").unwrap(),
+            Some(ThreadStateRecord {
+                root_id: "7".to_owned(),
+                follow: None,
+                seen_reply_id: Some(70),
+                unread_after: None,
+            })
+        );
+        // A row that has a follow state but no reply seen yet gets the value, not NULL.
+        store.set_thread_follow("19:a", "8", 1).unwrap();
+        store.set_thread_read("19:a", "8", 80).unwrap();
+        let row = store.thread_state("19:a", "8").unwrap().unwrap();
+        assert_eq!((row.follow, row.seen_reply_id), (Some(1), Some(80)));
     }
 
     #[test]

@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 #[cfg(target_os = "macos")]
 use std::time::{Duration, Instant, SystemTime};
 
+use super::SpellcheckState;
+
 const APOSTROPHES: [char; 2] = ['\'', '\u{2019}'];
 const OPENING_PUNCTUATION: [char; 7] = ['(', '[', '{', '"', '\'', '\u{201c}', '\u{2018}'];
 const URI_SCHEMES: [&str; 8] = [
@@ -283,6 +285,26 @@ pub fn should_autocorrect(word: &str, own_words: &HashSet<String>) -> bool {
     !own_words.contains(word) && !own_words.contains(&word.to_lowercase())
 }
 
+/// The languages chosen for the spell check decide, not the one macOS runs in: a word that is right
+/// in one of them stays. Without a chosen language macOS decides alone.
+pub fn needs_correction(word: &str, spellcheck: &SpellcheckState) -> bool {
+    spellcheck.languages.is_empty()
+        || spellcheck.speller.as_ref().is_some_and(|speller| {
+            speller.is_empty() || !speller.check(word, &spellcheck.own_words)
+        })
+}
+
+/// macOS names a language `en`, `en_GB` or `pt-BR`, the spell check `en-US`.
+pub fn is_chosen_language(language: &str, chosen: &[String]) -> bool {
+    let primary = |code: &str| {
+        code.split(['-', '_'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
+    chosen.is_empty() || chosen.iter().any(|code| primary(code) == primary(language))
+}
+
 pub fn is_sentence_start(text: &str, word_start: usize) -> bool {
     let Some(before) = text.get(..word_start) else {
         return false;
@@ -382,11 +404,18 @@ pub fn system_settings() -> SystemSettings {
 }
 
 #[cfg(target_os = "macos")]
-pub fn correction(text: &str, word_range: Range<usize>) -> Option<String> {
+pub fn correction(
+    text: &str,
+    word_range: Range<usize>,
+    spellcheck: &SpellcheckState,
+) -> Option<String> {
     use objc2_app_kit::NSSpellChecker;
     use objc2_foundation::{NSRange, NSString};
 
     let original = text.get(word_range.clone())?;
+    if !needs_correction(original, spellcheck) {
+        return None;
+    }
     let checker = NSSpellChecker::sharedSpellChecker();
     let ns_text = NSString::from_str(text);
     let (location, length) = utf16_range(text, word_range);
@@ -394,7 +423,8 @@ pub fn correction(text: &str, word_range: Range<usize>) -> Option<String> {
     let language = checker
         .languageForWordRange_inString_orthography(ns_range, &ns_text, None)
         .unwrap_or_else(|| checker.language());
-    if language.to_string() == "Multilingual" {
+    let name = language.to_string();
+    if name == "Multilingual" || !is_chosen_language(&name, &spellcheck.languages) {
         return None;
     }
     let suggested = checker.correctionForWordRange_inString_language_inSpellDocumentWithTag(
@@ -511,11 +541,52 @@ pub fn system_text_replacements() -> Arc<TextReplacements> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::sync::Arc;
 
     use super::{
-        SystemSettings, TextReplacements, capitalize_first, double_space_period, is_sentence_start,
-        should_autocorrect, substitute, utf16_range, word_before_boundary,
+        SpellcheckState, SystemSettings, TextReplacements, capitalize_first, double_space_period,
+        is_chosen_language, is_sentence_start, needs_correction, should_autocorrect, substitute,
+        utf16_range, word_before_boundary,
     };
+    use crate::spellcheck::Speller;
+
+    fn dictionary(words: &str) -> spellbook::Dictionary {
+        spellbook::Dictionary::new("SET UTF-8\n", words).unwrap()
+    }
+
+    #[test]
+    fn a_word_right_in_any_chosen_language_is_left_alone() {
+        let mut spellcheck = SpellcheckState {
+            enabled: true,
+            languages: vec!["fr".into(), "en-US".into()],
+            ..Default::default()
+        };
+        assert!(
+            !needs_correction("detials", &spellcheck),
+            "the dictionaries are not loaded yet"
+        );
+        spellcheck.speller = Some(Arc::new(Speller::new(vec![
+            dictionary("1\nd\u{e9}tails\n"),
+            dictionary("2\ndetails\nwhy\n"),
+        ])));
+        for word in ["details", "why", "Why", "d\u{e9}tails"] {
+            assert!(!needs_correction(word, &spellcheck), "{word}");
+        }
+        assert!(needs_correction("detials", &spellcheck));
+
+        let nothing_chosen = SpellcheckState::default();
+        assert!(needs_correction("details", &nothing_chosen));
+    }
+
+    #[test]
+    fn only_a_chosen_language_corrects() {
+        let chosen = ["fr".to_owned(), "en-US".to_owned()];
+        for language in ["fr", "fr_CA", "en", "en_GB"] {
+            assert!(is_chosen_language(language, &chosen), "{language}");
+        }
+        assert!(!is_chosen_language("es", &chosen));
+        assert!(is_chosen_language("es", &[]));
+    }
 
     fn all_on() -> SystemSettings {
         SystemSettings {

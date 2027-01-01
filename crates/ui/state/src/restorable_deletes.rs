@@ -1,10 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, TimeDelta, Utc};
-use store::{MessageImportance, Store};
-
-/// As in Teams: for this long a deleted message of one's own keeps its line with "Undo".
-const RESTORABLE_FOR: TimeDelta = TimeDelta::hours(24);
+use chrono::{DateTime, Utc};
+use store::{MessageImportance, RESTORABLE_FOR, Store};
 
 pub fn restore_failed_notice() -> String {
     app_base::ui_locale::tr("state.restore_failed")
@@ -114,13 +111,17 @@ fn is_fresh(at: DateTime<Utc>) -> bool {
     Utc::now() - at <= RESTORABLE_FOR
 }
 
-/// Teams never offers it for an urgent message.
+/// Teams never offers it for an urgent message or a post in several channels.
 fn undoable(store: &Store, conversation_id: &str, message_id: &str) -> bool {
     store
         .messages_by_id(conversation_id, &[message_id.to_owned()])
         .ok()
         .and_then(|mut found| found.remove(message_id))
-        .is_none_or(|record| record.importance != MessageImportance::Urgent)
+        .is_none_or(|record| {
+            let attachments = teams_core::attachments(&record);
+            record.importance != MessageImportance::Urgent
+                && teams_core::CrossPostMark::from_attachments(&attachments).is_none()
+        })
 }
 
 fn save(store: &Store, conversation_id: &str, message_id: &str, at: DateTime<Utc>) {
@@ -161,7 +162,7 @@ mod tests {
     fn a_delete_can_be_undone_for_a_day_also_after_a_restart() {
         let store = Store::open_in_memory().unwrap();
         let mut deletes = RestorableDeletes::default();
-        let hours_ago = |hours| Utc::now() - TimeDelta::hours(hours);
+        let hours_ago = |hours| Utc::now() - chrono::TimeDelta::hours(hours);
         deletes.remember(&store, "19:a", "today", hours_ago(23));
         deletes.remember(&store, "19:a", "old", hours_ago(25));
         deletes.begin(&store, "19:a", "failed");

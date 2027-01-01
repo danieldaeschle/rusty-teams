@@ -1,3 +1,4 @@
+use app_ui_kit::key_stops::with_key_stops;
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -15,11 +16,14 @@ use super::attachments::{
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::bot_feedback::{feedback_buttons, feedback_form};
 use super::call_card::{CallActions, call_card_row};
+use super::composer::markdown::Place;
+use super::email_post::{email_avatar, original_button, recipients_line};
 use super::jumbo_emoji::jumbo_row;
 use super::jump_highlight::{JumpHighlight, jump_news, jump_tint};
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{MessageMenu, ReactionAdder, message_toolbar};
 use super::message_appear::{Appear, appear};
+use super::message_keys::{MessageKeys, content_with_keys};
 use super::policy_dialog::open_policy_dialog;
 use super::profile_card::{opens_profile_by_name, opens_profile_on_avatar};
 use super::reaction_picker::PickHandler;
@@ -140,6 +144,7 @@ pub struct RowSelect {
 }
 
 pub struct RowActions {
+    pub keys: MessageKeys,
     pub select: Option<RowSelect>,
     pub bot: Option<BotIdentity>,
     pub delivery: DeliveryActions,
@@ -154,6 +159,8 @@ pub struct RowActions {
     pub reaction_controls: Option<ReactionControls>,
     pub add_reaction: Option<ReactionAdder>,
     pub files: Option<FileActions>,
+    /// The original of a post that came by email.
+    pub email: Option<FileActions>,
     pub open_image: Option<ImageActions>,
     pub voice: Vec<AnyElement>,
     pub highlight: Option<JumpHighlight>,
@@ -219,7 +226,7 @@ impl RightPress {
     }
 }
 
-pub type OpenMessageContext = Rc<dyn Fn(Point<Pixels>, &Window, &mut App)>;
+pub type OpenMessageContext = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 
 pub fn on_right_click<E: InteractiveElement>(
     element: E,
@@ -337,12 +344,26 @@ pub(super) fn day_separator(label: &str) -> Div {
     separator_pill(label, theme::row_hover(), theme::text_muted())
 }
 
+/// The "Last read" line: a line of the accent color across the conversation with the label in the
+/// middle, as Teams draws it above the first message that was not read.
 pub(super) fn new_marker() -> Div {
-    separator_pill(
-        &tr("message_row.new"),
-        theme::mention_background(false),
-        theme::accent_text(),
-    )
+    let line = || div().flex_1().h(px(1.)).bg(theme::accent());
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(12.))
+        .mt(px(12.))
+        .mb(px(6.))
+        .child(line())
+        .child(
+            div()
+                .flex_none()
+                .text_size(theme::text_caption())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::accent_text())
+                .child(tr("message_row.last_read")),
+        )
+        .child(line())
 }
 
 /// What stands in place of a message that is gone.
@@ -493,7 +514,8 @@ fn bubble(
             .border_1()
             .border_color(theme::border_strong())
             .py(px(6.))
-            .child(deleted_tombstone(row, extras.undo_delete));
+            .child(deleted_tombstone(row, extras.undo_delete))
+            .children(super::cross_post::cross_post_failure(row));
     }
     let failed = matches!(row.delivery, Delivery::Failed(_));
     let scheduled = matches!(row.delivery, Delivery::Scheduled(_));
@@ -535,6 +557,9 @@ fn bubble(
             .as_ref()
             .and_then(|notes| bot_notes_line(&row.key, notes)),
     );
+    content = content.children(recipients_line(row));
+    content = content.children(super::cross_post::cross_post_line(row));
+    content = content.children(super::cross_post::cross_post_failure(row));
     content = content.children(importance_header(row.importance, extras.compact));
     content = content.children(
         row.banner
@@ -572,7 +597,9 @@ fn bubble(
             .and_then(|actions| actions.share.clone()),
         cx,
     );
+    let original = original_button(row, extras.email.as_ref());
     let trailing_content = attachments.is_some()
+        || original.is_some()
         || !extras.voice.is_empty()
         || row.meeting_link.is_some()
         || row.link_preview.is_some()
@@ -621,6 +648,7 @@ fn bubble(
         )
     }));
     content = content.children(cards);
+    content = content.children(original);
     let feedback = feedback_buttons(row, cx);
     if has_reactions {
         content = content.children(feedback);
@@ -728,6 +756,7 @@ struct BubbleExtras {
     react: Option<PickHandler>,
     controls: Option<ReactionControls>,
     files: Option<FileActions>,
+    email: Option<FileActions>,
     open_image: Option<ImageActions>,
     voice: Vec<AnyElement>,
     saved: bool,
@@ -1357,6 +1386,8 @@ fn left_row(
     }
     let lead = if let Some(bot) = bot.filter(|bot| first && bot.icon_url.is_some()) {
         bot_avatar(directory, row.avatar_id().as_deref(), bot, AVATAR_SIZE)
+    } else if let Some(avatar) = email_avatar(row, AVATAR_SIZE).filter(|_| first) {
+        avatar
     } else if first {
         let avatar = person_avatar(directory, row.avatar_id().as_deref(), &author, AVATAR_SIZE);
         match row.sender_id.as_deref() {
@@ -1432,6 +1463,18 @@ pub fn render_message_row(
     app: &Entity<AppState>,
     cx: &App,
 ) -> AnyElement {
+    with_key_stops(actions.keys.is_inside(), || {
+        message_row(row, index, actions, app, cx)
+    })
+}
+
+fn message_row(
+    row: &MessageRow,
+    index: usize,
+    actions: RowActions,
+    app: &Entity<AppState>,
+    cx: &App,
+) -> AnyElement {
     let directory = &app.read(cx).directory;
     if let Some(call) = &row.call {
         let selecting = actions.select.is_some();
@@ -1441,11 +1484,18 @@ pub fn render_message_row(
             .w_full()
             .when(selecting, |line| line.pl(px(SELECT_BOX_SIZE + SELECT_GAP)))
             .children(news)
-            .child(call_card_row(row, call, directory, actions.call))
+            .child(call_card_row(
+                row,
+                call,
+                directory,
+                actions.call,
+                actions.keys,
+            ))
             .into_any_element();
     }
     let spoken = spoken_label(row, &actions, directory, cx);
     let RowActions {
+        mut keys,
         select,
         bot,
         delivery,
@@ -1460,6 +1510,7 @@ pub fn render_message_row(
         reaction_controls,
         add_reaction: _,
         files,
+        email,
         open_image,
         voice,
         highlight,
@@ -1488,6 +1539,7 @@ pub fn render_message_row(
         react,
         controls: reaction_controls,
         files,
+        email,
         open_image,
         voice,
         saved,
@@ -1521,11 +1573,13 @@ pub fn render_message_row(
         Some(select) => selectable_body(select, index, body).into_any_element(),
         None => body.into_any_element(),
     };
+    let body = content_with_keys(keys.inside.take(), body);
     let container = container.child(
         div()
             .id(row_id(&row.key))
             .role(Role::ListItem)
             .when_some(spoken, |element, spoken| element.aria_label(spoken))
+            .map(|element| keys.mark(element))
             .mx(px(-ROW_PADDING))
             .px(px(ROW_PADDING))
             .pt(spacing)
@@ -1588,6 +1642,22 @@ pub fn select_box(checked: bool, blocked: bool, index: usize) -> Div {
             }
         })
         .when(blocked, |element| element.opacity(SELECT_BLOCKED_OPACITY))
+}
+
+/// A message on its own, for the preview of the message box.
+pub fn preview_row(row: &MessageRow, place: Place, state: &AppState, cx: &App) -> AnyElement {
+    if place == Place::Card {
+        return super::post_card::post_text(row, &state.directory, None, cx).into_any_element();
+    }
+    let compact =
+        state.account_chat_settings().message_density == teams_core::MessageDensity::Compact;
+    let extras = BubbleExtras {
+        compact,
+        ..BubbleExtras::default()
+    };
+    // The tags of the rows are for the list, so the preview has an index that none has.
+    let bubble = bubble(row, usize::MAX, true, &state.directory, &[], extras, cx);
+    div().flex().w_full().child(bubble).into_any_element()
 }
 
 #[cfg(test)]
@@ -1657,6 +1727,9 @@ pub(super) fn empty_row() -> MessageRow {
         forwarded: false,
         bot_notes: None,
         policy_mark: None,
+        cross_post: None,
+        replies_limited: false,
+        email: None,
         translation: None,
         call: None,
     }

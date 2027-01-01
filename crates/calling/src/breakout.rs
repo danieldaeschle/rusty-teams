@@ -121,6 +121,13 @@ pub fn open_rooms(body: &Value) -> Option<Vec<String>> {
     Some(targets.map(|target| target.thread_id).collect())
 }
 
+/// The people who manage the rooms beside the organizer.
+pub fn managers(body: &Value) -> Option<Vec<String>> {
+    let managers = find_key(body, "mainMeetingProperties")?["breakoutRoomManagers"].as_array()?;
+    let ids = managers.iter().filter_map(|manager| manager["id"].as_str());
+    Some(ids.map(str::to_owned).collect())
+}
+
 pub fn main_meeting_target(conversation_update: &Value) -> Option<MeetingTarget> {
     let properties = find_key(conversation_update, "breakoutRoomProperties")?;
     target_from_join_url(properties["mainMeetingJoinUrl"].as_str()?)
@@ -256,6 +263,16 @@ mod tests {
         assert_eq!(open_rooms(&room_update(true, 1)), Some(vec![thread]));
         assert_eq!(open_rooms(&room_update(false, 1)), Some(Vec::new()));
         assert_eq!(open_rooms(&json!({"other": 1})), None);
+    }
+
+    #[test]
+    fn the_managers_are_read_by_their_mri() {
+        let mut update = room_update(true, 1);
+        assert_eq!(managers(&update), Some(Vec::new()));
+        update["breakoutDetails"]["mainMeetingProperties"]["breakoutRoomManagers"] =
+            json!([{"id": "8:orgid:bo"}]);
+        assert_eq!(managers(&update), Some(vec!["8:orgid:bo".to_owned()]));
+        assert_eq!(managers(&json!({"other": 1})), None);
     }
 
     #[test]

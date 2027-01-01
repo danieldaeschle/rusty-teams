@@ -14,7 +14,7 @@ base64.workspace = true
 chrono.workspace = true
 percent-encoding.workspace = true
 rand = "0.9"
-rmcp = { version = "=3.16.0", features = ["server", "client", "macros", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "=3.17.1", features = ["server", "client", "macros", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.10"
@@ -35,5 +35,5 @@ libc = "0.2"
 
 [dev-dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
-rmcp = { version = "=3.16.0", features = ["client", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "=3.17.1", features = ["client", "transport-streamable-http-client-reqwest"] }
 tempfile.workspace = true

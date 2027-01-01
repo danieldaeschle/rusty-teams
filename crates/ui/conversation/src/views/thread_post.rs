@@ -1,5 +1,6 @@
 //! A post of a Threads channel: the message as a chat bubble, and below it what its thread holds.
 
+use app_ui_kit::key_stops::with_key_stops;
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
@@ -7,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::message_keys::{InsideKeys, Part, below_with_keys};
 use super::message_row::{AVATAR_GAP, AVATAR_SIZE, is_right_aligned, render_message_row};
 use super::post_card::{PostActions, pinned_marker};
 use super::spoken::{replied_label, thread_label};
@@ -21,7 +23,6 @@ use app_ui_kit::layout::ROW_PADDING;
 
 pub const THREAD_MARKS_TAG: &str = "thread-post/marks";
 pub const THREAD_FOOTER_TAG: &str = "thread-post/footer";
-pub const THREAD_NEW_TAG: &str = "thread-post/new";
 pub const THREAD_REPLIED_IN_TAG: &str = "thread-post/replied-in";
 
 const FOOTER_AVATAR: f32 = 20.;
@@ -55,20 +56,23 @@ pub fn render_thread_post(
         Some(_) => (None, open_thread),
         None => (open_thread, None),
     };
+    let inside = root.keys.inside.clone();
     // Under the name of the author, like Teams, so it belongs to this reply and not to the post above.
-    root.under_author = post
-        .replied_in
-        .as_ref()
-        .map(|replied| replied_in(replied, replied_open).into_any_element());
+    root.under_author = with_key_stops(inside.is_some(), || {
+        let replied = post.replied_in.as_ref()?;
+        Some(replied_in(replied, replied_open).into_any_element())
+    });
     let message = render_message_row(&post.root, index, root, app, cx);
     let footer = (summary.reply_count > 0).then(|| {
-        footer(
-            summary,
-            &post.root.key,
-            footer_open,
-            right_aligned,
-            &app.read(cx).directory,
-        )
+        below_with_keys(inside, Part::Thread, || {
+            footer(
+                summary,
+                &post.root.key,
+                footer_open,
+                right_aligned,
+                &app.read(cx).directory,
+            )
+        })
     });
     div()
         .w_full()
@@ -87,6 +91,7 @@ pub fn render_thread_post(
 pub fn with_thread_footer(
     row: AnyElement,
     message: &MessageRow,
+    inside: Option<InsideKeys>,
     thread: &ThreadSummary,
     open: super::post_card::PostAction,
     compact: bool,
@@ -96,13 +101,9 @@ pub fn with_thread_footer(
     div()
         .w_full()
         .child(row)
-        .child(footer(
-            thread,
-            &message.key,
-            Some(open),
-            right_aligned,
-            directory,
-        ))
+        .child(below_with_keys(inside, Part::Thread, || {
+            footer(thread, &message.key, Some(open), right_aligned, directory)
+        }))
         .into_any_element()
 }
 
@@ -231,23 +232,10 @@ fn footer(
         .child(
             div()
                 .flex_none()
-                .font_weight(FontWeight::SEMIBOLD)
+                .when(summary.is_new, |count| count.font_weight(FontWeight::BOLD))
                 .text_color(theme::accent_text())
                 .child(summary.count_label.clone()),
         )
-        .when(summary.is_new, |button| {
-            button.child(
-                div()
-                    .debug_selector(|| THREAD_NEW_TAG.into())
-                    .flex_none()
-                    .px(px(6.))
-                    .rounded_full()
-                    .bg(theme::mention_background(false))
-                    .text_color(theme::accent_text())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(tr("message_row.new")),
-            )
-        })
         .children(summary.last_reply_label.clone().map(|label| {
             div()
                 .min_w_0()

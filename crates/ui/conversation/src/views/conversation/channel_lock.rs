@@ -7,6 +7,7 @@ use store::{ChannelLock, ChatWriting};
 use super::ConversationView;
 use crate::app_state::Selection;
 use crate::i18n::tr;
+use crate::rows::{MessageRow, Row};
 use crate::theme;
 
 pub(super) const CHANNEL_LOCK_TAG: &str = "channel-lock-notice";
@@ -98,6 +99,39 @@ impl ConversationView {
             access.post_lock
         };
         lock.map(|lock| WriteLock::Channel { lock, reply })
+            .or_else(|| self.thread_lock(cx).filter(|_| reply))
+    }
+
+    /// The author of the open thread left the answers to the moderators.
+    fn thread_lock(&self, cx: &App) -> Option<WriteLock> {
+        let root_id = self.mode_thread_root()?;
+        let rows = self.rows.borrow();
+        let root = rows.iter().find_map(|row| match row {
+            Row::Message(message) if message.key == root_id => Some(message),
+            _ => None,
+        })?;
+        self.post_lock(root, cx)
+    }
+
+    /// What keeps this message of the feed or of a thread from being answered.
+    pub(super) fn answer_lock(&self, message: &MessageRow, cx: &App) -> Option<WriteLock> {
+        self.channel_lock(true, cx).or_else(|| {
+            let root_id = super::render_env::thread_key(message);
+            let rows = self.rows.borrow();
+            let root = rows.iter().find_map(|row| match row {
+                Row::Post(post) if post.root.key == root_id => Some(&post.root),
+                _ => None,
+            })?;
+            self.post_lock(root, cx)
+        })
+    }
+
+    pub(super) fn post_lock(&self, post: &MessageRow, cx: &App) -> Option<WriteLock> {
+        let moderates = |channel_id| self.app.read(cx).moderated_channels.contains(channel_id);
+        (post.replies_limited && !moderates(&post.conversation_id)).then_some(WriteLock::Channel {
+            lock: ChannelLock::Moderated,
+            reply: true,
+        })
     }
 
     pub(super) fn composer_or_lock(&self, cx: &App) -> AnyElement {

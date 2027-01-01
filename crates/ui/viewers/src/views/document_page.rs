@@ -1,15 +1,18 @@
 //! An Office file or PDF in place of the chat list and the conversation, as in Teams: SharePoint's
 //! own page in a web view, and a bar above it with Close.
 
+use std::sync::Arc;
+
 use app_base::open_link::{desktop_app_opens_links, office_app_url, open_url};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
+use state::immersive_reader::ReaderEvent;
 
 use super::file_badge::{file_badge, kind_description};
 use super::widgets::icon;
 use crate::app_state::AppState;
-use crate::documents::OpenDocument;
+use crate::documents::{OpenDocument, OpenPage};
 use crate::i18n::tr;
 use crate::theme;
 use crate::web_embed::Native;
@@ -21,7 +24,7 @@ const BADGE_SIZE: f32 = 28.;
 const BUTTON_HEIGHT: f32 = 28.;
 
 struct Shown {
-    document: OpenDocument,
+    page: OpenPage,
     /// `None` in demo mode, which has no file to show.
     native: Option<Native>,
     _new_windows: Task<()>,
@@ -60,16 +63,21 @@ impl DocumentPage {
     /// Follows the document of the app state. Called while the main window draws.
     pub fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = self.app.read(cx).document.clone();
-        if self.shown.as_ref().map(|shown| &shown.document) == wanted.as_ref() {
+        if self.shown.as_ref().map(|shown| &shown.page) == wanted.as_ref() {
             return;
         }
         self.close(cx);
-        let Some(document) = wanted else {
-            return;
+        let document = match wanted {
+            Some(OpenPage::File(document)) => document,
+            Some(OpenPage::Reader(html)) => {
+                self.show_reader(html, window, cx);
+                return;
+            }
+            None => return,
         };
         if self.app.read(cx).mode.demo {
             self.shown = Some(Shown {
-                document,
+                page: OpenPage::File(document),
                 native: None,
                 _new_windows: Task::ready(()),
             });
@@ -91,7 +99,40 @@ impl DocumentPage {
             cx.update(|cx| give_to_browser(&app, &opened, cx));
         });
         self.shown = Some(Shown {
-            document,
+            page: OpenPage::File(document),
+            native: Some(native),
+            _new_windows: task,
+        });
+    }
+
+    fn show_reader(&mut self, html: Arc<str>, window: &mut Window, cx: &mut Context<Self>) {
+        let page = OpenPage::Reader(html.clone());
+        let app = self.app.clone();
+        let profile = app.read(cx).web_pages.clone();
+        let opened =
+            profile.and_then(|profile| Native::open_hosted(&profile, html.to_string(), window));
+        let Some((native, mut messages)) = opened else {
+            cx.defer(move |cx| end_reader(&app, &page, ReaderEvent::Failed, cx));
+            return;
+        };
+        let shown = page.clone();
+        let task = cx.spawn(async move |_, cx| {
+            // The web view can also go away although nobody closed the page.
+            let mut end = ReaderEvent::Failed;
+            while let Some(raw) = messages.recv().await {
+                match ReaderEvent::parse(&raw) {
+                    Some(ReaderEvent::Link(url)) => cx.update(|cx| open_url(cx, &url)),
+                    Some(event) => {
+                        end = event;
+                        break;
+                    }
+                    None => {}
+                }
+            }
+            cx.update(|cx| end_reader(&app, &shown, end, cx));
+        });
+        self.shown = Some(Shown {
+            page,
             native: Some(native),
             _new_windows: task,
         });
@@ -147,11 +188,23 @@ impl DocumentPage {
 
 /// Shows the document in the browser when it is still the open one.
 fn give_to_browser(app: &Entity<AppState>, document: &OpenDocument, cx: &mut App) {
-    if app.read(cx).document.as_ref() != Some(document) {
+    let open = app.read(cx).document.as_ref();
+    if !matches!(open, Some(OpenPage::File(open)) if open == document) {
         return;
     }
     app.update(cx, |state, cx| state.close_document(cx));
     open_url(cx, &document.web_url);
+}
+
+fn end_reader(app: &Entity<AppState>, page: &OpenPage, event: ReaderEvent, cx: &mut App) {
+    if app.read(cx).document.as_ref() != Some(page) {
+        return;
+    }
+    app.update(cx, |state, cx| match event {
+        ReaderEvent::Exit => state.close_document(cx),
+        ReaderEvent::Failed => state.immersive_reader_failed(cx),
+        ReaderEvent::Link(_) => {}
+    });
 }
 
 pub(super) fn bar_button(id: &'static str, symbol: IconName, label: String) -> Stateful<Div> {
@@ -201,6 +254,11 @@ impl Render for DocumentPage {
         let Some(shown) = &self.shown else {
             return div().into_any_element();
         };
+        // The reader brings its own way back, as in Teams.
+        let bar = match &shown.page {
+            OpenPage::File(document) => Some(self.bar(document)),
+            OpenPage::Reader(_) => None,
+        };
         v_flex()
             .debug_selector(|| DOCUMENT_TAG.into())
             .flex_1()
@@ -209,8 +267,12 @@ impl Render for DocumentPage {
             .rounded(px(10.))
             .bg(theme::surface())
             .overflow_hidden()
-            .child(self.bar(&shown.document))
-            .child(div().w_full().h(px(1.)).flex_none().bg(theme::border()))
+            .children(bar.map(|bar| {
+                v_flex()
+                    .flex_none()
+                    .child(bar)
+                    .child(div().w_full().h(px(1.)).bg(theme::border()))
+            }))
             .child(
                 div()
                     .relative()
