@@ -231,13 +231,19 @@ impl<T: MessageTransport> Messages<T> {
                 body["properties"][name] = json!(value);
             }
         }
-        if !changes.new_files.is_empty() {
+        if !(changes.new_files.is_empty() && changes.removed_files.is_empty()) {
             let files = &mut body["properties"]["files"];
             let mut listed: Vec<Value> = match &*files {
                 Value::String(text) => serde_json::from_str(text).unwrap_or_default(),
                 Value::Array(listed) => listed.clone(),
                 _ => Vec::new(),
             };
+            listed.retain(|file| {
+                !["itemid", "id"]
+                    .iter()
+                    .filter_map(|name| file[*name].as_str())
+                    .any(|id| changes.removed_files.iter().any(|gone| gone == id))
+            });
             listed.extend_from_slice(changes.new_files);
             *files = json!(Value::Array(listed).to_string());
         }
@@ -493,6 +499,8 @@ pub struct EditChanges<'a> {
     pub importance: Option<&'a str>,
     /// Join the files the message has.
     pub new_files: &'a [Value],
+    /// The ids of files that leave the message. They stay where they are stored.
+    pub removed_files: &'a [String],
 }
 
 pub(crate) fn edit_body(message_id: &str, html: &str, mut properties: Map<String, Value>) -> Value {

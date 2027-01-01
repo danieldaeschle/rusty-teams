@@ -307,6 +307,7 @@ async fn messages_are_written_as_teams_does() {
                 qtd_msgs: Some("[]"),
                 importance: Some("high"),
                 new_files: &[json!({"itemid": "f1"})],
+                removed_files: &["f2".to_owned()],
             },
         )
         .await

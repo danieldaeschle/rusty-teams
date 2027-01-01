@@ -7828,6 +7828,7 @@ two https://c.d"
                 kept: super::super::KeptAttachments {
                     placed: urls.map(str::to_owned).to_vec(),
                     files: false,
+                    ..Default::default()
                 },
             });
             composer.begin_edit(sent, window, cx);
@@ -8297,8 +8298,8 @@ two https://c.d"
             scheduled: None,
             post: false,
             kept: super::super::KeptAttachments {
-                placed: Vec::new(),
                 files: true,
+                ..Default::default()
             },
         });
         let files = ids.iter().map(|id| crate::outgoing::OutgoingFile {
@@ -8323,6 +8324,44 @@ two https://c.d"
         });
         edit.files = files.collect();
         edit
+    }
+
+    #[gpui_kit::test]
+    fn the_files_of_a_sent_message_can_be_taken_out_while_it_is_edited(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let references: Vec<_> = (edit_with_files(&["f1", "f2"]).files.into_iter())
+                    .map(|file| file.reference)
+                    .collect();
+                let mut edit = super::super::Outgoing::from_markdown("");
+                edit.files = composer.files_of_edit(&references, cx);
+                edit.edit = Some(super::super::EditPreview {
+                    message_id: "m1".into(),
+                    excerpt: String::new(),
+                    scheduled: None,
+                    post: false,
+                    kept: super::super::KeptAttachments {
+                        files: true,
+                        shown_files: vec!["f1".into(), "f2".into()],
+                        ..Default::default()
+                    },
+                });
+                composer.begin_edit(edit, window, cx);
+                assert!(composer.outgoing(cx).unwrap().extras().files.is_empty());
+
+                let first = composer.tray.items()[0].id;
+                composer.remove_attachment(first, window, cx);
+                let extras = composer.outgoing(cx).unwrap().extras();
+                assert_eq!(extras.removed_files, ["f1"]);
+                assert!(extras.files.is_empty(), "the other file is not a new one");
+
+                let second = composer.tray.items()[0].id;
+                composer.remove_attachment(second, window, cx);
+                assert!(composer.outgoing(cx).is_none(), "nothing is left to save");
+            })
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

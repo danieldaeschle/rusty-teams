@@ -340,7 +340,8 @@ pub use stored::{
     copy_text, edit_preserved, editable_mention_inputs, files, files_from_attachments, images,
     linked_message_spans, linked_message_spans_with, mentions, mentions_whole_chat, message_html,
     message_quote, message_spans, preview_language, quote_html, quotes, reaction_summaries,
-    reactions, readable_text, rename_quoted_senders, set_quote_time_formatter, translated_spans,
+    reactions, readable_text, remove_files, rename_quoted_senders, set_quote_time_formatter,
+    translated_spans,
 };
 pub use suggested_replies::{SuggestedReplies, Suggestion};
 pub use table::{

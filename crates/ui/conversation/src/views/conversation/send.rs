@@ -1251,6 +1251,7 @@ impl ConversationView {
                 OutgoingImage::Remote(RemoteImage::sent(picture.clone(), html.clone()))
             })
             .collect();
+        let files = self.composer.read(cx).files_of_edit(&preserved.files, cx);
         let edit = EditPreview {
             message_id: record.message_id.clone(),
             excerpt: reply_excerpt(&record),
@@ -1259,6 +1260,10 @@ impl ConversationView {
             kept: KeptAttachments {
                 placed,
                 files: !preserved.files.is_empty(),
+                shown_files: (files.iter())
+                    .map(|file| file.reference.attachment_id.clone())
+                    .collect(),
+                removed_files: Vec::new(),
             },
         };
         if in_chat {
@@ -1283,7 +1288,7 @@ impl ConversationView {
             replies: Vec::new(),
             edit: Some(edit),
             images,
-            files: Vec::new(),
+            files,
             link_preview: None,
             importance: record.importance,
             share_in_main: false,
@@ -1485,6 +1490,7 @@ impl ConversationView {
             .map(teams_core::edit_preserved)
             .unwrap_or_default();
         preserved.remove_pictures(&edit.kept.placed);
+        preserved.remove_files(&edit.kept.removed_files);
         let mut added = outgoing.extras();
         added.importance = (original.as_ref())
             .filter(|record| proposal_id.is_none() && record.importance != outgoing.importance)
@@ -1499,6 +1505,7 @@ impl ConversationView {
             record.subject = edited_subject(record.subject, subject.as_deref());
             if proposal_id.is_none() {
                 record.importance = outgoing.importance;
+                teams_core::remove_files(&mut record, &added.removed_files);
                 teams_core::add_files(&mut record, &added.files);
             }
             let _ = store.upsert_messages(std::slice::from_ref(&record));

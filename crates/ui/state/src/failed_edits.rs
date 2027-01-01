@@ -135,7 +135,7 @@ impl AppState {
         let stored = (self.store).messages_by_id(&edit.conversation_id, std::slice::from_ref(id));
         let deleted = stored.is_ok_and(|found| found.get(id).is_some_and(|found| found.deleted));
         let outgoing = &edit.outgoing;
-        let keeps_files = (outgoing.edit.as_ref()).is_some_and(|edit| edit.kept.files);
+        let keeps_files = (outgoing.edit.as_ref()).is_some_and(|edit| edit.kept.keeps_files());
         !deleted && (keeps_files || !outgoing.draft.is_blank() || outgoing.has_attachments())
     }
 }

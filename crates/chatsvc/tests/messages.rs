@@ -345,6 +345,23 @@ async fn an_edit_adds_files_to_those_the_message_has() {
 }
 
 #[tokio::test]
+async fn an_edit_takes_out_only_the_files_it_names() {
+    let mut mock = Mock::new(&[200, 200]);
+    let files = r#"[{"itemid":"f1"},{"itemid":"f2","id":"f2"},{"id":"f3"}]"#;
+    mock.message = serde_json::json!({"properties": {"files": files}});
+    let changes = EditChanges {
+        removed_files: &["f2".to_owned(), "f3".to_owned()],
+        ..EditChanges::default()
+    };
+    messages(&mock)
+        .edit_message_with(&ConversationRef::chat("19:a"), "m1", "x", &changes)
+        .await
+        .unwrap();
+    let body = mock.requests()[1].body.clone().unwrap();
+    assert_eq!(body["properties"]["files"], r#"[{"itemid":"f1"}]"#);
+}
+
+#[tokio::test]
 async fn an_edited_reply_stays_in_the_chat_it_was_shared_to() {
     let mut mock = Mock::new(&[200, 200]);
     mock.message = serde_json::json!({"properties": {"isSharedInMain": true}});

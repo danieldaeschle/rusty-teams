@@ -1793,6 +1793,7 @@ impl Remote for Graph {
                                 marked => marked,
                             }),
                             new_files: new_files.as_array().map_or(&[], |files| files.as_slice()),
+                            removed_files: &extras.removed_files,
                         },
                     )
                     .await?;
