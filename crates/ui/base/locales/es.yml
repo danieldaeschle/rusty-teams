@@ -497,6 +497,8 @@ calls:
     response_failed: No se ha podido enviar tu respuesta
     delete_failed: No se ha podido eliminar la reunión
     delete_read_only: Las reuniones no se pueden eliminar en el modo de solo lectura.
+    may_not_share: "No tiene permiso para compartir contenido en esta reunión."
+    app_address_refused: "La dirección URL de la aplicación no es válida o no está aprobada. Compruebe el vínculo e inténtelo de nuevo."
     no_meeting_chat: El chat de esta reunión no está disponible
     invite_failed: No se ha podido añadir a esa persona
     no_peer: Esta llamada no se puede ampliar

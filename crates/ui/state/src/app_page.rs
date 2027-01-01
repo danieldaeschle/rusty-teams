@@ -322,6 +322,7 @@ pub(crate) async fn page_of(
     };
     let in_meeting = matches!(opened.place, Place::Meeting(_) | Place::Stage(_));
     let live_share = in_meeting && engine.app_may_live_share(chat_id, &app.app_id).await;
+    let may_go_on_stage = in_meeting && engine.app_may_go_on_stage(chat_id, &app.app_id).await;
     let my_site = if needs_sharepoint(app, &tab.content_url) {
         engine.my_site_host().await.ok()
     } else {
@@ -379,6 +380,7 @@ pub(crate) async fn page_of(
             sets_up_tab: matches!(opened.place, Place::TabSetup(_)),
             meeting,
             live_share,
+            may_go_on_stage,
         },
     })
 }

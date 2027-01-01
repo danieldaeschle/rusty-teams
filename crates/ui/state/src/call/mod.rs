@@ -33,6 +33,7 @@ pub mod scheduler;
 pub mod second_ringer;
 pub mod share_actions;
 pub mod speed_dial;
+mod stage_share;
 pub mod summary;
 pub mod system_mic;
 pub mod target;

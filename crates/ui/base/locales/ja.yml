@@ -754,6 +754,8 @@ calls:
     response_failed: 返答を送信できませんでした
     delete_failed: 会議を削除できませんでした
     delete_read_only: 読み取り専用モードでは会議を削除できません。
+    may_not_share: "この会議でコンテンツを共有するアクセス許可がありません。"
+    app_address_refused: "アプリの URL が無効であるか、承認されていません。リンクを確認して、もう一度お試しください。"
     no_meeting_chat: この会議チャットは利用できません
     invite_failed: このユーザーを追加できませんでした
     merge_failed: "通話を統合できませんでした。もう一度お試しください。"

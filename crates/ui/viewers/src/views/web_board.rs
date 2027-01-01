@@ -6,7 +6,7 @@ use std::future::Future;
 
 use app_base::open_link::open_url;
 use app_base::task_dialog::sdk::{
-    self, BoardMessage, Effect, HostContext, LiveShareCall, SetupMessage,
+    self, BoardMessage, Effect, HostContext, LiveShareCall, SetupMessage, StageCall,
 };
 use app_ui_kit::spinner::spinner;
 use gpui_kit::*;
@@ -95,6 +95,7 @@ impl WebBoard {
                         Some(Effect::Board(message)) => this.on_message(message, cx),
                         Some(Effect::Setup(message)) => cx.emit(WebBoardEvent::Setup(message)),
                         Some(Effect::LiveShare(call)) => this.live_share(&context, call, cx),
+                        Some(Effect::Stage(call)) => this.stage(&context, call, cx),
                         Some(Effect::Failed) => this.fail(cx),
                         _ => {}
                     }
@@ -114,6 +115,15 @@ impl WebBoard {
 
     fn live_share(&mut self, context: &HostContext, call: LiveShareCall, cx: &mut Context<Self>) {
         let asking = (self.app).update(cx, |state, cx| state.answer_live_share(context, call, cx));
+        self.pass_on(asking, cx);
+    }
+
+    fn stage(&mut self, context: &HostContext, call: StageCall, cx: &mut Context<Self>) {
+        let asking = (self.app).update(cx, |state, cx| state.answer_stage_call(context, call, cx));
+        self.pass_on(asking, cx);
+    }
+
+    fn pass_on(&mut self, asking: Task<impl ToString + 'static>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let answer = asking.await;
             this.update(cx, |this, _| {

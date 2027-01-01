@@ -852,6 +852,8 @@ calls:
     response_failed: 无法发送你的答复
     delete_failed: 无法删除会议
     delete_read_only: 只读模式下无法删除会议。
+    may_not_share: "你无权在此会议中共享内容。"
+    app_address_refused: "应用 URL 无效或未获批准。请检查链接，然后重试。"
     no_meeting_chat: 此会议聊天不可用
     invite_failed: 无法添加此人
     merge_failed: "无法合并通话。请重试。"

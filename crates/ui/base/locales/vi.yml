@@ -852,6 +852,8 @@ calls:
     response_failed: "Không gửi được phản hồi của bạn"
     delete_failed: "Không xóa được cuộc họp"
     delete_read_only: "Không xóa được cuộc họp trong chế độ chỉ đọc."
+    may_not_share: "Bạn không có quyền chia sẻ nội dung trong cuộc họp này."
+    app_address_refused: "URL ứng dụng không hợp lệ hoặc không được phê duyệt. Hãy kiểm tra liên kết và thử lại."
     no_meeting_chat: "Trò chuyện của cuộc họp này không khả dụng"
     invite_failed: "Không thêm được người đó"
     merge_failed: "Không thể hợp nhất các cuộc gọi. Hãy thử lại."

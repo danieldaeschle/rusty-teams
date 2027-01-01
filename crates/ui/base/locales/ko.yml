@@ -852,6 +852,8 @@ calls:
     response_failed: "응답을 보내지 못했습니다"
     delete_failed: "모임을 삭제하지 못했습니다"
     delete_read_only: "읽기 전용 모드에서는 모임을 삭제할 수 없습니다."
+    may_not_share: "이 모임에서 콘텐츠를 공유할 수 있는 권한이 없습니다."
+    app_address_refused: "앱 URL이 잘못되었거나 승인되지 않았습니다. 링크를 확인하고 다시 시도하세요."
     no_meeting_chat: "이 모임 채팅을 사용할 수 없습니다"
     invite_failed: "해당 사용자를 추가하지 못했습니다"
     merge_failed: "통화를 통합하지 못했습니다. 다시 시도하세요."

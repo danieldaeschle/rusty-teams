@@ -852,6 +852,8 @@ calls:
     response_failed: Odpoveď sa nepodarilo odoslať
     delete_failed: Schôdzku sa nepodarilo odstrániť
     delete_read_only: V režime iba na čítanie nemožno odstraňovať schôdzky.
+    may_not_share: "Nemáte povolenie na zdieľanie obsahu na tejto schôdzi."
+    app_address_refused: "URL adresa aplikácie je neplatná alebo nie je schválená. Skontrolujte prepojenie a skúste to znova."
     no_meeting_chat: Chat tejto schôdzky nie je dostupný
     invite_failed: Túto osobu sa nepodarilo pridať
     merge_failed: "Hovory sa nepodarilo zlúčiť. Skúste to znova."

@@ -143,6 +143,7 @@ async fn run(
         on_stage: false,
         meeting: Default::default(),
         live_share: false,
+        may_go_on_stage: false,
         sets_up_tab: false,
     };
     let page_html = HostPage {
@@ -395,7 +396,11 @@ async fn apply(
             cx,
         ),
         // Only other pages say that, no dialogs.
-        Effect::Board(_) | Effect::Setup(_) | Effect::LiveShare(_) | Effect::Failed => {}
+        Effect::Board(_)
+        | Effect::Setup(_)
+        | Effect::LiveShare(_)
+        | Effect::Stage(_)
+        | Effect::Failed => {}
         Effect::OpenLink(link) => {
             cx.update(|cx| app_base::open_link::open_url(cx, &link));
         }

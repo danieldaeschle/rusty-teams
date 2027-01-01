@@ -12,6 +12,7 @@ use crate::remote::Remote;
 /// Teams gives the details of a meeting to Mesh without a permission.
 const MESH_APP_ID: &str = "3506a23b-b01e-4748-a19f-e80f0522838f";
 const READ_MEETING: &str = "OnlineMeeting.ReadBasic.Chat";
+const GO_ON_STAGE: &str = "MeetingStage.Write.Chat";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetingApp {
@@ -138,9 +139,16 @@ impl<R: Remote> SyncEngine<R> {
         if app_id.eq_ignore_ascii_case(MESH_APP_ID) {
             return true;
         }
-        let allowed = self
-            .remote
-            .app_has_permission(chat_id, app_id, READ_MEETING);
+        self.app_may(chat_id, app_id, READ_MEETING).await
+    }
+
+    /// Whether the app may show itself to everybody in the meeting of this chat.
+    pub async fn app_may_go_on_stage(&self, chat_id: &str, app_id: &str) -> bool {
+        self.app_may(chat_id, app_id, GO_ON_STAGE).await
+    }
+
+    async fn app_may(&self, chat_id: &str, app_id: &str, permission: &str) -> bool {
+        let allowed = self.remote.app_has_permission(chat_id, app_id, permission);
         allowed.await.unwrap_or_else(|error| {
             log::warn!("the permission of a meeting app: {error}");
             false

@@ -852,6 +852,8 @@ calls:
     response_failed: 無法傳送您的回覆
     delete_failed: 無法刪除會議
     delete_read_only: 唯讀模式下無法刪除會議。
+    may_not_share: "您沒有在此會議中共用內容的權限。"
+    app_address_refused: "應用程式 URL 無效或未被核准。請檢查連結，然後再試一次。"
     no_meeting_chat: 無法使用此會議聊天
     invite_failed: 無法新增該聯絡人
     merge_failed: "無法合併通話。請再試一次。"

@@ -852,6 +852,8 @@ calls:
     response_failed: Impossibile inviare la risposta
     delete_failed: Impossibile eliminare la riunione
     delete_read_only: Le riunioni non possono essere eliminate in modalità di sola lettura.
+    may_not_share: "Non disponi dell'autorizzazione per condividere contenuti in questa riunione."
+    app_address_refused: "L'URL dell'app non è valido o non è stato approvato. Controlla il collegamento e riprova."
     no_meeting_chat: Questa chat della riunione non è disponibile
     invite_failed: Impossibile aggiungere questa persona
     merge_failed: "Impossibile unire le chiamate. Riprova."

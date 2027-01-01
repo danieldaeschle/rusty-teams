@@ -852,6 +852,8 @@ calls:
     response_failed: Nie udało się wysłać odpowiedzi
     delete_failed: Nie udało się usunąć spotkania
     delete_read_only: Spotkań nie można usuwać w trybie tylko do odczytu.
+    may_not_share: "Nie masz uprawnień do udostępniania zawartości na tym spotkaniu."
+    app_address_refused: "Adres URL aplikacji jest nieprawidłowy lub niezatwierdzony. Sprawdź link i spróbuj ponownie."
     no_meeting_chat: Ten czat spotkania nie jest dostępny
     invite_failed: Nie udało się dodać tej osoby
     merge_failed: "Nie udało się połączyć rozmów. Spróbuj ponownie."

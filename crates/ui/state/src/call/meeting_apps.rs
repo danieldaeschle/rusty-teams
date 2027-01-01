@@ -16,6 +16,8 @@ use crate::app_state::{AppEvent, AppState};
 use crate::data::card_image;
 use crate::runtime;
 
+use super::stage_share::ToStage;
+
 const CHANNEL_THREAD: &str = "@thread.tacv2";
 
 #[derive(Default)]
@@ -31,6 +33,7 @@ pub struct MeetingApps {
     pub loading_offers: bool,
     pub open: Option<OpenMeetingApp>,
     opened: u64,
+    pub(super) to_stage: Option<ToStage>,
 }
 
 /// The app in the side panel.

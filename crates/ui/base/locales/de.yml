@@ -852,6 +852,8 @@ calls:
     response_failed: Ihre Antwort konnte nicht gesendet werden
     delete_failed: Besprechung konnte nicht gelöscht werden
     delete_read_only: Besprechungen können im Nur-Lesen-Modus nicht gelöscht werden.
+    may_not_share: "Sie sind nicht berechtigt, Inhalte in dieser Besprechung freizugeben."
+    app_address_refused: "Die App-URL ist ungültig oder nicht genehmigt. Überprüfen Sie den Link, und versuchen Sie es noch mal."
     no_meeting_chat: Dieser Besprechungschat ist nicht verfügbar
     invite_failed: Diese Person konnte nicht hinzugefügt werden
     merge_failed: "Die Anrufe konnten nicht zusammengeführt werden. Versuchen Sie es erneut."

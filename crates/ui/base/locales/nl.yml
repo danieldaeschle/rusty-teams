@@ -486,6 +486,8 @@ calls:
     response_failed: Je reactie kon niet worden verzonden
     delete_failed: De vergadering kon niet worden verwijderd
     delete_read_only: Vergaderingen kunnen niet worden verwijderd in de alleen-lezenmodus.
+    may_not_share: "U bent niet gemachtigd om inhoud te delen in deze vergadering."
+    app_address_refused: "De URL van de app is ongeldig of niet goedgekeurd. Controleer de koppeling en probeer het opnieuw."
     no_meeting_chat: De chat van deze vergadering is niet beschikbaar
     invite_failed: Die persoon kon niet worden toegevoegd
     no_peer: Dit gesprek kan niet worden uitgebreid

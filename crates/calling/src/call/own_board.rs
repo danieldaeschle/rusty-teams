@@ -97,6 +97,9 @@ pub(super) fn start(
 ) {
     let Some(target) = s.meeting_target.clone() else {
         control.send(CallUpdate::Notice(what.meetings_only_notice().into()));
+        if let OnStage::App(app) = what {
+            control.send(CallUpdate::AppNotShared(app));
+        }
         return;
     };
     let app = match &what {
@@ -202,6 +205,9 @@ impl Share {
             return;
         };
         if !self.start(shared, &what, &mut inbox).await {
+            if let OnStage::App(app) = what {
+                let _ = self.updates.send(CallUpdate::AppNotShared(app));
+            }
             return;
         }
         while let Some(message) = inbox.recv().await {
