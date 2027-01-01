@@ -3703,6 +3703,7 @@ org_view:
 profile_card:
   add_pronouns: "Προσθήκη αντωνυμιών"
   audio_call_with: "Έναρξη κλήσης ήχου με %{name}"
+  card_updated: "Η κάρτα προφίλ σας ενημερώθηκε"
   contact: "Στοιχεία επικοινωνίας"
   copy_email: "Αντιγραφή email"
   direct_reports: "Άμεσα υφιστάμενοι: %{count}"
@@ -3733,6 +3734,8 @@ profile_card:
   recording_not_saved: "Η προφορά του ονόματός σας δεν αποθηκεύτηκε"
   recording_start: "Έναρξη ηχογράφησης"
   recording_stop: "Διακοπή ηχογράφησης"
+  recording_unsaved: "Κλείσιμο χωρίς αποθήκευση;"
+  recording_unsaved_text: "Η ηχογράφησή σας δεν έχει αποθηκευτεί ακόμα. Θα χαθεί."
   say_name: "Αναπαραγωγή προφοράς ονόματος"
   schedule_meeting: "Προγραμματισμός σύσκεψης"
   unknown_person: "Άγνωστο άτομο"

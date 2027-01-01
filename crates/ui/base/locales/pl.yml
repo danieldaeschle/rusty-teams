@@ -3703,6 +3703,7 @@ org_view:
 profile_card:
   add_pronouns: "Dodaj zaimki"
   audio_call_with: "Rozpocznij rozmowę głosową z użytkownikiem %{name}"
+  card_updated: "Twoja karta profilu została zaktualizowana"
   contact: "Kontakt"
   copy_email: "Kopiuj adres e-mail"
   direct_reports: "Bezpośredni podwładni: %{count}"
@@ -3733,6 +3734,8 @@ profile_card:
   recording_not_saved: "Wymowa Twojego imienia i nazwiska nie została zapisana"
   recording_start: "Rozpocznij nagrywanie"
   recording_stop: "Zatrzymaj nagrywanie"
+  recording_unsaved: "Zamknąć bez zapisywania?"
+  recording_unsaved_text: "Nagranie nie jest jeszcze zapisane. Zostanie utracone."
   say_name: "Odtwórz wymowę imienia i nazwiska"
   schedule_meeting: "Zaplanuj spotkanie"
   unknown_person: "Nieznana osoba"

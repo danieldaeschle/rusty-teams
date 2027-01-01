@@ -3703,6 +3703,7 @@ org_view:
 profile_card:
   add_pronouns: "Add pronouns"
   audio_call_with: "Start an audio call with %{name}"
+  card_updated: "Your profile card was updated"
   contact: "Contact"
   copy_email: "Copy email"
   direct_reports: "%{count} direct reports"
@@ -3733,6 +3734,8 @@ profile_card:
   recording_not_saved: "Your name pronunciation wasn't saved"
   recording_start: "Start recording"
   recording_stop: "Stop recording"
+  recording_unsaved: "Close without saving?"
+  recording_unsaved_text: "Your recording isn't saved yet. It will be lost."
   say_name: "Play name pronunciation"
   schedule_meeting: "Schedule meeting"
   unknown_person: "Unknown person"

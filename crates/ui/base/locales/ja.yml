@@ -3265,6 +3265,7 @@ contacts:
 profile_card:
   add_pronouns: "代名詞を追加"
   audio_call_with: "%{name} さんとの音声通話を開始"
+  card_updated: "プロファイル カードが更新されました"
   contact: "連絡先"
   copy_email: "メール アドレスをコピー"
   direct_reports: "直属の部下 %{count} 人"
@@ -3295,6 +3296,8 @@ profile_card:
   recording_not_saved: "名前の発音は保存されませんでした"
   recording_start: "録音を開始"
   recording_stop: "録音を停止"
+  recording_unsaved: "保存せずに閉じますか?"
+  recording_unsaved_text: "録音はまだ保存されていません。失われます。"
   say_name: "名前の発音を再生"
   schedule_meeting: "会議をスケジュール"
   unknown_person: "不明なユーザー"

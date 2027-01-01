@@ -3703,6 +3703,7 @@ org_view:
 profile_card:
   add_pronouns: "Pridať zámená"
   audio_call_with: "Spustiť hlasový hovor s používateľom %{name}"
+  card_updated: "Vaša karta profilu bola aktualizovaná"
   contact: "Kontakt"
   copy_email: "Kopírovať e-mail"
   direct_reports: "Priami podriadení: %{count}"
@@ -3733,6 +3734,8 @@ profile_card:
   recording_not_saved: "Výslovnosť vášho mena sa neuložila"
   recording_start: "Spustiť nahrávanie"
   recording_stop: "Zastaviť nahrávanie"
+  recording_unsaved: "Zavrieť bez uloženia?"
+  recording_unsaved_text: "Nahrávka ešte nie je uložená. Stratí sa."
   say_name: "Prehrať výslovnosť mena"
   schedule_meeting: "Naplánovať schôdzu"
   unknown_person: "Neznáma osoba"

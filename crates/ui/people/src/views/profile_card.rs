@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use crate::i18n::{tr, tr_with};
 use app_base::format::Zone;
+use app_ui_kit::render::SelectableRichText;
 use app_ui_kit::spoken::{
     SpokenControl as _, announcement, counted, joined, open_words, read_news,
 };
@@ -80,6 +81,9 @@ pub struct ProfileCard {
     dismissed: bool,
     /// The button of a preview under the mouse, whose name is shown.
     hint: Option<&'static str>,
+    /// Where the name and the pronouns were drawn: a long name pushes them to a second line.
+    name_top: Rc<Cell<Pixels>>,
+    pronouns_top: Rc<Cell<Pixels>>,
     contact_open: bool,
     organization_open: bool,
     reports_open: bool,
@@ -240,6 +244,8 @@ impl ProfileCard {
             anchor,
             dismissed: false,
             hint: None,
+            name_top: Rc::default(),
+            pronouns_top: Rc::default(),
             contact_open: true,
             organization_open: true,
             reports_open: false,
@@ -348,17 +354,18 @@ impl ProfileCard {
                     open_recorded_name_form(&this.app, recording.clone(), window, cx);
                 }))
         });
+        // One kind of text for both, so a selection stays when the sound starts or ends.
+        let said = progress.map_or_else(Vec::new, |progress| said_letters(&name, progress));
         let name = div()
             .min_w_0()
             .truncate()
             .text_size(px(15.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text())
-            .map(|line| match progress {
-                Some(progress) => line.child(said_name(name, progress)),
-                None => line.child(self.text("name", 1, name)),
-            });
+            .child(SelectableRichText::new("profile-text-name", name, said));
+        let top = self.name_top.clone();
         h_flex()
+            .on_prepaint(move |area, _, _| top.set(area.top()))
             .flex_wrap()
             .gap_x(px(6.))
             .gap_y(px(2.))
@@ -383,17 +390,9 @@ impl ProfileCard {
         if pronouns.is_none() && !editable {
             return None;
         }
-        let tag = div()
+        let tag = pronouns_box()
             .id(PRONOUNS)
-            .debug_selector(|| PRONOUNS.into())
-            .h(px(PRONOUNS_HEIGHT))
-            .max_w(px(PRONOUNS_WIDTH))
-            .px(px(5.))
-            .rounded(px(5.))
-            .bg(theme::mention_background(false))
-            .text_size(theme::text_small())
-            .line_height(px(PRONOUNS_HEIGHT))
-            .text_color(theme::mention_text());
+            .debug_selector(|| PRONOUNS.into());
         if !editable {
             let text = self.text("pronouns", 2, pronouns?);
             return Some(tag.truncate().child(text));
@@ -403,7 +402,10 @@ impl ProfileCard {
             Some(pronouns) => pronouns.clone(),
             None => format!("+ {}", tr("profile_card.pronouns")),
         };
+        let top = self.pronouns_top.clone();
         let tag = tag
+            // Before the text: what measures sits where the next child would.
+            .on_prepaint(move |area, _, _| top.set(area.top()))
             .cursor_pointer()
             .hover(|tag| tag.underline())
             .child(div().truncate().child(shown))
@@ -411,10 +413,7 @@ impl ProfileCard {
                 label.clone(),
                 pronouns.clone().unwrap_or_default(),
             ]));
-        // The tag can be in a second line, so its hint hangs on it and not on the name.
-        let hint =
-            (self.hint == Some(PRONOUNS)).then(|| deferred(action_hint(PRONOUNS, label.clone())));
-        let tag = self.named_under_mouse(tag.relative().children(hint), PRONOUNS, label, cx);
+        let tag = self.named_under_mouse(tag, PRONOUNS, label, cx);
         Some(tag.on_press(cx.listener(move |this, _, window, cx| {
             this.close(cx);
             open_pronouns_form(&this.app, pronouns.clone(), window, cx);
@@ -568,15 +567,16 @@ impl ProfileCard {
                 .child(details)
                 .when(loading, |column| column.child(skeleton(0.6)))
                 // Last, so the lines under the name are not drawn over it.
-                .when_some(
-                    self.hint
-                        .filter(|id| *id != PRONOUNS && is_in_name_line(id)),
-                    |column, id| {
-                        column
-                            .relative()
-                            .child(action_hint(id, name_hint(id, &name_details)))
-                    },
-                ),
+                .when_some(self.hint.filter(|id| is_in_name_line(id)), |column, id| {
+                    let down = match id {
+                        PRONOUNS => self.pronouns_top.get() - self.name_top.get(),
+                        _ => px(0.),
+                    };
+                    let hint = action_hint(id, name_hint(id, &name_details));
+                    column
+                        .relative()
+                        .child(hint.top(px(NAME_BUTTON_SIZE + HINT_GAP) + down))
+                }),
         )
     }
 
@@ -1334,14 +1334,29 @@ fn said_bytes(name: &str, progress: f32) -> usize {
     (name.char_indices().nth((letters * progress) as usize)).map_or(name.len(), |(index, _)| index)
 }
 
+pub(super) fn pronouns_box() -> Div {
+    div()
+        .h(px(PRONOUNS_HEIGHT))
+        .max_w(px(PRONOUNS_WIDTH))
+        .px(px(5.))
+        .rounded(px(5.))
+        .bg(theme::mention_background(false))
+        .text_size(theme::text_small())
+        .line_height(px(PRONOUNS_HEIGHT))
+        .text_color(theme::mention_text())
+}
+
 /// Teams colours the letters that were said while the name plays.
-fn said_name(name: String, progress: f32) -> StyledText {
-    let said = said_bytes(&name, progress);
+pub(super) fn said_letters(
+    name: &str,
+    progress: f32,
+) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    let said = said_bytes(name, progress);
     let style = HighlightStyle {
         color: Some(theme::accent_text()),
         ..HighlightStyle::default()
     };
-    StyledText::new(name).with_highlights((said > 0).then_some((0..said, style)))
+    Vec::from_iter((said > 0).then_some((0..said, style)))
 }
 
 fn action_hint(id: &'static str, label: String) -> Div {
@@ -1352,10 +1367,9 @@ fn action_hint(id: &'static str, label: String) -> Div {
     div()
         .debug_selector(|| "profile-action-hint".into())
         .absolute()
-        // Above the name there is no card any more.
-        .map(|hint| match id {
-            id if is_in_name_line(id) => hint.top(px(NAME_BUTTON_SIZE + HINT_GAP)),
-            _ => hint.bottom(px(ACTION_HEIGHT + HINT_GAP)),
+        // Above the name there is no card any more, so its hints go below.
+        .when(!is_in_name_line(id), |hint| {
+            hint.bottom(px(ACTION_HEIGHT + HINT_GAP))
         })
         .map(|hint| match starts_left {
             true => hint.left_0(),

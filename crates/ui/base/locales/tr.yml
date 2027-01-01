@@ -3703,6 +3703,7 @@ org_view:
 profile_card:
   add_pronouns: "Zamir ekle"
   audio_call_with: "%{name} adlı kullanıcı ile sesli arama başlat"
+  card_updated: "Profil kartınız güncellendi"
   contact: İletişim
   copy_email: E-postayı kopyala
   direct_reports: "%{count} doğrudan bağlı"
@@ -3733,6 +3734,8 @@ profile_card:
   recording_not_saved: "Adınızın telaffuzu kaydedilmedi"
   recording_start: "Kaydı başlat"
   recording_stop: "Kaydı durdur"
+  recording_unsaved: "Kaydetmeden kapatılsın mı?"
+  recording_unsaved_text: "Ses kaydınız henüz kaydedilmedi. Kaybolacak."
   say_name: "Adın telaffuzunu çal"
   schedule_meeting: "Toplantı zamanla"
   unknown_person: Bilinmeyen kişi

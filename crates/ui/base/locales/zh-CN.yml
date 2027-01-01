@@ -3703,6 +3703,7 @@ org_view:
 profile_card:
   add_pronouns: "添加人称代词"
   audio_call_with: "开始与 %{name} 进行音频通话"
+  card_updated: "你的个人资料卡片已更新"
   contact: "联系方式"
   copy_email: "复制电子邮件地址"
   direct_reports: "%{count} 名直接下属"
@@ -3733,6 +3734,8 @@ profile_card:
   recording_not_saved: "未保存你的姓名发音"
   recording_start: "开始录制"
   recording_stop: "停止录制"
+  recording_unsaved: "不保存就关闭？"
+  recording_unsaved_text: "你的录音尚未保存，将会丢失。"
   say_name: "播放姓名发音"
   schedule_meeting: "安排会议"
   unknown_person: "未知人员"

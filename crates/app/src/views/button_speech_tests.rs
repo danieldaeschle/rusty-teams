@@ -336,6 +336,16 @@ fn the_own_card_changes_the_pronouns_and_the_recorded_name(cx: &mut TestAppConte
     click(&mut visual, "pronouns-They/Them");
     click(&mut visual, "pronouns-save");
     assert_eq!(pronouns(&mut visual).as_deref(), Some("They/Them"));
+    // The window shows the card and can take it back.
+    click(&mut visual, "name-undo");
+    assert_eq!(pronouns(&mut visual), None);
+    visual.simulate_input("They/Them");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert_eq!(pronouns(&mut visual).as_deref(), Some("They/Them"));
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(visual.debug_bounds("name-preview").is_some());
+    click(&mut visual, "name-done");
     assert!(visual.debug_bounds("pronouns-form").is_none());
 
     open_card(&mut visual);
@@ -347,6 +357,7 @@ fn the_own_card_changes_the_pronouns_and_the_recorded_name(cx: &mut TestAppConte
     visual.simulate_keystrokes("secondary-a backspace enter");
     visual.run_until_parked();
     assert_eq!(pronouns(&mut visual), None);
+    visual.simulate_keystrokes("escape");
 
     open_card(&mut visual);
     click(&mut visual, "profile-record-name");
@@ -361,11 +372,43 @@ fn the_own_card_changes_the_pronouns_and_the_recorded_name(cx: &mut TestAppConte
     visual.simulate_event(KeyUpEvent { keystroke });
     visual.update(|window, cx| window.draw(cx).clear(cx));
     assert!(visual.debug_bounds("recorded-name-stop").is_some());
-    // The button that had the keyboard is gone; the dialog still answers.
+    // The button that had the keyboard is gone; the dialog still answers, and asks first.
+    std::thread::sleep(std::time::Duration::from_millis(600));
     visual.simulate_keystrokes("escape");
-    visual.run_until_parked();
-    visual.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(visual.debug_bounds("recorded-name-form").is_none());
+    click(&mut visual, "recorded-name-keep");
+    assert!(visual.debug_bounds("recorded-name-drop").is_none());
+    assert!(visual.debug_bounds("recorded-name-again").is_some());
+
+    let recorded = |visual: &mut VisualTestContext| {
+        visual.update(|_, cx| {
+            let name = &app.read(cx).profiles[demo::DEMO_USER_ID].name;
+            name.recording.is_some()
+        })
+    };
+    click(&mut visual, "recorded-name-save");
+    assert!(recorded(&mut visual) && visual.debug_bounds("name-preview").is_some());
+    click(&mut visual, "name-undo");
+    assert!(!recorded(&mut visual));
+
+    for way_out in ["recorded-name-cancel", "dialog-close"] {
+        click(&mut visual, "recorded-name-start");
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        match way_out {
+            "dialog-close" => press(&mut visual, "Close", AccessibleAction::Click),
+            tag => click(&mut visual, tag),
+        }
+        assert!(
+            visual.debug_bounds("recorded-name-form").is_some(),
+            "{way_out}"
+        );
+        click(&mut visual, "recorded-name-drop");
+        assert!(
+            visual.debug_bounds("recorded-name-form").is_none(),
+            "{way_out}"
+        );
+        open_card(&mut visual);
+        click(&mut visual, "profile-record-name");
+    }
 }
 
 #[gpui_kit::test]

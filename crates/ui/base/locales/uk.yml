@@ -3703,6 +3703,7 @@ org_view:
 profile_card:
   add_pronouns: "Додати займенники"
   audio_call_with: "Розпочати голосовий виклик із користувачем %{name}"
+  card_updated: "Вашу картку профілю оновлено"
   contact: "Контакт"
   copy_email: "Копіювати адресу електронної пошти"
   direct_reports: "Прямих підлеглих: %{count}"
@@ -3733,6 +3734,8 @@ profile_card:
   recording_not_saved: "Вимову вашого імені не збережено"
   recording_start: "Почати запис"
   recording_stop: "Зупинити запис"
+  recording_unsaved: "Закрити без збереження?"
+  recording_unsaved_text: "Запис ще не збережено. Його буде втрачено."
   say_name: "Відтворити вимову імені"
   schedule_meeting: "Запланувати нараду"
   unknown_person: "Невідома особа"

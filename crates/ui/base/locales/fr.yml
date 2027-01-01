@@ -3703,6 +3703,7 @@ org_view:
 profile_card:
   add_pronouns: "Ajouter des pronoms"
   audio_call_with: "Démarrer un appel audio avec %{name}"
+  card_updated: "Votre carte de profil a été mise à jour"
   contact: "Contact"
   copy_email: "Copier l'adresse e-mail"
   direct_reports: "%{count} subordonnés directs"
@@ -3733,6 +3734,8 @@ profile_card:
   recording_not_saved: "La prononciation de votre nom n'a pas été sauvegardée"
   recording_start: "Démarrer l'enregistrement"
   recording_stop: "Arrêter l'enregistrement"
+  recording_unsaved: "Fermer sans sauvegarder ?"
+  recording_unsaved_text: "Votre enregistrement n'est pas encore sauvegardé. Il sera perdu."
   say_name: "Écouter la prononciation du nom"
   schedule_meeting: "Planifier une réunion"
   unknown_person: "Personne inconnue"

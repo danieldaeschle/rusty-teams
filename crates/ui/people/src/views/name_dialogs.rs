@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use app_ui_kit::spoken::{announcement, read_news, read_text};
+use app_ui_kit::spoken::{announcement, joined, read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
@@ -14,7 +14,9 @@ use gpui_kit::*;
 use state::voice_messages::{LONGEST_NAME, Purpose, VoiceRecording};
 use teams_core::PRONOUNS_LENGTH;
 
+use super::avatar::person_avatar;
 use super::name_voice::NameVoice;
+use super::profile_card::{pronouns_box, said_letters};
 use crate::app_state::AppState;
 use crate::i18n::{tr, tr_with};
 use crate::theme;
@@ -24,6 +26,9 @@ const GAP: f32 = 12.;
 /// Teams' examples, which it offers in English only.
 const EXAMPLES: [&str; 3] = ["They/Them", "She/Her", "He/Him"];
 const LEARN_MORE: &str = "https://go.microsoft.com/fwlink/?linkid=2295965";
+/// Teams' preview of the card in both windows.
+const PREVIEW_WIDTH: f32 = 340.;
+const PREVIEW_PHOTO: f32 = 72.;
 const ROUND_BUTTON: f32 = 80.;
 const ROUND_ICON: f32 = 32.;
 const RECORDER_HEIGHT: f32 = 170.;
@@ -37,9 +42,94 @@ fn hint(key: &'static str) -> Stateful<Div> {
         .text_color(theme::text_soft())
 }
 
+/// The own card as others see it. Only to look at: the dialog says what was saved.
+fn card_preview(
+    app: &AppState,
+    pronouns: Option<String>,
+    progress: Option<f32>,
+    beside: Option<Button>,
+) -> Div {
+    let me = app.directory.me.as_ref();
+    let id = me.map(|me| me.user_id.as_str());
+    let name = me.map_or_else(String::new, |me| me.display_name.clone());
+    let profile = id.and_then(|id| app.profiles.get(id)?.profile.as_deref());
+    let work = [
+        profile.and_then(|profile| profile.job_title.clone()),
+        profile.and_then(|profile| profile.department.clone()),
+    ];
+    let said = progress.map_or_else(Vec::new, |progress| said_letters(&name, progress));
+    h_flex()
+        .debug_selector(|| "name-preview".into())
+        .self_center()
+        .w(px(PREVIEW_WIDTH))
+        .max_w_full()
+        .p(px(GAP))
+        .gap(px(GAP))
+        .rounded(px(8.))
+        .bg(theme::surface())
+        .child(person_avatar(&app.directory, id, &name, PREVIEW_PHOTO))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .child(
+                    h_flex()
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(StyledText::new(name).with_highlights(said)),
+                        )
+                        .children(beside),
+                )
+                .children(
+                    pronouns
+                        .map(|pronouns| h_flex().child(pronouns_box().truncate().child(pronouns))),
+                )
+                .children(work.into_iter().flatten().map(|line| {
+                    div()
+                        .truncate()
+                        .text_size(theme::text_small())
+                        .text_color(theme::text_soft())
+                        .child(line)
+                })),
+        )
+}
+
+/// The pronouns as they were saved.
+fn saved_pronouns(app: &AppState) -> Option<String> {
+    let me = app.directory.me.as_ref()?;
+    app.profiles.get(&me.user_id)?.name.pronouns.clone()
+}
+
+/// What both dialogs offer when something was saved.
+fn saved_footer(busy: bool, undo: impl Fn(&mut Window, &mut App) + 'static) -> DialogFooter {
+    DialogFooter::new()
+        .child(
+            Button::new("name-undo")
+                .debug_selector(|| "name-undo".into())
+                .label(tr("state.label.undo"))
+                .disabled(busy)
+                .on_click(move |_, window, cx| undo(window, cx)),
+        )
+        .child(
+            Button::new("name-done")
+                .debug_selector(|| "name-done".into())
+                .primary()
+                .label(tr("common.done"))
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+        )
+}
+
 pub(super) struct PronounsForm {
     app: Entity<AppState>,
     before: String,
+    /// Saved: what Undo puts back.
+    replaced: Option<String>,
+    focus: FocusHandle,
     input: Entity<InputState>,
     saving: Option<Task<()>>,
     _changes: Subscription,
@@ -65,6 +155,8 @@ impl PronounsForm {
         PronounsForm {
             app,
             before,
+            replaced: None,
+            focus: cx.focus_handle(),
             input,
             saving: None,
             _changes: changes,
@@ -77,7 +169,10 @@ impl PronounsForm {
 
     fn can_save(&self, cx: &App) -> bool {
         let typed = self.typed(cx);
-        self.saving.is_none() && typed != self.before && !is_too_long(&typed)
+        self.saving.is_none()
+            && self.replaced.is_none()
+            && typed != self.before
+            && !is_too_long(&typed)
     }
 
     fn add_example(&mut self, example: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -89,7 +184,7 @@ impl PronounsForm {
         cx.notify();
     }
 
-    /// The dialog stays open until the pronouns are saved, so a failure loses nothing.
+    /// The dialog stays as it is until the pronouns are saved, so a failure loses nothing.
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_save(cx) {
             return;
@@ -97,13 +192,43 @@ impl PronounsForm {
         let typed = self.typed(cx);
         // A button that turns off loses the keyboard to the page behind.
         self.input.update(cx, |input, cx| input.focus(window, cx));
-        let save = (self.app).update(cx, |state, cx| state.save_my_pronouns(typed, cx));
+        self.write(typed, window, cx, |form, typed, window, cx| {
+            form.replaced = Some(std::mem::replace(&mut form.before, typed));
+            window.focus(&form.focus, cx);
+        });
+    }
+
+    /// Puts the old pronouns back and returns to the text, as Teams does.
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(old) = self.replaced.clone().filter(|_| self.saving.is_none()) else {
+            return;
+        };
+        window.focus(&self.focus, cx);
+        self.write(old, window, cx, |form, old, window, cx| {
+            form.replaced = None;
+            form.before = old.clone();
+            form.input.update(cx, |input, cx| {
+                input.set_value(old, window, cx);
+                input.focus(window, cx);
+            });
+        });
+    }
+
+    fn write(
+        &mut self,
+        pronouns: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        saved: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let sent = pronouns.clone();
+        let save = (self.app).update(cx, |state, cx| state.save_my_pronouns(sent, cx));
         self.saving = Some(cx.spawn_in(window, async move |form, cx| {
-            let saved = save.await;
+            let worked = save.await;
             form.update_in(cx, |form, window, cx| {
                 form.saving = None;
-                if saved {
-                    window.close_dialog(cx);
+                if worked {
+                    saved(form, pronouns, window, cx);
                 }
                 cx.notify();
             })
@@ -119,13 +244,33 @@ fn is_too_long(pronouns: &str) -> bool {
 
 impl Render for PronounsForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let too_long = is_too_long(&self.typed(cx));
-        let english = app_base::ui_locale::active_language() == "en";
-        v_flex()
+        let typed = self.typed(cx);
+        let too_long = is_too_long(&typed);
+        let form = v_flex()
             .id("pronouns-form")
             .debug_selector(|| "pronouns-form".into())
-            .gap(px(GAP))
-            .child(hint("profile_card.pronouns_hint"))
+            .track_focus(&self.focus)
+            .gap(px(GAP));
+        let app = self.app.read(cx);
+        if self.replaced.is_some() {
+            let saved = saved_pronouns(app);
+            let news = [
+                tr("profile_card.card_updated"),
+                saved.clone().unwrap_or_default(),
+            ];
+            return form
+                .child(card_preview(app, saved, None, None))
+                .child(announcement("pronouns-news", joined(news)));
+        }
+        // As in Teams, the tag stands there before anything is typed.
+        let shown = match typed.is_empty() {
+            true => tr("profile_card.pronouns"),
+            false => typed,
+        };
+        let preview = card_preview(app, Some(shown), None, None);
+        let english = app_base::ui_locale::active_language() == "en";
+        form.child(hint("profile_card.pronouns_hint"))
+            .child(preview)
             .child(Input::new(&self.input).aria_label(tr("profile_card.pronouns_field")))
             .when(too_long, |form| {
                 let limit = PRONOUNS_LENGTH.to_string();
@@ -180,6 +325,17 @@ pub(super) fn open_pronouns_form(
     let input = form.read(cx).input.clone();
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let submit = form.clone();
+        let saved = form.read(cx).replaced.is_some();
+        if saved {
+            let footer = saved_footer(form.read(cx).saving.is_some(), move |window, cx| {
+                submit.update(cx, |form, cx| form.undo(window, cx))
+            });
+            return dialog
+                .title(tr("profile_card.card_updated"))
+                .w(px(DIALOG_WIDTH))
+                .child(form.clone())
+                .footer(footer);
+        }
         let footer = DialogFooter::new()
             .child(
                 Button::new("pronouns-cancel")
@@ -217,6 +373,8 @@ enum Step {
     Recorded(Arc<[u8]>),
     /// The one everybody hears now.
     Saved(Arc<[u8]>),
+    /// Saved just now, so it can be undone. There was none before: only then one is recorded.
+    Done(Arc<[u8]>),
 }
 
 pub(super) struct RecordedNameForm {
@@ -325,21 +483,63 @@ impl RecordedNameForm {
         }
     }
 
-    /// Saved, the dialog closes. Deleted, a new name can be recorded.
+    /// Nobody would hear it again when the dialog closes now. While it is saved, that can still
+    /// fail.
+    fn is_unsaved(&self) -> bool {
+        match &self.step {
+            Step::Recording(recording, before) => {
+                before.is_some() || recording.elapsed() >= SHORTEST
+            }
+            Step::Ending | Step::Recorded(_) => true,
+            Step::Start | Step::Saved(_) | Step::Done(_) => false,
+        }
+    }
+
+    /// Asks first when a recording would be lost. The microphone does not wait for the answer.
+    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.is_unsaved() {
+            return true;
+        }
+        self.voice.update(cx, |voice, _| voice.stop());
+        if matches!(self.step, Step::Recording(..)) {
+            self.end(window, cx);
+        }
+        window.open_alert_dialog(cx, |alert, _, _| {
+            let back = Button::new("recorded-name-keep")
+                .debug_selector(|| "recorded-name-keep".into())
+                .label(tr("conversation.details.back"))
+                .on_click(|_, window, cx| window.close_dialog(cx));
+            let close = Button::new("recorded-name-drop")
+                .debug_selector(|| "recorded-name-drop".into())
+                .label(tr("common.close"))
+                .primary()
+                .on_click(|_, window, cx| {
+                    // The question, then the recorder under it.
+                    window.close_dialog(cx);
+                    window.close_dialog(cx);
+                });
+            alert
+                .title(tr("profile_card.recording_unsaved"))
+                .description(tr("profile_card.recording_unsaved_text"))
+                .footer(DialogFooter::new().child(back).child(close))
+                .on_ok(|_, _, _| false)
+        });
+        false
+    }
+
+    /// Saved, the dialog shows the card. Deleted, a new name can be recorded.
     fn write(&mut self, recording: Option<Arc<[u8]>>, window: &mut Window, cx: &mut Context<Self>) {
         self.voice.update(cx, |voice, _| voice.stop());
         self.saving = true;
         window.focus(&self.focus, cx);
-        let deletes = recording.is_none();
+        let next = recording.clone().map_or(Step::Start, Step::Done);
         let save = (self.app).update(cx, |state, cx| state.save_my_recorded_name(recording, cx));
         self._saving = Some(cx.spawn_in(window, async move |form, cx| {
             let saved = save.await;
-            form.update_in(cx, |form, window, cx| {
+            form.update(cx, |form, cx| {
                 form.saving = false;
-                match (saved, deletes) {
-                    (true, true) => form.step = Step::Start,
-                    (true, false) => window.close_dialog(cx),
-                    (false, _) => {}
+                if saved {
+                    form.step = next;
                 }
                 cx.notify();
             })
@@ -379,6 +579,31 @@ fn seconds_left(elapsed: Duration) -> u64 {
 
 impl Render for RecordedNameForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Step::Done(recording) = &self.step {
+            let recording = recording.clone();
+            let play = Button::new("recorded-name-play")
+                .debug_selector(|| "recorded-name-play".into())
+                .ghost()
+                .disabled(self.saving)
+                .icon(IconName::Volume2)
+                .aria_label(tr("profile_card.say_name"))
+                .tooltip(tr("profile_card.say_name"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    (this.voice).update(cx, |voice, cx| voice.play(recording.clone(), cx))
+                }));
+            let app = self.app.read(cx);
+            let progress = self.voice.read(cx).progress();
+            let preview = card_preview(app, saved_pronouns(app), progress, Some(play));
+            return v_flex()
+                .id("recorded-name-form")
+                .debug_selector(|| "recorded-name-form".into())
+                .track_focus(&self.focus)
+                .child(preview)
+                .child(announcement(
+                    "recorded-name-news",
+                    tr("profile_card.card_updated"),
+                ));
+        }
         let round = |id: &'static str, label: &str| {
             Button::new(id)
                 .debug_selector(move || id.into())
@@ -398,6 +623,7 @@ impl Render for RecordedNameForm {
                 }))
         };
         let (main, below) = match &self.step {
+            Step::Done(_) => unreachable!("drawn above"),
             Step::Start | Step::Ending => (
                 round("recorded-name-start", "profile_card.recording_start")
                     .danger()
@@ -486,12 +712,28 @@ pub(super) fn open_recorded_name_form(
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let submit = form.clone();
         let shown = form.read(cx);
+        if matches!(shown.step, Step::Done(_)) {
+            let footer = saved_footer(shown.saving, move |window, cx| {
+                submit.update(cx, |form, cx| form.write(None, window, cx))
+            });
+            return dialog
+                .title(tr("profile_card.card_updated"))
+                .w(px(DIALOG_WIDTH))
+                .child(form.clone())
+                .footer(footer);
+        }
+        let (cancelled, escaped) = (form.clone(), form.clone());
         let blocked = shown.saving || !matches!(shown.step, Step::Recorded(_));
         let footer = DialogFooter::new()
             .child(
                 Button::new("recorded-name-cancel")
+                    .debug_selector(|| "recorded-name-cancel".into())
                     .label(tr("common.cancel"))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                    .on_click(move |_, window, cx| {
+                        if cancelled.update(cx, |form, cx| form.may_close(window, cx)) {
+                            window.close_dialog(cx);
+                        }
+                    }),
             )
             .child(
                 Button::new("recorded-name-save")
@@ -511,6 +753,9 @@ pub(super) fn open_recorded_name_form(
             .child(form.clone())
             .footer(footer)
             .on_ok(|_, _, _| false)
+            .on_cancel(move |_, window, cx| {
+                escaped.update(cx, |form, cx| form.may_close(window, cx))
+            })
     });
     // The card gives the keyboard back to the page when it closes, after this.
     window.defer(cx, move |window, cx| window.focus(&focus, cx));

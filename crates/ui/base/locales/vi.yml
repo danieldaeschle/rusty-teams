@@ -3703,6 +3703,7 @@ org_view:
 profile_card:
   add_pronouns: "Thêm đại từ nhân xưng"
   audio_call_with: "Bắt đầu cuộc gọi thoại với %{name}"
+  card_updated: "Thẻ hồ sơ của bạn đã được cập nhật"
   contact: "Liên hệ"
   copy_email: "Sao chép email"
   direct_reports: "%{count} cấp dưới trực tiếp"
@@ -3733,6 +3734,8 @@ profile_card:
   recording_not_saved: "Chưa lưu được cách phát âm tên của bạn"
   recording_start: "Bắt đầu ghi âm"
   recording_stop: "Dừng ghi âm"
+  recording_unsaved: "Đóng mà không lưu?"
+  recording_unsaved_text: "Bản ghi âm của bạn chưa được lưu. Bản ghi âm sẽ bị mất."
   say_name: "Phát cách phát âm tên"
   schedule_meeting: "Lên lịch cuộc họp"
   unknown_person: "Người không xác định"

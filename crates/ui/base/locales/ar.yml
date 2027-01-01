@@ -3703,6 +3703,7 @@ org_view:
 profile_card:
   add_pronouns: "إضافة ضمائر"
   audio_call_with: "بدء مكالمة صوتية مع %{name}"
+  card_updated: "تم تحديث بطاقة ملفك الشخصي"
   contact: "جهة اتصال"
   copy_email: "نسخ البريد الإلكتروني"
   direct_reports: "المرؤوسون المباشرون: %{count}"
@@ -3733,6 +3734,8 @@ profile_card:
   recording_not_saved: "لم يتم حفظ نطق اسمك"
   recording_start: "بدء التسجيل"
   recording_stop: "إيقاف التسجيل"
+  recording_unsaved: "هل تريد الإغلاق دون حفظ؟"
+  recording_unsaved_text: "لم يتم حفظ تسجيلك بعد. سيتم فقدانه."
   say_name: "تشغيل نطق الاسم"
   schedule_meeting: "جدولة اجتماع"
   unknown_person: "شخص غير معروف"
