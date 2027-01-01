@@ -20,3 +20,7 @@ CREATE INDEX IF NOT EXISTS images_by_age_size
 
 CREATE INDEX IF NOT EXISTS agent_proposals_by_state
     ON agent_proposals (state, created_at, id);
+
+CREATE INDEX IF NOT EXISTS messages_by_unread
+    ON messages (conversation_id, created_at, sender_id)
+    WHERE deleted = 0 AND call_event_json IS NULL;
