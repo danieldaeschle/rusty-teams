@@ -7,6 +7,7 @@ use teams_core::{CITATION_LINK_PREFIX, PROFILE_LINK_PREFIX};
 
 use super::blocks::{Block, CODE_PADDING, IMAGE_PLACEHOLDER, Inline, inlines};
 use super::hooks::{is_openable_link, open_link, open_profile_link};
+use crate::key_stops::{key_stop, key_stops_wanted};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpokenLink {
@@ -105,20 +106,43 @@ fn opens_something(url: &str) -> bool {
 #[derive(Default)]
 pub struct LinkControls(Vec<AnyElement>);
 
+/// The links of a text that is being built.
+#[derive(Default)]
+pub(super) struct TextLinks {
+    links: Vec<SpokenLink>,
+    are_key_stops: bool,
+}
+
+impl TextLinks {
+    pub(super) fn of(links: Vec<SpokenLink>) -> TextLinks {
+        TextLinks {
+            links,
+            are_key_stops: key_stops_wanted(),
+        }
+    }
+}
+
 impl LinkControls {
     /// `parts_of` gives the places of a range of the text in the window, one for each line.
     pub(super) fn prepaint(
-        links: &[SpokenLink],
+        links: &TextLinks,
         parts_of: impl Fn(&Range<usize>) -> Vec<Bounds<Pixels>>,
         window: &mut Window,
         cx: &mut App,
     ) -> LinkControls {
-        if !window.is_a11y_active() {
+        if !window.is_a11y_active() && !links.are_key_stops {
             return LinkControls::default();
         }
-        let controls = links.iter().filter_map(|link| {
+        let controls = links.links.iter().filter_map(|link| {
             let area = widest(parts_of(&link.range))?;
-            let mut control = link_control(link, area, window);
+            // The link can be below the fold of a long post. A card must open where something shows.
+            let shown = window.content_mask().bounds;
+            let anchor = area.center().clamp(&shown.origin, &shown.bottom_right());
+            let control = link_control(link, anchor);
+            let mut control = match links.are_key_stops {
+                true => link_with_keys(control, link, anchor).into_any_element(),
+                false => control.into_any_element(),
+            };
             control.prepaint_as_root(area.origin, area.size.map(Into::into), window, cx);
             Some(control)
         });
@@ -141,26 +165,43 @@ fn widest(parts: Vec<Bounds<Pixels>>) -> Option<Bounds<Pixels>> {
     })
 }
 
-fn link_control(link: &SpokenLink, area: Bounds<Pixels>, window: &Window) -> AnyElement {
+fn link_control(link: &SpokenLink, anchor: Point<Pixels>) -> Stateful<Div> {
     let role = match opens_a_card(&link.url) {
         true => Role::Button,
         false => Role::Link,
     };
     let url = link.url.clone();
-    // The link can be below the fold of a long post. A card must open where something shows.
-    let shown = window.content_mask().bounds;
-    let anchor = area.center().clamp(&shown.origin, &shown.bottom_right());
     div()
         .id(("spoken-link", link.range.start))
         .size_full()
         .role(role)
         .aria_label(link.words.clone())
         .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
-            if !open_profile_link(&url, anchor, cx) {
-                open_link(&url, cx);
-            }
+            open(&url, anchor, cx)
         })
-        .into_any_element()
+}
+
+/// A click goes to the text below it, so that only the keys have to open the link here.
+fn link_with_keys(
+    control: Stateful<Div>,
+    link: &SpokenLink,
+    anchor: Point<Pixels>,
+) -> Stateful<Div> {
+    let url = link.url.clone();
+    key_stop(control).on_key_down(move |event, _, cx| {
+        let keys = &event.keystroke;
+        let is_press = matches!(keys.key.as_str(), "enter" | "space") && !keys.modifiers.modified();
+        if is_press && !event.is_held {
+            cx.stop_propagation();
+            open(&url, anchor, cx);
+        }
+    })
+}
+
+fn open(url: &str, anchor: Point<Pixels>, cx: &mut App) {
+    if !open_profile_link(url, anchor, cx) {
+        open_link(url, cx);
+    }
 }
 
 #[cfg(test)]

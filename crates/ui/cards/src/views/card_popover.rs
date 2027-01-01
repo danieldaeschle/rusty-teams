@@ -3,10 +3,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use app_ui_kit::key_stops::{StopArea, key_stop, key_stops_wanted, with_key_stops};
 use app_ui_kit::spoken::{joined, open_words};
 use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Selectable, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::AdaptiveCard;
 
@@ -40,6 +42,7 @@ pub(super) fn popover_button(
     let (visibility, inputs) = (nested.initial_visibility, nested.inputs);
     let (width_class, source_name) = (nested.width_class, nested.source_name);
     let is_open = Rc::new(Cell::new(false));
+    let is_key_stop = key_stops_wanted();
     Popover::new(ElementId::Name(panel_id.into()))
         .on_open_change({
             let is_open = is_open.clone();
@@ -52,6 +55,7 @@ pub(super) fn popover_button(
             button,
             selected: false,
             is_open,
+            is_key_stop,
         })
         .content(move |_, _, cx| {
             let cx: &App = cx;
@@ -69,7 +73,9 @@ pub(super) fn popover_button(
                 lines: Rc::default(),
                 controls: Rc::default(),
             };
-            let (items, told) = context.told_by(|| items_view(&card.items, &id, &context, false));
+            let (items, told) = with_key_stops(is_key_stop, || {
+                context.told_by(|| items_view(&card.items, &id, &context, false))
+            });
             v_flex()
                 .id("card-popover")
                 .w(px(width))
@@ -78,6 +84,7 @@ pub(super) fn popover_button(
                 .role(Role::Group)
                 .aria_label(told.words)
                 .child(items)
+                .when(is_key_stop, |panel| panel.child(StopArea::default().ring()))
         })
         .into_any_element()
 }
@@ -89,6 +96,7 @@ struct PopoverTrigger {
     selected: bool,
     /// Whether the panel is open now, also when no frame has shown it yet.
     is_open: Rc<Cell<bool>>,
+    is_key_stop: bool,
 }
 
 impl Selectable for PopoverTrigger {
@@ -105,13 +113,14 @@ impl Selectable for PopoverTrigger {
 impl RenderOnce for PopoverTrigger {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let CardButton { button, name } = self.button;
-        if !window.is_a11y_active() {
+        if !window.is_a11y_active() && !self.is_key_stop {
             return button;
         }
         let focus = window.use_keyed_state(self.id, cx, |_, cx| cx.focus_handle());
-        let focus = focus.read(cx).clone();
+        let focus = focus.read(cx).clone().tab_stop(self.is_key_stop);
         let button = button
             .track_focus(&focus)
+            .when(self.is_key_stop, key_stop)
             .aria_label(joined([name, open_words(self.selected)]))
             .aria_expanded(self.selected);
         self.is_open.set(self.selected);

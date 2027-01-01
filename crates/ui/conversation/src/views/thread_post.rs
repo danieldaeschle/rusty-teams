@@ -1,5 +1,6 @@
 //! A post of a Threads channel: the message as a chat bubble, and below it what its thread holds.
 
+use app_ui_kit::key_stops::with_key_stops;
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
@@ -56,10 +57,10 @@ pub fn render_thread_post(
         None => (open_thread, None),
     };
     // Under the name of the author, like Teams, so it belongs to this reply and not to the post above.
-    root.under_author = post
-        .replied_in
-        .as_ref()
-        .map(|replied| replied_in(replied, replied_open).into_any_element());
+    root.under_author = with_key_stops(root.keys.is_inside(), || {
+        let replied = post.replied_in.as_ref()?;
+        Some(replied_in(replied, replied_open).into_any_element())
+    });
     let message = render_message_row(&post.root, index, root, app, cx);
     let footer = (summary.reply_count > 0).then(|| {
         footer(

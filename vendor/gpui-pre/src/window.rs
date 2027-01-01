@@ -1196,6 +1196,7 @@ pub struct Window {
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     scroll_viewport_stack: Vec<Bounds<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+    pub(crate) focused_bounds: Option<(FocusId, Bounds<Pixels>)>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
     /// input session can restart the IME connection).
@@ -2112,6 +2113,7 @@ impl Window {
             scroll_viewport_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
+            focused_bounds: None,
             last_text_input_configuration: None,
             focused_text_input_active: false,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -2416,6 +2418,13 @@ impl Window {
         if let Some(handle) = self.rendered_frame.tab_stops.next(self.focus.as_ref()) {
             self.focus(&handle, cx)
         }
+    }
+
+    /// Where the element with the focus was drawn in the last frame. `None` when that frame was
+    /// drawn before the focus moved there, or took the element from a cached view.
+    pub fn focused_bounds(&self) -> Option<Bounds<Pixels>> {
+        let (drawn, bounds) = self.focused_bounds?;
+        (self.focus == Some(drawn)).then_some(bounds)
     }
 
     /// Move focus to previous tab stop.
@@ -3377,6 +3386,7 @@ impl Window {
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
         self.requested_autoscroll = None;
+        self.focused_bounds = None;
 
         // Restore the previously-used input handler.
         // Place it back into a None slot (left by a previous .take()) so that

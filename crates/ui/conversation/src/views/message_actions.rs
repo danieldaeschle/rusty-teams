@@ -1,10 +1,12 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use app_ui_kit::key_stops::key_stops_wanted;
 use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::GlobalState;
 use gpui_kit::component::{
+    FocusableExt as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
@@ -259,6 +261,8 @@ pub(super) fn picker_button(menu: &MessageMenu, cx: &App) -> AnyElement {
 
 pub fn add_reaction_pill(adder: ReactionAdder, height: f32, cx: &App) -> AnyElement {
     let trigger = Button::new(element_id("pill-add-reaction", &adder.key))
+        .tab_stop(key_stops_wanted())
+        .focus_ring(!key_stops_wanted())
         .accessibility_label(tr("reactions.choose_emoji"))
         .child(symbol("mood", ADD_REACTION_ICON, theme::text_muted()))
         .custom(
