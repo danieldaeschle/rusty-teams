@@ -19,7 +19,7 @@ const PROFILE_CARD: &str = "profile-card";
 
 type Open = fn(&mut VisualTestContext, &Entity<AppState>);
 
-fn open_picture(visual: &mut VisualTestContext, app: &Entity<AppState>) {
+pub(super) fn open_picture(visual: &mut VisualTestContext, app: &Entity<AppState>) {
     let item = GalleryItem {
         message_key: "message".into(),
         image: ImageRef {
