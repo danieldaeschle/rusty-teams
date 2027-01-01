@@ -1365,6 +1365,9 @@ impl ConversationView {
                 }
             }
         }
+        if in_feed && self.channel_kind(cx) == ChannelKind::Threads {
+            self.mark_new_thread_posts(&mut rows, new_after, cx);
+        }
         if let Some(read_until) = new_after.filter(|_| plan.is_chat) {
             // A message I sent on another device can arrive only after the chat was opened.
             let sent_at = last_sent_at(&rows, opened_at);

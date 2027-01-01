@@ -1454,6 +1454,17 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&threads_channel_messages());
     // Jonas sent this reply to the channel as well, so it is a post of the channel too.
     let _ = store.mark_shared_replies(DEMO_THREADS_CHANNEL, &["i3r2".to_owned()]);
+    // Mara answered the post of the user after the user last read its thread: "New" on it until
+    // the thread is opened.
+    let _ = store.upsert_thread_states(
+        DEMO_THREADS_CHANNEL,
+        &[store::ThreadStateRecord {
+            root_id: "i2".to_owned(),
+            follow: None,
+            seen_reply_id: Some(at(1, 15, 2).timestamp_millis()),
+            unread_after: None,
+        }],
+    );
     let _ = store.mark_shared_replies(UNREAD_CHAT, &["u2-r2".to_owned()]);
     let _ = store.upsert_messages(&priority_messages());
     let _ = store.upsert_messages(&notes_messages());

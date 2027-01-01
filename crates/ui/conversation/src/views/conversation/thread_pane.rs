@@ -223,10 +223,11 @@ impl ConversationView {
         true
     }
 
-    /// Takes "New" off a thread of a chat, until the next reply. The rows can hold only a part of
-    /// its replies, the pane shows all.
+    /// Takes "New" off a thread of a chat or a Threads channel, until the next reply. The rows can
+    /// hold only a part of its replies, the pane shows all.
     fn note_thread_seen(&mut self, root_id: &str, cx: &App) {
-        if !self.in_chat() {
+        let in_threads_channel = self.channel_kind(cx) == ChannelKind::Threads;
+        if !self.in_chat() && !in_threads_channel {
             return;
         }
         let Some(current) = self.current.as_mut() else {
@@ -240,11 +241,55 @@ impl ConversationView {
                 .or_insert(newest.created_at);
         }
         for row in self.rows.borrow_mut().iter_mut() {
-            if let Row::Message(message) = row
-                && message.key == root_id
-                && let Some(thread) = message.thread.as_mut()
-            {
-                thread.is_new = false;
+            match row {
+                Row::Message(message) if message.key == root_id => {
+                    if let Some(thread) = message.thread.as_mut() {
+                        thread.is_new = false;
+                    }
+                }
+                Row::Post(post) if post.root.key == root_id => {
+                    if let Some(summary) = post.summary.as_mut() {
+                        summary.is_new = false;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// "New" on the footer of a thread of a Threads channel: somebody else replied after what was
+    /// read of the thread, or after its unread mark. Teams has no such chip there, it is the look
+    /// of a thread of a chat. A thread that is open, or was open since, is not new.
+    pub(super) fn mark_new_thread_posts(
+        &self,
+        rows: &mut [Row],
+        channel_read_until: Option<DateTime<Utc>>,
+        cx: &App,
+    ) {
+        let Some(current) = self.current.as_ref() else {
+            return;
+        };
+        let channel_id = current.selection.conversation_id();
+        let state = self.app.read(cx);
+        for row in rows {
+            let Row::Post(post) = row else {
+                continue;
+            };
+            let key = post.root.key.as_str();
+            if self.pane_root() == Some(key) {
+                continue;
+            }
+            let Some(summary) = post.summary.as_mut() else {
+                continue;
+            };
+            let stored = state.thread_state(channel_id, key);
+            let seen_here = current.threads_seen.get(key).copied();
+            let read_until = crate::rows::thread_read_until(stored.as_ref(), channel_read_until)
+                .into_iter()
+                .chain(seen_here)
+                .max();
+            if let Some(read_until) = read_until {
+                summary.mark_new_after(read_until);
             }
         }
     }
@@ -1688,6 +1733,106 @@ mod tests {
         .unwrap();
         cx.run_until_parked();
         assert_eq!(stored_read(&s), (Some(1), Some(1)));
+    }
+
+    /// Whether the footer of the thread shows "New".
+    fn thread_is_new(s: &Setup, root: &str, cx: &mut TestAppContext) -> bool {
+        s.view.read_with(cx, |view, _| {
+            view.rows
+                .borrow()
+                .iter()
+                .find_map(|row| match row {
+                    Row::Post(post) if post.root.key == root => {
+                        Some(post.summary.as_ref().expect("a summary").is_new)
+                    }
+                    _ => None,
+                })
+                .expect("the post")
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_of_a_threads_channel_is_new_until_it_is_open(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        // The demo: Mara answered the post of the user after its thread was last read.
+        assert!(thread_is_new(&s, "i2", cx), "a reply of somebody else");
+        assert!(
+            !thread_is_new(&s, &s.answered, cx),
+            "the user answered this one last"
+        );
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread("i2".into(), window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        pane.update(cx, |pane, cx| {
+            pane.window_active = true;
+            pane.mark_read(ReadTrigger::Open, cx);
+        });
+        cx.run_until_parked();
+        let seen = s
+            .store
+            .thread_state(CHANNEL, "i2")
+            .unwrap()
+            .unwrap()
+            .seen_reply_id;
+        assert!(seen > Some(crate::demo::at(1, 15, 2).timestamp_millis()));
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.close_thread_pane(Some(window), cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!thread_is_new(&s, "i2", cx), "it was read in the pane");
+    }
+
+    #[gpui_kit::test]
+    fn the_chip_of_a_thread_goes_at_once_when_its_pane_opens_before_teams_has_the_read(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        assert!(thread_is_new(&s, "i2", cx));
+        // Nothing is written in a read-only app, yet the thread was seen.
+        s.app.update(cx, |state, _| state.mode.read_only = true);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread("i2".into(), window, cx));
+            s.view
+                .update(cx, |view, cx| view.close_thread_pane(Some(window), cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!thread_is_new(&s, "i2", cx));
+        assert_eq!(
+            s.store
+                .thread_state(CHANNEL, "i2")
+                .unwrap()
+                .unwrap()
+                .seen_reply_id,
+            Some(crate::demo::at(1, 15, 2).timestamp_millis()),
+            "a read-only app writes nothing"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_of_a_posts_channel_shows_no_chip(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open(Selection::Channel(OTHER_CHANNEL.into()), window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        s.view.read_with(cx, |view, _| {
+            assert!(view.rows.borrow().iter().all(|row| match row {
+                Row::Post(post) => post.summary.as_ref().is_none_or(|summary| !summary.is_new),
+                _ => true,
+            }));
+        });
     }
 
     #[gpui_kit::test]
