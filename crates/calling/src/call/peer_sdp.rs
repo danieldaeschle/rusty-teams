@@ -382,6 +382,14 @@ pub(super) fn open_peer(
     })
 }
 
+/// Teams sends the captions on a data channel, so a peer that answers this offer needs one.
+pub(super) fn offers_data(offer: &str) -> bool {
+    crate::sdp::parse(offer).is_ok_and(|offer| {
+        (offer.media.iter())
+            .any(|line| line.port != "0" && matches!(line.kind.as_str(), "x-data" | "application"))
+    })
+}
+
 pub(super) fn open_data_channel(
     peer: &PeerConnection,
     sender: mpsc::UnboundedSender<PeerEvent>,
@@ -1707,6 +1715,42 @@ pub(super) mod re_offer_tests {
         let newline = if offer.contains("\r\n") { "\r\n" } else { "\n" };
         let section = section.replace("\r\n", newline);
         format!("{}{newline}{section}", offer.trim_end())
+    }
+
+    #[tokio::test]
+    async fn a_call_that_moves_to_the_mixer_opens_the_channel_for_captions() {
+        let refused = DATA_LINE.replace("m=x-data 3480", "m=x-data 0");
+        assert!(!offers_data(&with_line(OFFER, "data_2", &refused)));
+        let factory = devices::shared_factory();
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let mic = factory.create_audio_track("microphone", source);
+        let options = CallOptions {
+            relay_host: "127.0.0.1".into(),
+            data_channel: true,
+            ..Default::default()
+        };
+        let grant = RelayGrant {
+            credentials: crate::relay::RelayCredentials {
+                realm: String::new(),
+                username: "test".into(),
+                password: "test".into(),
+            },
+            expires_in_seconds: 60,
+        };
+        for (offer, expected) in [
+            (with_line(OFFER, "data_2", DATA_LINE), true),
+            (OFFER.to_owned(), false),
+        ] {
+            let (session, answered) =
+                answer_on_new_peer(&factory, &grant, &options, &mic, &offer, false, false, None)
+                    .await
+                    .unwrap();
+            assert_eq!(session.data_channel.is_some(), expected);
+            let answer = crate::sdp::parse(&answered.answer_sdp).unwrap();
+            let data = answer.media.iter().find(|line| line.kind == "x-data");
+            assert_eq!(data.and_then(|line| line.direction()).is_some(), expected);
+            session.peer.close();
+        }
     }
 
     /// The fixture's video line again, as a second (screen share) video line.

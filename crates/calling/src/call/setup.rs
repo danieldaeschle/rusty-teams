@@ -567,8 +567,12 @@ pub(super) async fn prepare(
     }
     let (mut media_description_request, description_outcomes) = DescriptionRequests::new(1);
 
-    let wants_data_channel =
-        options.data_channel && spec.as_ref().is_some_and(CallSpec::is_meeting);
+    let wants_data_channel = options.data_channel
+        && match (&spec, &incoming_media) {
+            (Some(spec), _) => spec.starts_as_conference(),
+            (None, Some((_, attached))) => attached.offer_sdp.as_deref().is_some_and(offers_data),
+            (None, None) => false,
+        };
     let mut current = open_peer(&factory, &grant, &options.relay_host, wants_data_channel)?;
     live.peers.push(current.peer.clone());
 

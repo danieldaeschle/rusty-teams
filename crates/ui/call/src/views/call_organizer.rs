@@ -629,10 +629,38 @@ fn more_menu(
     let popup = match model.kind {
         crate::call::CallKind::Meeting => meeting_items(popup, window, cx, app, model),
         crate::call::CallKind::Direct => one_to_one_items(popup, window, cx, app, model),
-        _ => record_items(popup, window, cx, app, model),
+        _ => {
+            let popup = record_items(popup, window, cx, app, model);
+            call_caption_items(popup, app, model)
+        }
     };
     let popup = merge_item(popup, app, cx);
     incoming_video_item(popup, app, model)
+}
+
+fn captions_item(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
+    let captions_on = model.captions_on();
+    if !captions_on && !model.captions_allowed() {
+        return popup;
+    }
+    let app = app.clone();
+    popup.item(
+        PopupMenuItem::new(if captions_on {
+            tr("calls.organizer.captions_off")
+        } else {
+            tr("calls.organizer.captions_on")
+        })
+        .icon(if captions_on {
+            IconName::CaptionsOff
+        } else {
+            IconName::Captions
+        })
+        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.toggle_call_captions(cx))),
+    )
+}
+
+fn call_caption_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
+    transcript_and_settings_items(captions_item(popup, app, model), app, model)
 }
 
 fn merge_item(popup: PopupMenu, app: &Entity<AppState>, cx: &App) -> PopupMenu {
@@ -689,6 +717,7 @@ fn one_to_one_items(
         .on_click(move |_, _, cx| hold_app.update(cx, |state, cx| state.toggle_call_hold(cx))),
     );
     popup = record_items(popup, window, cx, app, model);
+    popup = call_caption_items(popup, app, model);
     let can_transfer = model.can_transfer();
     popup.item(
         PopupMenuItem::new(tr("calls.organizer.transfer_menu"))
@@ -705,9 +734,7 @@ fn meeting_items(
     app: &Entity<AppState>,
     model: &CallModel,
 ) -> PopupMenu {
-    let (mute_app, captions_app, board_app, info_app) =
-        (app.clone(), app.clone(), app.clone(), app.clone());
-    let captions_on = model.captions_on();
+    let (mute_app, board_app, info_app) = (app.clone(), app.clone(), app.clone());
     popup = popup.item(
         PopupMenuItem::new(tr("calls.meeting_info.menu"))
             .icon(IconName::Info)
@@ -752,21 +779,7 @@ fn meeting_items(
                 .on_click(move |_, window, cx| open_interpretation_dialog(&listen_app, window, cx)),
         );
     }
-    let popup = popup.item(
-        PopupMenuItem::new(if captions_on {
-            tr("calls.organizer.captions_off")
-        } else {
-            tr("calls.organizer.captions_on")
-        })
-        .icon(if captions_on {
-            IconName::CaptionsOff
-        } else {
-            IconName::Captions
-        })
-        .on_click(move |_, _, cx| {
-            captions_app.update(cx, |state, cx| state.toggle_call_captions(cx))
-        }),
-    );
+    let popup = captions_item(popup, app, model);
     let muted = app.read(cx).call_notifications_muted();
     let notifications_app = app.clone();
     let popup = popup.item(
@@ -784,7 +797,7 @@ fn meeting_items(
             notifications_app.update(cx, |state, cx| state.toggle_call_notifications(cx))
         }),
     );
-    transcript_and_settings_items(popup, app)
+    transcript_and_settings_items(popup, app, model)
 }
 
 pub fn camera_menu_button(

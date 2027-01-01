@@ -336,6 +336,16 @@ impl CallSpec {
         matches!(self, CallSpec::Meeting(_))
     }
 
+    /// Its first offer goes to the mixer, which carries the captions on a data channel. A
+    /// one-to-one call gets one when it moves there.
+    fn starts_as_conference(&self) -> bool {
+        match self {
+            CallSpec::Echo => false,
+            CallSpec::People { callees, .. } => callees.len() != 1,
+            CallSpec::Meeting(_) => true,
+        }
+    }
+
     /// A call that rings someone. `People` without callees is a group chat's own room: it
     /// opens the room without inviting anyone, so there is no ringback and no unanswered
     /// timeout, like a meeting.
@@ -2415,6 +2425,7 @@ mod tests {
             thread_id: "19:t@thread.v2".into(),
         };
         assert!(people.is_people() && !people.is_meeting());
+        assert!(!people.starts_as_conference());
         assert!(
             matches!(people.target(), InviteTarget::People { thread_id, .. } if thread_id == "19:t@thread.v2")
         );
@@ -2426,6 +2437,7 @@ mod tests {
             meeting_data: None,
         });
         assert!(meeting.is_meeting() && !meeting.is_people());
+        assert!(meeting.starts_as_conference() && !CallSpec::Echo.starts_as_conference());
     }
 
     #[test]
@@ -2435,6 +2447,7 @@ mod tests {
             thread_id: "19:t@thread.v2".into(),
         };
         assert!(!room.is_people());
+        assert!(room.starts_as_conference());
         assert_eq!(room.callee_count(), 0);
         let InviteTarget::People { callees, thread_id } = room.target() else {
             panic!("a room keeps the chat thread");
