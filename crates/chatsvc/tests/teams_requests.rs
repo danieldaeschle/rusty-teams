@@ -27,7 +27,7 @@ use chatsvc::workplace::{CheckIn, WifiNetwork, WorkplaceService};
 use chatsvc::{
     ActivityFeed, AppBarClient, ChatRequests, ChatSettingChange, ChatSettingsClient, Conversations,
     CreateTeamOutcome, HistoryShare, MissedActivityEmails, NewTeam, PinnedApp, Result,
-    ScheduledDrafts, TeamAdmin, TeamPrivacy, ThreadMembers, UserSettings,
+    ScheduledDrafts, TeamAdmin, TeamPrivacy, ThreadMembers, ThreadReadMark, UserSettings,
 };
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -537,6 +537,22 @@ async fn group_chats_are_changed_as_teams_does() {
 }
 
 #[tokio::test]
+async fn the_replies_of_a_thread_are_marked_as_read_as_teams_does() {
+    let recorder = Recorder::default();
+    let messages = Messages::with_transport(&recorder, "emea");
+    messages
+        .set_thread_read(CHAT, "42", ThreadReadMark::Newest(1_000))
+        .await
+        .unwrap();
+    check("mark the replies of a thread as read", &recorder.only());
+    messages
+        .set_thread_read(CHAT, "42", ThreadReadMark::ClearUnread)
+        .await
+        .unwrap();
+    check("clear the unread mark of a thread", &recorder.only());
+}
+
+#[tokio::test]
 async fn chats_are_marked_as_teams_does() {
     let recorder = Recorder::default();
     let chat = ConversationRef::chat(CHAT);
@@ -552,6 +568,14 @@ async fn chats_are_marked_as_teams_does() {
         .await
         .unwrap();
     check("mark a chat as unread", &recorder.only());
+    conversations
+        .set_reply_chain_horizon(CHAT, "1000;1001;42")
+        .await
+        .unwrap();
+    check(
+        "move the reply chain horizon of a channel",
+        &recorder.only(),
+    );
     conversations.set_alerts(CHAT, false).await.unwrap();
     check("mute a chat", &recorder.only());
     conversations
