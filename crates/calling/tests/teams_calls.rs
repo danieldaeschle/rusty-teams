@@ -257,3 +257,23 @@ fn facilitator_meeting_option_write_matches_teams() {
         disable_writes[0].body(),
     );
 }
+
+#[test]
+fn green_room_meeting_option_write_matches_teams() {
+    let before = MeetingOptions::from_response(&json!({"options": [
+        {"name": "AutoAdmittedUsers", "type": "List", "currentValue": "EveryoneInCompany"},
+        {"name": "PresenterOption", "type": "List", "currentValue": "OrganizerOnly"},
+        {"name": "AllowMeetingChat", "type": "List", "currentValue": "Enabled"},
+        {"name": "StagingRoomEnabled", "type": "Boolean", "currentValue": false}
+    ]}))
+    .unwrap();
+    let mut on = before.clone();
+    on.green_room = Some(true);
+    for writes in [before.changes(&on), on.changes(&before)] {
+        assert_eq!(writes.len(), 1);
+        check(
+            "turn the green room on or off in meeting options",
+            writes[0].body(),
+        );
+    }
+}
