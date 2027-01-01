@@ -19,7 +19,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::meeting_picker::MeetingStops;
-use super::shared_tab::{RowFocus, SharedRun, download_label, item_row};
+use super::shared_tab::{RowKeys, SharedRun, download_label, item_row};
 use super::widgets::icon;
 use crate::attendance_report::{meeting_offset, role_label};
 use crate::channel_files::SharedItem;
@@ -44,6 +44,7 @@ const TIME_WIDTH: f32 = 48.;
 const ATTENDANCE_COLUMN: f32 = 110.;
 const NAME_COLUMN: f32 = 220.;
 
+pub const RECAP_FILES_TAG: &str = "recap/files-cursor";
 pub const RECAP_REGION: &str = "shell/islands/main/recap";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,10 +88,24 @@ pub struct RecapView<'a> {
     pub vtt_state: Option<&'a DownloadState>,
     pub docx_state: Option<&'a DownloadState>,
     pub attendance_state: Option<&'a DownloadState>,
-    pub files: &'a [SharedItem],
-    pub file_labels: Vec<Option<String>>,
-    pub file_run: SharedRun,
+    pub files: Option<RecapFiles>,
     pub now: DateTime<Utc>,
+}
+
+pub struct RecapFile {
+    pub key: SharedString,
+    /// Its place in the files and links of the chat.
+    pub index: usize,
+    pub item: SharedItem,
+    pub download: Option<String>,
+}
+
+pub struct RecapFiles {
+    pub files: Vec<RecapFile>,
+    pub generation: u64,
+    pub can_add_tab: bool,
+    pub keys: RowKeys,
+    pub run: SharedRun,
 }
 
 pub const RECAP_POP_OUT_TAG: &str = "recap-pop-out";
@@ -684,32 +699,36 @@ fn attendance_section(view: &RecapView, run: &RecapRun) -> Stateful<Div> {
     section("recap-attendance", tr("recap.attendance")).child(body)
 }
 
-fn files_section(view: &RecapView) -> Option<Div> {
-    (!view.files.is_empty()).then(|| {
-        v_flex()
-            .w_full()
-            .flex_none()
-            .gap(px(10.))
-            .child(title("recap-files", tr("recap.files")).px(px(SIDE_PADDING)))
-            .children(view.files.iter().enumerate().map(|(index, item)| {
-                let label = view.file_labels.get(index).cloned().flatten();
-                item_row(
-                    index,
-                    item,
-                    label,
-                    None,
-                    false,
-                    RowFocus::default(),
-                    &view.file_run,
-                )
-            }))
-    })
+fn files_section(files: &RecapFiles) -> Div {
+    let has_files = !files.files.is_empty();
+    let rows = files.files.iter().map(|file| {
+        files.keys.row(&file.key, |focus| {
+            item_row(
+                file.index,
+                &file.item,
+                file.download.clone(),
+                files.generation,
+                files.can_add_tab,
+                focus,
+                &files.run,
+            )
+        })
+    });
+    let list = v_flex().w_full().flex_none().gap(px(10.)).children(rows);
+    v_flex()
+        .w_full()
+        .flex_none()
+        .gap(px(10.))
+        .when(has_files, |section| {
+            section.child(title("recap-files", tr("recap.files")).px(px(SIDE_PADDING)))
+        })
+        .child(files.keys.hold(list, tr("recap.files"), has_files))
 }
 
 pub fn render_recap(view: RecapView, run: &RecapRun) -> AnyElement {
     let now_local = Local::now();
     let (offset, today) = (now_local.offset().fix(), now_local.date_naive());
-    let body = if view.occurrences.is_empty() && view.files.is_empty() {
+    let body = if view.occurrences.is_empty() && view.files.is_none() {
         div()
             .w_full()
             .flex_1()
@@ -756,7 +775,7 @@ pub fn render_recap(view: RecapView, run: &RecapRun) -> AnyElement {
                         .child(attendance_section(&view, run)),
                 )
             })
-            .children(files_section(&view))
+            .children(view.files.as_ref().map(files_section))
             .into_any_element()
     };
     v_flex()
@@ -815,9 +834,7 @@ mod tests {
                 vtt_state: None,
                 docx_state: None,
                 attendance_state: None,
-                files: &[],
-                file_labels: Vec::new(),
-                file_run: Rc::new(|_, _, _| {}),
+                files: None,
                 now,
             };
             div().size_full().child(render_recap(view, &run))

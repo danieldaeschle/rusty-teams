@@ -1,3 +1,4 @@
+use app_ui_kit::list_cursor::ListCursor;
 use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -83,6 +84,7 @@ mod proposal;
 mod reactions;
 mod recap;
 mod recap_access;
+mod recap_files;
 mod receipt_fade;
 mod render_env;
 mod scheduled;
@@ -532,6 +534,7 @@ pub struct ConversationView {
     tab_links: HashMap<String, String>,
     focus_handle: FocusHandle,
     shared_cursor: shared::SharedCursor,
+    recap_cursor: ListCursor,
     shared: SharedState,
     demo_library: DemoLibrary,
     new_folder_input: Option<Entity<InputState>>,
@@ -1563,6 +1566,7 @@ impl ConversationView {
             tab_links: HashMap::new(),
             focus_handle: cx.focus_handle(),
             shared_cursor: shared::SharedCursor::new(cx),
+            recap_cursor: ListCursor::new(crate::views::recap_tab::RECAP_FILES_TAG, cx),
             shared: SharedState::default(),
             demo_library: DemoLibrary::default(),
             new_folder_input: None,
@@ -1662,7 +1666,7 @@ impl ConversationView {
             let this = cx.weak_entity();
             cx.defer(move |cx| {
                 this.update(cx, |this, cx| {
-                    if this.shared_active() || this.recap_active() || this.channel_details_open {
+                    if this.shared_active() || this.shows_recap() || this.channel_details_open {
                         this.refresh_shared_items(cx);
                     }
                     this.mark_read(ReadTrigger::Open, cx);
@@ -1755,7 +1759,7 @@ impl ConversationView {
                     .as_ref()
                     .is_some_and(|current| current.selection.conversation_id() == conversation_id);
                 if is_current {
-                    if self.shared_active() || self.recap_active() || self.channel_details_open {
+                    if self.shared_active() || self.shows_recap() || self.channel_details_open {
                         self.refresh_shared_items(cx);
                     }
                     self.refresh_rows(cx);

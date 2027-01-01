@@ -436,6 +436,10 @@ impl ListMarks {
         self
     }
 
+    pub fn has_focus(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
     /// Whether the keys work on this row now.
     pub fn is_on(&self, row: &str) -> bool {
         self.has_focus && self.is_chosen(row)

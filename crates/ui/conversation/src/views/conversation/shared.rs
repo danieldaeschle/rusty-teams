@@ -1383,7 +1383,7 @@ impl ConversationView {
         }
         // Recap and the details flyout retain the original independent
         // initial cache. An expanded Shared scan never replaces their rows.
-        if self.recap_active() || self.channel_details_open {
+        if self.shows_recap() || self.channel_details_open {
             if let Ok(window) =
                 shared_cache_window(&store, &conversation, INITIAL_SHARED_CACHE_LIMIT)
             {
@@ -1408,7 +1408,7 @@ impl ConversationView {
     /// must repopulate its initial cache. Never silently expand a new context.
     pub(super) fn refresh_shared_after_visibility_change(&mut self, cx: &mut Context<Self>) {
         if self.covered
-            || (!self.shared_active() && !self.recap_active() && !self.channel_details_open)
+            || (!self.shared_active() && !self.shows_recap() && !self.channel_details_open)
         {
             return;
         }
@@ -1715,7 +1715,6 @@ impl ConversationView {
         let plain_list = self.follow_shared_cursor(rows, window);
         let view = cx.weak_entity();
         let on_key = cx.listener(Self::on_shared_key);
-        let on_mouse_down = cx.listener(Self::on_mouse_down_in_files);
         let marks = self.shared_cursor.list.marks(rows, window);
         RowKeys {
             marks: match plain_list {
@@ -1727,19 +1726,7 @@ impl ConversationView {
                     .ok();
             }),
             on_key: Rc::new(on_key),
-            on_mouse_down: Rc::new(on_mouse_down),
-        }
-    }
-
-    /// The keyboard leaves a field above the files, or a control in another row.
-    fn on_mouse_down_in_files(
-        &mut self,
-        _: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.shared_cursor.list.has_focus(window) {
-            window.focus(&self.focus_handle, cx);
+            page: self.focus_handle.clone(),
         }
     }
 
@@ -1787,7 +1774,7 @@ impl ConversationView {
     ) {
         if self.shared_active() && self.shared_cursor.list.has_focus(window) {
             self.move_shared_cursor(scroll, cx);
-        } else {
+        } else if !self.move_recap_cursor(scroll, window, cx) {
             self.scroll_messages(scroll, cx);
         }
     }
@@ -2387,7 +2374,7 @@ impl ConversationView {
                 self.run_shared_item(item, action, &conversation_id, window, cx);
             }
             SharedCommand::RecapItem(index, generation, action) => {
-                if !self.recap_active()
+                if !self.shows_recap()
                     || !self.initial_message_cache_current(cx)
                     || generation != self.shared.initial_generation
                 {
@@ -2403,9 +2390,6 @@ impl ConversationView {
                 };
                 self.run_shared_item(item, action, &conversation_id, window, cx);
             }
-            // The recap UI wrapper maps these local display indices to a
-            // generation-checked RecapItem. No naked index can act here.
-            SharedCommand::OpenItem(_) | SharedCommand::JumpToPost(_) => {}
         }
     }
 
