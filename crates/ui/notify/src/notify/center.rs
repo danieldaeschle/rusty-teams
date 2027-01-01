@@ -3224,10 +3224,7 @@ impl NotificationCenter {
                     self.sync_tray(cx);
                 }
                 TrayCommand::Notifications => {
-                    self.raise_main_window(cx);
-                    self.app.update(cx, |state, cx| {
-                        state.open_settings(SettingsSection::Notifications, cx)
-                    });
+                    self.show_settings(SettingsSection::Notifications, cx)
                 }
                 TrayCommand::AllEvents => self.show_calendar_page(&self.shown_home(cx), cx),
                 TrayCommand::Meeting(key) => {
@@ -3264,6 +3261,13 @@ impl NotificationCenter {
                 }
             }
         }
+    }
+
+    pub fn show_settings(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        self.raise_main_window(cx);
+        // A window that was closed into the tray only opens now and has to listen before the event comes.
+        let app = self.app.clone();
+        cx.defer(move |cx| app.update(cx, |state, cx| state.open_settings(section, cx)));
     }
 
     fn toggle_main_window(&mut self, cx: &mut Context<Self>) {
