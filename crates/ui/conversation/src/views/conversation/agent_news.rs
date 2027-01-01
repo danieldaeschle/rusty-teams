@@ -48,7 +48,7 @@ impl ConversationView {
 
     fn draws_agent_cards(&self, cx: &App) -> bool {
         let shows_messages =
-            !self.shared_active() && !self.recap_active() && !self.storyline_active();
+            !self.shared_active() && !self.shows_recap() && !self.storyline_active();
         shows_messages
             && !self.draft_active
             && self.chat_request(cx).is_none()

@@ -1333,6 +1333,8 @@ impl ConversationView {
         let mut view = Self::build_for(app, Some(chat), None, Shows::Recap, window, cx);
         view.popped_out = true;
         view.start_recap(start, cx);
+        // It has no message box.
+        view.focus_messages(window, cx);
         view
     }
 
@@ -2896,11 +2898,18 @@ impl Render for ConversationView {
                 this.scroll_messages(MessageScroll::Bottom, cx)
             }));
         if self.recap_only {
+            self.start_reading_aloud(window, cx);
             self.hide_transcript(cx);
             return root
                 .child(self.render_recap_title(cx))
                 .children(self.render_notice(cx))
-                .child(div().flex_1().min_h_0().child(self.render_recap(cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.render_recap(window, cx)),
+                )
+                .children(self.new_messages.elements())
                 .into_any_element();
         }
         self.follow_chat_call(cx);
@@ -3221,7 +3230,7 @@ impl Render for ConversationView {
         } else if self.shared_active() {
             Some(self.render_shared(cx))
         } else if self.recap_active() {
-            Some(self.render_recap(cx))
+            Some(self.render_recap(window, cx))
         } else if storyline_active {
             Some(self.render_storyline(window, cx))
         } else if let Some(start) = self.notes_space() {

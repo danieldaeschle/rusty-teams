@@ -36,6 +36,10 @@ impl ConversationView {
             self.scroll_shared_messages(scroll, PAGE_OVERLAP, cx);
             return;
         }
+        if self.shows_recap() {
+            self.scroll_recap(scroll, PAGE_OVERLAP, cx);
+            return;
+        }
         if !self.shows_messages() {
             return;
         }

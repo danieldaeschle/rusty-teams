@@ -55,7 +55,7 @@ impl AppShell {
             .on_action(cx.listener(|this, tab: &OpenHeaderTab, window, cx| {
                 this.close_lightbox(window, cx);
                 this.conversation.update(cx, |conversation, cx| {
-                    conversation.open_header_tab(tab.0, cx)
+                    conversation.open_header_tab(tab.0, window, cx)
                 });
             }))
             .on_action(cx.listener(|this, _: &FilterChannels, _, cx| {

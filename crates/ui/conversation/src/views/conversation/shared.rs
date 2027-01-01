@@ -1162,7 +1162,17 @@ impl ConversationView {
     }
 
     /// The tabs beside the title in their order there, counted from 0.
-    pub fn open_header_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+    /// The keyboard stays in the conversation when the message box goes.
+    pub fn open_header_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let in_the_box = self.composer.read(cx).has_focus(window, cx);
+        self.show_header_tab(index, cx);
+        let is_gone = self.shared_active() || self.recap_active() || self.storyline_active();
+        if in_the_box && is_gone {
+            self.focus_messages(window, cx);
+        }
+    }
+
+    fn show_header_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         let in_chat = self.in_chat();
         if !in_chat && !self.in_feed() {
             return;
