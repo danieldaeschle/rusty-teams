@@ -143,7 +143,7 @@ pub(crate) use app_call::views::{
     call_banner, call_health, call_mic_meter, call_share_prompt, call_speaker, call_transcript,
     call_view, call_window, share_camera, share_panel,
 };
-pub(crate) use app_call::views::{call_pop_out, calls_page};
+pub(crate) use app_call::views::{call_breakout, call_pop_out, calls_page};
 pub(crate) use app_cards::views::dialog_overlay;
 pub(crate) use app_composer::views::composer;
 pub(crate) use app_conversation::views::{

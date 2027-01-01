@@ -17,6 +17,7 @@ use super::app_hooks::{AppHooks, UserInputHandle, pop_out_conversation};
 use super::app_page::AppPageView;
 use super::calendar_event_dialog::{EventPeek, EventPeekEvent};
 use super::calendar_view::CalendarView;
+use super::call_breakout::open_planned_rooms;
 use super::call_controls::ring_chat;
 use super::call_pop_out::on_share_view_keys;
 use super::calls_page::CallsPage;
@@ -1816,9 +1817,13 @@ impl AppShell {
         cx.subscribe_in(
             &peek,
             window,
-            |this, peek, _: &EventPeekEvent, window, cx| {
+            |this, peek, event: &EventPeekEvent, window, cx| {
                 this.calendar_event_peek = None;
                 this.leave_overlay(&peek.focus_handle(cx), window, cx);
+                if matches!(event, EventPeekEvent::BreakoutRooms) {
+                    let meeting = peek.read(cx).event().clone();
+                    open_planned_rooms(&this.state, meeting, window, cx);
+                }
                 cx.notify();
             },
         )

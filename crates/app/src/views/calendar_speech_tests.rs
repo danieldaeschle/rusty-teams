@@ -3,7 +3,7 @@
 use app_calendar_state::CalendarState;
 use chatsvc::CalendarEvent;
 use chrono::{Local, NaiveDate, NaiveTime, TimeDelta, TimeZone, Weekday};
-use gpui_kit::{AccessibleAction, Context, Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{AccessibleAction, Context, Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::Value;
 
 use super::chat_list_speech_tests::{change, node, nodes, offers, press, spoken_texts, tree};
@@ -68,6 +68,7 @@ fn is_ticked(visual: &mut VisualTestContext, calendar: &str) -> Value {
     node(visual, "CheckBox", calendar)["toggled"].clone()
 }
 
+const FULL_VIEW: &str = "Open meeting details in the full view";
 /// The answer on the card of an open meeting.
 const OPEN_CARD: &str = "RSVP, Accepted";
 /// The name of the meeting on this Monday of November 2026.
@@ -298,4 +299,109 @@ fn copying_the_join_info_is_confirmed_by_a_notice(cx: &mut TestAppContext) {
     assert!(copied.is_some_and(|text| text.contains("https://")));
     let notice = visual.update(|_, cx| app.read(cx).notice.as_ref().map(|one| one.text.clone()));
     assert_eq!(notice.as_deref(), Some("Copied to clipboard"));
+}
+
+#[gpui_kit::test]
+fn the_organizer_sets_up_rooms_before_the_meeting(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = calendar_page(cx);
+    let others = nodes(&mut visual, "Button", "Customer sync, ");
+    press(
+        &mut visual,
+        others[0]["label"].as_str().unwrap(),
+        AccessibleAction::Click,
+    );
+    press(&mut visual, FULL_VIEW, AccessibleAction::Click);
+    assert!(nodes(&mut visual, "Button", "Breakout rooms").is_empty());
+    press(&mut visual, "Close", AccessibleAction::Click);
+
+    let own = nodes(&mut visual, "Button", "Release review, ");
+    press(
+        &mut visual,
+        own[0]["label"].as_str().unwrap(),
+        AccessibleAction::Click,
+    );
+    press(&mut visual, FULL_VIEW, AccessibleAction::Click);
+    click(&mut visual, "Breakout rooms");
+    // The co-organizer runs the meeting, so three of the four invited people get a room.
+    node(
+        &mut visual,
+        "RadioButton",
+        "Automatically assign 1 - 2 people to each room",
+    );
+    press(
+        &mut visual,
+        "Manually assign people to rooms",
+        AccessibleAction::Click,
+    );
+    click(&mut visual, "Create rooms");
+    node(&mut visual, "Group", "Room 1, People: 0");
+    node(&mut visual, "Heading", "Unassigned (3)");
+    for call_only in ["Open Rooms", "Close Rooms"] {
+        assert!(nodes(&mut visual, "Button", call_only).is_empty());
+    }
+
+    click(&mut visual, "Priya Nair, Select a room");
+    press(&mut visual, "Room 2", AccessibleAction::Click);
+    visual.run_until_parked();
+    collect(&mut visual, None);
+    node(&mut visual, "Group", "Room 2, People: 1");
+    node(&mut visual, "Heading", "Unassigned (2)");
+
+    click(&mut visual, "More, Breakout rooms");
+    assert!(nodes(&mut visual, "MenuItem", "Make an announcement").is_empty());
+    press(&mut visual, "Rooms settings", AccessibleAction::Click);
+    visual.run_until_parked();
+    press(
+        &mut visual,
+        "Assign presenters to manage rooms",
+        AccessibleAction::Click,
+    );
+    // Others in the window have the same name, so this one is pressed by its place.
+    let lea = visual.debug_bounds("rooms-manager-8:orgid:demo-lea");
+    visual.simulate_click(lea.expect("a presenter").center(), Modifiers::default());
+    collect(&mut visual, None);
+    click(&mut visual, "Save");
+    // A manager gets no room of their own any more.
+    node(&mut visual, "Heading", "Unassigned (1)");
+
+    change(&mut visual, &app, |state, cx| {
+        let thread = "19:meeting_demoweek1@thread.v2";
+        state.demo_live_meetings();
+        let meeting = state.live_meetings["demo-chat-meeting-standup"].clone();
+        state.live_meetings.insert(thread.into(), meeting);
+        cx.notify();
+    });
+    assert!(nodes(&mut visual, "Heading", "Unassigned").is_empty());
+    let started = "The meeting has started. Join it to manage the rooms.";
+    let read = tree(&mut visual).into_values();
+    let read: Vec<Value> = read.map(|node| node["aria"]["value"].clone()).collect();
+    assert!(read.contains(&started.into()), "{read:?}");
+}
+
+#[gpui_kit::test]
+fn the_keyboard_stays_in_the_rooms_dialog(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = calendar_page(cx);
+    let own = nodes(&mut visual, "Button", "Release review, ");
+    press(
+        &mut visual,
+        own[0]["label"].as_str().unwrap(),
+        AccessibleAction::Click,
+    );
+    press(&mut visual, FULL_VIEW, AccessibleAction::Click);
+    click(&mut visual, "Breakout rooms");
+    click(&mut visual, "Create rooms");
+    click(&mut visual, "More, Room 1");
+    press(&mut visual, "Rename", AccessibleAction::Click);
+    visual.run_until_parked();
+    collect(&mut visual, None);
+    visual.simulate_input(" B");
+    visual.simulate_keystrokes("enter");
+    collect(&mut visual, None);
+    assert_eq!(nodes(&mut visual, "Group", "Room 1 B, ").len(), 1);
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    collect(&mut visual, None);
+    assert!(nodes(&mut visual, "Group", "Room 1 B, ").is_empty());
 }
