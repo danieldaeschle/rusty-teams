@@ -920,10 +920,11 @@ mod tests {
 
     #[tokio::test]
     async fn stale_partials_and_invalid_ranges_restart_without_appending() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("teams.partial");
         let asset = test_asset();
         for stale in [true, false] {
+            // A process another test starts can hold the lock of the first file a moment longer.
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("teams.partial");
             fs::write(&path, b"xy").unwrap();
             fs::write(
                 path.with_extension("partial.digest"),

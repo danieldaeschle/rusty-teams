@@ -188,6 +188,14 @@ impl ConversationView {
         }
     }
 
+    /// Closes the card after an edit, once the draft that waited behind it is back. An announcement
+    /// keeps the card, which holds its headline.
+    pub(super) fn close_edited_post(&mut self, cx: &mut Context<Self>) {
+        if !self.composer.read(cx).has_announcement() {
+            self.close_new_post(cx);
+        }
+    }
+
     pub(super) fn take_subject(
         &mut self,
         window: &mut Window,
@@ -232,6 +240,7 @@ impl ConversationView {
                 #[cfg(target_os = "macos")]
                 composer.apply_macos_subject_typing_aid(window, cx);
                 composer.schedule_draft_save(cx);
+                composer.keep_failed_edit(cx);
             }),
             _ => {}
         }
@@ -245,6 +254,7 @@ impl ConversationView {
     ) -> ReplyEditor {
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(self.app.clone(), window, cx).inline();
+            composer.set_message_look(crate::views::message_row::preview_row);
             composer.set_conversation(conversation_id, window, cx);
             composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx);
             composer
@@ -313,7 +323,7 @@ impl ConversationView {
                 pane.update(cx, |pane, cx| {
                     let added = pane.composer.update(cx, |composer, cx| {
                         if composer.is_editing() {
-                            composer.cancel_edit(window, cx);
+                            composer.leave_edit(window, cx);
                         }
                         composer.add_reply(quote, cx)
                     });
@@ -565,15 +575,17 @@ impl ConversationView {
         if editing {
             self.composer
                 .update(cx, |composer, cx| composer.cancel_edit(window, cx));
+            self.close_edited_post(cx);
+        } else {
+            self.close_new_post(cx);
         }
-        self.close_new_post(cx);
     }
 
     pub(super) fn on_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.escape_access_panel(window, cx) {
             return true;
         }
-        if self.close_new_folder(cx) {
+        if self.escape_new_folder(window, cx) {
             return true;
         }
         if self.reply_editor.is_some() {
@@ -649,6 +661,7 @@ impl ConversationView {
             composer.set_conversation_thread(&conversation_id, root.as_deref(), window, cx)
         });
         self.show_unfinished_post(cx);
+        self.show_failed_edit(None, window, cx);
     }
 
     /// An unfinished post must not hide behind the closed card.
@@ -728,7 +741,7 @@ impl ConversationView {
             // still open in the channel composer must not be sent by mistake meanwhile.
             self.composer.update(cx, |composer, cx| {
                 if composer.is_editing() {
-                    composer.cancel_edit(window, cx);
+                    composer.leave_edit(window, cx);
                 }
             });
             self.open_thread_pane(root_id, false, window, cx);
@@ -957,6 +970,19 @@ mod tests {
             view.finish_loading_post(channel, "root", Ok(Ok(Some(post))), cx);
             assert_eq!(view.highlighted_key(), Some("first"));
             view.back_to_threads(cx);
+        });
+
+        // A post the user left while it was loading must not get the keyboard later.
+        view.update(cx, |view, cx| {
+            view.opened_by_user = Some("root".into());
+            view.show_loading_post("root".into(), cx);
+            view.back_to_threads(cx);
+            let post = teams_core::OpenedPost {
+                record: root.clone(),
+                replies_loaded: true,
+            };
+            view.finish_loading_post(channel, "root", Ok(Ok(Some(post))), cx);
+            assert_eq!(view.opened_by_user, None);
         });
 
         // Once the root is cached, the missing reply arrives in the thread refresh instead.

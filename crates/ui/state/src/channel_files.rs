@@ -262,13 +262,18 @@ impl SharedItem {
         }
     }
 
+    /// As the message has it, which can be empty or unsafe to open.
+    pub fn address(&self) -> &str {
+        match &self.content {
+            SharedContent::Link(url) => url,
+            SharedContent::File(card) => &card.open_url,
+        }
+    }
+
     /// The original URL from the message only: never generate a sharing link
     /// or copy a Graph-resolved, preauthenticated download URL.
     pub fn copy_url(&self) -> Option<&str> {
-        let raw = match &self.content {
-            SharedContent::Link(url) => url.as_str(),
-            SharedContent::File(card) => card.open_url.as_str(),
-        };
+        let raw = self.address();
         let parsed = url::Url::parse(raw).ok()?;
         if !parsed.username().is_empty()
             || parsed.password().is_some()

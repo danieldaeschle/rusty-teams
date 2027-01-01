@@ -109,6 +109,15 @@ impl HungBackoff {
         }
     }
 
+    /// The first moment from `probed` on that allows a restart.
+    fn next_restart(&self, probed: Option<tokio::time::Instant>) -> Option<tokio::time::Instant> {
+        match self.cooldown {
+            HungCooldown::Ready => probed,
+            HungCooldown::Until(at) => probed.map(|probed| probed.max(at)),
+            HungCooldown::Capped => None,
+        }
+    }
+
     fn record_restart(&mut self, now: tokio::time::Instant) {
         let next = if self.delay.is_zero() {
             self.initial
@@ -135,6 +144,7 @@ async fn run(browser: Browser, config: WatchdogConfig, sender: mpsc::Sender<Brow
     let mut login_announced = false;
     let mut login_since: Option<tokio::time::Instant> = None;
     let mut probe_failures = 0u32;
+    let mut restart_failed = false;
     let mut last_probe = tokio::time::Instant::now();
     loop {
         if browser.is_busy() {
@@ -143,6 +153,7 @@ async fn run(browser: Browser, config: WatchdogConfig, sender: mpsc::Sender<Brow
         }
         if browser.is_running().await {
             backoff = config.initial_backoff;
+            restart_failed = false;
             if !alive {
                 alive = true;
                 let event = if std::mem::take(&mut died) {
@@ -170,7 +181,8 @@ async fn run(browser: Browser, config: WatchdogConfig, sender: mpsc::Sender<Brow
                 login_since = None;
                 login_announced = false;
             }
-            if last_probe.elapsed() >= config.probe_interval {
+            let restart_asked = browser.take_restart_request();
+            if restart_asked || last_probe.elapsed() >= config.probe_interval {
                 match browser.probe_renderer().await {
                     RendererState::Hung => {
                         probe_failures = probe_failures.saturating_add(1);
@@ -187,31 +199,51 @@ async fn run(browser: Browser, config: WatchdogConfig, sender: mpsc::Sender<Brow
                 }
                 let now = tokio::time::Instant::now();
                 last_probe = now;
-                if probe_failures >= config.probe_failures && hung_backoff.ready(now) {
+                let page_held = browser.page_held();
+                let restart_due =
+                    probe_failures >= config.probe_failures && hung_backoff.ready(now);
+                if !page_held && (restart_due || (restart_asked && probe_failures > 0)) {
                     probe_failures = 0;
+                    browser.set_restart_due(Some(now));
                     if sender.send(BrowserEvent::Hung).await.is_err() {
                         return;
                     }
-                    match browser.restart_hung().await {
-                        Ok(()) => {
-                            alive = false;
-                            died = true;
-                            login_announced = false;
-                        }
-                        Err(error) => {
-                            log::warn!("failed to restart hung browser: {error}");
-                        }
-                    }
+                    let restarted = browser.restart_hung().await;
+                    // A click on Retry during the restart does not ask for another one.
+                    browser.take_restart_request();
                     // Record cooldown even on error so repeated StopTimeout/Launch failures back off,
                     // and anchor `last_probe` after restart so the new browser gets a full interval.
                     let finished = tokio::time::Instant::now();
                     hung_backoff.record_restart(finished);
                     last_probe = finished;
+                    match restarted {
+                        Ok(()) => {
+                            alive = false;
+                            died = true;
+                            login_announced = false;
+                            browser.set_restart_due(None);
+                        }
+                        Err(error) => {
+                            log::warn!("failed to restart hung browser: {error}");
+                            restart_failed = true;
+                            browser.set_restart_due(hung_backoff.next_restart(Some(finished)));
+                        }
+                    }
                     continue;
                 }
+                let probes_left = config.probe_failures.saturating_sub(probe_failures);
+                let probed = now.checked_add(config.probe_interval.saturating_mul(probes_left));
+                browser.set_restart_due(if probe_failures > 0 && !page_held {
+                    hung_backoff.next_restart(probed)
+                } else {
+                    None
+                });
             }
             tokio::time::sleep(config.poll_interval).await;
             continue;
+        }
+        if !restart_failed {
+            browser.set_restart_due(None);
         }
         if alive {
             alive = false;
@@ -229,11 +261,30 @@ async fn run(browser: Browser, config: WatchdogConfig, sender: mpsc::Sender<Brow
         if !browser.is_wanted() {
             // An explicit stop or idle sleep ends the previous session's hung cooldown.
             probe_failures = 0;
+            restart_failed = false;
             hung_backoff.reset();
             tokio::time::sleep(config.poll_interval).await;
             continue;
         }
-        if browser.ensure_running().await.is_err() {
+        // On a busy computer the browser may still be starting: another start would end it.
+        if restart_failed {
+            let now = tokio::time::Instant::now();
+            if !hung_backoff.ready(now) && !browser.take_restart_request() {
+                browser.set_restart_due(hung_backoff.next_restart(Some(now)));
+                tokio::time::sleep(config.poll_interval).await;
+                continue;
+            }
+            browser.set_restart_due(Some(now));
+        }
+        let started = browser.ensure_running().await;
+        // A click on Retry during the start does not ask for another one.
+        browser.take_restart_request();
+        if restart_failed {
+            hung_backoff.record_restart(tokio::time::Instant::now());
+            if started.is_ok() {
+                browser.set_restart_due(None);
+            }
+        } else if started.is_err() {
             tokio::time::sleep(backoff).await;
             backoff = next_backoff(backoff, config.max_backoff);
         }

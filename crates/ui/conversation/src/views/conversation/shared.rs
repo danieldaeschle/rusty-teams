@@ -9,6 +9,7 @@ use std::sync::{
 use std::time::Instant;
 
 use crate::office_files::OfficeFile;
+use app_ui_kit::copied::CopyButton;
 use app_ui_kit::spoken::{read_news, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
@@ -30,6 +31,8 @@ use teams_core::{
     DriveItemVersion, LibraryAccessOverview, PermissionChange, PermissionMutationProof,
     PermissionMutationRefusal, PermissionMutationResult, ShareLinkScope, ShareLinkType,
 };
+
+use app_ui_kit::list_cursor::{ListCursor, ListKey};
 
 use super::transfer_picker::{TransferKind, open_transfer_picker};
 use super::{ConversationView, MessageScroll};
@@ -60,12 +63,15 @@ use crate::views::chat_tab_dialog::{
     confirm_remove_tab, open_add_tab_dialog, open_rename_tab_dialog,
 };
 use crate::views::shared_tab::{
-    AccessActions, AccessOverviewView, AccessTab, LibraryView, Listing, MessageItemAction,
-    MessageList, MessagesView, SharedCommand, SharedRun, SharedScope, access_unique_change_role,
-    render_access_overview, render_library, render_messages,
+    AccessActions, AccessOverviewView, AccessTab, KeyedRows, LibraryView, Listing,
+    MESSAGE_ROW_HEIGHT, MessageItemAction, MessageList, MessagesView, ROW_HEIGHT, RowKeys,
+    RowPlace, SHARED_CURSOR_TAG, SharedCommand, SharedRun, SharedScope, access_unique_change_role,
+    library_rows, render_access_overview, render_library, render_messages,
 };
+use crate::views::tab_app_dialog::open_tab_picker;
 use crate::views::widgets::menu_icon;
 
+const COPY_SHARE_LINK: &str = "share-copy-created-link";
 const LIBRARY_KEY: &str = "library";
 const NEW_FOLDER_PLACEHOLDER: &str = "conversation.shared.folder_name";
 const MAX_SELECTED_ARCHIVE_ROOTS: usize = 50;
@@ -319,6 +325,10 @@ struct MessageCache {
     more: bool,
     failed: bool,
     pending: Option<Arc<()>>,
+    /// The limit of the window that is shown.
+    read_limit: usize,
+    /// The pending read is for the window that is already shown.
+    rereading: bool,
     dirty: bool,
     expanded_items: Option<Rc<Vec<SharedItem>>>,
     failed_limit: Option<usize>,
@@ -337,6 +347,8 @@ impl Default for MessageCache {
             more: false,
             failed: false,
             pending: None,
+            read_limit: 0,
+            rereading: false,
             dirty: false,
             expanded_items: None,
             failed_limit: None,
@@ -357,7 +369,21 @@ impl MessageCache {
 
     fn invalidate_pending(&mut self) {
         self.pending = None;
+        self.rereading = false;
         self.dirty = false;
+    }
+
+    fn loading_more(&self) -> bool {
+        self.pending.is_some() && !self.rereading
+    }
+
+    /// A larger read takes the place of a read of the window that is shown. If it fails, the
+    /// window is still read again.
+    fn drop_reread(&mut self) {
+        if self.rereading {
+            self.invalidate_pending();
+            self.dirty = true;
+        }
     }
 
     /// A failed extension must not freeze the window that is already visible.
@@ -367,7 +393,11 @@ impl MessageCache {
     }
 
     fn expandable(&self) -> bool {
-        self.more && self.limit < MAX_SHARED_CACHE_LIMIT && self.pending.is_none() && !self.failed
+        self.can_grow() && self.pending.is_none()
+    }
+
+    fn can_grow(&self) -> bool {
+        self.more && self.limit < MAX_SHARED_CACHE_LIMIT && !self.failed
     }
 
     /// Messages past the limit would be loaded and never shown.
@@ -420,7 +450,33 @@ pub(super) struct SharedState {
     initial_generation: u64,
     message_cache: MessageCache,
     message_list: MessageList,
+    library_scroll: ScrollHandle,
     listed_at: Option<Instant>,
+}
+
+/// What the list of files shows. Its cursor starts again when this changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ListedFiles {
+    conversation_id: Option<String>,
+    scope: SharedScope,
+    folder: Option<DriveFolder>,
+    filter: MessageFilter,
+    query: String,
+}
+
+/// The keyboard in the files of the "Shared" tab.
+pub(super) struct SharedCursor {
+    list: ListCursor,
+    listed: Option<ListedFiles>,
+}
+
+impl SharedCursor {
+    pub(super) fn new(cx: &App) -> Self {
+        SharedCursor {
+            list: ListCursor::new(SHARED_CURSOR_TAG, cx),
+            listed: None,
+        }
+    }
 }
 
 impl Default for SharedState {
@@ -453,6 +509,7 @@ impl Default for SharedState {
             initial_generation: 0,
             message_cache: MessageCache::default(),
             message_list: MessageList::default(),
+            library_scroll: ScrollHandle::new(),
             listed_at: None,
         }
     }
@@ -648,6 +705,7 @@ impl SharedState {
             .failed_extension()
             .filter(|&limit| limit > window.scan_limit);
         self.message_cache.limit = window.scan_limit;
+        self.message_cache.read_limit = window.scan_limit;
         self.message_cache.scanned = window.scanned_messages;
         self.message_cache.more = window.has_more_cached;
         self.message_cache.failed = failed_extension.is_some();
@@ -982,6 +1040,7 @@ impl ConversationView {
 
     pub(super) fn reset_channel_tabs(&mut self, cx: &mut Context<Self>) {
         self.pane = ChannelPane::Posts;
+        self.board.clear();
         self.close_storyline();
         self.tab_links.clear();
         self.shared = SharedState {
@@ -1114,9 +1173,7 @@ impl ConversationView {
         let tabs = self.channel_tabs.clone();
         let menu_app = self.app.clone();
         TabChanges {
-            add: Rc::new(move |window, cx| {
-                open_add_tab_dialog(app.clone(), id.clone(), "", window, cx)
-            }),
+            add: Rc::new(move |window, cx| open_tab_picker(app.clone(), id.clone(), window, cx)),
             menu: Rc::new(move |popup, index, _, _| match tabs.get(index) {
                 Some(tab) if !is_storyline(tab) => {
                     tab_menu(popup, &menu_app, &conversation_id, tab)
@@ -1135,7 +1192,19 @@ impl ConversationView {
     }
 
     /// The tabs beside the title in their order there, counted from 0.
-    pub fn open_header_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+    /// The keyboard stays in the conversation when the message box or the messages go.
+    pub fn open_header_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let in_the_box = self.composer.read(cx).has_focus(window, cx);
+        let cursor = &self.message_cursor;
+        let in_messages = cursor.list.has_focus(window) || cursor.inside.has_keyboard(window, cx);
+        self.show_header_tab(index, cx);
+        let is_gone = self.shared_active() || self.recap_active() || self.web_tab_active();
+        if (in_the_box || in_messages) && is_gone {
+            self.focus_page(window, cx);
+        }
+    }
+
+    fn show_header_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         let in_chat = self.in_chat();
         if !in_chat && !self.in_feed() {
             return;
@@ -1143,6 +1212,9 @@ impl ConversationView {
         let mut built_in = vec![ChannelPane::Posts, ChannelPane::Shared];
         if in_chat && self.has_recap_tab(cx) {
             built_in.push(ChannelPane::Recap);
+        }
+        if in_chat && self.has_board_tab(cx) {
+            built_in.push(ChannelPane::Whiteboard);
         }
         if in_chat && self.has_storyline_tab(cx) {
             built_in.push(ChannelPane::Storyline);
@@ -1239,8 +1311,12 @@ impl ConversationView {
         if pane != ChannelPane::Storyline {
             self.close_storyline();
         }
+        self.board.clear();
         if pane == ChannelPane::Recap {
             self.open_recap_pane(cx);
+        }
+        if pane == ChannelPane::Whiteboard {
+            self.open_board_pane(cx);
         }
         if pane == ChannelPane::Storyline {
             self.open_storyline_pane(cx);
@@ -1309,7 +1385,7 @@ impl ConversationView {
         }
         // Recap and the details flyout retain the original independent
         // initial cache. An expanded Shared scan never replaces their rows.
-        if self.recap_active() || self.channel_details_open {
+        if self.shows_recap() || self.channel_details_open {
             if let Ok(window) =
                 shared_cache_window(&store, &conversation, INITIAL_SHARED_CACHE_LIMIT)
             {
@@ -1334,7 +1410,7 @@ impl ConversationView {
     /// must repopulate its initial cache. Never silently expand a new context.
     pub(super) fn refresh_shared_after_visibility_change(&mut self, cx: &mut Context<Self>) {
         if self.covered
-            || (!self.shared_active() && !self.recap_active() && !self.channel_details_open)
+            || (!self.shared_active() && !self.shows_recap() && !self.channel_details_open)
         {
             return;
         }
@@ -1357,6 +1433,7 @@ impl ConversationView {
         let store = self.app.read(cx).store.clone();
         let marker = Arc::new(());
         self.shared.message_cache.pending = Some(marker.clone());
+        self.shared.message_cache.rereading = limit == self.shared.message_cache.read_limit;
         // Preserve the explicit retry target while refreshing the successful
         // window. A retry of that target, or a new context, clears it instead.
         if self
@@ -1472,6 +1549,15 @@ impl ConversationView {
         if !self.current_message_cache(cx) {
             return;
         }
+        if self.new_messages.read_aloud {
+            scroll_all_rows(
+                &self.shared.message_list.spoken_scroll,
+                scroll,
+                page_overlap,
+            );
+            cx.notify();
+            return;
+        }
         let list = self.shared.message_list.scroll();
         if list.item_count() == 0 {
             return;
@@ -1572,7 +1658,168 @@ impl ConversationView {
             .collect()
     }
 
-    pub(super) fn render_shared(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn listed_files(&self) -> ListedFiles {
+        ListedFiles {
+            conversation_id: self.conversation_id(),
+            scope: self.shared.scope,
+            folder: self.shared.path.as_ref().map(|path| path.current().clone()),
+            filter: self.shared.filter,
+            query: self.shared.query.clone(),
+        }
+    }
+
+    fn shared_rows(&self) -> KeyedRows {
+        match (self.shared.scope, &self.shared.listing) {
+            (SharedScope::Library, Listing::Ready(entries)) => {
+                library_rows(entries, &self.shared.query, self.shared.sort)
+            }
+            (SharedScope::Library, _) => Rc::default(),
+            (SharedScope::Messages, _) => self.shared.message_list.keyed_rows(),
+        }
+    }
+
+    /// Gives the plain list that has to move to the row with the cursor.
+    fn follow_shared_cursor(&mut self, rows: &KeyedRows, window: &Window) -> Option<ScrollHandle> {
+        let listed = Some(self.listed_files());
+        if self.shared_cursor.listed != listed {
+            self.shared_cursor.listed = listed;
+            self.shared_cursor.list.reset();
+            self.shared.library_scroll.set_offset(Point::default());
+        }
+        let is_library = self.shared.scope == SharedScope::Library;
+        if is_library && !matches!(self.shared.listing, Listing::Ready(_)) {
+            self.shared_cursor.list.wait_for_rows();
+            return None;
+        }
+        let place = self.shared_cursor.list.follow_row(rows, window)?;
+        let messages = &self.shared.message_list;
+        let plain_list = match self.shared.scope {
+            SharedScope::Library => &self.shared.library_scroll,
+            SharedScope::Messages if self.new_messages.read_aloud => &messages.spoken_scroll,
+            SharedScope::Messages => {
+                messages.reveal(*place);
+                return None;
+            }
+        };
+        if rows.first().is_some_and(|(_, first)| first == place) {
+            // With the heading above it.
+            plain_list.set_offset(Point::default());
+        }
+        Some(plain_list.clone())
+    }
+
+    fn shared_row_keys(
+        &mut self,
+        rows: &KeyedRows,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> RowKeys {
+        let plain_list = self.follow_shared_cursor(rows, window);
+        let view = cx.weak_entity();
+        let on_key = cx.listener(Self::on_shared_key);
+        let marks = self.shared_cursor.list.marks(rows, window);
+        RowKeys {
+            marks: match plain_list {
+                Some(scroll) => marks.reveal_in(&scroll),
+                None => marks,
+            },
+            go_to: Rc::new(move |row, cx| {
+                view.update(cx, |this, _| this.shared_cursor.list.go_to(row))
+                    .ok();
+            }),
+            on_key: Rc::new(on_key),
+            page: self.focus_handle.clone(),
+        }
+    }
+
+    /// For a field or panel that goes: after a key the files go on at the cursor.
+    fn return_to_files(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let list = &self.shared_cursor.list;
+        if list.has_row() && window.last_input_was_keyboard() {
+            list.focus(window, cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
+    fn on_shared_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.shared_rows();
+        let Some(key) = self.shared_cursor.list.key(event, &rows, window) else {
+            return;
+        };
+        cx.stop_propagation();
+        cx.notify();
+        if let ListKey::Press(pressed) = key
+            && let Some((_, place)) = rows.iter().find(|(row, _)| *row == pressed)
+        {
+            self.run_shared(self.open_command(*place), window, cx);
+        }
+    }
+
+    fn open_command(&self, place: RowPlace) -> SharedCommand {
+        match self.shared.scope {
+            SharedScope::Library => SharedCommand::Open(place.source, self.shared.generation),
+            SharedScope::Messages => SharedCommand::MessageItem(
+                place.source,
+                self.shared.message_generation,
+                MessageItemAction::Open,
+            ),
+        }
+    }
+
+    /// Home, End and the page keys move the cursor of the list with the keyboard, or scroll.
+    pub(super) fn on_scroll_key(
+        &mut self,
+        scroll: MessageScroll,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shared_active() && self.shared_cursor.list.has_focus(window) {
+            self.move_shared_cursor(scroll, cx);
+        } else if !self.move_recap_cursor(scroll, window, cx)
+            && !self.move_message_cursor(scroll, window, cx)
+        {
+            self.scroll_messages(scroll, cx);
+        }
+    }
+
+    fn move_shared_cursor(&mut self, scroll: MessageScroll, cx: &mut Context<Self>) {
+        let by = match scroll {
+            MessageScroll::PageUp => -self.shared_files_in_view(),
+            MessageScroll::PageDown => self.shared_files_in_view(),
+            MessageScroll::Top => isize::MIN,
+            MessageScroll::Bottom => isize::MAX,
+        };
+        let rows = self.shared_rows();
+        self.shared_cursor.list.move_by(&rows, by);
+        cx.notify();
+    }
+
+    fn shared_files_in_view(&self) -> isize {
+        let messages = &self.shared.message_list;
+        let (list, row_height) = match self.shared.scope {
+            SharedScope::Library => (self.shared.library_scroll.bounds(), ROW_HEIGHT),
+            SharedScope::Messages if self.new_messages.read_aloud => {
+                (messages.spoken_scroll.bounds(), MESSAGE_ROW_HEIGHT)
+            }
+            SharedScope::Messages => (messages.scroll().viewport_bounds(), MESSAGE_ROW_HEIGHT),
+        };
+        ((f32::from(list.size.height) / row_height) as isize).max(1)
+    }
+
+    /// The keys of this frame were made before its files were known.
+    fn draw_again_for_new_files(&self, known: &KeyedRows, window: &Window, cx: &mut Context<Self>) {
+        // Without messages each frame has a new empty list.
+        let is_old = *known != self.shared.message_list.keyed_rows();
+        if is_old && self.shared_cursor.list.has_focus(window) {
+            let view = cx.entity_id();
+            cx.defer(move |cx| cx.notify(view));
+        }
+    }
+
+    pub(super) fn render_shared(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self.shared_rows();
+        let keys = self.shared_row_keys(&rows, window, cx);
         let view = cx.weak_entity();
         let run: SharedRun = Rc::new(move |command, window, cx| {
             view.update(cx, |this, cx| this.run_shared(command, window, cx))
@@ -1642,6 +1889,9 @@ impl ConversationView {
                     });
                 render_library(
                     LibraryView {
+                        keys,
+                        rows,
+                        scroll: &self.shared.library_scroll,
                         path: self.shared.path.as_ref(),
                         listing: &self.shared.listing,
                         selected: &self.shared.selected,
@@ -1706,16 +1956,22 @@ impl ConversationView {
             }
             SharedScope::Messages => {
                 let current = self.current_message_cache(cx);
+                let read_aloud = self.new_messages.read_aloud;
+                let cache = &self.shared.message_cache;
+                // A reader hears of loading only when it brings more, not at each new message.
+                let cache_loading = cache.loading_more() || (cache.rereading && !read_aloud);
                 let conversation = self.conversation_id().unwrap_or_default();
                 let app = self.app.clone();
-                render_messages(
+                let page = render_messages(
                     MessagesView {
+                        keys,
                         items: if current {
                             self.shared.message_source()
                         } else {
                             Rc::new(Vec::new())
                         },
                         generation: self.shared.message_generation,
+                        read_aloud,
                         filter: self.shared.filter,
                         query: &self.shared.query,
                         search: self.shared.search.as_ref().map(|(input, _)| input),
@@ -1734,18 +1990,19 @@ impl ConversationView {
                         can_add_tab: self.tabs_to_change(cx).is_some(),
                         uploading: self.chat_upload_running,
                         list: &self.shared.message_list,
-                        cache_can_expand: current && self.shared.message_cache.expandable(),
-                        cache_loading: current && self.shared.message_cache.pending.is_some(),
-                        cache_failed: current
-                            && self.shared.message_cache.failed
-                            && self.shared.message_cache.pending.is_none(),
+                        cache_can_expand: current && cache.can_grow() && !cache_loading,
+                        cache_loading: current && cache_loading,
+                        cache_failed: current && cache.failed && !cache_loading,
                         server_can_load_older: self.can_load_older_shared_history(cx),
                         server_loading: current
                             && self.shared.message_cache.server_history_loading.is_some(),
                         server_failed: current && self.shared.message_cache.server_history_failed,
                     },
                     &run,
-                )
+                    cx,
+                );
+                self.draw_again_for_new_files(&rows, window, cx);
+                page
             }
         }
     }
@@ -1827,8 +2084,10 @@ impl ConversationView {
             SharedCommand::ExpandMessageCache(generation) => {
                 if self.current_message_cache(cx)
                     && generation == self.shared.message_generation
-                    && self.shared.message_cache.expandable()
+                    && self.shared.message_cache.can_grow()
+                    && !self.shared.message_cache.loading_more()
                 {
+                    self.shared.message_cache.drop_reread();
                     let limit = (self.shared.message_cache.limit + SHARED_CACHE_STEP)
                         .min(MAX_SHARED_CACHE_LIMIT);
                     self.read_expanded_shared_cache(limit, cx);
@@ -1837,9 +2096,10 @@ impl ConversationView {
             SharedCommand::RetryMessageCache(generation) => {
                 if self.current_message_cache(cx)
                     && generation == self.shared.message_generation
-                    && self.shared.message_cache.pending.is_none()
+                    && !self.shared.message_cache.loading_more()
                     && self.shared.message_cache.failed
                 {
+                    self.shared.message_cache.drop_reread();
                     let failed = self
                         .shared
                         .message_cache
@@ -1873,7 +2133,12 @@ impl ConversationView {
                 });
                 cx.notify();
             }
-            SharedCommand::Crumb(index) => {
+            SharedCommand::Crumb(index, by_keyboard) => {
+                // The pressed folder becomes the heading, and a field of this page goes.
+                match by_keyboard {
+                    true => self.shared_cursor.list.focus(window, cx),
+                    false => window.focus(&self.focus_handle, cx),
+                }
                 self.shared.close_search();
                 if let Some(path) = self.shared.path.as_mut() {
                     path.go_to(index);
@@ -2001,7 +2266,7 @@ impl ConversationView {
                     return;
                 }
                 self.shared.access_overview = None;
-                window.focus(&self.focus_handle, cx);
+                self.return_to_files(window, cx);
                 cx.notify();
             }
             SharedCommand::AccessTab(tab) => {
@@ -2113,7 +2378,7 @@ impl ConversationView {
                 self.run_shared_item(item, action, &conversation_id, window, cx);
             }
             SharedCommand::RecapItem(index, generation, action) => {
-                if !self.recap_active()
+                if !self.shows_recap()
                     || !self.initial_message_cache_current(cx)
                     || generation != self.shared.initial_generation
                 {
@@ -2129,9 +2394,6 @@ impl ConversationView {
                 };
                 self.run_shared_item(item, action, &conversation_id, window, cx);
             }
-            // The recap UI wrapper maps these local display indices to a
-            // generation-checked RecapItem. No naked index can act here.
-            SharedCommand::OpenItem(_) | SharedCommand::JumpToPost(_) => {}
         }
     }
 
@@ -3861,15 +4123,30 @@ impl ConversationView {
         &mut self,
         _: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if matches!(event, InputEvent::PressEnter { .. }) {
             self.create_folder(cx);
+            if !self.shared.new_folder_open {
+                self.return_to_files(window, cx);
+            }
         }
     }
 
-    pub(super) fn close_new_folder(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn escape_new_folder(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_closed = self.close_new_folder(cx);
+        if is_closed {
+            self.return_to_files(window, cx);
+        }
+        is_closed
+    }
+
+    fn close_new_folder(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.shared.new_folder_open {
             return false;
         }
@@ -5184,6 +5461,18 @@ impl ConversationView {
     }
 }
 
+fn scroll_all_rows(rows: &ScrollHandle, scroll: MessageScroll, page_overlap: Pixels) {
+    let step = (rows.bounds().size.height - page_overlap).max(px(0.));
+    let (top, end) = (rows.offset().y, -rows.max_offset().y);
+    let target = match scroll {
+        MessageScroll::PageUp => top + step,
+        MessageScroll::PageDown => top - step,
+        MessageScroll::Top => px(0.),
+        MessageScroll::Bottom => end,
+    };
+    rows.set_offset(point(px(0.), target.max(end).min(px(0.))));
+}
+
 fn is_storyline(tab: &ChannelTabRecord) -> bool {
     tab.definition_id
         .eq_ignore_ascii_case(state::storyline::STORYLINE_APP_ID)
@@ -6052,6 +6341,8 @@ impl Render for ShareLinkDialog {
             }
             ShareStep::Created(url) => {
                 let copied = url.clone();
+                let copy = CopyButton::new(COPY_SHARE_LINK, url.clone());
+                let news = copy.news();
                 Some(
                     v_flex()
                         .gap_1()
@@ -6073,17 +6364,19 @@ impl Render for ShareLinkDialog {
                                         .truncate(),
                                 )
                                 .child(
-                                    Button::new("share-copy-created-link")
+                                    Button::new(COPY_SHARE_LINK)
                                         .ghost()
-                                        .label(tr("common.copy_link"))
+                                        .label(copy.label(tr("common.copy_link")))
+                                        .accessibility_label(tr("common.copy_link"))
                                         .on_click(cx.listener(move |dialog, _, window, cx| {
                                             if dialog.current(cx) && dialog.owns_dialog(window, cx)
                                                 && matches!(&dialog.step, ShareStep::Created(url) if url == &copied)
                                             {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                                                copy.copy(cx);
                                             }
                                         })),
-                                ),
+                                )
+                                .children(news),
                         )
                         .into_any_element(),
                 )
@@ -8155,6 +8448,9 @@ mod tests {
                         importance: Default::default(), shared_in_main: false,
                     }]).unwrap();
                     view.refresh_shared_items(cx);
+                    let cache = &view.shared.message_cache;
+                    assert_eq!(cache.rereading, cache.pending.is_some());
+                    assert!(!cache.loading_more(), "the same window is only read again");
                 });
             });
             visual.run_until_parked();
@@ -8225,8 +8521,13 @@ mod tests {
         cache.failed = false;
         cache.pending = Some(Arc::new(()));
         assert!(!cache.expandable());
-        cache.invalidate_pending();
-        assert!(cache.expandable());
+        assert!(cache.loading_more());
+        cache.rereading = true;
+        assert!(!cache.expandable() && !cache.loading_more() && cache.can_grow());
+        assert!(!cache.dirty);
+        cache.drop_reread();
+        assert!(cache.expandable() && !cache.rereading);
+        assert!(cache.dirty, "the dropped read is made up for later");
         cache.limit = super::MAX_SHARED_CACHE_LIMIT;
         assert!(!cache.expandable());
     }

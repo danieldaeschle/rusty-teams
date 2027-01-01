@@ -4,6 +4,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use agent_source::AppSource;
+use agent_source::image_scale::downscale;
 use app_base::ui_locale::tr_with;
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::*;
@@ -16,8 +18,6 @@ use teams_core::CoreEvent;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::body::body_blocks;
-use super::image_scale::downscale;
-use super::source::AppSource;
 use super::{AgentApi, ProposalEntry, ProposalPicture, ProposalStatus, Thumbnail};
 use crate::backend::Engine;
 use crate::rows::{has_own_reaction, is_own_reaction, reaction_glyph};

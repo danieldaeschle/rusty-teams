@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use chatsvc::{
-    ChannelEdit, ChannelPrivacy, CreateTeamOutcome, DeletedChannel, ExistingChannel,
-    JoinCodeRequest, JoinableTeam, LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, TeamChange,
-    TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy, TeamSettingChange,
+    ChannelArchiving, ChannelEdit, ChannelEmailAnswer, ChannelEmailSenders, ChannelPrivacy,
+    ChannelShare, CreateTeamOutcome, DeletedChannel, ExistingChannel, JoinCodeRequest,
+    JoinableTeam, LeaveTeamOutcome, Mailbox, NewChannel, NewTeam, ShareRefusal, SharedChannel,
+    TeamChange, TeamCreation, TeamMemberChange, TeamMemberOutcome, TeamPrivacy, TeamSettingChange,
     TeamSettings,
 };
 use chrono::{Duration, Utc};
@@ -18,6 +19,15 @@ use crate::remote::Remote;
 pub const MAX_CHANNEL_NAME_LENGTH: usize = 50;
 pub const MAX_CHANNEL_DESCRIPTION_LENGTH: usize = 1024;
 pub const MAX_TEAM_NAME_LENGTH: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelModerator {
+    pub user_id: String,
+    pub name: String,
+    pub owner: bool,
+    pub moderator: bool,
+    pub guest: bool,
+}
 const META_DELETED_CHANNELS: &str = "deleted_channels";
 const SET_PRIVACY_GRACE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 const DELETED_CHANNEL_GRACE_MINUTES: i64 = 60;
@@ -95,6 +105,111 @@ impl<R: Remote> SyncEngine<R> {
         self.remote
             .channel_description(host.as_deref().unwrap_or(&channel.team_id), channel_id)
             .await
+    }
+
+    pub async fn channel_settings(
+        &self,
+        channel_id: &str,
+    ) -> Result<chatsvc::ChannelSettingsSnapshot> {
+        self.remote.channel_settings(channel_id).await
+    }
+
+    pub async fn update_channel_settings(
+        &self,
+        channel_id: &str,
+        settings: &chatsvc::ChannelModerationSettings,
+    ) -> Result<()> {
+        self.remote
+            .update_channel_settings(channel_id, settings)
+            .await?;
+        let _ = self.refresh_team_layout(self.folder_source()?, true).await;
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
+    pub async fn channel_moderators(&self, channel_id: &str) -> Result<Vec<ChannelModerator>> {
+        let address = self.existing_channel(channel_id)?;
+        let channel = self
+            .store
+            .channel(channel_id)?
+            .ok_or_else(|| Error::UnknownConversation(channel_id.to_owned()))?;
+        let standard = channel
+            .membership_type
+            .as_deref()
+            .is_none_or(|kind| kind.eq_ignore_ascii_case("standard"));
+        let moderator_ids = self.remote.channel_moderator_ids(channel_id).await?;
+        let roster_target = if standard {
+            address.team_thread_id.as_str()
+        } else {
+            channel_id
+        };
+        let members = self.remote.channel_roster(roster_target).await?;
+        let mut out: Vec<ChannelModerator> = members
+            .into_iter()
+            .filter_map(|member| {
+                let owner = member.is_owner();
+                let guest = member.is_guest();
+                let name = member.name().to_owned();
+                let user_id = member.user_id?;
+                let moderator = moderator_ids.contains(&user_id);
+                Some(ChannelModerator {
+                    user_id,
+                    name,
+                    owner,
+                    moderator,
+                    guest,
+                })
+            })
+            .collect();
+        out.sort_by_cached_key(|person| store::name_sort_key(&person.name));
+        Ok(out)
+    }
+
+    pub async fn update_channel_moderators(
+        &self,
+        channel_id: &str,
+        updates: &[chatsvc::ModeratorUpdate],
+    ) -> Result<()> {
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let channel = self
+            .store
+            .channel(channel_id)?
+            .ok_or_else(|| Error::UnknownConversation(channel_id.to_owned()))?;
+        let standard = channel
+            .membership_type
+            .as_deref()
+            .is_none_or(|kind| kind.eq_ignore_ascii_case("standard"));
+        if standard {
+            self.remote
+                .set_standard_channel_moderators(channel_id, updates)
+                .await?;
+        } else {
+            self.folder_source()?
+                .set_channel_moderators(channel_id, updates)
+                .await?;
+        }
+        let _ = self.refresh_team_layout(self.folder_source()?, true).await;
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
+    pub async fn update_general_channel_posting(
+        &self,
+        channel_id: &str,
+        posting: chatsvc::GeneralChannelPosting,
+    ) -> Result<()> {
+        let address = self.existing_channel(channel_id)?;
+        self.folder_source()?
+            .change_team_setting(
+                &address.team_thread_id,
+                TeamSettingChange::GeneralChannelPosting(posting),
+            )
+            .await?;
+        let _ = self.refresh_team_layout(self.folder_source()?, true).await;
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
     }
 
     /// Repair missing directory or layout data before opening the editor.
@@ -434,6 +549,80 @@ impl<R: Remote> SyncEngine<R> {
         }
         let _ = self.events.send(CoreEvent::SidebarChanged);
         Ok(())
+    }
+
+    /// Teams works on it after its answer and lists the old state meanwhile, so the store is
+    /// changed here.
+    pub async fn archive_channel(&self, channel_id: &str, change: ChannelArchiving) -> Result<()> {
+        let address = self.existing_channel(channel_id)?;
+        let _write = self.layout_writes.begin();
+        self.folder_source()?
+            .archive_channel(&address.group_id, channel_id, change)
+            .await?;
+        self.store
+            .set_channel_archived(channel_id, change != ChannelArchiving::Restore)?;
+        let _ = self.events.send(CoreEvent::SidebarChanged);
+        Ok(())
+    }
+
+    /// Returns the people it did not work for.
+    pub async fn share_channel(
+        &self,
+        channel_id: &str,
+        with: &ChannelShare,
+    ) -> Result<Vec<ShareRefusal>> {
+        let address = self.existing_channel(channel_id)?;
+        let host = self.store.channel_host(channel_id)?;
+        let substrate_group_id = (address.substrate_group_id.as_deref())
+            .ok_or(Error::Unsupported("only a shared channel can be shared"))?;
+        let tenant_id = self.my_tenant_id().await?;
+        let channel = SharedChannel {
+            team_group_id: host.as_deref().unwrap_or(&address.group_id),
+            substrate_group_id,
+            tenant_id: &tenant_id,
+        };
+        let source = self.folder_source()?;
+        let refused = source.share_channel(channel, with).await?;
+        if matches!(with, ChannelShare::Team { .. }) {
+            self.refresh_teams(true).await;
+            if let Err(error) = self.refresh_team_layout(source, true).await {
+                self.report(format!("cannot refresh the team layout: {error}"));
+            }
+            let _ = self.events.send(CoreEvent::SidebarChanged);
+        }
+        Ok(refused)
+    }
+
+    /// The thread ids of the teams that see the channel.
+    pub async fn teams_sharing_channel(&self, channel_id: &str) -> Result<Vec<String>> {
+        self.folder_source()?
+            .teams_sharing_channel(channel_id)
+            .await
+    }
+
+    pub async fn channel_email(
+        &self,
+        channel_id: &str,
+        may_create: bool,
+    ) -> Result<ChannelEmailAnswer> {
+        self.folder_source()?
+            .channel_email(channel_id, may_create)
+            .await
+    }
+
+    pub async fn set_channel_email_senders(
+        &self,
+        channel_id: &str,
+        senders: ChannelEmailSenders,
+        domains: &[String],
+    ) -> Result<()> {
+        self.folder_source()?
+            .set_channel_email_senders(channel_id, senders, domains)
+            .await
+    }
+
+    pub async fn remove_channel_email(&self, channel_id: &str) -> Result<()> {
+        self.folder_source()?.remove_channel_email(channel_id).await
     }
 
     pub async fn team_settings(&self, team_id: &str) -> Result<TeamSettings> {

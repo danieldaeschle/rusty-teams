@@ -9,6 +9,8 @@ const SETTINGS_KEY: &str = "mcp.settings";
 /// Before 0.6.2 the policy shared this key with the agent settings, so each save erased the other.
 const LEGACY_SETTINGS_KEY: &str = "agents.settings";
 const TOKEN_KEY: &str = "agents.token";
+const SERVER_NAME_KEY: &str = "mcp.server_name";
+const REPLACED_TOKENS_KEY: &str = "mcp.replaced_tokens";
 const TOKEN_BYTES: usize = 32;
 const ALL_KEYWORD: &str = "all";
 const SELECTED_PREFIX: &str = "selected:";
@@ -61,6 +63,30 @@ pub fn load_or_create_token(store: &Store) -> store::Result<String> {
         Some(token) if !token.is_empty() => Ok(token),
         _ => regenerate_token(store),
     }
+}
+
+/// The name this account's server has in the configs of agents. It stays when the account becomes
+/// the first one, so that it never takes over the entry of an account that signed out.
+pub fn server_name(store: &Store) -> Option<String> {
+    (store.meta(SERVER_NAME_KEY).ok().flatten()).filter(|name| !name.is_empty())
+}
+
+pub fn save_server_name(store: &Store, name: &str) -> store::Result<()> {
+    store.set_meta(SERVER_NAME_KEY, name)
+}
+
+/// Keys that are no longer valid but that configs of agents may still hold.
+pub fn replaced_tokens(store: &Store) -> Vec<String> {
+    let saved = store.meta(REPLACED_TOKENS_KEY).ok().flatten();
+    saved
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+pub fn save_replaced_tokens(store: &Store, tokens: &[String]) -> store::Result<()> {
+    store.set_meta(REPLACED_TOKENS_KEY, &tokens.join(" "))
 }
 
 pub(crate) fn random_token() -> String {

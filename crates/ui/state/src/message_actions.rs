@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
+use chatsvc::message_report::{ReportReason, ReportedMessage};
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::*;
 use store::MessageRecord;
-use teams_core::{PinnedMessage, SavedMessage};
+use teams_core::{PinnedMessage, PolicyRule, SavedMessage};
 
 use crate::app_state::{AppEvent, AppState, Selection, selection_for};
 use crate::channel_menu::{post_pin_failure, post_pin_notice};
@@ -11,7 +12,7 @@ use crate::format;
 use crate::forward_selection::{FORWARD_IMAGE_LIMIT, FORWARD_SELECTION_LIMIT, image_limit_reason};
 use crate::image_view_gallery::{MediaViewerRequest, VideoClipRequest, ViewerRequest};
 use crate::notice::short_error;
-use crate::rows::{ReadBy, message_text, read_by, reply_excerpt};
+use crate::rows::{MessageRow, ReadBy, message_text, read_by, reply_excerpt};
 use crate::runtime;
 
 #[derive(Default)]
@@ -51,6 +52,23 @@ impl SavedSet {
     }
 }
 
+impl AppState {
+    /// What the user can report this message for. Without a reason there is no "Report".
+    pub fn report_reasons(&self, message: &MessageRow, in_chat: bool) -> Vec<ReportReason> {
+        // A message still sending has no server id yet.
+        let sent = self.mode.demo || message.key.parse::<u64>().is_ok();
+        if !sent || message.deleted {
+            return Vec::new();
+        }
+        self.reports.reasons(ReportedMessage {
+            own: message.own,
+            in_chat,
+            link_warning: (message.policy_mark)
+                .is_some_and(|mark| mark.rule == PolicyRule::HarmfulLink),
+        })
+    }
+}
+
 fn saved_key(item: &SavedMessage) -> (String, String) {
     (item.conversation_id.clone(), item.message_id.clone())
 }
@@ -68,6 +86,7 @@ pub struct ForwardItem {
     pub author: String,
     pub time: String,
     pub text: String,
+    pub has_files: bool,
 }
 
 /// The recording of a meeting, sent as a link.
@@ -459,6 +478,7 @@ impl AppState {
                         .unwrap_or_else(|| app_base::ui_locale::tr("state.message.unknown_author")),
                     time: forward_time(record.created_at, now),
                     text: message_text(record),
+                    has_files: has_files(record),
                 })
                 .collect(),
         }));
@@ -553,6 +573,13 @@ impl AppState {
 }
 
 /// Teams refuses to forward more than [`FORWARD_IMAGE_LIMIT`] pictures at once.
+/// Whether a file of OneDrive or SharePoint goes along with the message.
+pub fn has_files(record: &MessageRecord) -> bool {
+    teams_core::attachments(record)
+        .iter()
+        .any(|attachment| attachment.is_file())
+}
+
 fn image_count(record: &MessageRecord) -> usize {
     teams_core::images(record).len()
 }

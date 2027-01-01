@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
+use app_ui_kit::key_stops::with_key_stops;
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
@@ -69,6 +70,7 @@ pub struct MessagePicture {
     pub badge: Option<Div>,
     pub open: Rc<dyn Fn(&mut App)>,
     pub share: Option<ImageShare>,
+    pub is_key_stop: bool,
 }
 
 impl RenderOnce for MessagePicture {
@@ -95,18 +97,19 @@ impl RenderOnce for MessagePicture {
         };
         let group = SharedString::from("message-picture");
         let open = self.open;
-        let frame = self
-            .frame
-            .group(group.clone())
-            .cursor_pointer()
-            .role(Role::Button)
-            .child(picture)
-            .children(self.badge)
-            .when(animated, |frame| frame.child(gif_button(playing, group)))
-            .on_press(move |_, _, cx| match &playback {
-                Some(playback) => playback.update(cx, |playback, cx| playback.toggle(cx)),
-                None => open(cx),
-            });
+        let frame = with_key_stops(self.is_key_stop, || {
+            self.frame
+                .group(group.clone())
+                .cursor_pointer()
+                .role(Role::Button)
+                .child(picture)
+                .children(self.badge)
+                .when(animated, |frame| frame.child(gif_button(playing, group)))
+                .on_press(move |_, _, cx| match &playback {
+                    Some(playback) => playback.update(cx, |playback, cx| playback.toggle(cx)),
+                    None => open(cx),
+                })
+        });
         with_image_menu(frame, self.path, self.share)
     }
 }

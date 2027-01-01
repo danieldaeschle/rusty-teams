@@ -12,6 +12,9 @@ const HAND_SHOWN: Duration = Duration::from_secs(12);
 const SPOTLIGHT_SHOWN: Duration = HAND_SHOWN;
 const ROLE_SHOWN: Duration = HAND_SHOWN;
 const LOBBY_MUTE_SHOWN: Duration = HAND_SHOWN;
+const RENAME_SHOWN: Duration = HAND_SHOWN;
+/// Teams waits this long before it says that somebody has another name.
+const RENAMED_DELAY: Duration = Duration::from_secs(5);
 
 /// Says once that the planned end is five minutes away. Whoever joins later than that is not told.
 #[derive(Debug, Clone, Default)]
@@ -139,6 +142,49 @@ impl RoleAlert {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenameNews {
+    /// People can change their name in this meeting.
+    Allowed,
+    /// Somebody did.
+    Used,
+}
+
+/// Says once per meeting that names can be changed, and once that somebody changed theirs.
+#[derive(Debug, Clone, Default)]
+pub struct RenameAlert {
+    first_seen: Option<Instant>,
+    told_use: bool,
+    shown: Option<(RenameNews, Instant)>,
+}
+
+impl RenameAlert {
+    pub fn step(&mut self, allowed: bool, used: bool, now: Instant) {
+        if (self.shown).is_some_and(|(_, shown)| now >= shown + RENAME_SHOWN) {
+            self.shown = None;
+        }
+        if !allowed {
+            return;
+        }
+        let first_seen = *self.first_seen.get_or_insert_with(|| {
+            self.shown = Some((RenameNews::Allowed, now));
+            now
+        });
+        if used && !self.told_use && now >= first_seen + RENAMED_DELAY {
+            self.told_use = true;
+            self.shown = Some((RenameNews::Used, now));
+        }
+    }
+
+    pub fn shown(&self) -> Option<RenameNews> {
+        self.shown.map(|(news, _)| news)
+    }
+
+    pub fn close(&mut self) {
+        self.shown = None;
+    }
+}
+
 /// The lobby notice, turned off for the rest of the meeting. Says so for a while, with Undo.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LobbyMute {
@@ -170,6 +216,30 @@ impl LobbyMute {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changed_names_are_told_once_and_not_right_away() {
+        let mut alert = RenameAlert::default();
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        alert.step(false, true, at(0));
+        assert_eq!(alert.shown(), None);
+        alert.step(true, true, at(1));
+        alert.step(true, true, at(5));
+        assert_eq!(alert.shown(), Some(RenameNews::Allowed));
+        alert.step(true, true, at(6));
+        assert_eq!(alert.shown(), Some(RenameNews::Used));
+        alert.close();
+        alert.step(true, true, at(7));
+        assert_eq!(alert.shown(), None);
+
+        let mut alert = RenameAlert::default();
+        alert.step(true, false, at(0));
+        alert.step(true, false, at(12));
+        assert_eq!(alert.shown(), None);
+        alert.step(true, true, at(40));
+        assert_eq!(alert.shown(), Some(RenameNews::Used));
+    }
 
     #[test]
     fn a_new_role_is_told_but_not_the_first_one() {

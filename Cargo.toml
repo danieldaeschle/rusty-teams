@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/agent-source",
     "crates/agents",
     "crates/app",
     "crates/browser",
@@ -62,6 +63,7 @@ app-state = { path = "crates/ui/state" }
 app-ui-kit = { path = "crates/ui/ui-kit" }
 app-viewers = { path = "crates/ui/viewers" }
 app-widgets = { path = "crates/ui/widgets" }
+agent-source = { path = "crates/agent-source" }
 agents = { path = "crates/agents" }
 session = { path = "crates/session" }
 graph = { path = "crates/graph" }

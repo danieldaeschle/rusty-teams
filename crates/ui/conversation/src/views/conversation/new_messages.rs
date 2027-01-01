@@ -209,17 +209,30 @@ mod tests {
     fn a_failed_change_is_said_in_its_own_chat_alone(cx: &mut TestAppContext) {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let (app, _, view) = open_chat(store, cx);
+        let scheduled = |id: &str, chat: &str| teams_core::ScheduledDraft {
+            id: id.into(),
+            client_message_id: id.into(),
+            inner_thread_id: chat.into(),
+            send_at: Utc::now() + Duration::from_secs(3600),
+            html: "<p>Hello</p>".into(),
+            properties: serde_json::json!({}),
+            delivery_state: None,
+        };
+        // An older failure that still shows here.
+        let mut edit = Outgoing::from_markdown("new text");
+        edit.edit = Some(crate::views::composer::EditPreview {
+            message_id: "older".into(),
+            excerpt: String::new(),
+            scheduled: Some(Utc::now()),
+            post: false,
+            kept: Default::default(),
+        });
+        app.update(cx, |state, _| {
+            state.failed_edits.keep(CHAT, None, edit, false)
+        });
         for (chat, said) in [(CHAT, 1), ("19:other", 0)] {
-            let draft = teams_core::ScheduledDraft {
-                id: "later".into(),
-                client_message_id: "later".into(),
-                inner_thread_id: chat.into(),
-                send_at: Utc::now() + Duration::from_secs(3600),
-                html: "<p>Hello</p>".into(),
-                properties: serde_json::json!({}),
-                delivery_state: None,
-            };
-            app.update(cx, |state, _| state.scheduled = vec![draft]);
+            let drafts = vec![scheduled("older", CHAT), scheduled("later", chat)];
+            app.update(cx, |state, _| state.scheduled = drafts);
             view.update(cx, |view, cx| {
                 view.fail_scheduled_change("later".into(), ScheduledAction::Delete, cx)
             });
@@ -281,7 +294,7 @@ mod tests {
             view.update(cx, |view, cx| {
                 view.enter_draft(window, cx);
                 view.say("said in the last chat".into(), cx);
-                view.show_failed_first_message("19:new".into(), cx);
+                view.show_failed_first_message("19:new".into(), window, cx);
             });
         })
         .unwrap();

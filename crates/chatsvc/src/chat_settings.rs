@@ -16,6 +16,9 @@ const SIGN_INTERPRETERS_FIELD: &str = "selectedDHHInterpreters";
 const PROFANITY_FILTER_FIELD: &str = "profanityFilterEnabled";
 const MESSAGE_DENSITY_KEY: &str = "messageDensity";
 const COMPOSE_SETTINGS_KEY: &str = "composeUserSettings";
+const SEND_SUGGESTIONS_KEY: &str = "suggestedScheduleMessageDeliverySettings";
+const SUGGESTED_REPLIES_KEY: &str = "suggestedRepliesSettings";
+const SUGGESTIONS_FIELD: &str = "suggestionsEnabled";
 const PERSONAL_SETTINGS_KEY: &str = "userPersonalSettings";
 const ENTER_KEY_FIELD: &str = "enterKeyBehavior";
 const MESSAGING_SETTINGS: &str = "messagingSettings";
@@ -65,7 +68,9 @@ const EVENT_FORWARD_FIELDS: [&str; 4] = [
     "privateMeetingForwardedNotificationWithTwoAttendee",
     "privateMeetingForwardedNotificationWithAttendeeAndTotal",
 ];
-const ACCOUNT_KEYS: [&str; 8] = [
+const ACCOUNT_KEYS: [&str; 10] = [
+    SUGGESTED_REPLIES_KEY,
+    SEND_SUGGESTIONS_KEY,
     PLACES_KEY,
     CALL_ACCESSIBILITY_KEY,
     READ_RECEIPTS_KEY,
@@ -342,6 +347,10 @@ pub struct ChatAccountSettings {
     pub enter_key: EnterKeyBehavior,
     pub up_arrow: UpArrowBehavior,
     pub calls_with_video: bool,
+    /// Offers to send a message when the working hours of the other person start.
+    pub send_suggestions: bool,
+    /// Answers above the box for the latest message.
+    pub suggested_replies: bool,
     pub notifications: NotificationAccountSettings,
 }
 
@@ -355,6 +364,8 @@ impl Default for ChatAccountSettings {
             enter_key: EnterKeyBehavior::default(),
             up_arrow: UpArrowBehavior::default(),
             calls_with_video: false,
+            send_suggestions: true,
+            suggested_replies: true,
             notifications: NotificationAccountSettings::default(),
         }
     }
@@ -377,6 +388,7 @@ pub enum ChatSettingChange {
         chosen: bool,
     },
     ReadReceipts(bool),
+    SuggestedReplies(bool),
     InAttendanceReports(bool),
     UpdateLocation(bool),
     MessageDensity(MessageDensity),
@@ -485,6 +497,16 @@ impl ChatSettingsDocument {
                 .unwrap_or(defaults.up_arrow),
             calls_with_video: text_at(&personal, &[CHAT_SETTINGS, HEADER_CALL_FIELD])
                 == Some(VIDEO_CALL),
+            send_suggestions: self
+                .json_property(SEND_SUGGESTIONS_KEY)
+                .get(SUGGESTIONS_FIELD)
+                .and_then(flag)
+                .unwrap_or(defaults.send_suggestions),
+            suggested_replies: self
+                .json_property(SUGGESTED_REPLIES_KEY)
+                .get(SUGGESTIONS_FIELD)
+                .and_then(flag)
+                .unwrap_or(defaults.suggested_replies),
             notifications: NotificationAccountSettings {
                 event_invites: self
                     .event_alert(EVENT_INVITE_FIELDS[0], defaults.notifications.event_invites),
@@ -552,6 +574,10 @@ impl ChatSettingsDocument {
             ChatSettingChange::ReadReceipts(enabled) => {
                 (READ_RECEIPTS_KEY, Value::String(enabled.to_string()))
             }
+            ChatSettingChange::SuggestedReplies(shown) => (
+                SUGGESTED_REPLIES_KEY,
+                Value::String(json!({ SUGGESTIONS_FIELD: shown }).to_string()),
+            ),
             ChatSettingChange::InAttendanceReports(identified) => {
                 (MEETING_REPORT_KEY, Value::String(identified.to_string()))
             }
@@ -808,6 +834,7 @@ fn apply_personal(personal: &mut Map<String, Value>, change: ChatSettingChange) 
         | ChatSettingChange::SignLanguageMode(_)
         | ChatSettingChange::SignInterpreter { .. }
         | ChatSettingChange::ReadReceipts(_)
+        | ChatSettingChange::SuggestedReplies(_)
         | ChatSettingChange::InAttendanceReports(_)
         | ChatSettingChange::UpdateLocation(_)
         | ChatSettingChange::MessageDensity(_)
@@ -1022,6 +1049,14 @@ mod tests {
         assert!(filters("{}"));
         assert!(filters("{\"profanityFilterEnabled\":true}"));
         assert!(!filters("{\"profanityFilterEnabled\":false}"));
+    }
+
+    #[test]
+    fn send_suggestions_are_on_until_switched_off() {
+        let settings = |properties: Value| ChatSettingsDocument::from_properties(&properties);
+        assert!(settings(json!({})).settings().send_suggestions);
+        let off = json!({ SEND_SUGGESTIONS_KEY: "{\"suggestionsEnabled\":false}" });
+        assert!(!settings(off).settings().send_suggestions);
     }
 
     #[test]

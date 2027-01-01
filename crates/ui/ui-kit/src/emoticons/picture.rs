@@ -1,10 +1,12 @@
 use gpui_kit::*;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use super::{StripLoader, StripSource, emoji_presentation, resolve, still_image_url};
+use super::strip::download;
+use super::{StripSource, emoji_presentation, resolve, split_strip, still_image_url};
 use crate::emoji::fluent;
 use crate::image_memory;
 use crate::render::{paint_inline_frames, round_length};
@@ -115,12 +117,17 @@ impl HoverPlay {
 enum HoverStrip {}
 impl Asset for HoverStrip {
     type Source = StripSource;
-    type Output = <StripLoader as Asset>::Output;
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
     fn load(
         source: StripSource,
         cx: &mut App,
     ) -> impl Future<Output = Self::Output> + Send + 'static {
-        StripLoader::load(source, cx)
+        let client = cx.http_client();
+        async move {
+            let png = download(&source, client).await?;
+            let frames = split_strip(&png, source.frame_duration)?;
+            Ok(Arc::new(RenderImage::new(frames)))
+        }
     }
 }
 
@@ -172,17 +179,13 @@ fn paint(glyph: &str, bounds: Bounds<Pixels>, play: bool, window: &mut Window, c
                 if let Some(old) = cx.default_global::<PickerCache>().touch(&source) {
                     let retired = window.get_asset::<HoverStrip>(&old, cx);
                     cx.remove_asset::<HoverStrip>(&old);
-                    if let Some(Ok(strip)) = retired {
+                    if let Some(Ok(animation)) = retired {
                         // Invalidate cached scenes before freeing their atlas frames.
-                        // Only animated frames are painted by the picker.
                         cx.refresh_windows();
-                        cx.defer(move |cx| cx.drop_image(strip.animated.clone(), None));
+                        cx.defer(move |cx| cx.drop_image(animation, None));
                     }
                 }
-                Artwork::from_asset(
-                    load::<HoverStrip, _, _>(&source, window, cx)
-                        .map(|result| result.map(|strip| strip.animated.clone())),
-                )
+                Artwork::from_asset(load::<HoverStrip, _, _>(&source, window, cx))
             })
     } else {
         Artwork::Unavailable

@@ -67,7 +67,7 @@ pub(crate) fn failure_kind(error: &teams_core::Error) -> String {
 fn session_failure_kind(error: &session::Error) -> String {
     use session::Error;
     match error {
-        Error::NoBrowser { .. } => "no browser".to_owned(),
+        Error::NoBrowser { .. } | Error::BrowserStuck => "no browser".to_owned(),
         Error::NoAppTab => "no Teams tab".to_owned(),
         Error::LoginRequired(_) => "login required".to_owned(),
         Error::NoFreshToken { .. } => "no token".to_owned(),

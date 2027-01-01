@@ -55,7 +55,7 @@ impl AppShell {
             .on_action(cx.listener(|this, tab: &OpenHeaderTab, window, cx| {
                 this.close_lightbox(window, cx);
                 this.conversation.update(cx, |conversation, cx| {
-                    conversation.open_header_tab(tab.0, cx)
+                    conversation.open_header_tab(tab.0, window, cx)
                 });
             }))
             .on_action(cx.listener(|this, _: &FilterChannels, _, cx| {
@@ -112,6 +112,10 @@ impl AppShell {
                     return;
                 }
                 this.close_lightbox(window, cx);
+                if this.quick_view_shown(cx) {
+                    (this.quick_pane).update(cx, |pane, cx| pane.focus_list(window, cx));
+                    return;
+                }
                 this.conversation.update(cx, |conversation, cx| {
                     conversation.focus_messages(window, cx)
                 });

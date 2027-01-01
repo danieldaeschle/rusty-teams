@@ -53,12 +53,16 @@ Upstream: crates.io `gpui-base 0.7.1` (git `87d10ae5`, `crates/base`). Wired in 
 | `src/text_selection.rs` | `ClickedUnit`, `unit_at()`, `hold_clicked_unit()`: a drag that starts with a double or triple click extends the selection by whole words or lines, in both directions, and keeps the clicked one | the selection stayed on the double-clicked word |
 | `src/text_selection.rs` | the drag auto-scroll takes its edges from `Window::scroll_viewport` (patched `gpui-pre`) instead of the content mask | The mask is the nearest box that clips, not the nearest one that scrolls. In an adaptive card that is often the line of text itself, so selecting text anywhere in it scrolled the chat (#1874) |
 | `src/input/base/element.rs` | `wrap_placeholder()`: the placeholder of a multi-line input with soft wrap breaks at spaces like its text, when the field has room for two rows or more | long hints were cut off in the middle of a word (#2123) |
+| `src/checkbox.rs` | a checkbox that is off says so (`aria_disabled`) | a screen reader read it like one that can be changed |
 | `src/time_field.rs` | `accessibility_label()`; a field that is off says so (`aria_disabled`) | a screen reader said only the time, not what it is for |
 | `src/date_picker.rs`, `src/select.rs` | a request to expand or collapse opens and closes the popup, for the date picker, which takes the focus, a click of assistive technology too; a date picker that is off says so | a screen reader could not open a date picker, and on Windows no select either: it asks for `Expand` there, never for a click |
 | `src/calendar.rs` | the days, months, years and arrows are `Role::Button`, and the chosen one is pressed | without a role a screen reader saw nothing in an opened calendar |
 | `src/text_selection.rs` | the wrapper of `text_selection_scope` passes on the role, name and state of its element | the profile card is such an element, and a screen reader did not notice that it opened |
 | `src/focus_trap.rs`, `src/dialog.rs`, `src/alert_dialog.rs`, `src/lib.rs` | the wrapper of `focus_trap` passes on the role, name and state of its element; a dialog takes an `accessibility_label` and an `accessibility_description`; the text of a `DialogTitle` or `DialogDescription` that is only text (`plain_text`) is a heading or a label, one of each per dialog | the wrapper hid from a screen reader that a dialog had opened, and nothing told it what the dialog asked |
+| `src/dialog.rs`, `src/button.rs` | a button with an `on_click` has the key context `Button`, and in a dialog Enter presses it instead of confirming the dialog | Enter on a button reached with Tab did nothing, and on "Cancel" of a form it sent the form (#1909) |
+| `src/select.rs` | Enter on a select or a combobox ends there | in a dialog it opened the list and sent the form at once (#1909) |
 | `src/popup.rs`, `src/slider.rs`, `src/toolbar.rs`, `src/time_field.rs`, `src/text/inline.rs`, `src/input/base/movement.rs`, `src/input/base/element.rs` | follow `gpui::mirrored()`: an empty text starts at the right, popups open at the other corner, sliders grow from the right, the time stays left to right | the interface is mirrored for Arabic (#2075) |
+| `src/popover.rs` | `PopoverState::previous_focus()` | the menu in a popover has to know who gets the focus back (#1909) |
 
 ## Limits
 

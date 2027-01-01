@@ -63,6 +63,8 @@ pub struct HostConfig {
     pub log: Arc<dyn Fn(&str) + Send + Sync>,
     /// Work or personal surface(s) this host opens and parks (ADR 0031).
     pub apps: &'static [App],
+    /// Set for a personal account: the app moves the page to its park page itself, by this clock.
+    pub park_clock: Option<Arc<session::ParkClock>>,
     /// Runs the tasks that pass page commands to the webview thread.
     pub runtime: tokio::runtime::Handle,
 }
@@ -112,6 +114,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
     let failure_state = state_sender.clone();
     let os_sso = config.os_sso;
     let expected_user = config.expected_user.clone();
+    let park_clock = config.park_clock.clone();
     let runtime = config.runtime.clone();
     let spawned = std::thread::Builder::new()
         .name("webview2".into())
@@ -134,6 +137,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
         state,
         os_sso,
         expected_user,
+        park_clock,
         runtime,
     ))
 }
@@ -373,6 +377,7 @@ fn watch_loads(webview: &ICoreWebView2, app: App) -> windows::core::Result<()> {
                 release_memory(&sender);
             }
         } else if app.is_park_url(&url) {
+            set_memory_level(&sender, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
             release_memory(&sender);
         }
         Ok(())
@@ -773,7 +778,8 @@ fn show_login(shared: &Rc<Shared>, force: bool) {
         wake_views(shared, Some(app));
     } else {
         let url = current_url(shared, app);
-        if app.is_park_url(&url)
+        // A personal account passes a page of no site on its way to the light page.
+        if (app.is_park_url(&url) || url.starts_with("data:"))
             && let Some(webview) = webview_of(shared, app)
             && unsafe { webview.Navigate(&HSTRING::from(app.start_url_like(&url))) }.is_ok()
         {
@@ -993,7 +999,9 @@ fn current_activity(shared: &Shared) -> Activity {
                         .map_or_else(|| is_login_url(url), |gate| gate.is_sign_in_page(url))
                 })
         },
-        held: apps.iter().any(|&app| shared.park_gate.borrow().held(app)),
+        // The sockets of a personal account live in its page.
+        held: shared.config.park_clock.is_some()
+            || apps.iter().any(|&app| shared.park_gate.borrow().held(app)),
         in_flight: apps
             .iter()
             .any(|&app| shared.park_gate.borrow().in_flight(app) > 0),
@@ -1233,7 +1241,9 @@ extern "system" fn window_procedure(
             unsafe {
                 let _ = KillTimer(Some(window), PARK_TIMER);
             }
-            if let Some(app) = app_of(&shared, window) {
+            if shared.config.park_clock.is_none()
+                && let Some(app) = app_of(&shared, window)
+            {
                 // A visible window is the re-sign-in page on the Teams URL. Parking would
                 // replace it with robots.txt; wait until the session is back or the user
                 // closes the window.

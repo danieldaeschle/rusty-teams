@@ -1,12 +1,16 @@
+use std::sync::Arc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
+use store::Store;
 use teams_core::{ChatNotificationMode, DesktopNotifications, chat_link, is_notes_chat};
 
 use super::app_hooks::pop_out_conversation;
+use super::chat_apps_dialog::open_chat_apps;
 use super::proposal_parts::duration_label;
 use super::widgets::menu_icon;
 use super::workflows_dialog::open_workflows;
@@ -170,7 +174,8 @@ pub fn chat_menu(
     popup = chat_notifications_submenu(popup, window, cx, context, target);
     // Agents work with the home org only.
     if context.state.read(cx).orgs.active_guest().is_none() {
-        popup = agent_writing_submenu(popup, window, cx, &target.id);
+        let store = context.state.read(cx).store.clone();
+        popup = agent_writing_submenu(popup, window, cx, store, &target.id);
     }
     let partner = (!target.is_group)
         .then(|| context.state.read(cx).one_on_one_partner(&target.id))
@@ -218,6 +223,14 @@ pub fn chat_menu(
             PopupMenuItem::new(tr("workflows_dialog.title"))
                 .icon(menu_icon(IconName::Zap))
                 .on_click(move |_, window, cx| open_workflows(&state, &chat_id, window, cx)),
+        );
+    }
+    if context.state.read(cx).can_manage_apps(&target.id) {
+        let (state, chat_id) = (context.state.clone(), target.id.clone());
+        popup = popup.item(
+            PopupMenuItem::new(tr("chat_apps.title"))
+                .icon(menu_icon(IconName::LayoutGrid))
+                .on_click(move |_, window, cx| open_chat_apps(&state, &chat_id, window, cx)),
         );
     }
     popup = popup.separator().item(hide_item);
@@ -295,10 +308,11 @@ fn agent_writing_submenu(
     popup: PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
+    store: Arc<Store>,
     chat_id: &str,
 ) -> PopupMenu {
     let chat_id = chat_id.to_owned();
-    let running = agent_api::free_writing(&chat_id, cx);
+    let running = agent_api::free_writing(&store, &chat_id, cx);
     popup.submenu_with_icon(
         Some(menu_icon(IconName::Bot)),
         tr("chat_menu.let_agents_write"),
@@ -306,9 +320,9 @@ fn agent_writing_submenu(
         cx,
         move |submenu, _, _| {
             let grant = |until: fn() -> chrono::DateTime<chrono::Utc>| {
-                let chat_id = chat_id.clone();
+                let (store, chat_id) = (store.clone(), chat_id.clone());
                 move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    agent_api::let_agents_write(&chat_id, until(), cx)
+                    agent_api::let_agents_write(&store, &chat_id, until(), cx)
                 }
             };
             let submenu = AGENT_WRITING_CHOICES
@@ -330,13 +344,13 @@ fn agent_writing_submenu(
             };
             let until = running.until.with_timezone(&chrono::Local);
             let until = crate::format::clock_label(&until);
-            let chat_id = chat_id.clone();
+            let (store, chat_id) = (store.clone(), chat_id.clone());
             submenu.separator().item(
                 PopupMenuItem::new(tr_with(
                     "chat_menu.stop_agents_writing",
                     &[("time", &until)],
                 ))
-                .on_click(move |_, _, cx| agent_api::stop_free_writing(&chat_id, cx)),
+                .on_click(move |_, _, cx| agent_api::stop_free_writing(&store, &chat_id, cx)),
             )
         },
     )

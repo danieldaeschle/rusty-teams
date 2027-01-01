@@ -1,5 +1,4 @@
-use std::time::Instant;
-
+use app_ui_kit::copied::CopyButton;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_heading, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -11,30 +10,27 @@ use gpui_kit::*;
 use super::call_view::side_panel;
 use super::scroll_edge::with_top_edge;
 use crate::app_state::AppState;
-use crate::call::meeting_info::{JOIN_INFO_COPIED_DURATION, format_meeting_id};
+use crate::call::meeting_info::format_meeting_id;
 use crate::call::{ActiveCall, CallKind, MeetingInfo};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
 
+const COPY_JOIN_INFO: &str = "call-meeting-info-copy";
 const MEETING_INFO_SCROLL_DIVIDER: &str = "shell/islands/main/call-meeting-info/divider";
 
-pub fn meeting_info_panel(
-    app: &Entity<AppState>,
-    call: &ActiveCall,
-    now: Instant,
-) -> Option<AnyElement> {
+pub fn meeting_info_panel(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyElement> {
     if !call.meeting_info_open || call.model.kind != CallKind::Meeting {
         return None;
     }
     let info = &call.meeting_info;
-    let copied = call
-        .join_info_copied_at
-        .is_some_and(|at| now.saturating_duration_since(at) < JOIN_INFO_COPIED_DURATION);
     let copy_text = info.copy_text();
-    let copy_app = app.clone();
-    let copy_button = copy_text.map(|text| {
-        Button::new("call-meeting-info-copy")
+    let copy = copy_text.map(|text| CopyButton::new(COPY_JOIN_INFO, text));
+    let news = copy.as_ref().and_then(CopyButton::news);
+    let copy_button = copy.map(|copy| {
+        let copied = copy.is_copied();
+        Button::new(COPY_JOIN_INFO)
             .primary()
+            .accessibility_label(tr("calendar.view.copy_join_info"))
             .w_full()
             .icon(if copied {
                 IconName::Check
@@ -47,8 +43,7 @@ pub fn meeting_info_panel(
                 tr("calendar.view.copy_join_info")
             })
             .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                copy_app.update(cx, |state, cx| state.mark_call_join_info_copied(cx));
+                copy.copy(cx);
             })
     });
 
@@ -95,6 +90,7 @@ pub fn meeting_info_panel(
                 ),
         )
         .children(copy_button)
+        .children(news)
         .children(meeting_id)
         .children(dial_in)
         .when(no_join_details, |column| {
@@ -169,6 +165,8 @@ fn copyable_field(
     value: String,
     clipboard_value: String,
 ) -> Stateful<Div> {
+    let copy = CopyButton::new(id, clipboard_value);
+    let news = copy.news();
     let copy_label = joined([tr("common.copy"), label.clone()]);
     h_flex()
         .id(SharedString::from(format!("{id}-row")))
@@ -205,13 +203,18 @@ fn copyable_field(
             Button::new(id)
                 .ghost()
                 .compact()
-                .icon(IconName::Copy)
+                .icon(if copy.is_copied() {
+                    IconName::Check
+                } else {
+                    IconName::Copy
+                })
                 .accessibility_label(copy_label)
                 .tooltip(tr("common.copy"))
                 .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(clipboard_value.clone()));
+                    copy.copy(cx);
                 }),
         )
+        .children(news)
 }
 
 fn meeting_id_card(info: &MeetingInfo) -> Option<Div> {

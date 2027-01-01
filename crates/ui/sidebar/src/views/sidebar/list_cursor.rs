@@ -1,6 +1,7 @@
 //! The keyboard's place in the chat list and in the list of teams. The list draws only the rows
 //! near the window, so the focus lies on the list and a ring marks the row.
 
+use app_ui_kit::list_cursor::{RowSpot, opens_a_menu};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use store::SidebarTeam;
@@ -13,13 +14,9 @@ use super::{
 use crate::app_state::{QuickView, Selection};
 use crate::channel_filter::ChannelFilter;
 use crate::sidebar_model::{Step, team_channel_rows, team_hoisted};
-use crate::theme;
 
 pub const LIST_CURSOR_TAG: &str = "shell/islands/sidebar/list-cursor";
 pub(super) const PINNED_GROUP: &str = "pinned";
-const RING_INSET: f32 = 6.;
-const RING_WIDTH: f32 = 2.;
-const RING_RADIUS: f32 = 8.;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Row {
@@ -50,6 +47,10 @@ impl Place {
     pub fn channel(group: &str, channel_id: &str) -> Self {
         let selection = Selection::Channel(channel_id.to_owned());
         Place::new(group, Row::Conversation(selection))
+    }
+
+    pub fn shows_conversation(&self, id: &str) -> bool {
+        matches!(&self.row, Row::Conversation(shown) if shown.conversation_id() == id)
     }
 }
 
@@ -277,6 +278,10 @@ impl SidebarView {
         self.list_focus.is_focused(window)
     }
 
+    pub(super) fn has_rows(&self, cx: &App) -> bool {
+        !self.key_rows(cx).is_empty()
+    }
+
     pub fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.key_rows(cx);
         let at = self.selected_row(&rows, cx).unwrap_or(0);
@@ -302,9 +307,39 @@ impl SidebarView {
             return;
         };
         self.cursor = Some(row.place.clone());
-        self.cursor_unseen.set(true);
+        self.cursor_ring.reveal(true);
         window.focus(&self.list_focus, cx);
         cx.notify();
+    }
+
+    /// The row can go while the keyboard is on it: its section is collapsed, the tab changes, or
+    /// newer chats push it out of a short section.
+    pub(super) fn leave_the_row_that_went(&mut self, cx: &App) {
+        let Some(gone) = &self.cursor else {
+            return;
+        };
+        let rows = self.key_rows(cx);
+        let more = Place::new(&gone.group, Row::More);
+        let pushed_out = rows.iter().position(|row| row.place == more);
+        let at = pushed_out
+            .or_else(|| rows.iter().position(|row| row.place.group == gone.group))
+            .or_else(|| self.closed_teams_header(&rows, &gone.group, cx))
+            .or_else(|| self.selected_row(&rows, cx))
+            .unwrap_or(0);
+        if let Some(row) = rows.get(at) {
+            self.cursor = Some(row.place.clone());
+            self.cursor_ring.reveal(pushed_out.is_none());
+        }
+    }
+
+    fn closed_teams_header(&self, rows: &[KeyRow], group: &str, cx: &App) -> Option<usize> {
+        let teams = &self.state.read(cx).sidebar.teams;
+        let of_a_team = teams.iter().any(|entry| {
+            [true, false]
+                .map(|hoisted| team_group(&entry.team.id, hoisted))
+                .contains(&group.to_owned())
+        });
+        position_of_section(rows, TEAMS_SECTION_ID).filter(|_| of_a_team)
     }
 
     pub(super) fn on_list_key(
@@ -313,7 +348,17 @@ impl SidebarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.modifiers.modified() || !self.list_focus.is_focused(window) {
+        if !self.list_focus.is_focused(window) {
+            return;
+        }
+        if opens_a_menu(&event.keystroke) {
+            cx.stop_propagation();
+            self.ask_for_menu(window, cx);
+            return;
+        }
+        // The menu can still wait to be drawn: this key came after it and goes first.
+        self.cursor_ring.cancel_menu();
+        if event.keystroke.modifiers.modified() {
             return;
         }
         let key = event.keystroke.key.as_str();
@@ -344,6 +389,15 @@ impl SidebarView {
         cx.stop_propagation();
         if let Some(target) = target {
             self.put_cursor(&rows, target, window, cx);
+        }
+    }
+
+    /// The menu of the row with the ring, which may have to come into view first.
+    fn ask_for_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.key_rows(cx);
+        if let Some(at) = self.current_row(&rows, window, cx) {
+            self.put_cursor(&rows, at, window, cx);
+            self.cursor_ring.open_menu();
         }
     }
 
@@ -393,6 +447,15 @@ impl SidebarView {
         (self.cursor.as_ref()).filter(|_| self.list_focus.is_focused(window))
     }
 
+    /// Also true while the focus is elsewhere.
+    pub(super) fn cursor_on(&self, group: &str, row: &Row) -> bool {
+        (self.cursor.as_ref()).is_some_and(|at| at.group == group && &at.row == row)
+    }
+
+    pub(super) fn cursor_on_conversation(&self, group: &str, id: &str) -> bool {
+        (self.cursor.as_ref()).is_some_and(|at| at.group == group && at.shows_conversation(id))
+    }
+
     pub(super) fn quick_view_spot(&self, cursor: &Place, top: f32, cx: &App) -> Option<(f32, f32)> {
         if cursor.group != QUICK_VIEWS_SECTION_ID {
             return None;
@@ -401,6 +464,9 @@ impl SidebarView {
         let Row::Quick(view) = &cursor.row else {
             return Some((header, SECTION_HEIGHT));
         };
+        if (self.state.read(cx).collapsed).contains(QUICK_VIEWS_SECTION_ID) {
+            return None;
+        }
         let views = self.shown_quick_views(cx);
         let at = views.iter().position(|(shown, _)| shown == view)?;
         let row = header + SECTION_HEIGHT + at as f32 * QUICK_ROW_HEIGHT;
@@ -420,31 +486,16 @@ impl SidebarView {
         })
     }
 
-    /// Brings the row into view once after the cursor moved.
-    pub(super) fn reveal_cursor(
+    /// `spot`: top and height of the row the cursor is on.
+    pub(super) fn with_cursor_ring(
         &self,
+        list: Div,
         spot: Option<(f32, f32)>,
         scroll: &ScrollHandle,
         cx: &mut Context<Self>,
-    ) {
-        let Some((top, height)) = spot else {
-            return;
-        };
-        if !self.cursor_unseen.replace(false) {
-            return;
-        }
-        let shown = -f32::from(scroll.offset().y);
-        let room = f32::from(scroll.bounds().size.height);
-        let wanted = if top < shown {
-            top
-        } else if room > 1. && top + height > shown + room {
-            top + height - room
-        } else {
-            return;
-        };
-        scroll.set_offset(point(px(0.), px(-wanted)));
-        let view = cx.entity();
-        cx.defer(move |cx| view.update(cx, |_, cx| cx.notify()));
+    ) -> Div {
+        let spot = spot.map(|(top, height)| RowSpot { top, height });
+        (self.cursor_ring).mark(list, spot, scroll, cx.entity_id(), cx)
     }
 }
 
@@ -474,22 +525,4 @@ fn section_beside(rows: &[KeyRow], current: Option<usize>, step: Step) -> Option
         (None, Step::Next) => headers.first().copied(),
         (None, Step::Previous) => headers.last().copied(),
     }
-}
-
-/// Lies over the row, so that no row has to know about it.
-pub(super) fn cursor_ring(spot: Option<(f32, f32)>, list: Div) -> Div {
-    list.relative().when_some(spot, |list, (top, height)| {
-        list.child(
-            div()
-                .debug_selector(|| LIST_CURSOR_TAG.into())
-                .absolute()
-                .top(px(top))
-                .left(px(RING_INSET))
-                .right(px(RING_INSET))
-                .h(px(height))
-                .rounded(px(RING_RADIUS))
-                .border(px(RING_WIDTH))
-                .border_color(theme::accent()),
-        )
-    })
 }

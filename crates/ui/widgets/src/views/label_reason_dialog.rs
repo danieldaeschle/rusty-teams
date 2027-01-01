@@ -77,7 +77,11 @@ impl Render for LabelReason {
                         cx.notify();
                     })),
             )
-            .child(Input::new(&self.other).disabled(self.picked != OTHER))
+            .child(
+                Input::new(&self.other)
+                    .aria_label(tr("calls.options.label_reason_other"))
+                    .disabled(self.picked != OTHER),
+            )
     }
 }
 

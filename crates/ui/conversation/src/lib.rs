@@ -23,5 +23,5 @@ use state::{
     demo, documents, emoji, forward_selection, image_view_gallery, importance, local_previews,
     message_actions, notice, outbox, outgoing, pending_rows, people, post_follow, reaction_model,
     reminders, remote_image, restorable_deletes, rows, scheduled, scheduled_rows, share_outlook,
-    sidebar_model, team_admin, translation, typing,
+    sidebar_model, stored_outgoing, team_admin, translation, typing,
 };

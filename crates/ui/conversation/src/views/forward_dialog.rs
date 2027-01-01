@@ -18,6 +18,7 @@ use crate::app_state::{AppState, Selection};
 use crate::i18n::{tr, tr_with};
 use crate::message_actions::{ForwardItem, ForwardRequest, SharedRecap};
 use crate::notice::short_error;
+use crate::outbox::refresh_personal_conversation;
 use crate::runtime;
 use crate::theme::{self, ElevatedSurface as _};
 use crate::window_corners::WindowCorners as _;
@@ -107,10 +108,11 @@ impl ForwardDialog {
         &mut self,
         _: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event, InputEvent::PressEnter { .. }) {
+        // Enter can still be held from picking the chat.
+        if matches!(event, InputEvent::PressEnter { .. }) && !window.key_is_held() {
             self.send(cx);
         }
     }
@@ -121,8 +123,18 @@ impl ForwardDialog {
         }
     }
 
+    /// Teams refuses to forward files to other organizations.
+    fn files_refused(&self, cx: &App) -> bool {
+        let ForwardRequest::Messages(source) = &self.request else {
+            return false;
+        };
+        let work = self.app.read(cx).mode.context != state::account_context::TeamsContext::Personal;
+        work && source.messages.iter().any(|message| message.has_files)
+            && self.target.read(cx).reaches_outside(cx)
+    }
+
     fn send(&mut self, cx: &mut Context<Self>) {
-        if self.sending {
+        if self.sending || self.files_refused(cx) {
             return;
         }
         let Some(destination) = self.target.read(cx).destination(cx) else {
@@ -144,6 +156,13 @@ impl ForwardDialog {
         }
         let Some(engine) = state.engine.clone() else {
             match destination {
+                Destination::Existing(target) if state.personal_session.is_some() => {
+                    self.send_personal(target, comment, notice, cx);
+                }
+                Destination::New(_) if state.personal_session.is_some() => {
+                    self.error = Some(tr("state.profile.no_chat_yet"));
+                    cx.notify();
+                }
                 Destination::Existing(target) if state.mode.demo => {
                     let request = self.request.clone();
                     self.app.update(cx, |state, cx| {
@@ -226,6 +245,61 @@ impl ForwardDialog {
                         cx.emit(ForwardDialogEvent::Sent { target, notice })
                     }
                     Err(reason) => this.error = Some(reason),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Teams Free has no engine: the request goes through the page of the account.
+    fn send_personal(
+        &mut self,
+        target: Selection,
+        comment: String,
+        notice: String,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.app.read(cx);
+        let (Some(session), ForwardRequest::Messages(source)) =
+            (state.personal_session.clone(), self.request.clone())
+        else {
+            self.error = Some(tr("forward.not_connected"));
+            cx.notify();
+            return;
+        };
+        let store = state.store.clone();
+        self.sending = true;
+        self.error = None;
+        let target_id = target.conversation_id().to_owned();
+        let receiver = runtime::spawn(async move {
+            chatsvc::personal::messages(&session)
+                .forward_messages(
+                    &source.conversation_id,
+                    &target_id,
+                    &source.message_ids(),
+                    &teams_core::forward_comment_html(&comment),
+                )
+                .await?;
+            refresh_personal_conversation(&session, &store, &target_id).await;
+            Ok::<_, chatsvc::Error>(())
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = receiver.await;
+            this.update(cx, |this, cx| {
+                this.sending = false;
+                match outcome {
+                    Ok(Ok(())) => {
+                        this.app.update(cx, |state, cx| {
+                            state.read_kept_unread(target.conversation_id(), cx);
+                            state.outbox_changed(target.conversation_id().to_owned(), cx);
+                        });
+                        cx.emit(ForwardDialogEvent::Sent { target, notice })
+                    }
+                    Ok(Err(error)) => this.error = Some(short_error(&error)),
+                    Err(_) => this.error = Some(tr("state.cancelled")),
                 }
                 cx.notify();
             })
@@ -412,7 +486,12 @@ fn preview_quote(item: &ForwardItem, lines: usize) -> Div {
 impl Render for ForwardDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let target = self.target.read(cx);
-        let enabled = !target.is_empty() && !self.sending;
+        let refused = self.files_refused(cx);
+        let enabled = !target.is_empty() && !self.sending && !refused;
+        let problem = match refused {
+            true => Some(tr("forward.files_outside")),
+            false => self.error.clone(),
+        };
         let to_group = target.is_group_of_people();
         let is_recap = matches!(self.request, ForwardRequest::Recap(_));
         div()
@@ -463,7 +542,7 @@ impl Render for ForwardDialog {
                     })
                     .child(self.preview())
                     .child(Input::new(&self.comment))
-                    .children(self.error.clone().map(|error| {
+                    .children(problem.map(|error| {
                         read_news("forward-problem", error)
                             .text_size(theme::text_small())
                             .text_color(theme::red_tint())

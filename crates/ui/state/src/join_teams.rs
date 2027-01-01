@@ -6,6 +6,7 @@ use gpui_kit::*;
 use teams_core::JoinableTeam;
 
 use crate::app_state::{AppEvent, AppState, Selection};
+use crate::page_news::PageNews;
 use crate::runtime;
 
 /// Teams searches from the third letter on.
@@ -34,6 +35,16 @@ pub struct JoinTeams {
     pub code: Option<JoinStep>,
 }
 
+impl JoinTeams {
+    fn team_name(&self, group_id: &str) -> Option<String> {
+        let TeamsLoad::Loaded(teams) = &self.teams else {
+            return None;
+        };
+        let team = teams.iter().find(|team| team.group_id == group_id)?;
+        Some(team.name.clone())
+    }
+}
+
 /// What a typed text searches for. A short one keeps the suggested teams.
 pub fn search_query(text: &str) -> &str {
     let text = text.trim();
@@ -57,9 +68,11 @@ impl AppState {
         self.search_page = None;
         self.contacts.open = false;
         self.organization = None;
+        self.all_teams = None;
         self.document = None;
         self.app_page = None;
         self.manage_team = None;
+        self.page_news.clear();
         self.join_teams = Some(JoinTeams {
             query: String::new(),
             teams: TeamsLoad::Loading,
@@ -150,11 +163,15 @@ impl AppState {
             return;
         };
         let group_id = group_id.to_owned();
+        // The list can be another one when the answer comes.
+        let open = self.join_teams.as_ref();
+        let name = open.and_then(|open| open.team_name(&group_id));
+        let name = name.unwrap_or_default();
         let Some(engine) = engine else {
-            self.set_join_step(group_id, JoinStep::Joined, cx);
+            self.set_join_step(group_id, name, JoinStep::Joined, cx);
             return;
         };
-        self.set_join_step(group_id.clone(), JoinStep::Joining, cx);
+        self.set_join_step(group_id.clone(), name.clone(), JoinStep::Joining, cx);
         let joined = group_id.clone();
         let receiver = runtime::spawn(async move { engine.join_team(&joined).await });
         let log = self.diagnostics.clone();
@@ -168,7 +185,7 @@ impl AppState {
                 Err(_) => JoinStep::Failed,
             };
             this.update(cx, |state, cx| {
-                state.set_join_step(group_id, step, cx);
+                state.set_join_step(group_id, name, step, cx);
                 state.reload_sidebar(cx);
             })
             .ok();
@@ -176,9 +193,16 @@ impl AppState {
         .detach();
     }
 
-    fn set_join_step(&mut self, group_id: String, step: JoinStep, cx: &mut Context<Self>) {
+    fn set_join_step(
+        &mut self,
+        group_id: String,
+        name: String,
+        step: JoinStep,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(open) = self.join_teams.as_mut() {
             open.steps.insert(group_id, step);
+            self.tell_page(PageNews::JoiningTeam(name, step), cx);
         }
         cx.notify();
     }
@@ -230,6 +254,7 @@ impl AppState {
     fn set_code_step(&mut self, step: JoinStep, cx: &mut Context<Self>) {
         if let Some(open) = self.join_teams.as_mut() {
             open.code = Some(step);
+            self.tell_page(PageNews::JoiningWithCode(step), cx);
         }
         cx.notify();
     }

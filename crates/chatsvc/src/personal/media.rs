@@ -355,7 +355,7 @@ pub fn personal_content_download_url(url: &str) -> Option<String> {
 
 /// `download.aspx` wants a GUID. Some files carry a OneDrive item id instead,
 /// `<drive id>!s<GUID without dashes>`.
-fn unique_id(item_id: &str) -> String {
+pub(super) fn unique_id(item_id: &str) -> String {
     let guid = item_id.rsplit_once("!s").map(|(_, guid)| guid);
     match guid.filter(|guid| guid.len() == 32 && guid.bytes().all(|byte| byte.is_ascii_hexdigit()))
     {

@@ -75,9 +75,9 @@
     const underResource = (name) => normalize(name).startsWith(base.toLowerCase() + '/');
     const grants = (scopes) => scopes.some(s => (scope === '.default' ? underResource(s) : covers(normalize(s), wanted))
       || (base === 'https://graph.microsoft.com' && covers(s.toLowerCase(), short)));
-    const cacheKey = [base, nestedApp ? nestedApp.clientId : '', tenant || '', activeHome || expectedUser || ''].join('|');
+    const cacheKey = [base, nestedApp ? nestedApp.clientId : '', (nestedApp && nestedApp.scopes) || '', tenant || '', activeHome || expectedUser || ''].join('|');
     let token = null, expiresOn = 0;
-    for (const entry of forceRefresh ? [] : entries) {
+    for (const entry of forceRefresh || (nestedApp && nestedApp.scopes) ? [] : entries) {
       if (entry.credentialType !== 'AccessToken' || (entry.tokenType && entry.tokenType !== 'Bearer')) continue;
       if (nestedApp && entry.clientId !== nestedApp.clientId) continue;
       if (!ownAccount(entry) || !inTenant(entry)) continue;
@@ -87,7 +87,7 @@
     }
     const cached = cache[cacheKey];
     if (!token && !forceRefresh && cached && fresh(cached.expires)) {
-      if (grants(cached.scopes)) token = cached.token;
+      if (grants(cached.scopes) || (nestedApp && nestedApp.scopes)) token = cached.token;
       else return {token: null, refreshError: `the app is not granted ${scope}`};
     }
     const ownRefreshTokens = entries
@@ -120,6 +120,11 @@
     // An earlier refusal (e.g. MFA) is what the app acts on, so a later error does not replace it.
     const refused = () => /invalid_grant|interaction_required/.test(refreshError || '');
     for (const refreshToken of token ? [] : refreshTokens) {
+      // Microsoft checks the address of a nested app, but the page must never become Teams itself.
+      if (nestedApp && nestedApp.scopes && nestedApp.clientId.toLowerCase() === (refreshToken.clientId || '').toLowerCase()) {
+        refreshError = 'not a nested app';
+        continue;
+      }
       const form = new URLSearchParams({
         client_id: refreshToken.clientId, grant_type: 'refresh_token', refresh_token: refreshToken.secret,
         scope: base + '/.default openid profile offline_access',
@@ -129,6 +134,8 @@
         form.set('brk_client_id', refreshToken.clientId);
         form.set('redirect_uri', nestedApp.redirectUri);
         form.set('brk_redirect_uri', nestedApp.brokerRedirectUri);
+        if (nestedApp.scopes) form.set('scope', nestedApp.scopes + ' openid profile offline_access');
+        if (nestedApp.claims) form.set('claims', nestedApp.claims);
       }
       try {
         // Defender for Cloud Apps changes the implicit type of a URLSearchParams body to text/plain.
@@ -138,8 +145,8 @@
         const answer = await response.json();
         if (!response.ok) { if (!refused()) refreshError = [answer.error || `HTTP ${response.status}`, (answer.error_description || '').split(/\r?\n/)[0]].filter(Boolean).join(': '); continue; }
         const scopes = (answer.scope || '').split(' ');
-        cache[cacheKey] = {token: answer.access_token, scopes, expires: Date.now() + answer.expires_in * 1000};
-        if (grants(scopes)) { token = answer.access_token; break; }
+        cache[cacheKey] = {token: answer.access_token, scopes, expires: Date.now() + answer.expires_in * 1000, idToken: answer.id_token};
+        if (grants(scopes) || (nestedApp && nestedApp.scopes)) { token = answer.access_token; break; }
         if (!refused()) refreshError = `the app is not granted ${scope}`;
       } catch (error) {
         if (!refused()) refreshError = String(error);
@@ -153,7 +160,8 @@
       // Keep in step with PROXY_BLOCKS_TOKENS in src/error.rs.
       refreshError = 'proxy_blocked: the proxy turns away token requests of the page';
     }
-    return {token, refreshError};
+    const {idToken, expires} = (token && cache[cacheKey]) || {};
+    return {token, refreshError, idToken, expires};
   };
   const {token, refreshError} = await acquire(resource, scope);
   const page = {visibility: document.visibilityState, plain, sealed: sealed.length, opened};

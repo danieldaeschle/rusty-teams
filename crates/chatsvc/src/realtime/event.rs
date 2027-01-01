@@ -85,11 +85,19 @@ pub struct TrouterEndpoint {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuggestedRepliesEvent {
+    pub conversation_id: String,
+    /// The JSON text of `quickReplyAugmentation`.
+    pub augmentation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RealtimeEvent {
     Message(MessageEvent),
     Typing(TypingEvent),
     Status(StatusEvent),
     Presence(Vec<PresenceUpdate>),
+    SuggestedReplies(SuggestedRepliesEvent),
     Endpoint(TrouterEndpoint),
 }
 
@@ -133,6 +141,11 @@ enum Wire {
     },
     Presence {
         entries: Vec<WirePresence>,
+    },
+    SuggestedReplies {
+        #[serde(rename = "conversationId")]
+        conversation_id: String,
+        augmentation: String,
     },
     Endpoint {
         #[serde(rename = "endpointId")]
@@ -188,6 +201,13 @@ pub(super) fn decode_payload_for(payload: &str, personal: bool) -> Result<Realti
         Wire::Status { kind, detail } => Ok(RealtimeEvent::Status(StatusEvent {
             kind,
             detail: bounded(detail),
+        })),
+        Wire::SuggestedReplies {
+            conversation_id,
+            augmentation,
+        } => Ok(RealtimeEvent::SuggestedReplies(SuggestedRepliesEvent {
+            conversation_id: bounded(conversation_id),
+            augmentation,
         })),
         Wire::Presence { entries } => Ok(RealtimeEvent::Presence(
             entries

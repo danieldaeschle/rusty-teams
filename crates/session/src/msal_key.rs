@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use serde_json::{Map, Value, json};
 
 /// The cookie MSAL.js reads its cache encryption key from; only its name and value matter to it.
-const MSAL_KEY_COOKIE: &str = "msal.cache.encryption";
+pub const MSAL_KEY_COOKIE: &str = "msal.cache.encryption";
 /// How long the key outlives the last stop; every stop renews the expiry. 90 days is the chosen
 /// value, not a refresh-token lifetime: Entra gives SPA clients refresh tokens valid for 24 hours,
 /// and the long-lived session comes from the ESTS cookie, which enables silent token renewal.

@@ -184,6 +184,60 @@ pub fn topic_request(region: &str, thread_id: &str, topic: &str) -> Request {
     )
 }
 
+/// Teams writes channel moderation settings as JSON text in the `channelSettings` thread property.
+pub fn channel_settings_request(
+    region: &str,
+    channel_id: &str,
+    settings: &crate::ChannelModerationSettings,
+) -> Request {
+    Request::with_body(
+        Method::Put,
+        format!(
+            "{}/{}/properties?name=channelSettings",
+            threads_url(region),
+            encode(channel_id)
+        ),
+        json!({ "channelSettings": settings.to_json_text() }),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModeratorUpdate {
+    pub user_id: String,
+    pub is_moderator: bool,
+}
+
+/// Teams adds or removes standard-channel moderators via `PUT v1/threads/{channel}/members`
+/// (with `expiration: 0` when adding, and no `role` field).
+pub fn channel_moderator_request(
+    region: &str,
+    channel_id: &str,
+    updates: &[ModeratorUpdate],
+) -> Request {
+    let members: Vec<Value> = updates
+        .iter()
+        .map(|update| {
+            if update.is_moderator {
+                json!({
+                    "id": user_mri(&update.user_id),
+                    "isModerator": true,
+                    "expiration": 0,
+                })
+            } else {
+                json!({
+                    "id": user_mri(&update.user_id),
+                    "isModerator": false,
+                })
+            }
+        })
+        .collect();
+    Request::with_body(
+        Method::Put,
+        format!("{}/{}/members", threads_url(region), encode(channel_id)),
+        json!({ "members": members }),
+    )
+}
+
 /// Teams sets a group chat's picture as the thread property `picture`: `URL@` and the uploaded AMS view.
 pub fn picture_request(region: &str, thread_id: &str, picture_url: &str) -> Request {
     Request::with_body(
@@ -254,6 +308,24 @@ impl<T: MessageTransport> ThreadMembers<T> {
         now_ms: i64,
     ) -> Result<()> {
         let request = add_members_request(&self.region, thread_id, user_ids, share, now_ms);
+        ensure_success(&self.transport.send(request).await?)
+    }
+
+    pub async fn set_channel_settings(
+        &self,
+        channel_id: &str,
+        settings: &crate::ChannelModerationSettings,
+    ) -> Result<()> {
+        let request = channel_settings_request(&self.region, channel_id, settings);
+        ensure_success(&self.transport.send(request).await?)
+    }
+
+    pub async fn set_channel_moderators(
+        &self,
+        channel_id: &str,
+        updates: &[ModeratorUpdate],
+    ) -> Result<()> {
+        let request = channel_moderator_request(&self.region, channel_id, updates);
         ensure_success(&self.transport.send(request).await?)
     }
 

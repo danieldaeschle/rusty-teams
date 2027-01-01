@@ -1,3 +1,4 @@
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
 use session::{Method, Request, Session};
 
@@ -16,6 +17,8 @@ const ALERTS_OFF: &str = "false";
 const CLEAR_HISTORY_PROPERTY: &str = "clearHistoryTime";
 const RETENTION_PROPERTY: &str = "retentionHorizonV2";
 const HIDDEN_TIME_PROPERTY: &str = "unpinnedTime";
+const SUGGESTION_QUIET_PROPERTY: &str = "chatScheduleSuggestionSuppressUntil";
+const SUGGESTED_REPLIES_PROPERTY: &str = "quickReplyAugmentation";
 const HISTORY_HIDDEN_TIME_PROPERTY: &str = "historyHiddenTime";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -165,6 +168,20 @@ impl<T: MessageTransport> Conversations<T> {
             .await
     }
 
+    /// A channel's horizon for the replies in its threads, written after a reply is sent.
+    pub async fn set_reply_chain_horizon(
+        &self,
+        conversation_id: &str,
+        horizon: &str,
+    ) -> Result<()> {
+        self.put_property(
+            conversation_id,
+            read_horizon::REPLY_CHAIN_PROPERTY_NAME,
+            json!(horizon),
+        )
+        .await
+    }
+
     /// Teams' "Mark as unread": a bookmark marks the conversation unread even when the last message is my own.
     pub async fn set_read_bookmark(&self, conversation_id: &str, bookmark: &str) -> Result<()> {
         self.put_property(
@@ -190,6 +207,17 @@ impl<T: MessageTransport> Conversations<T> {
             json!(history_hidden),
         )
         .await
+    }
+
+    /// No suggestion to send at the start of the other person's working hours until then.
+    pub async fn quiet_send_suggestion(
+        &self,
+        conversation_id: &str,
+        until: DateTime<Utc>,
+    ) -> Result<()> {
+        let until = until.to_rfc3339_opts(SecondsFormat::Millis, true);
+        self.put_property(conversation_id, SUGGESTION_QUIET_PROPERTY, json!(until))
+            .await
     }
 
     async fn put_property(&self, conversation_id: &str, name: &str, value: Value) -> Result<()> {
@@ -237,6 +265,16 @@ pub fn clear_history_request(
         ),
         json!({ CLEAR_HISTORY_PROPERTY: cleared_until_ms }),
     )
+}
+
+pub fn send_suggestion_quiet_until(conversation: &Value) -> Option<DateTime<Utc>> {
+    let until = conversation["properties"][SUGGESTION_QUIET_PROPERTY].as_str()?;
+    until.parse().ok()
+}
+
+/// The answers Teams suggests in this chat, as the JSON text it keeps them in.
+pub fn suggested_replies_of(conversation: &Value) -> Option<&str> {
+    conversation["properties"][SUGGESTED_REPLIES_PROPERTY].as_str()
 }
 
 fn history_cleared_ms(conversation: &Value) -> Option<i64> {
@@ -654,6 +692,22 @@ mod tests {
             requests[0].body,
             Some(json!({"consumptionhorizon": "9;10;0"}))
         );
+    }
+
+    #[tokio::test]
+    async fn set_reply_chain_horizon_puts_the_rclch_property() {
+        let transport = canned(vec![(200, Value::Null)]);
+        Conversations::with_transport(&transport, "emea")
+            .set_reply_chain_horizon("19:a@thread.tacv2", "9;10;11")
+            .await
+            .unwrap();
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests[0].method, Method::Put);
+        assert_eq!(
+            requests[0].url,
+            format!("{BASE}/19%3Aa%40thread.tacv2/properties?name=rclch")
+        );
+        assert_eq!(requests[0].body, Some(json!({"rclch": "9;10;11"})));
     }
 
     #[tokio::test]

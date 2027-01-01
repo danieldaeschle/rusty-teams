@@ -151,7 +151,11 @@ fn an_added_account_comes_to_the_window_and_the_list_keeps_it(cx: &mut TestAppCo
     let mut list = Accounts::only(Some("first".to_owned()));
     list.add(Some("second".to_owned()));
     list.show(Some("second".to_owned()));
+    cx.executor().allow_parking();
     cx.update(|cx| {
+        // The demo gives the agents of its first account access.
+        super::start_agents(&first, cx);
+        super::start_agents(&second, cx);
         assert!(!can_add_account(cx));
         let opener = Opener {
             list,
@@ -182,6 +186,9 @@ fn an_added_account_comes_to_the_window_and_the_list_keeps_it(cx: &mut TestAppCo
             .store
             .set_meta("appearance.settings", "dark")
             .unwrap();
+        let agents = crate::agent_api::of(&homes[2].read(cx).store, cx);
+        assert!(agents.is_some(), "agents can work in it at once");
+        assert!(!crate::agent_api::policy(&homes[2].read(cx).store, cx).enabled);
         let shared = first.read(cx).store.meta("appearance.settings").unwrap();
         assert_eq!(shared.as_deref(), Some("dark"));
     });
@@ -283,5 +290,38 @@ fn draw(window: &mut gpui_kit::VisualTestContext) {
     window.update(|window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn every_account_gets_agent_access_of_its_own(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        let [first, second] = ["first", "second"].map(|name| {
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            cx.new(|_| {
+                let mut state = AppState::new(store, Mode::default());
+                state.account = Account::named(name).unwrap();
+                state
+            })
+        });
+        super::start_agents(&first, cx);
+        super::start_agents(&second, cx);
+        let accounts = install(first.clone(), setup("first"), cx);
+        accounts.update(cx, |accounts, cx| {
+            accounts.add(second.clone(), setup("second"), cx)
+        });
+        let [first, second] = [first, second].map(|state| state.read(cx).store.clone());
+        crate::agent_api::update_policy(&second, cx, |policy| policy.write = true);
+        assert!(crate::agent_api::policy(&second, cx).write);
+        assert!(!crate::agent_api::policy(&second, cx).enabled);
+        assert_eq!(
+            crate::agent_api::policy(&first, cx),
+            mcp::AgentPolicy::default()
+        );
+        assert_eq!(crate::agent_api::command_account(&first, cx), None);
+        let command = crate::agent_api::command_account(&second, cx);
+        assert_eq!(command.as_deref(), Some("teams --account second"));
     });
 }

@@ -8,6 +8,7 @@ use app_base::diagnostics::SessionDiagnostics;
 use app_base::orgs::Org;
 use chatsvc::{
     ChatListing, Confirmed, Conversations, EventKind, Realtime, RealtimeConfig, RealtimeEvent,
+    messages::MessageTransport,
 };
 use serde_json::Value;
 use session::Session;
@@ -32,6 +33,8 @@ const OTHER_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
 /// wait is at its cap), so a change of cause still shows.
 const LOG_EVERY: u32 = 2;
 const PREVIEW_CHARS: usize = 200;
+/// A chat can be muted or unmuted in another client. Asked only when a message comes.
+const MUTES_KEPT: Duration = Duration::from_secs(60);
 /// Chats only, like the default Teams settings for other orgs; channel posts and system threads stay quiet.
 const CHANNEL_SUFFIX: &str = "@thread.tacv2";
 const SYSTEM_PREFIX: &str = "48:";
@@ -46,6 +49,37 @@ pub struct OrgMessage {
     pub sender_name: String,
     pub preview: String,
     pub direct: bool,
+}
+
+/// Which chats of the org are muted, and when each was last looked up.
+#[derive(Default)]
+struct Mutes(HashMap<String, (bool, Instant)>);
+
+impl Mutes {
+    async fn is_muted<T: MessageTransport>(
+        &mut self,
+        conversations: &Conversations<T>,
+        conversation_id: &str,
+    ) -> bool {
+        let known = self.0.get(conversation_id).copied();
+        let states = match known {
+            Some((muted, at)) if at.elapsed() < MUTES_KEPT => return muted,
+            // The chat just got a message, so it is among the latest.
+            Some(_) => conversations.recent_conversation_states().await,
+            None => conversations.conversation_states().await,
+        };
+        if known.is_none() && states.is_err() {
+            return false;
+        }
+        let now = Instant::now();
+        // A failed read, or one without this chat, keeps the old value and waits as well.
+        let muted = known.is_some_and(|(muted, _)| muted);
+        self.0.insert(conversation_id.to_owned(), (muted, now));
+        let states = states.unwrap_or_default().into_iter();
+        self.0
+            .extend(states.map(|state| (state.id, (state.muted, now))));
+        self.0[conversation_id].0
+    }
 }
 
 pub(crate) async fn watch(
@@ -86,7 +120,7 @@ async fn watch_with_wake(
     let listing = ChatListing::new(&session);
     let conversations = Conversations::new(&session);
     let retry = Arc::new(Notify::new());
-    let mut muted: HashMap<String, bool> = HashMap::new();
+    let mut mutes = Mutes::default();
     let mut failures = Failures::default();
     // Whether the app was told this org needs sign-in; failures of another kind in between
     // must not leave the sign on.
@@ -180,12 +214,7 @@ async fn watch_with_wake(
                     if !is_chat(&conversation_id) {
                         continue;
                     }
-                    if !muted.contains_key(&conversation_id)
-                        && let Ok(states) = conversations.conversation_states().await
-                    {
-                        muted.extend(states.into_iter().map(|state| (state.id, state.muted)));
-                    }
-                    if muted.get(&conversation_id).copied().unwrap_or(false) {
+                    if mutes.is_muted(&conversations, &conversation_id).await {
                         continue;
                     }
                     let Ok(message) = listing.message(&conversation_id, &message_id).await else {
@@ -450,6 +479,80 @@ fn org_message(
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::cell::{Cell, RefCell};
+
+    /// Answers every request with these chats, muted or not. `None` refuses.
+    #[derive(Default)]
+    struct Listed {
+        chats: RefCell<Option<Vec<(&'static str, bool)>>>,
+        requests: Cell<usize>,
+    }
+
+    impl MessageTransport for &Listed {
+        async fn send(&self, _: session::Request) -> chatsvc::Result<session::ApiResponse> {
+            self.requests.set(self.requests.get() + 1);
+            let chats = self.chats.borrow();
+            let listed = chats.iter().flatten().map(
+                |(id, muted)| json!({"id": id, "properties": {"alerts": (!muted).to_string()}}),
+            );
+            Ok(session::ApiResponse {
+                status: if chats.is_some() { 200 } else { 500 },
+                body: json!({"conversations": listed.collect::<Vec<_>>()}),
+                retry_after: None,
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_muted_in_another_client_goes_quiet() {
+        let listed = Listed::default();
+        listed.chats.replace(Some(vec![("19:a", false)]));
+        let conversations = Conversations::with_transport(&listed, "emea");
+        let mut mutes = Mutes::default();
+        assert!(!mutes.is_muted(&conversations, "19:a").await);
+        listed.chats.replace(Some(vec![("19:a", true)]));
+        assert!(!mutes.is_muted(&conversations, "19:a").await);
+        assert_eq!(listed.requests.get(), 1);
+        tokio::time::advance(MUTES_KEPT).await;
+        assert!(mutes.is_muted(&conversations, "19:a").await);
+        assert_eq!(listed.requests.get(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_that_a_refresh_did_not_list_is_looked_up_again() {
+        let listed = Listed::default();
+        (listed.chats).replace(Some(vec![("19:a", false), ("19:b", false)]));
+        let conversations = Conversations::with_transport(&listed, "emea");
+        let mut mutes = Mutes::default();
+        assert!(!mutes.is_muted(&conversations, "19:b").await);
+        tokio::time::advance(MUTES_KEPT).await;
+        listed.chats.replace(Some(vec![("19:a", false)]));
+        assert!(!mutes.is_muted(&conversations, "19:a").await);
+        listed.chats.replace(Some(vec![("19:b", true)]));
+        assert!(mutes.is_muted(&conversations, "19:b").await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_look_at_the_muted_chats_waits_and_keeps_the_old_value() {
+        let listed = Listed::default();
+        listed.chats.replace(Some(vec![("19:a", true)]));
+        let conversations = Conversations::with_transport(&listed, "emea");
+        let mut mutes = Mutes::default();
+        assert!(mutes.is_muted(&conversations, "19:a").await);
+        tokio::time::advance(MUTES_KEPT).await;
+        listed.chats.replace(None);
+        for _ in 0..3 {
+            assert!(mutes.is_muted(&conversations, "19:a").await);
+        }
+        assert_eq!(listed.requests.get(), 2);
+        // Nothing is known of this chat, so the next message asks again.
+        assert!(!mutes.is_muted(&conversations, "19:new").await);
+        listed.chats.replace(Some(vec![("19:new", true)]));
+        assert!(mutes.is_muted(&conversations, "19:new").await);
+        tokio::time::advance(MUTES_KEPT).await;
+        listed.chats.replace(Some(vec![("19:a", false)]));
+        assert!(!mutes.is_muted(&conversations, "19:a").await);
+    }
 
     #[test]
     fn a_refused_session_is_asked_less_and_less_often() {

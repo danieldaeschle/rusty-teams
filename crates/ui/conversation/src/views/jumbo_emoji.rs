@@ -6,6 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::JumboEmoji;
 
+use super::image_memory;
 use crate::emoticons::{self, StripLoader};
 use crate::theme;
 
@@ -32,16 +33,8 @@ pub fn hand_over_sent(pending_key: &str, message_id: &str, cx: &mut App) {
         .insert(message_id.to_owned(), pending_key.to_owned());
 }
 
-fn play_start(id: &ElementId, active: bool, now: Instant, cx: &mut App) -> Option<Instant> {
-    let played = cx.default_global::<PlayedEmoticons>();
-    match played.0.get(id) {
-        Some(started) => Some(*started),
-        None if active => {
-            played.0.insert(id.clone(), now);
-            Some(now)
-        }
-        None => None,
-    }
+fn played_at(id: &ElementId, cx: &App) -> Option<Instant> {
+    cx.try_global::<PlayedEmoticons>()?.0.get(id).copied()
 }
 
 #[derive(IntoElement)]
@@ -82,20 +75,27 @@ impl RenderOnce for JumboEmoticon {
         let Some(resolved) = emoticons::resolve(self.emoji.id.as_deref(), &self.emoji.glyph) else {
             return glyph(&self.emoji);
         };
-        let images = match window.use_asset::<StripLoader>(&resolved.strip_source(), cx) {
-            Some(Ok(images)) => images,
+        let strip = match window.use_asset::<StripLoader>(&resolved.strip_source(), cx) {
+            Some(Ok(strip)) => strip,
             Some(Err(_)) => return glyph(&self.emoji),
             None => return div().size(px(EMOTICON_SIZE)).into_any_element(),
         };
         let now = Instant::now();
-        let started = play_start(&self.id, window.is_window_active(), now, cx);
-        let playing =
-            started.is_some_and(|started| now.duration_since(started) < resolved.loop_duration());
-        let image = if playing {
-            images.animated.clone()
-        } else {
-            images.still.clone()
+        let playing = match played_at(&self.id, cx) {
+            Some(started) => now.duration_since(started) < resolved.loop_duration(),
+            None => window.is_window_active(),
         };
+        let animated = (playing && !cx.reduce_motion())
+            .then(|| image_memory::strip(&strip, window, cx))
+            .flatten();
+        // The one play starts when there is something to play.
+        if animated.is_some() {
+            cx.default_global::<PlayedEmoticons>()
+                .0
+                .entry(self.id.clone())
+                .or_insert(now);
+        }
+        let image = animated.unwrap_or_else(|| strip.still.clone());
         let image_id = ElementId::Name(format!("{}-image", self.id).into());
         div()
             .id(self.id.clone())
@@ -145,4 +145,51 @@ pub fn jumbo_row(
             }
             .into_any_element()
         }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{JumboEmoji, JumboEmoticon, played_at};
+    use gpui_kit::http_client::{FakeHttpClient, Response};
+    use gpui_kit::{Context, ElementId, IntoElement, Render, TestAppContext, Window};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const PICTURE: &[u8] = include_bytes!("../../../../app/assets/fluent-emoji/23f3.png");
+
+    struct Row;
+
+    impl Render for Row {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            JumboEmoticon {
+                id: "jumbo-1-0".into(),
+                emoji: JumboEmoji {
+                    id: Some("heart".to_owned()),
+                    glyph: "\u{2764}".to_owned(),
+                },
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_big_emoji_is_downloaded_and_started_once(cx: &mut TestAppContext) {
+        let downloads = Arc::new(AtomicUsize::new(0));
+        let id: ElementId = "jumbo-1-0".into();
+        cx.update(|cx| {
+            let downloads = downloads.clone();
+            cx.set_http_client(FakeHttpClient::create(move |_| {
+                downloads.fetch_add(1, Ordering::SeqCst);
+                async { Ok(Response::new(PICTURE.to_vec().into())) }
+            }));
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Row);
+        cx.run_until_parked();
+        let started = cx.update(|_, cx| played_at(&id, cx));
+        assert!(started.is_some(), "it played");
+
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| played_at(&id, cx)), started);
+        assert_eq!(downloads.load(Ordering::SeqCst), 1);
+    }
 }

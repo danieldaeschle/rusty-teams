@@ -98,7 +98,13 @@ impl CallNames<'_> {
     }
 
     pub(crate) fn roster_line(&self, event: &RosterEvent) -> String {
-        roster_text(event, |user_id, given| self.roster_name(user_id, given))
+        roster_text(event, |user_id, given| {
+            // "You changed their display name" would be about somebody else. Teams has the name there too.
+            (event.change == RosterChange::NamesChanged)
+                .then(|| self.name(user_id, given))
+                .flatten()
+                .unwrap_or_else(|| self.roster_name(user_id, given))
+        })
     }
 
     fn roster_name(&self, user_id: Option<&str>, given: Option<&str>) -> String {
@@ -500,6 +506,24 @@ fn roster_text(
         }
         RosterChange::RetentionDeleted => tr("state.roster.retention_deleted"),
         RosterChange::EarlierHidden => tr("state.roster.earlier_hidden"),
+        RosterChange::NamesChanged => {
+            let first = event.first_renamed(&name_of);
+            match (&event.topic, event.member_ids.len()) {
+                (Some(name), _) => tr_with(
+                    "state.roster.name_changed",
+                    &[("name", &first), ("new_name", name)],
+                ),
+                (None, 2) => tr_with("state.roster.names_changed_two", &[("name", &first)]),
+                (None, count) => tr_with(
+                    "state.roster.names_changed",
+                    &[
+                        ("name", &first),
+                        ("count", &count.saturating_sub(1).to_string()),
+                    ],
+                ),
+            }
+        }
+        RosterChange::NamesRestored => tr("state.roster.names_restored"),
         RosterChange::Added => {
             let args = [
                 ("initiator", initiator.as_str()),
@@ -817,6 +841,44 @@ mod tests {
             Some(emphasis) => format!("{} {emphasis}", notice.text),
             None => notice.text.clone(),
         }
+    }
+
+    #[test]
+    fn a_changed_name_is_told_with_the_name_from_before() {
+        let _language = app_base::ui_locale::locale_test_lock();
+        let names = HashMap::from([("me".to_owned(), "Mia Muster".to_owned())]);
+        let lookup = CallNames {
+            my_user_id: Some("me"),
+            names: &names,
+        };
+        let line = |detail: serde_json::Value| {
+            lookup.roster_line(&RosterEvent::from_graph(&detail, None).unwrap())
+        };
+        let changed = |members: serde_json::Value, name: Option<&str>| {
+            line(serde_json::json!({
+                "@odata.type": "membersChangedTheirNames",
+                "members": members,
+                "newDisplayName": name,
+            }))
+        };
+        let me = serde_json::json!({"id": "me", "displayName": null});
+        let ben = serde_json::json!({"id": "ben", "displayName": "Benny"});
+        assert_eq!(
+            changed(serde_json::json!([me]), Some("Mia")),
+            "Mia Muster changed their display name to Mia."
+        );
+        assert_eq!(
+            changed(serde_json::json!([ben, me]), None),
+            "Benny and 1 other changed their display names."
+        );
+        assert_eq!(
+            changed(serde_json::json!([ben, me, me]), None),
+            "Benny and 2 others changed their display names."
+        );
+        assert_eq!(
+            line(serde_json::json!({"@odata.type": "originalNamesRestored"})),
+            "Original display names have been restored."
+        );
     }
 
     #[test]

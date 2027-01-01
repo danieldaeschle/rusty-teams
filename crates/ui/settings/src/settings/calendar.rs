@@ -1,5 +1,4 @@
 use app_ui_kit::spoken::{SpokenControl as _, joined};
-use gpui_kit::ClipboardItem;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 use store::{CalendarProvider, CalendarRef};
@@ -15,8 +14,8 @@ use crate::call::calendar_prefs::{CalendarPrefs, DefaultView, TimeScale, Weekend
 use crate::i18n::tr;
 use crate::theme;
 use crate::views::settings_rows::{
-    Choice, Detail, caption, control_group, control_row, locked_toggle_row, named_part, select,
-    select_with_width, text_button, toggle_row,
+    Choice, Detail, caption, control_group, control_row, copy_button, locked_toggle_row,
+    named_part, select, select_with_width, text_button, toggle_row,
 };
 use app_calendar_state::CalendarState;
 
@@ -180,7 +179,7 @@ pub fn render_accounts(
     cx: &App,
 ) -> Div {
     let accounts = calendar_state.read(cx).calendar_accounts();
-    let pending = calendar_state.read(cx).google_connect_pending().is_some();
+    let pending = calendar_state.read(cx).google_connect_pending();
     let mut body = v_flex()
         .w_full()
         .child(caption(tr("settings.calendar.section_google")));
@@ -243,7 +242,7 @@ pub fn render_accounts(
 fn connect_row(
     calendar_state: &Entity<CalendarState>,
     connected: bool,
-    pending: bool,
+    pending: Option<&str>,
 ) -> Stateful<Div> {
     let calendar_state = calendar_state.clone();
     if connected {
@@ -252,9 +251,8 @@ fn connect_row(
             tr("settings.calendar.connected_detail"),
             div(),
         )
-    } else if pending {
+    } else if let Some(link) = pending {
         let reopen = calendar_state.clone();
-        let copy = calendar_state.clone();
         let cancel = calendar_state.clone();
         control_row(
             tr("settings.calendar.google_title"),
@@ -269,16 +267,11 @@ fn connect_row(
                         reopen.update(cx, |state, cx| state.reopen_google_connect(cx))
                     }),
                 )
-                .child(
-                    text_button("settings-google-copy", tr("settings.calendar.copy_link"))
-                        .on_press(move |_, _, cx| {
-                            if let Some(url) =
-                                copy.read(cx).google_connect_pending().map(str::to_owned)
-                            {
-                                cx.write_to_clipboard(ClipboardItem::new_string(url));
-                            }
-                        }),
-                )
+                .child(copy_button(
+                    "settings-google-copy",
+                    tr("settings.calendar.copy_link"),
+                    link.to_owned(),
+                ))
                 .child(
                     text_button("settings-google-cancel", tr("common.cancel")).on_press(
                         move |_, _, cx| {

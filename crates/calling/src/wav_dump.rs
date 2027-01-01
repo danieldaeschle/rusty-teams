@@ -22,7 +22,7 @@ pub struct WavDump {
 impl WavDump {
     pub fn create(path: &Path) -> std::io::Result<WavDump> {
         let mut writer = BufWriter::new(File::create(path)?);
-        writer.write_all(&header(0))?;
+        writer.write_all(&header(0, SAMPLE_RATE))?;
         Ok(WavDump {
             writer,
             data_bytes: 0,
@@ -63,7 +63,8 @@ impl WavDump {
 
     fn finish(&mut self) -> std::io::Result<()> {
         self.writer.seek(SeekFrom::Start(0))?;
-        self.writer.write_all(&header(self.data_bytes))?;
+        self.writer
+            .write_all(&header(self.data_bytes, SAMPLE_RATE))?;
         self.writer.flush()
     }
 }
@@ -74,8 +75,8 @@ impl Drop for WavDump {
     }
 }
 
-fn header(data_bytes: u32) -> Vec<u8> {
-    let byte_rate = SAMPLE_RATE * 2;
+pub(crate) fn header(data_bytes: u32, rate: u32) -> Vec<u8> {
+    let byte_rate = rate * 2;
     let mut header = Vec::with_capacity(HEADER_BYTES as usize);
     header.extend_from_slice(b"RIFF");
     header.extend_from_slice(&(HEADER_BYTES - 8 + data_bytes).to_le_bytes());
@@ -83,7 +84,7 @@ fn header(data_bytes: u32) -> Vec<u8> {
     header.extend_from_slice(&16u32.to_le_bytes());
     header.extend_from_slice(&1u16.to_le_bytes());
     header.extend_from_slice(&1u16.to_le_bytes());
-    header.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    header.extend_from_slice(&rate.to_le_bytes());
     header.extend_from_slice(&byte_rate.to_le_bytes());
     header.extend_from_slice(&2u16.to_le_bytes());
     header.extend_from_slice(&16u16.to_le_bytes());
@@ -250,7 +251,7 @@ mod tests {
             .map(|sample| i16::from_le_bytes([sample[0], sample[1]]))
             .collect();
         assert_eq!(samples.len(), 2 * SAMPLE_RATE as usize + 480);
-        assert_eq!(bytes[..44], header(samples.len() as u32 * 2));
+        assert_eq!(bytes[..44], header(samples.len() as u32 * 2, SAMPLE_RATE));
         assert_eq!((samples[479], samples[480], samples[960]), (7, 8, 0));
         assert_eq!((samples[95_999], samples[96_000]), (0, 9));
     }
@@ -266,7 +267,7 @@ mod tests {
         drop(wav);
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(bytes.len(), 44 + 960);
-        assert_eq!(bytes[..44], header(960));
+        assert_eq!(bytes[..44], header(960, SAMPLE_RATE));
     }
 
     #[test]
@@ -284,7 +285,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let bytes = std::fs::read(file.path()).unwrap();
-        assert_eq!(bytes[..44], header(3000 * 480 * 2));
+        assert_eq!(bytes[..44], header(3000 * 480 * 2, SAMPLE_RATE));
         assert_eq!(bytes.len(), 44 + 3000 * 480 * 2);
         assert!(bytes[44..].chunks_exact(2).all(|sample| sample == [5, 0]));
         drop(dump);

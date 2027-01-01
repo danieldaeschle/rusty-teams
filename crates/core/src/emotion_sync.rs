@@ -3,20 +3,28 @@ use std::collections::HashMap;
 use chatsvc::{ConversationRef, EmotionReaction, MessageEmotions};
 use chrono::{DateTime, Utc};
 use futures_util::stream::{self, StreamExt};
+use serde_json::{Map, Value, json};
 use store::MessageRecord;
 
+use crate::cross_post::{CROSS_POST_TYPE, CrossPostMark};
+use crate::email_details::{EMAIL_DETAILS_TYPE, EmailDetails};
 use crate::engine::{Conversation, SyncEngine};
+use crate::mapping::attachment_info;
 use crate::remote::Remote;
-use crate::stored::{ReactionInfo, reactions};
+use crate::reply_limit::REPLY_LIMIT_TYPE;
+use crate::stored::{AttachmentInfo, ReactionInfo, attachments, reactions};
 
 const PAGE_MARGIN: usize = 20;
 const MAX_PAGE_SIZE: usize = 200;
 const MAX_GROUPS: usize = 10;
 const MAX_IN_FLIGHT: usize = 3;
+/// Replies stand between the posts of a channel, so one page may not reach the oldest post.
+const MAX_POST_PAGES: usize = 3;
 
 impl<R: Remote> SyncEngine<R> {
     /// Graph reports reactions without their skin tone; Teams reads the chat service
     /// `emotions`, so the records take theirs from there. Failures keep the Graph reactions.
+    /// The posts of a channel also take from there what Graph does not tell.
     pub(crate) async fn apply_chat_emotions(
         &self,
         conversation_id: &str,
@@ -36,34 +44,182 @@ impl<R: Remote> SyncEngine<R> {
                     .max_by_key(|record| record.created_at)
                     .map(|record| record.message_id.clone())?;
                 let page_size = (members.len() + PAGE_MARGIN).min(MAX_PAGE_SIZE);
-                Some((target, members, newest, page_size))
+                Some((target, newest, page_size))
             });
         let responses: Vec<_> = stream::iter(requests)
-            .map(|(target, members, newest, page_size)| async move {
-                let result = self
-                    .remote
+            .map(|(target, newest, page_size)| async move {
+                self.remote
                     .message_emotions(&target, &newest, page_size)
-                    .await;
-                (members, result.unwrap_or_default())
+                    .await
+                    .unwrap_or_default()
             })
             .buffer_unordered(MAX_IN_FLIGHT)
             .collect()
             .await;
-        for (members, found) in responses {
-            for MessageEmotions {
-                message_id,
-                reactions: found_reactions,
-            } in found
-            {
-                if let Some(index) = members
-                    .iter()
-                    .find(|index| records[**index].message_id == message_id)
-                {
-                    let record = &mut records[*index];
-                    record.reactions_json = reactions_json(record, &found_reactions);
-                }
+        let mut answers: HashMap<String, MessageEmotions> = (responses.into_iter().flatten())
+            .map(|answer| (answer.message_id.clone(), answer))
+            .collect();
+        let is_channel = matches!(conversation, Conversation::Channel { .. });
+        if is_channel {
+            self.read_older_posts(conversation_id, records, &mut answers)
+                .await;
+            self.keep_post_marks(conversation_id, records, &answers);
+        }
+        for record in records.iter_mut().filter(|record| !record.deleted) {
+            let Some(answer) = answers.get(&record.message_id) else {
+                continue;
+            };
+            record.reactions_json = reactions_json(record, &answer.reactions);
+            if is_channel && record.reply_to_id.is_none() {
+                let marks = post_marks(&answer.post_properties);
+                let marks = self.with_failed_channels(conversation_id, record, marks);
+                set_post_marks(record, marks);
             }
         }
+    }
+
+    async fn read_older_posts(
+        &self,
+        channel_id: &str,
+        records: &[MessageRecord],
+        answers: &mut HashMap<String, MessageEmotions>,
+    ) {
+        for _ in 1..MAX_POST_PAGES {
+            let posts = || (records.iter()).filter(|record| is_live_post(record));
+            if !posts().any(|record| answers.contains_key(&record.message_id)) {
+                return;
+            }
+            let Some(newest) = posts()
+                .filter(|record| !answers.contains_key(&record.message_id))
+                .max_by_key(|record| record.created_at)
+            else {
+                return;
+            };
+            let target = ConversationRef::channel_root(channel_id);
+            let page = (self.remote)
+                .message_emotions(&target, &newest.message_id, MAX_PAGE_SIZE)
+                .await
+                .unwrap_or_default();
+            if !page
+                .iter()
+                .any(|answer| answer.message_id == newest.message_id)
+            {
+                return;
+            }
+            answers.extend((page.into_iter()).map(|answer| (answer.message_id.clone(), answer)));
+        }
+    }
+
+    /// The service does not say which channels a post did not reach.
+    fn with_failed_channels(
+        &self,
+        channel_id: &str,
+        record: &MessageRecord,
+        mut marks: Vec<AttachmentInfo>,
+    ) -> Vec<AttachmentInfo> {
+        let Some(mark) = CrossPostMark::from_attachments(&marks) else {
+            return marks;
+        };
+        let id = &record.message_id;
+        let stored = (self.store)
+            .messages_by_id(channel_id, std::slice::from_ref(id))
+            .unwrap_or_default();
+        let Some(known) = (stored.get(id)).map(attachments) else {
+            return marks;
+        };
+        let has_failed = CrossPostMark::from_attachments(&known)
+            .is_some_and(|known| known.id == mark.id && !known.failed_channels.is_empty());
+        if has_failed {
+            let is_cross_post = |attachment: &AttachmentInfo| {
+                attachment.content_type.as_deref() == Some(CROSS_POST_TYPE)
+            };
+            marks.retain(|mark| !is_cross_post(mark));
+            marks.extend(known.into_iter().filter(is_cross_post));
+        }
+        marks
+    }
+
+    /// The author can still delete a post elsewhere that is already gone here.
+    fn keep_failed_deletes(&self, channel_id: &str, records: &mut [MessageRecord]) {
+        let ids: Vec<String> = (records.iter())
+            .filter(|record| record.deleted && record.reply_to_id.is_none())
+            .map(|record| record.message_id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let stored = (self.store.messages_by_id(channel_id, &ids)).unwrap_or_default();
+        for record in records.iter_mut().filter(|record| record.deleted) {
+            let Some(known) = stored.get(&record.message_id).map(attachments) else {
+                continue;
+            };
+            if CrossPostMark::from_attachments(&known).is_some_and(|mark| mark.is_left_somewhere())
+            {
+                let marks = known.into_iter().filter(is_post_mark);
+                set_post_marks(record, marks.collect());
+            }
+        }
+    }
+
+    /// A post the chat service did not answer for keeps what is stored about it.
+    fn keep_post_marks(
+        &self,
+        channel_id: &str,
+        records: &mut [MessageRecord],
+        answers: &HashMap<String, MessageEmotions>,
+    ) {
+        self.keep_failed_deletes(channel_id, records);
+        let unanswered = |record: &MessageRecord| {
+            is_live_post(record) && !answers.contains_key(&record.message_id)
+        };
+        let ids: Vec<String> = (records.iter())
+            .filter(|record| unanswered(record))
+            .map(|record| record.message_id.clone())
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let stored = (self.store.messages_by_id(channel_id, &ids)).unwrap_or_default();
+        for record in records.iter_mut().filter(|record| unanswered(record)) {
+            if let Some(known) = stored.get(&record.message_id) {
+                let marks = attachments(known).into_iter().filter(is_post_mark);
+                set_post_marks(record, marks.collect());
+            }
+        }
+    }
+}
+
+fn is_live_post(record: &MessageRecord) -> bool {
+    record.reply_to_id.is_none() && !record.deleted
+}
+
+fn is_post_mark(attachment: &AttachmentInfo) -> bool {
+    matches!(
+        attachment.content_type.as_deref(),
+        Some(EMAIL_DETAILS_TYPE | REPLY_LIMIT_TYPE | CROSS_POST_TYPE)
+    )
+}
+
+fn post_marks(properties: &Map<String, Value>) -> Vec<AttachmentInfo> {
+    let native = json!({ "properties": properties });
+    let email = EmailDetails::of_native(&native).map(|email| email.attachment());
+    (email.into_iter())
+        .chain(crate::reply_limit::attachment_of_native(&native))
+        .chain(CrossPostMark::of_native(&native).map(|mark| mark.attachment()))
+        .filter_map(|mark| serde_json::from_value(mark).ok())
+        .map(|mark| attachment_info(&mark))
+        .collect()
+}
+
+fn set_post_marks(record: &mut MessageRecord, marks: Vec<AttachmentInfo>) {
+    let mut all = attachments(record);
+    if marks.is_empty() && !all.iter().any(is_post_mark) {
+        return;
+    }
+    all.retain(|attachment| !is_post_mark(attachment));
+    all.extend(marks);
+    if let Ok(json) = serde_json::to_string(&all) {
+        record.attachments_json = json;
     }
 }
 

@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use crate::together::{TOGETHER_BOT_MRI, TOGETHER_STATE};
+use crate::together::{
+    Compositions, PANORAMA_LABEL, TOGETHER_BOT_MRI, TOGETHER_PANORAMA, TOGETHER_STATE,
+};
 use serde_json::{Value, json};
 
 use crate::recording::CONSENT_STATE;
@@ -15,6 +17,7 @@ const RECVONLY: &str = "recvonly";
 const SENDING_DIRECTIONS: [&str; 2] = ["sendonly", "sendrecv"];
 const RAISE_HANDS: &str = "raiseHands";
 const SPOTLIGHT: &str = "spotlight";
+const MANAGE_ROOMS: &str = "manageBreakoutRooms";
 const ROLE_KEYS: [&str; 2] = ["meetingRole", "role"];
 /// Most peers the call report describes one by one. With more, only the count
 /// is written: a meeting with hundreds of members would otherwise write one huge
@@ -185,10 +188,32 @@ pub enum OwnShareState {
     Downgraded,
 }
 
+/// A name somebody gave themselves for this meeting only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameOverride {
+    pub name: String,
+    pub sequence_number: u64,
+}
+
+impl NameOverride {
+    fn parse(details: &Value) -> Option<Self> {
+        let property = &details["propertyBag"]["displayNameOverride"];
+        Some(Self {
+            name: property["value"]["displayNameOverrideValue"]
+                .as_str()?
+                .trim()
+                .to_owned(),
+            sequence_number: property["sequenceNumber"].as_u64().unwrap_or_default(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
     pub mri: String,
+    /// The own name of the person, see `renamed`.
     pub display_name: String,
+    pub name_override: Option<NameOverride>,
     pub muted: bool,
     pub on_hold: bool,
     pub server_muted: bool,
@@ -202,12 +227,17 @@ pub struct Member {
     pub(crate) confirmed_at: u64,
     pub audio_sources: Vec<u32>,
     pub video_source: Option<u32>,
+    /// The wide picture of the together mode bot.
+    pub panorama_source: Option<u32>,
+    pub compositions: Compositions,
     pub screen_source: Option<u32>,
     pub screen_streams: Vec<ScreenStream>,
     pub(crate) content_shares: Vec<AnnouncedShare>,
     pub streams: Vec<String>,
     pub hand: Option<RaisedHand>,
     pub spotlight: Option<Spotlight>,
+    /// Set while this person controls the breakout rooms.
+    pub manages_rooms: Option<PublishedState>,
     pub consented_to_recording: bool,
     pub organizer: bool,
     pub role: Option<MeetingRole>,
@@ -220,10 +250,20 @@ pub struct Member {
     version: u64,
 }
 
+impl Member {
+    /// The changed name, when it is another one than the own.
+    pub fn renamed(&self) -> Option<&str> {
+        let name = self.name_override.as_ref()?.name.as_str();
+        (!name.is_empty() && name != self.display_name).then_some(name)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RosterEntry {
     pub mri: String,
     pub display_name: String,
+    /// The name to show instead, when the person changed it for this meeting.
+    pub renamed: Option<String>,
     pub muted: bool,
     pub on_hold: bool,
     pub in_lobby: bool,
@@ -231,11 +271,15 @@ pub struct RosterEntry {
     pub sharing: bool,
     pub hand: Option<RaisedHand>,
     pub spotlight: Option<Spotlight>,
+    /// Set while this person controls the breakout rooms.
+    pub manages_rooms: Option<PublishedState>,
     pub organizer: bool,
     pub role: Option<MeetingRole>,
     pub limits: AttendeeLimits,
     /// On the together mode bot: who applied together mode for everyone.
     pub together_for_all: Option<String>,
+    /// The together mode bot also sends the wide picture.
+    pub has_panorama: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -282,6 +326,7 @@ impl Roster {
             .map(|member| RosterEntry {
                 mri: member.mri.clone(),
                 display_name: member.display_name.clone(),
+                renamed: member.renamed().map(str::to_owned),
                 muted: member.muted,
                 on_hold: member.on_hold,
                 in_lobby: member.in_lobby,
@@ -289,10 +334,12 @@ impl Roster {
                 sharing: member.screen_source.is_some(),
                 hand: member.hand.clone(),
                 spotlight: member.spotlight.clone(),
+                manages_rooms: member.manages_rooms.clone(),
                 organizer: member.organizer,
                 role: member.role,
                 limits: member.limits.clone(),
                 together_for_all: member.together_for_all.clone(),
+                has_panorama: member.panorama_source.is_some(),
             })
             .collect()
     }
@@ -737,8 +784,26 @@ impl Roster {
         self.members
             .iter()
             .find(|member| member.mri == user_id || member.mri.ends_with(&suffix))
-            .map(|member| member.display_name.as_str())
+            .map(|member| member.renamed().unwrap_or(&member.display_name))
             .filter(|name| !name.is_empty())
+    }
+
+    /// What Teams sends along with a new name: the number of the current one, or 1.
+    pub fn name_sequence(&self, mri: &str) -> u64 {
+        self.members
+            .iter()
+            .find(|member| member.mri == mri)
+            .and_then(|member| member.name_override.as_ref())
+            .map_or(1, |name| name.sequence_number.max(1))
+    }
+
+    /// The name the person took for this meeting, empty for the own one.
+    pub fn chosen_name(&self, mri: &str) -> &str {
+        self.members
+            .iter()
+            .find(|member| member.mri == mri)
+            .and_then(|member| member.name_override.as_ref())
+            .map_or("", |name| name.name.as_str())
     }
 
     pub fn is_organizer(&self, mri: &str) -> bool {
@@ -835,7 +900,14 @@ impl Roster {
         self.members
             .iter()
             .filter(|member| member.mri != own_mri && !member.in_lobby)
-            .filter_map(|member| Some((member.mri.clone(), member.video_source?)))
+            .flat_map(|member| {
+                let panorama = member.panorama_source;
+                (member
+                    .video_source
+                    .map(|source| (member.mri.clone(), source)))
+                .into_iter()
+                .chain(panorama.map(|source| (TOGETHER_PANORAMA.to_owned(), source)))
+            })
             .collect()
     }
 
@@ -884,6 +956,15 @@ impl Roster {
             .filter(|share| share.participant_id != own_participant_id)
             .cloned()
             .collect()
+    }
+
+    pub(crate) fn presents_content(&self, participant_id: &str, correlation_id: &str) -> bool {
+        (self.members.iter())
+            .flat_map(|member| &member.content_shares)
+            .any(|share| {
+                share.participant_id == participant_id
+                    && share.correlation_id.eq_ignore_ascii_case(correlation_id)
+            })
     }
 
     /// All active screen-sharing endpoints other than our own local endpoint,
@@ -1180,10 +1261,20 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             .filter_map(|key| participant[*key].as_str())
             .find_map(MeetingRole::parse)
     };
+    // Reduced updates can omit the details, or only the properties in them.
+    let details = &participant["details"];
+    let omits_name = participant.get("details").is_none()
+        || !has_endpoints && details.get("propertyBag").is_none();
+    let name_override = if omits_name {
+        previous.and_then(|member| member.name_override.clone())
+    } else {
+        NameOverride::parse(details)
+    };
     let omits_states = !has_endpoints && participant.get("publishedStates").is_none();
     Member {
         mri: mri.to_owned(),
         display_name,
+        name_override,
         muted,
         on_hold,
         server_muted,
@@ -1206,6 +1297,20 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             (!on_hold)
                 .then(|| sending_source(&in_call, VIDEO))
                 .flatten()
+        },
+        panorama_source: if has_endpoints {
+            (mri == TOGETHER_BOT_MRI)
+                .then(|| sending_source(&in_call, PANORAMA_LABEL))
+                .flatten()
+        } else {
+            previous.and_then(|member| member.panorama_source)
+        },
+        compositions: if has_endpoints {
+            Compositions::parse(&endpoints)
+        } else {
+            previous
+                .map(|member| member.compositions)
+                .unwrap_or_default()
         },
         screen_source: if !has_endpoints {
             (!on_hold)
@@ -1245,6 +1350,12 @@ fn member_from(mri: &str, participant: &Value, version: u64, previous: Option<&M
             previous.and_then(|member| member.spotlight.clone())
         } else {
             published_state(participant, &endpoints, SPOTLIGHT)
+        },
+        // This state is on an endpoint, so only an update with endpoints can end it.
+        manages_rooms: if has_endpoints {
+            published_state(participant, &endpoints, MANAGE_ROOMS)
+        } else {
+            previous.and_then(|member| member.manages_rooms.clone())
         },
         consented_to_recording: if omits_states {
             previous.is_some_and(|member| member.consented_to_recording)
@@ -1492,6 +1603,7 @@ fn sending_source(in_call: &[&&Value], stream_type: &str) -> Option<u32> {
         })
         .filter(|stream| {
             let kind = match stream["type"].as_str() {
+                _ if stream["label"] == PANORAMA_LABEL => Some(PANORAMA_LABEL),
                 Some(VIDEO) if stream["label"].as_str().is_some_and(is_screen_type) => Some(SCREEN),
                 Some(kind) if is_screen_type(kind) => Some(SCREEN),
                 kind => kind,
@@ -2437,26 +2549,69 @@ mod tests {
             .values_mut()
             .next()
             .unwrap();
-        (endpoint["call"]["mediaStreams"].as_array_mut().unwrap())
-            .push(json!({"type": "data", "label": "data", "sourceId": 427}));
+        let streams = endpoint["call"]["mediaStreams"].as_array_mut().unwrap();
+        streams[1]["direction"] = json!("sendonly");
+        streams.push(json!({"type": "data", "label": "data", "sourceId": 429}));
+        bot["endpoints"]["wide"] = json!({
+            "call": {"mediaStreams": [{
+                "type": "xvideo", "label": "panoramic-video", "sourceId": 428, "direction": "sendonly",
+            }]},
+            "endpointMetadata": {"mediaCompositionBot": {"compositions": [
+                {"compositionType": "Audience", "label": "main-video", "id": 7},
+                {"compositionType": "Audience", "label": "panoramic-video", "id": 8},
+            ]}},
+        });
         bot["publishedStates"] = json!([{
             "stateType": "togetherMode", "stateId": "t-1", "typeRank": 1,
             "content": {"pinningUserMri": "8:orgid:ana"},
         }]);
         roster.apply(&delta(json!({TOGETHER_BOT_MRI: bot})));
         let bot = roster.together_bot().unwrap();
-        assert_eq!(bot.data_source, Some(427));
+        assert_eq!(bot.data_source, Some(429));
         assert_eq!(bot.together_for_all.as_deref(), Some("8:orgid:ana"));
+        assert_eq!(
+            (bot.video_source, bot.panorama_source),
+            (Some(427), Some(428))
+        );
+        assert_eq!(
+            (bot.compositions.scene, bot.compositions.panorama),
+            (Some(7), Some(8))
+        );
+        assert_eq!(
+            roster.video_candidates("8:orgid:me"),
+            [
+                (TOGETHER_BOT_MRI.to_owned(), 427),
+                (TOGETHER_PANORAMA.to_owned(), 428)
+            ]
+        );
 
         let reduced = json!({"version": 2, "state": "active", "details": {"displayName": ""}});
         roster.apply(&delta(json!({TOGETHER_BOT_MRI: reduced})));
         let bot = roster.together_bot().unwrap();
-        assert_eq!(bot.data_source, Some(427));
+        assert_eq!(bot.data_source, Some(429));
         assert!(bot.together_for_all.is_some());
 
         let without = participant("", 3, "active", false, 426);
         roster.apply(&delta(json!({TOGETHER_BOT_MRI: without})));
         assert_eq!(roster.together_bot().unwrap().together_for_all, None);
+    }
+
+    #[test]
+    fn who_controls_the_breakout_rooms_is_read_from_the_endpoint() {
+        let mut roster = Roster::for_self("8:orgid:me");
+        let mut person = participant("Ana", 1, "active", false, 201);
+        person["endpoints"]["ep"]["publishedStates"] =
+            json!([{"stateType": "manageBreakoutRooms", "stateId": "rooms-1", "typeRank": 1}]);
+        let controls = |roster: &Roster| roster.entries()[0].manages_rooms.is_some();
+        roster.apply(&delta(json!({"8:orgid:a": person})));
+        assert!(controls(&roster));
+        roster.apply(&delta(
+            json!({"8:orgid:a": {"version": 2, "state": "active"}}),
+        ));
+        assert!(controls(&roster));
+        let released = participant("Ana", 3, "active", false, 201);
+        roster.apply(&delta(json!({"8:orgid:a": released})));
+        assert!(!controls(&roster));
     }
 
     #[test]
@@ -3069,5 +3224,50 @@ mod tests {
                     source_id: Some(412),
                 })
         );
+    }
+
+    #[test]
+    fn a_name_changed_for_the_meeting_shows_until_it_is_taken_back() {
+        let ana = |version: u64, bag: Value| {
+            delta(json!({"8:orgid:ana": {
+                "version": version,
+                "state": ACTIVE,
+                "details": {"displayName": "Ana", "propertyBag": bag},
+                "endpoints": {"ep": {"call": {"mediaStreams": []}}},
+            }}))
+        };
+        let named = |name: &str| {
+            json!({"displayNameOverride": {
+                "sequenceNumber": 4, "value": {"displayNameOverrideValue": name},
+            }})
+        };
+        let mut roster = Roster::default();
+        roster.apply(&ana(1, json!({})));
+        assert_eq!(roster.entries()[0].renamed, None);
+        assert_eq!(roster.name_sequence("8:orgid:ana"), 1);
+        assert_eq!(roster.chosen_name("8:orgid:ana"), "");
+
+        roster.apply(&ana(2, named("Annie")));
+        let entry = &roster.entries()[0];
+        assert_eq!(entry.renamed.as_deref(), Some("Annie"));
+        assert_eq!(entry.display_name, "Ana");
+        assert_eq!(roster.name_of("8:orgid:ana"), Some("Annie"));
+        assert_eq!(roster.name_sequence("8:orgid:ana"), 4);
+        assert_eq!(roster.chosen_name("8:orgid:ana"), "Annie");
+
+        // A reduced update says nothing about the name.
+        let endpoints = json!({"ep": {"call": {"mediaStreams": []}}});
+        for update in [
+            json!({"version": 3, "state": ACTIVE}),
+            json!({"version": 4, "state": ACTIVE, "endpoints": endpoints}),
+        ] {
+            roster.apply(&delta(json!({ "8:orgid:ana": update })));
+            assert_eq!(roster.entries()[0].renamed.as_deref(), Some("Annie"));
+        }
+
+        for (version, bag) in [(5, named("Ana")), (6, named("")), (7, json!({}))] {
+            roster.apply(&ana(version, bag));
+            assert_eq!(roster.entries()[0].renamed, None);
+        }
     }
 }

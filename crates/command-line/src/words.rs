@@ -13,6 +13,7 @@ const NOUNS: &[&str] = &[
     "calendar",
     "call",
     "conversation",
+    "device",
     "draft",
     "event",
     "file",

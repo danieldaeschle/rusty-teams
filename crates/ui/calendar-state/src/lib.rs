@@ -120,6 +120,7 @@ impl CalendarState {
     fn new(app: &Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let requests = cx.subscribe(app, |this, _, event: &AppEvent, cx| match event {
             AppEvent::EngineReady => this.on_session(cx),
+            AppEvent::PersonalSessionChanged => this.run_pending_calendar_load(cx),
             AppEvent::Calendar(request) => this.on_request(*request, cx),
             AppEvent::ShowCalendar { calendar_id, shown } => {
                 this.show_other_outlook_calendar(calendar_id, *shown, cx)
@@ -243,6 +244,10 @@ impl CalendarState {
 
     fn engine(&self, cx: &App) -> Option<Arc<Engine>> {
         self.app.upgrade()?.read(cx).engine.clone()
+    }
+
+    fn personal_session(&self, cx: &App) -> Option<session::Session> {
+        self.app.upgrade()?.read(cx).personal_session.clone()
     }
 
     /// Demo events have no server to write to.

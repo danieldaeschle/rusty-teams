@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 pub use callback::{CallbackReplier, TrouterCallback};
 pub use event::{
     EventKind, MessageEvent, PresenceUpdate, RealtimeEvent, StatusEvent, StatusKind,
-    TrouterEndpoint, TypingEvent, decode_payload,
+    SuggestedRepliesEvent, TrouterEndpoint, TypingEvent, decode_payload,
 };
 pub use host::{DEFAULT_TROUTER_HOST, PERSONAL_TROUTER_HOST, is_trouter_host};
 pub use liveness::{Confirmed, Liveness};

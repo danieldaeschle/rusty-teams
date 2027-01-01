@@ -787,6 +787,7 @@ fn agent_presets() -> Vec<Preset> {
     presets.extend([
         ("Ollama", AgentProfile::ollama as fn() -> AgentProfile),
         ("OpenAI", AgentProfile::openai),
+        ("Gemini", AgentProfile::gemini),
         ("OpenRouter", AgentProfile::openrouter),
         ("Anthropic", AgentProfile::anthropic),
         ("OpenAI-compatible", AgentProfile::openai_compatible),

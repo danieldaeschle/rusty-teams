@@ -172,6 +172,23 @@ impl ChatTarget {
         })
     }
 
+    /// Somebody of another organization would get the message.
+    pub fn reaches_outside(&self, cx: &App) -> bool {
+        let state = self.app.read(cx);
+        match &self.chosen {
+            Chosen::Conversation(candidate) => match &candidate.selection {
+                Selection::Chat(chat_id) => state.chat_has_external_member(chat_id),
+                _ => false,
+            },
+            Chosen::People(people) => people.iter().any(|person| {
+                // Somebody just searched for is not in the directory yet.
+                state.directory.is_external(&person.user_id)
+                    || (state.engine.as_ref())
+                        .is_some_and(|engine| engine.met_outside(&person.user_id))
+            }),
+        }
+    }
+
     fn people(&self) -> &[Pick] {
         match &self.chosen {
             Chosen::People(people) => people,

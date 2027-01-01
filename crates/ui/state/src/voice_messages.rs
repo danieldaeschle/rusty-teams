@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-pub use calling::voice_recording::{VoiceClip, VoiceRecording};
+pub use calling::voice_recording::{LONGEST_NAME, Purpose, VoiceClip, VoiceRecording};
 use gpui_kit::Context;
 use teams_core::{CoreEvent, VOICE_FILE_NAME, VoicePost, voice_card_id};
 
@@ -17,11 +17,11 @@ impl AppState {
     }
 
     /// With the microphone of the calls. The demo records silence and leaves the real one alone.
-    pub fn record_voice(&self) -> VoiceRecording {
+    pub fn record_voice(&self, purpose: Purpose) -> VoiceRecording {
         if self.mode.demo {
-            VoiceRecording::silence()
+            VoiceRecording::silence(purpose)
         } else {
-            VoiceRecording::start(self.call_input.clone())
+            VoiceRecording::start(self.call_input.clone(), purpose)
         }
     }
 

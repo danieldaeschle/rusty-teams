@@ -55,6 +55,15 @@ pub(super) trait SpokenRow: StatefulInteractiveElement + Sized {
             .aria_label(label)
     }
 
+    /// The focus lies on the list, so a screen reader has to be told on which row the keyboard is.
+    fn cursor_here(self, here: bool) -> Self {
+        if here {
+            self.aria_active_descendant()
+        } else {
+            self
+        }
+    }
+
     /// For a row that opens and closes the rows below it.
     fn on_toggle(
         self,

@@ -907,12 +907,9 @@ impl Render for ToastView {
         let id = self.id;
         let (model, preview_on, size) = {
             let center = self.center.read(cx);
-            let settings = center.settings();
-            (
-                center.model(id).cloned(),
-                settings.account.show_preview,
-                settings.size,
-            )
+            let model = center.model(id).cloned();
+            let preview_on = (model.as_ref()).is_some_and(|model| center.previews(model, cx));
+            (model, preview_on, center.settings().size)
         };
         let Some(model) = model else {
             return div().size_full().bg(theme::popup()).into_any_element();

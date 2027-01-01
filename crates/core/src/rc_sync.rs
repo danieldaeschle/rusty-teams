@@ -12,14 +12,14 @@ use crate::remote::Remote;
 pub(crate) const SYNC_MIN_AGE: Duration = Duration::from_secs(30);
 
 /// A channel marked as being read, until dropped.
-struct ReadingChannel<'a> {
+pub(crate) struct ReadingChannel<'a> {
     reading: &'a Mutex<HashSet<String>>,
     channel_id: String,
 }
 
 impl<'a> ReadingChannel<'a> {
     /// `None` when the channel is being read already.
-    fn start(reading: &'a Mutex<HashSet<String>>, channel_id: &str) -> Option<Self> {
+    pub(crate) fn start(reading: &'a Mutex<HashSet<String>>, channel_id: &str) -> Option<Self> {
         let started = reading
             .lock()
             .is_ok_and(|mut reading| reading.insert(channel_id.to_owned()));

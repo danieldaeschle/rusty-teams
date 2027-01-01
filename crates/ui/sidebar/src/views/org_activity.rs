@@ -221,7 +221,7 @@ impl OrgActivityBar {
         self.close(cx);
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close(&mut self, cx: &mut Context<Self>) {
         self.open = None;
         cx.notify();
     }

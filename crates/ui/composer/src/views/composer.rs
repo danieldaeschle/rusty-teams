@@ -23,10 +23,12 @@ use teams_core::{
 
 pub mod agent_actions;
 mod alt_text;
+pub mod app_picker;
 mod attach_menu;
 pub mod clip_dialog;
 mod cloud_picker;
 mod code_language;
+mod cross_post;
 mod custom_emoji;
 pub mod delivery;
 mod drafts;
@@ -34,6 +36,7 @@ mod emoji_pictures;
 mod enter_hint;
 mod format_menus;
 pub mod link_access;
+pub mod markdown;
 mod menu_press;
 pub mod plus_menu;
 mod post;
@@ -48,12 +51,14 @@ pub use post::{
 };
 mod rule;
 mod schedule;
+pub mod send_suggestion;
 mod slash;
 mod table;
 
 mod history;
 mod mentions;
 mod render;
+pub mod reply_limit;
 mod spelling;
 #[cfg(test)]
 mod tests;
@@ -283,6 +288,8 @@ pub struct Composer {
     inline: bool,
     replies: Vec<ReplyPreview>,
     editing: Option<EditPreview>,
+    /// The number and the last known content, when the box holds an edit that Teams did not take.
+    failed_edit: Option<(u64, Outgoing)>,
     /// The draft's attachments while a sent message is edited: `tray` holds the edit's then.
     tray_before_edit: Option<AttachmentTray>,
     /// The text the edit started from.
@@ -319,6 +326,8 @@ pub struct Composer {
     mouse_selecting: bool,
     link_editor: Option<LinkEditor>,
     composer_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The menus of the buttons open below the box.
+    menus_below: Cell<bool>,
     extra_input_width: Rc<Cell<Pixels>>,
     tray: AttachmentTray,
     uploads: HashMap<u64, UploadHandle>,
@@ -345,8 +354,11 @@ pub struct Composer {
     /// The uploaded files of that message, by tray item. Teams may already point at them, so
     /// nothing here deletes them until the request has failed.
     scheduled_files: Vec<(u64, teams_core::UploadedFile)>,
+    /// The importance the message had: it goes back when the message is not scheduled.
+    scheduled_importance: store::MessageImportance,
     scheduling_for: Option<String>,
     scheduling_thread: Option<String>,
+    drawn_suggestion: send_suggestion::DrawnSuggestion,
     /// The subject of a post draft just loaded, until the view has put it in its field.
     restored_subject: Option<Option<String>>,
     /// With the pictures in it and the places of those still loading.
@@ -395,9 +407,23 @@ pub struct Composer {
     /// The reply in a thread goes to the chat as well. Like in Teams, for one message.
     share_in_main: bool,
     delivery_menu: bool,
+    /// The new post is for the author and the moderators to answer.
+    limit_replies: bool,
+    reply_limit_menu: bool,
+    /// The further channels of the post. `None` while it is for this channel alone.
+    cross_post_channels: Option<Vec<String>>,
+    cross_post_menu: bool,
     plus_menu: bool,
+    app_picker: Option<app_picker::AppPicker>,
+    /// What apps made for the message.
+    app_cards: Vec<teams_core::OutgoingCard>,
     /// The menus that were open when the mouse button went down.
     menus_at_press: menu_press::OpenMenus,
+    /// The mode this box last saw.
+    writes_markdown: bool,
+    previewing: bool,
+    preview_focus: FocusHandle,
+    message_look: Option<markdown::MessageLook>,
     _placeholder: Subscription,
     _subscriptions: [Subscription; 6],
 }
@@ -446,6 +472,7 @@ impl Composer {
             cx.notify();
         });
         let image_observer = cx.observe(&app, |this, _, cx| {
+            this.follow_send_suggestion(cx);
             if this.link_image_pending(cx) || this.missing_pictures(cx).next().is_some() {
                 cx.notify();
             }
@@ -469,6 +496,7 @@ impl Composer {
         });
         let spelling = spelling::Spelling::new(spelling_decorations, &app, cx);
         let recent_emoji = emoji::Recent::load(&app.read(cx).store);
+        let writes_markdown = app.read(cx).markdown_mode;
         Composer {
             app,
             input,
@@ -479,6 +507,7 @@ impl Composer {
             inline: false,
             replies: Vec::new(),
             editing: None,
+            failed_edit: None,
             tray_before_edit: None,
             edited_text: None,
             mention_inputs: HashMap::new(),
@@ -517,6 +546,7 @@ impl Composer {
             mouse_selecting: false,
             link_editor: None,
             composer_bounds: Rc::new(Cell::new(None)),
+            menus_below: Cell::new(false),
             extra_input_width: Rc::new(Cell::new(px(0.))),
             tray: AttachmentTray::default(),
             uploads: HashMap::new(),
@@ -537,8 +567,10 @@ impl Composer {
             unsent_voice: HashMap::new(),
             scheduling: None,
             scheduled_files: Vec::new(),
+            scheduled_importance: store::MessageImportance::Normal,
             scheduling_for: None,
             scheduling_thread: None,
+            drawn_suggestion: Default::default(),
             restored_subject: None,
             draft_before_edit: None,
             pending_anchors: HashMap::new(),
@@ -575,9 +607,19 @@ impl Composer {
             attach_menu: attach_menu::AttachMenu::default(),
             cloud_picker: None,
             share_in_main: false,
+            limit_replies: false,
+            cross_post_channels: None,
+            cross_post_menu: false,
             delivery_menu: false,
+            reply_limit_menu: false,
             plus_menu: false,
+            app_picker: None,
+            app_cards: Vec::new(),
             menus_at_press: menu_press::OpenMenus::default(),
+            writes_markdown,
+            previewing: false,
+            preview_focus: cx.focus_handle(),
+            message_look: None,
             _placeholder: placeholder,
             _subscriptions: [
                 subscription,
@@ -605,6 +647,7 @@ impl Composer {
             self.table_selection = None;
         }
         if matches!(event, InputEvent::Change) {
+            self.previewing = false;
             self.on_change(window, cx);
             self.sync_text_pictures(window, cx);
             self.update_emoji(cx);
@@ -615,8 +658,13 @@ impl Composer {
             self.update_slash(cx);
             self.update_link_preview(cx);
             self.schedule_draft_save(cx);
+            self.ask_send_suggestion(cx);
             self.schedule_spellcheck(true, cx);
             cx.emit(ComposerEvent::Edited);
+        }
+        // A held Enter opened this chat or picked a name: the user has not read what it would send.
+        if window.key_is_held() {
+            return;
         }
         let value = input.read(cx).value();
         if submitted_text(event, &value).is_some() || (is_plain_enter(event) && self.can_send(cx)) {
@@ -928,6 +976,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         self.leave_rewrite(window, cx);
+        self.previewing = false;
         let end = draft.text().len();
         self.input.update(cx, |state, cx| {
             state.set_value(content, window, cx);
@@ -1127,7 +1176,9 @@ impl Composer {
     }
 
     fn side_input_focused(&self, window: &Window, cx: &App) -> bool {
-        self.rewrite.input_focused(window, cx) || self.attach_menu.input_focused(window, cx)
+        self.rewrite.input_focused(window, cx)
+            || self.attach_menu.input_focused(window, cx)
+            || (self.app_picker.as_ref()).is_some_and(|picker| picker.input_focused(window, cx))
     }
 
     fn cell_has_focus(&self, window: &Window, cx: &App) -> bool {
@@ -1468,6 +1519,10 @@ impl Composer {
             self.restored_subject = None;
             self.close_rewrite();
             self.close_attach_menu(window, cx);
+            self.app_picker = None;
+            if !carry {
+                self.app_cards.clear();
+            }
             let dropped = if carry {
                 self.tray.keep_images_only()
             } else {
@@ -1547,17 +1602,66 @@ impl Composer {
             self.draft_before_edit = Some((self.compose(cx), image_ids, loading));
         }
         self.restore(&draft, window, cx);
+        self.failed_edit = None;
         if draft.edit.as_ref().is_some_and(|edit| edit.post) {
             self.begin_post_edit(draft.subject.as_deref(), window, cx);
         }
         self.focus(window, cx);
     }
 
+    /// Goes on with an edit that Teams did not take, see [`state::failed_edits`].
+    pub fn resume_edit(
+        &mut self,
+        number: u64,
+        edit: Outgoing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_edit(edit.clone(), window, cx);
+        self.failed_edit = Some((number, edit));
+    }
+
+    /// The user gives the edit up, also one that Teams did not take.
     pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let failed = &self.app.read(cx).failed_edits;
+        if let Some((number, _)) =
+            (self.failed_edit).take_if(|(number, _)| failed.is_current(*number))
+        {
+            self.app.update(cx, |state, cx| {
+                state.failed_edits.settle(number, false);
+                cx.emit(AppEvent::Scheduled);
+            });
+        }
+        self.leave_edit(window, cx);
+    }
+
+    /// Something else needs the box. An edit that Teams did not take can go on later.
+    pub fn leave_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_edit_tray(false, cx);
         self.close_edit_menus(window, cx);
         self.editing = None;
         self.restore_draft_before_edit(window, cx);
+    }
+
+    /// What was changed in an edit that Teams did not take is kept with it.
+    pub fn keep_failed_edit(&mut self, cx: &mut Context<Self>) {
+        let keeps_files = (self.editing.as_ref()).is_some_and(|edit| edit.kept.keeps_files());
+        if self.editing.is_none()
+            || self.failed_edit.is_none()
+            || self.is_empty(cx) && !keeps_files && !self.edits_scheduled_files(cx)
+        {
+            return;
+        }
+        let edit = self.compose(cx);
+        if let Some((number, known)) = &mut self.failed_edit
+            && *known != edit
+            && self.app.read(cx).failed_edits.is_current(*number)
+        {
+            let number = *number;
+            known.clone_from(&edit);
+            self.app
+                .update(cx, |state, _| state.failed_edits.change(number, edit));
+        }
     }
 
     /// Leaves edit mode without putting the previous draft back. Used when a proposal or
@@ -1574,8 +1678,11 @@ impl Composer {
 
     fn close_edit_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_attach_menu(window, cx);
+        self.close_app_picker(window, cx);
         self.plus_menu = false;
         self.delivery_menu = false;
+        self.reply_limit_menu = false;
+        self.cross_post_menu = false;
     }
 
     fn restore_draft_before_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1610,6 +1717,19 @@ impl Composer {
 
     fn outgoing(&self, cx: &App) -> Option<Outgoing> {
         self.can_send(cx).then(|| self.compose(cx))
+    }
+
+    /// What the user wrote: all of a new message, and of an edit what is not as it was sent.
+    fn typed_span(&self, text: &str) -> Option<Range<usize>> {
+        let sent = self.edited_text.as_deref();
+        match sent.filter(|_| self.editing.is_some()) {
+            Some(sent) if sent == text => None,
+            Some(sent) => {
+                let (start, _, end) = changed_span(sent, text);
+                Some(start..end)
+            }
+            None => Some(0..text.len()),
+        }
     }
 
     fn compose(&self, cx: &App) -> Outgoing {
@@ -1652,18 +1772,7 @@ impl Composer {
         let mut draft = untrimmed.trimmed();
         // Only blank text is trimmed off, so the first match is the draft itself.
         let trimmed_start = untrimmed.text().find(draft.text());
-        let typed = match self
-            .edited_text
-            .as_deref()
-            .filter(|_| self.editing.is_some())
-        {
-            Some(sent) if sent == untrimmed.text() => None,
-            Some(sent) => {
-                let (start, _, end) = changed_span(sent, untrimmed.text());
-                Some(start..end)
-            }
-            None => Some(0..untrimmed.text().len()),
-        };
+        let typed = self.typed_span(untrimmed.text());
         let attachments_apply = self.can_add_attachments(cx);
         if self.undone_value.as_deref() != Some(state.value().as_ref())
             && let Some((range, glyph)) = emoji::trailing_smiley(draft.text())
@@ -1690,14 +1799,20 @@ impl Composer {
         {
             (draft, mentions) = converted;
         }
+        // A title that Teams did not take yet goes along where its field does not show.
+        let title = (self.failed_edit.as_ref())
+            .filter(|_| self.editing.is_some() && !self.subject_applies())
+            .filter(|(_, known)| known.edit.as_ref().is_some_and(|edit| edit.post))
+            .map(|(_, known)| known.subject.clone());
+        let has_title = title.is_some();
         Outgoing {
             draft,
-            subject: self.post_subject_text(cx),
+            subject: title.unwrap_or_else(|| self.post_subject_text(cx)),
             mentions,
             replies: self.replies.clone(),
             // Without the subject field, as in a thread, the edit must leave the post's title alone.
             edit: self.editing.clone().map(|edit| EditPreview {
-                post: edit.post && self.subject_applies(),
+                post: has_title || edit.post && self.subject_applies(),
                 ..edit
             }),
             link_preview: (self.link.shown())
@@ -1713,6 +1828,9 @@ impl Composer {
             importance: self.sendable_importance(cx),
             banner: self.announcement_banner(cx),
             share_in_main: self.shares_in_main(),
+            limit_replies: self.limits_replies(cx),
+            cross_post_channels: self.cross_post_channels(cx),
+            cards: self.app_cards().to_vec(),
         }
     }
 
@@ -1737,8 +1855,8 @@ impl Composer {
 
     fn can_send(&self, cx: &App) -> bool {
         // Files the message keeps need no text beside them.
-        let has_text =
-            !self.is_draft_blank(cx) || (self.editing.as_ref()).is_some_and(|edit| edit.kept.files);
+        let has_text = !self.is_draft_blank(cx)
+            || (self.editing.as_ref()).is_some_and(|edit| edit.kept.keeps_files());
         if !self.can_add_attachments(cx) {
             return has_text
                 || !self.live_image_ids(cx).is_empty()
@@ -1764,12 +1882,18 @@ impl Composer {
 
     fn has_attachments(&self, cx: &App) -> bool {
         self.tray.has_chips()
+            || !self.app_cards().is_empty()
             || self
                 .input
                 .read(cx)
                 .tokens()
                 .iter()
                 .any(|span| image_id(span.token()).is_some_and(|id| self.tray.image(id).is_some()))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn typed_text(&self, cx: &App) -> String {
+        self.input.read(cx).value().to_string()
     }
 
     pub fn is_editing(&self) -> bool {
@@ -1785,6 +1909,11 @@ impl Composer {
         self.editing
             .as_ref()
             .is_some_and(|edit| edit.scheduled.is_none() && edit.message_id == message_id)
+    }
+
+    pub fn is_editing_scheduled(&self, draft_id: &str) -> bool {
+        (self.editing.as_ref())
+            .is_some_and(|edit| edit.scheduled.is_some() && edit.message_id == draft_id)
     }
 
     pub fn is_editing_post(&self) -> bool {
@@ -1869,11 +1998,13 @@ impl Composer {
         let Some(outgoing) = self.outgoing(cx) else {
             return;
         };
+        self.put_suggestion_away(self.suggested_send_time(cx), cx);
         self.typing.reset();
         self.load_draft(Draft::default(), InputContent::new(""), window, cx);
         self.mention_inputs.clear();
         if self.editing.is_none() {
             self.tray.clear();
+            self.app_cards.clear();
             self.clear_stored_draft(cx);
         } else {
             self.end_edit_tray(true, cx);
@@ -1973,6 +2104,10 @@ impl Composer {
         self.importance = outgoing.importance;
         if outgoing.edit.is_none() {
             self.share_in_main = outgoing.share_in_main;
+            self.limit_replies = outgoing.limit_replies;
+            self.cross_post_channels =
+                Some(outgoing.cross_post_channels.clone()).filter(|channels| !channels.is_empty());
+            self.app_cards = outgoing.cards.clone();
             self.restore_announcement(outgoing.banner.as_ref(), window, cx);
             if !self.inline && (outgoing.subject.is_some() || outgoing.banner.is_some()) {
                 self.restored_subject = Some(outgoing.subject.clone());
@@ -2036,6 +2171,17 @@ impl Composer {
         cx.notify();
     }
 
+    /// Types `text` at the end, after a space.
+    pub fn add_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            let before = input.value();
+            let gap = !before.is_empty() && !before.ends_with(char::is_whitespace);
+            let end = before.len();
+            input.set_selected_range(end..end, cx);
+            input.insert(format!("{}{text}", if gap { " " } else { "" }), window, cx);
+        });
+    }
+
     pub fn unsent(&self, cx: &App) -> Option<Outgoing> {
         (!self.draft.is_blank() && self.editing.is_none()).then(|| self.compose(cx))
     }
@@ -2049,7 +2195,10 @@ impl Composer {
         self.draft.is_blank() && !self.input.read(cx).value().trim().is_empty()
     }
 
-    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.previewing) {
+            cx.notify();
+        }
         self.input.update(cx, |state, cx| state.focus(window, cx));
     }
 

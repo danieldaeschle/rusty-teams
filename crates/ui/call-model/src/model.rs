@@ -93,7 +93,6 @@ pub struct ActiveCall {
     pub meeting_info_scroll: gpui_kit::ScrollHandle,
     pub explicit_join_url: Option<String>,
     pub meeting_info: MeetingInfo,
-    pub join_info_copied_at: Option<Instant>,
     pub options_dialog: Option<OptionsDialog>,
     pub meeting_target: Option<MeetingTarget>,
     /// Selected on the pre-join screen, invited once connected.
@@ -218,7 +217,6 @@ impl ActiveCall {
             meeting_info_scroll: gpui_kit::ScrollHandle::new(),
             explicit_join_url: None,
             meeting_info: MeetingInfo::default(),
-            join_info_copied_at: None,
             options_dialog: None,
             meeting_target: None,
             pending_room: None,
@@ -279,6 +277,8 @@ pub struct Tile {
     pub mri: String,
     pub user_id: Option<String>,
     pub name: String,
+    /// `name` is one the person chose for this meeting.
+    pub renamed: bool,
     pub muted: bool,
     pub on_hold: bool,
     pub state: TileState,
@@ -296,6 +296,7 @@ impl Tile {
             mri: mri.to_owned(),
             user_id: user_id_from_mri(mri),
             name: name.to_owned(),
+            renamed: false,
             muted: false,
             on_hold: false,
             state: TileState::Invited,
@@ -438,6 +439,8 @@ pub struct CallModel {
     pub own_spotlight: Option<u64>,
     pub organizer: bool,
     pub own_role: Option<MeetingRole>,
+    /// The own name in this meeting, when it was changed.
+    pub own_renamed: Option<String>,
     pub together: super::together::Together,
     pub own_limits: AttendeeLimits,
     pub capability: MeetingCapability,
@@ -468,10 +471,14 @@ pub struct CallModel {
     pub hand_alert: super::meeting_alerts::HandAlert,
     pub spotlight_alert: super::meeting_alerts::SpotlightAlert,
     pub role_alert: super::meeting_alerts::RoleAlert,
+    pub rename_alert: super::meeting_alerts::RenameAlert,
     pub lobby_mute: super::meeting_alerts::LobbyMute,
     pub whiteboard: Option<ContentShare>,
+    /// The board that we share.
+    pub own_board: Option<ContentShare>,
     pub meeting_timer: Option<MeetingTimerState>,
     pub interpretation: calling::Interpretation,
+    pub green_room: calling::GreenRoom,
     /// The notice about interpreters was answered or closed.
     pub interpretation_told: bool,
     pub breakout: Option<BreakoutState>,
@@ -538,6 +545,7 @@ impl CallModel {
             own_spotlight: None,
             organizer: false,
             own_role: None,
+            own_renamed: None,
             together: super::together::Together::default(),
             own_limits: AttendeeLimits::default(),
             capability: MeetingCapability::default(),
@@ -566,10 +574,13 @@ impl CallModel {
             hand_alert: Default::default(),
             spotlight_alert: Default::default(),
             role_alert: Default::default(),
+            rename_alert: Default::default(),
             lobby_mute: Default::default(),
             interpretation: Default::default(),
+            green_room: Default::default(),
             interpretation_told: false,
             whiteboard: None,
+            own_board: None,
             meeting_timer: None,
             breakout: None,
             breakout_board: BreakoutBoard::default(),
@@ -804,12 +815,19 @@ impl CallModel {
                 self.whiteboard = share;
                 self.content_aside &= self.has_content();
             }
+            CallUpdate::AppNotShared(_) => {}
+            CallUpdate::OwnBoard(share) => {
+                self.own_board = share;
+                self.content_aside &= self.has_content();
+            }
             CallUpdate::MeetingTimer(timer) => {
                 self.meeting_timer = timer.is_active().then_some(timer);
             }
             CallUpdate::Interpretation(interpretation) => self.interpretation = interpretation,
+            CallUpdate::GreenRoom(green_room) => self.green_room = green_room,
             CallUpdate::Capability(capability) => self.capability = capability,
             CallUpdate::BreakoutRooms(result) => self.breakout_board.settle(result),
+            CallUpdate::BreakoutManagers(managers) => self.breakout_board.managers = managers,
             CallUpdate::OpenBreakoutRooms(threads) => self.breakout_board.set_open(threads),
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
@@ -821,6 +839,7 @@ impl CallModel {
             | CallUpdate::MeetingOptionsSaved(_)
             | CallUpdate::WhiteboardUrl(_)
             | CallUpdate::TogetherScene(_)
+            | CallUpdate::TogetherSeats(_)
             | CallUpdate::BreakoutMove(_)
             | CallUpdate::ReplacementLink(_)
             | CallUpdate::TransferResult { .. }
@@ -914,6 +933,17 @@ impl CallModel {
         None
     }
 
+    /// As in Teams: one-to-one calls have a policy of their own, everything else follows the
+    /// one for meetings.
+    pub fn captions_allowed(&self) -> bool {
+        match self.kind {
+            CallKind::Meeting => self.is_active() && self.recording_policy.meeting_captions,
+            CallKind::Group => self.is_live() && self.recording_policy.meeting_captions,
+            CallKind::Direct => self.is_live() && self.recording_policy.call_captions,
+            CallKind::Test => false,
+        }
+    }
+
     pub fn captions_on(&self) -> bool {
         matches!(self.captions, CaptionState::Starting | CaptionState::On)
     }
@@ -977,6 +1007,17 @@ impl CallModel {
 
     pub fn can_manage(&self) -> bool {
         self.can_end_meeting || self.organizer
+    }
+
+    pub fn can_rename_self(&self) -> bool {
+        self.kind == CallKind::Meeting && self.capability.renaming && !self.lobby
+    }
+
+    /// The attendees wait, and you are one of those who can let them in.
+    pub fn can_start_meeting(&self) -> bool {
+        self.is_live()
+            && self.green_room.is_waiting()
+            && self.own_role != Some(MeetingRole::Attendee)
     }
 
     pub fn organizes_meeting(&self) -> bool {
@@ -1215,9 +1256,20 @@ impl CallModel {
             self.own_spotlight = entry.spotlight.as_ref().map(|spotlight| spotlight.rank);
             self.organizer = entry.organizer;
             self.own_role = entry.role;
+            self.own_renamed = entry.renamed.clone();
             self.own_limits = entry.limits.clone();
         }
         self.follow_together_bot(entries);
+        let controlled = self.controls_rooms();
+        // Whoever took over last controls the rooms, should an older state still be there.
+        self.breakout_board.controller = entries
+            .iter()
+            .filter_map(|entry| Some((entry.manages_rooms.as_ref()?.rank, &entry.mri)))
+            .max()
+            .map(|(_, mri)| mri.clone());
+        if !controlled && self.controls_rooms() {
+            self.breakout_board.outdate();
+        }
         let own_mri = self.own_mri.clone();
         for entry in entries
             .iter()
@@ -1245,8 +1297,14 @@ impl CallModel {
                     tile.spotlight = entry.spotlight.as_ref().map(|spotlight| spotlight.rank);
                     tile.role = entry.role;
                     tile.limits = entry.limits.clone();
-                    if tile.name.is_empty() {
+                    if let Some(name) = &entry.renamed {
+                        tile.name = name.clone();
+                        tile.renamed = true;
+                    } else if !entry.display_name.is_empty()
+                        && (tile.name.is_empty() || tile.renamed)
+                    {
                         tile.name = entry.display_name.clone();
+                        tile.renamed = false;
                     }
                     if let Some(old_mri) = old_mri {
                         self.rename_tile_mri(&old_mri, &entry.mri);
@@ -1256,7 +1314,12 @@ impl CallModel {
                 None => self.tiles.push(Tile {
                     mri: entry.mri.clone(),
                     user_id: user_id_from_mri(&entry.mri),
-                    name: entry.display_name.clone(),
+                    name: entry
+                        .renamed
+                        .as_ref()
+                        .unwrap_or(&entry.display_name)
+                        .clone(),
+                    renamed: entry.renamed.is_some(),
                     muted: entry.muted,
                     on_hold: entry.on_hold,
                     state,
@@ -1328,7 +1391,12 @@ impl CallModel {
     }
 
     pub fn has_content(&self) -> bool {
-        self.screen_sharer.is_some() || self.whiteboard.is_some()
+        self.screen_sharer.is_some() || self.whiteboard.is_some() || self.own_board.is_some()
+    }
+
+    /// We share a screen, a window or a board.
+    pub fn is_presenting(&self) -> bool {
+        self.local_share_source.is_some() || self.own_board.is_some()
     }
 
     pub fn set_content_aside(&mut self, aside: bool) {
@@ -1340,7 +1408,7 @@ impl CallModel {
     }
 
     pub fn effective_layout(&self) -> CallLayout {
-        if self.shows_together() {
+        if self.shows_together() || self.shows_panorama() {
             return CallLayout::Together;
         }
         let people = match self.view.layout {
@@ -1510,7 +1578,7 @@ impl CallModel {
     /// Whoever a share started now would replace. `None` while nobody else presents, and while we
     /// present ourselves: then it only switches the source.
     pub fn presenter_to_replace_mri(&self) -> Option<&str> {
-        if self.local_share_source.is_some() {
+        if self.is_presenting() {
             return None;
         }
         let content = self
@@ -1558,6 +1626,8 @@ impl CallModel {
             );
         let key = if share.whiteboard {
             "calls.model.is_sharing_whiteboard"
+        } else if share.app_id.is_some() {
+            "calls.model.is_sharing_content"
         } else {
             "calls.model.is_sharing_document"
         };
@@ -1597,6 +1667,16 @@ impl CallModel {
             .filter(|url| is_web_share_url(url))
     }
 
+    /// The board or app for the stage. What somebody else shares goes before the own one.
+    pub fn shared_board(&self) -> Option<&ContentShare> {
+        let share = self.whiteboard.as_ref().or(self.own_board.as_ref())?;
+        (share.whiteboard || share.app_id.is_some()).then_some(share)
+    }
+
+    pub fn shows_own_board(&self) -> bool {
+        self.whiteboard.is_none() && self.own_board.is_some()
+    }
+
     pub fn health_banner(&self) -> Option<HealthBanner> {
         self.health.banner(self.background != BackgroundPick::None)
     }
@@ -1611,6 +1691,11 @@ impl CallModel {
 
     pub fn can_transfer(&self) -> bool {
         self.is_one_to_one() && self.is_live() && self.hold == HoldState::Active
+    }
+
+    /// As in Teams, attendees cannot.
+    pub fn can_share_app(&self) -> bool {
+        self.can_open_whiteboard() && self.own_role != Some(MeetingRole::Attendee)
     }
 
     pub fn can_open_whiteboard(&self) -> bool {
@@ -1916,6 +2001,7 @@ mod tests {
         RosterEntry {
             mri: mri.into(),
             display_name: name.into(),
+            renamed: None,
             muted,
             on_hold: false,
             in_lobby,
@@ -1923,10 +2009,12 @@ mod tests {
             sharing: false,
             hand: None,
             spotlight: None,
+            manages_rooms: None,
             organizer: false,
             role: None,
             limits: AttendeeLimits::default(),
             together_for_all: None,
+            has_panorama: false,
         }
     }
 
@@ -3636,6 +3724,8 @@ mod tests {
             subject: "Whiteboard".into(),
             url: url.map(str::to_owned),
             whiteboard: true,
+            app_id: None,
+            pass_through: None,
         };
         model.apply(CallUpdate::Whiteboard(Some(share(
             "8:orgid:ana",
@@ -3698,6 +3788,8 @@ mod tests {
                 subject: "Whiteboard".into(),
                 url: None,
                 whiteboard: true,
+                app_id: None,
+                pass_through: None,
             }))
         };
         model.apply(content(Some("8:orgid:ana")));
@@ -3727,6 +3819,8 @@ mod tests {
             subject: "Quarterly slides.pptx".into(),
             url: Some("https://contoso.sharepoint.com/sites/team/slides.pptx".into()),
             whiteboard: false,
+            app_id: None,
+            pass_through: None,
         })));
         assert!(model.has_content());
         assert!(!model.content_share_is_whiteboard());
@@ -3741,12 +3835,21 @@ mod tests {
         );
         assert_eq!(model.whiteboard_url(), None);
 
+        let shared = model.whiteboard.as_mut().unwrap();
+        shared.app_id = Some("app".into());
+        assert_eq!(
+            model.whiteboard_label().as_deref(),
+            Some("Ana is sharing content")
+        );
+
         model.apply(CallUpdate::Whiteboard(Some(calling::ContentShare {
             session_id: "s-bad".into(),
             presenter: None,
             subject: "   ".into(),
             url: Some("javascript:alert(1)".into()),
             whiteboard: false,
+            app_id: None,
+            pass_through: None,
         })));
         assert_eq!(
             model.whiteboard_label().as_deref(),
@@ -3769,6 +3872,8 @@ mod tests {
                 subject: "Whiteboard".into(),
                 url: Some(non_web.into()),
                 whiteboard: true,
+                app_id: None,
+                pass_through: None,
             })));
             assert_eq!(model.content_share_url(), None, "{non_web}");
             assert_eq!(model.whiteboard_url(), None, "{non_web}");

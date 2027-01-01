@@ -15,6 +15,8 @@ const MESSAGE_UNPINNED_TYPE: &str = "#microsoft.graph.messageUnpinnedEventMessag
 const PICTURE_CHANGED_TYPE: &str = "chatPictureChanged";
 const RETENTION_DELETED_TYPE: &str = "retentionDeleted";
 const EARLIER_HIDDEN_TYPE: &str = "earlierMessagesHidden";
+const NAMES_CHANGED_TYPE: &str = "membersChangedTheirNames";
+const NAMES_RESTORED_TYPE: &str = "originalNamesRestored";
 const CHANNEL_SUFFIXES: [&str; 2] = ["@thread.tacv2", "@thread.skype"];
 const DAY_SECONDS: i64 = 86_400;
 const UNNAMED_APP: &str = "an app";
@@ -43,6 +45,10 @@ pub enum RosterChange {
     RetentionDeleted,
     /// The messages from before the user joined stay hidden.
     EarlierHidden,
+    /// People took another name for a meeting. `topic` is the new one when it was one person.
+    NamesChanged,
+    /// After the meeting everybody has the own name again.
+    NamesRestored,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -119,6 +125,8 @@ impl RosterEvent {
             PICTURE_CHANGED_TYPE => RosterChange::PictureChanged,
             RETENTION_DELETED_TYPE => RosterChange::RetentionDeleted,
             EARLIER_HIDDEN_TYPE => RosterChange::EarlierHidden,
+            NAMES_CHANGED_TYPE => RosterChange::NamesChanged,
+            NAMES_RESTORED_TYPE => RosterChange::NamesRestored,
             _ => return None,
         };
         let history = match change {
@@ -140,12 +148,15 @@ impl RosterEvent {
             member_names,
             unknown_members,
             history,
-            topic: (change == RosterChange::Renamed)
-                .then(|| detail.get("chatDisplayName").and_then(Value::as_str))
-                .flatten()
-                .map(str::trim)
-                .filter(|topic| !topic.is_empty())
-                .map(str::to_owned),
+            topic: match change {
+                RosterChange::Renamed => detail.get("chatDisplayName"),
+                RosterChange::NamesChanged => detail.get("newDisplayName"),
+                _ => None,
+            }
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|topic| !topic.is_empty())
+            .map(str::to_owned),
             app_name: matches!(change, RosterChange::AppAdded | RosterChange::AppRemoved)
                 .then(|| detail.get("teamsAppDisplayName").and_then(Value::as_str))
                 .flatten()
@@ -201,6 +212,14 @@ impl RosterEvent {
         .unwrap_or_default()
     }
 
+    /// Teams names the person by the name from before the change, even when the id has another one.
+    pub fn first_renamed(&self, name_of: impl Fn(Option<&str>, Option<&str>) -> String) -> String {
+        match self.member_names.first() {
+            Some(Some(before)) => before.clone(),
+            _ => name_of(self.member_ids.first().map(String::as_str), None),
+        }
+    }
+
     /// Teams wording; `name_of` gets each user id with the name the event carries.
     pub fn text(&self, name_of: impl Fn(Option<&str>, Option<&str>) -> String) -> String {
         let initiator = name_of(self.initiator_id.as_deref(), self.initiator_name.as_deref());
@@ -250,6 +269,18 @@ impl RosterEvent {
             RosterChange::RetentionDeleted => {
                 "We've deleted older messages due to your org's retention policy.".to_owned()
             }
+            RosterChange::NamesChanged => {
+                let first = self.first_renamed(&name_of);
+                match (&self.topic, self.member_ids.len()) {
+                    (Some(name), _) => format!("{first} changed their display name to {name}."),
+                    (None, 2) => format!("{first} and 1 other changed their display names."),
+                    (None, count) => format!(
+                        "{first} and {} others changed their display names.",
+                        count.saturating_sub(1)
+                    ),
+                }
+            }
+            RosterChange::NamesRestored => "Original display names have been restored.".to_owned(),
             RosterChange::EarlierHidden => {
                 "You won't see messages that were sent before you joined the chat.".to_owned()
             }

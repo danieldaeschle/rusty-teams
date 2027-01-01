@@ -241,9 +241,9 @@ impl AppState {
         };
         call.transcript_open = false;
         call.meeting_info_open = false;
-        call.join_info_copied_at = None;
         self.transcript_panel = None;
         self.breakout_panel = None;
+        self.meeting_apps.open = None;
         call.share_menu_open = false;
         call.share_camera_open = false;
         call.share_stage.popped = false;

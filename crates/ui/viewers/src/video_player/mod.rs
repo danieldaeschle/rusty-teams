@@ -7,6 +7,9 @@ pub use mpv_backend::{PlayerUpdate, VideoPlayerSession};
 
 pub const MAX_FRAME_EDGE: u32 = 1280;
 
+/// The speeds Teams offers for videos and meeting recordings, in the order of its list.
+pub const SPEEDS: [f64; 6] = [2., 1.8, 1.5, 1.2, 1., 0.8];
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum PlaybackPhase {
     #[default]
@@ -41,6 +44,7 @@ pub enum PlayerCommand {
     SeekAbsolute(f64),
     SeekRelative(f64),
     ToggleMute,
+    SetSpeed(f64),
     Shutdown,
 }
 
@@ -73,6 +77,20 @@ pub fn render_dimensions(video_size: (u32, u32), max_edge: u32) -> (u32, u32) {
     let scale = (f64::from(max_edge) / f64::from(width.max(height))).min(1.);
     let even = |side: u32| (((f64::from(side) * scale).round() as u32) & !1).max(2);
     (even(width), even(height))
+}
+
+/// The next speed of [`SPEEDS`] up or down, or the same one at the end of the list.
+pub fn next_speed(speed: f64, faster: bool) -> f64 {
+    let next = if faster {
+        SPEEDS.iter().rev().find(|other| **other > speed)
+    } else {
+        SPEEDS.iter().find(|other| **other < speed)
+    };
+    next.copied().unwrap_or(speed)
+}
+
+pub fn speed_label(speed: f64) -> String {
+    format!("{speed}x")
 }
 
 /// `0:04`, `1:23` or `1:02:05`. Anything that is not a time shows as `0:00`.
@@ -155,6 +173,18 @@ mod tests {
         assert_eq!(render_dimensions((0, 0), 1280), (2, 2));
         assert_eq!(render_dimensions((0, 720), 1280), (2, 2));
         assert_eq!(render_dimensions((1280, 720), 0), (2, 2));
+    }
+
+    #[test]
+    fn speeds_step_through_the_list_and_stop_at_its_ends() {
+        let walk = |start: f64, faster: bool| {
+            let steps = std::iter::successors(Some(start), |speed| {
+                Some(next_speed(*speed, faster)).filter(|next| next != speed)
+            });
+            steps.map(speed_label).collect::<Vec<_>>()
+        };
+        assert_eq!(walk(1., true), ["1x", "1.2x", "1.5x", "1.8x", "2x"]);
+        assert_eq!(walk(1., false), ["1x", "0.8x"]);
     }
 
     #[test]

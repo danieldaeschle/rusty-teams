@@ -1,7 +1,7 @@
-use chatsvc::PinnedApp;
 use chatsvc::app_bar::{
     ACTIVITY_APP_ID, CALENDAR_APP_ID, CALLS_APP_ID, CHAT_APP_ID, CHAT_COMBINED_APP_ID, TEAMS_APP_ID,
 };
+use chatsvc::{ChatApp, PersonalApp, PinnedApp};
 
 use crate::engine::SyncEngine;
 use crate::error::Result;
@@ -123,6 +123,34 @@ pub fn reorder_pinned_apps(pinned: &[PinnedApp], desired_visible_keys: &[&str]) 
     result
 }
 
+/// An app of the user for the app bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BarApp {
+    pub app: ChatApp,
+    pub outline_url: Option<String>,
+    pub pinned: bool,
+    /// The part of Teams that a pinned app stands below.
+    pub after: Option<&'static str>,
+}
+
+fn bar_app(app: PersonalApp, pinned: &[PinnedApp]) -> BarApp {
+    let before = pinned
+        .iter()
+        .take_while(|other| app.pinned_at.is_some() && !same_app(other, &app.app.app_id));
+    BarApp {
+        pinned: app.pinned_at.is_some(),
+        after: before
+            .filter_map(|other| rail_key_for_app_id(&other.app_id))
+            .last(),
+        outline_url: app.outline_url,
+        app: app.app,
+    }
+}
+
+fn same_app(pinned: &PinnedApp, app_id: &str) -> bool {
+    pinned.app_id.eq_ignore_ascii_case(app_id)
+}
+
 fn teams_keys_from_order(rail_order: &str) -> Vec<&'static str> {
     let mut keys = Vec::new();
     for token in rail_order.split(',') {
@@ -161,6 +189,75 @@ impl<R: Remote> SyncEngine<R> {
         Ok(updated)
     }
 
+    /// The apps of the user beside the parts of Teams itself, and whether pins can be changed.
+    pub async fn bar_apps(&self) -> Result<(Vec<BarApp>, bool)> {
+        let (apps, pinned) = self.remote.personal_apps().await?;
+        let can_pin = match self.remote.can_pin_apps().await {
+            Ok(can_pin) => can_pin,
+            Err(error) => {
+                log::warn!("app policy not read: {error}");
+                false
+            }
+        };
+        let apps = apps.into_iter().map(|app| bar_app(app, &pinned)).collect();
+        Ok((apps, can_pin))
+    }
+
+    /// The ids of the apps that the user opened in Teams or here, the last used one first.
+    pub async fn last_used_apps(&self) -> Result<Vec<String>> {
+        let _turn = self.app_bar_lock.lock().await;
+        self.remote.last_used_apps().await
+    }
+
+    pub async fn note_app_use(&self, app_id: &str) -> Result<()> {
+        let _turn = self.app_bar_lock.lock().await;
+        self.remote.note_app_use(app_id).await
+    }
+
+    /// Pins an app behind the others, as Teams does, or takes it off the bar.
+    pub async fn pin_app(&self, app_id: &str, pinned: bool) -> Result<()> {
+        let _turn = self.app_bar_lock.lock().await;
+        let mut apps = self.remote.app_bar_pinned_strict().await?;
+        let known = apps.iter().any(|app| same_app(app, app_id));
+        if known == pinned {
+            return Ok(());
+        }
+        if pinned {
+            let last = apps.last().map_or(0., |app| app.order);
+            apps.push(PinnedApp {
+                app_id: app_id.to_owned(),
+                order: last + 1.,
+            });
+        } else {
+            apps.retain(|app| !same_app(app, app_id));
+        }
+        self.remote.save_app_bar_pinned(&apps).await
+    }
+
+    /// Moves a pinned app past the first of `beside` that is pinned: ids of apps and keys of the
+    /// parts of Teams, the nearest first.
+    pub async fn move_pinned_app(&self, app_id: &str, beside: &[String], up: bool) -> Result<()> {
+        let _turn = self.app_bar_lock.lock().await;
+        let mut apps = self.remote.app_bar_pinned_strict().await?;
+        let Some(at) = apps.iter().position(|app| same_app(app, app_id)) else {
+            return Ok(());
+        };
+        let moved = apps.remove(at);
+        let beside = beside.iter().find_map(|entry| {
+            apps.iter().position(|app| {
+                same_app(app, entry) || rail_key_for_app_id(&app.app_id) == Some(entry)
+            })
+        });
+        let Some(beside) = beside else {
+            return Ok(());
+        };
+        apps.insert(if up { beside } else { beside + 1 }, moved);
+        for (index, app) in apps.iter_mut().enumerate() {
+            app.order = (index + 1) as f64;
+        }
+        self.remote.save_app_bar_pinned(&apps).await
+    }
+
     /// Writes the local rail order back to Teams while keeping unshown and hidden pinned apps in place.
     pub async fn save_app_bar_order(
         &self,
@@ -174,6 +271,7 @@ impl<R: Remote> SyncEngine<R> {
         if desired.is_empty() {
             return Ok(false);
         }
+        let _turn = self.app_bar_lock.lock().await;
         let pinned = self.remote.app_bar_pinned_strict().await?;
         let current_visible: Vec<&'static str> = rail_keys_from_pinned(&pinned)
             .into_iter()

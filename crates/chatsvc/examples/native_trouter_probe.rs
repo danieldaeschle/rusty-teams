@@ -41,6 +41,7 @@ async fn main() {
                 RealtimeEvent::Endpoint(_) => "endpoint".to_owned(),
                 RealtimeEvent::Message(message) => format!("message {:?}", message.kind),
                 RealtimeEvent::Presence(entries) => format!("presence x{}", entries.len()),
+                RealtimeEvent::SuggestedReplies(_) => "suggested replies".to_owned(),
                 RealtimeEvent::Typing(_) => "typing".to_owned(),
             };
             println!("{label}");

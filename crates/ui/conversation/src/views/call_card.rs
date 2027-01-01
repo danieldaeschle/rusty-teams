@@ -5,6 +5,7 @@ use gpui_kit::*;
 
 use super::avatar::person_avatar;
 use super::call_notice::{RecapActions, notice_row};
+use super::message_keys::MessageKeys;
 use super::message_row::RowAction;
 use super::widgets::symbol;
 use crate::data::Directory;
@@ -176,6 +177,7 @@ pub(super) fn call_card_row(
     call: &CallCard,
     directory: &Directory,
     actions: CallActions,
+    keys: MessageKeys,
 ) -> AnyElement {
-    notice_row(row, call, directory, actions.recap)
+    notice_row(row, call, directory, actions.recap, keys)
 }

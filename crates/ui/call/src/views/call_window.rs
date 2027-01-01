@@ -5,6 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::actions::ToggleCallMute;
+use super::call_board::BoardView;
 use super::call_end_view::render_call_end;
 use super::call_people::PeopleSearch;
 use super::call_pop_out::on_share_view_keys;
@@ -51,6 +52,7 @@ pub struct CallWindowView {
     call_chat: Option<(CallChat, Entity<ConversationView>)>,
     image_viewer: Entity<ImageViewerHost>,
     prejoin: Option<Entity<PrejoinView>>,
+    board: Option<Entity<BoardView>>,
     people_search: Option<(Entity<InputState>, Subscription)>,
     fullscreen: bool,
     was_fullscreen: bool,
@@ -100,6 +102,7 @@ impl CallWindowView {
             call_chat: None,
             image_viewer,
             prejoin: None,
+            board: None,
             people_search: None,
             fullscreen: false,
             was_fullscreen: false,
@@ -148,6 +151,38 @@ impl CallWindowView {
             }
             (None, _) => self.prejoin = None,
         }
+    }
+
+    /// The board for the stage. It stays loaded while the stage shows something else.
+    fn sync_board(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<BoardView>> {
+        let Some(wanted) = self.app.read(cx).shared_board() else {
+            self.board = None;
+            return None;
+        };
+        let open = self.board.take();
+        let open = open.filter(|board| board.read(cx).shows(&wanted));
+        let board = match open {
+            Some(board) => {
+                board.update(cx, |board, cx| board.follow(cx));
+                board
+            }
+            None => {
+                let app = self.app.clone();
+                cx.new(|cx| BoardView::new(app, wanted, window, cx))
+            }
+        };
+        self.board = Some(board.clone());
+        let on_stage = self.app.read(cx).call.as_ref().is_some_and(|call| {
+            call.model.screen_sharer.is_none() && call.model.hold == calling::HoldState::Active
+        });
+        if !on_stage {
+            board.read(cx).hide(window, cx);
+        }
+        (on_stage && !board.read(cx).failed()).then_some(board)
     }
 
     fn sync_people_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -365,6 +400,7 @@ impl Render for CallWindowView {
         self.sync_call_chat(window, cx);
         self.sync_prejoin(window, cx);
         self.sync_people_search(window, cx);
+        let board = self.sync_board(window, cx);
         let state = self.app.read(cx);
         let fullscreen = state.call_fullscreen();
         let open_dialogs = [
@@ -413,6 +449,7 @@ impl Render for CallWindowView {
             fullscreen,
             call_width,
             people_search.as_ref(),
+            board.map(|board| board.into_any_element()),
         )
         .or_else(|| render_call_end(&self.app, state))
         .or_else(|| {

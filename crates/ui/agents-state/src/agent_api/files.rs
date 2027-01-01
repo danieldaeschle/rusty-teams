@@ -4,13 +4,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use agent_source::image_scale::downscale;
 use app_base::downloads::{PartFile, free_name};
 use mcp::{FilePicture, SavedFile, SourceError};
+use store::SavedRecording;
 use store::account::Account;
 use teams_core::{FileCard, FileKind};
 use tempfile::TempDir;
 
-use super::image_scale::downscale;
 use crate::backend::Engine;
 use crate::runtime;
 
@@ -96,6 +97,7 @@ struct Download {
     part: PartFile,
     folder: TempDir,
     size: u64,
+    max_bytes: u64,
 }
 
 impl Download {
@@ -113,12 +115,13 @@ impl Download {
             part: PartFile::create_at(&folder.path().join(name), None)?,
             folder,
             size: 0,
+            max_bytes: MAX_BYTES,
         })
     }
 
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.size += bytes.len() as u64;
-        if self.size > MAX_BYTES {
+        if self.size > self.max_bytes {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
         self.part.write(bytes)
@@ -168,6 +171,42 @@ pub async fn download(
         .map_err(not_saved)?;
     let _ = folder.keep();
     Ok(saved)
+}
+
+/// A meeting recording, which has no size limit.
+pub async fn download_recording(
+    engine: &Engine,
+    recording: &SavedRecording,
+    parent: &Path,
+) -> Result<SavedFile, SourceError> {
+    let name = recording_name(recording.name.as_deref());
+    let mut file = Download::create(parent, &name).map_err(not_saved)?;
+    file.max_bytes = u64::MAX;
+    engine
+        .download_file(&recording.url, |bytes| file.write(bytes), |_| {})
+        .await
+        .map_err(|error| match error {
+            teams_core::Error::Io(error) => not_saved(error),
+            error => SourceError::Failed(format!("the recording could not be downloaded: {error}")),
+        })?;
+    let size = file.size;
+    let (path, folder) = file.finish(&recording.url).map_err(not_saved)?;
+    let _ = folder.keep();
+    Ok(SavedFile {
+        path,
+        size,
+        text: None,
+        picture: None,
+    })
+}
+
+/// Teams always sends an mp4, also when the name of the recording does not say so.
+fn recording_name(name: Option<&str>) -> String {
+    let name = name.unwrap_or("recording");
+    match name.to_lowercase().ends_with(".mp4") {
+        true => name.to_owned(),
+        false => format!("{name}.mp4"),
+    }
 }
 
 /// A picture of a message, saved as it was sent. Teams gives it no name, so it gets `stem`.
@@ -328,6 +367,19 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
         drop(file);
         assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_recording_is_an_mp4_and_may_be_larger_than_other_files() {
+        assert_eq!(recording_name(Some("Sync.MP4")), "Sync.MP4");
+        assert_eq!(recording_name(Some("Release 4.3")), "Release 4.3.mp4");
+        assert_eq!(recording_name(None), "recording.mp4");
+
+        let parent = tempfile::tempdir().unwrap();
+        let mut file = Download::create(parent.path(), "a.mp4").unwrap();
+        file.max_bytes = u64::MAX;
+        file.size = MAX_BYTES;
+        file.write(b"x").unwrap();
     }
 
     #[test]

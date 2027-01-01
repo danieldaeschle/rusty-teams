@@ -140,11 +140,20 @@ pub struct TeamSettings {
     pub giphy_rating: GiphyRating,
 }
 
+/// Who can post in the General channel of a team (`generalChannelPosting`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GeneralChannelPosting {
+    AnyonePost = 0,
+    AnyoneWithWarning = 1,
+    OwnersPost = 2,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TeamSettingChange {
     Members(TeamPermission, bool),
     Guests(TeamPermission, bool),
     GiphyRating(GiphyRating),
+    GeneralChannelPosting(GeneralChannelPosting),
 }
 
 impl TeamSettings {
@@ -191,6 +200,7 @@ impl TeamSettings {
                 self.giphy_rating = rating;
                 return;
             }
+            TeamSettingChange::GeneralChannelPosting(_) => return,
         };
         if on {
             set.insert(permission);
@@ -209,6 +219,9 @@ impl TeamSettings {
                 TeamSettingChange::Guests(permission, self.guests.contains(&permission))
             }
             TeamSettingChange::GiphyRating(_) => TeamSettingChange::GiphyRating(self.giphy_rating),
+            TeamSettingChange::GeneralChannelPosting(posting) => {
+                TeamSettingChange::GeneralChannelPosting(posting)
+            }
         }
     }
 }
@@ -234,6 +247,9 @@ pub fn team_setting_body(change: TeamSettingChange) -> Value {
         }
         TeamSettingChange::GiphyRating(rating) => {
             json!({"userSettings": {"giphyRating": rating.number()}})
+        }
+        TeamSettingChange::GeneralChannelPosting(posting) => {
+            json!({"userSettings": {"generalChannelSetting": posting as u8}})
         }
     };
     // The settings themselves go out as a text.
@@ -299,7 +315,21 @@ impl<T: CsaTransport> TeamAdmin<T> {
 mod tests {
     use serde_json::json;
 
-    use super::{GiphyRating, TeamPermission, TeamSettingChange, TeamSettings, join_code};
+    use super::{
+        GeneralChannelPosting, GiphyRating, TeamPermission, TeamSettingChange, TeamSettings,
+        join_code, team_setting_body,
+    };
+
+    #[test]
+    fn general_channel_posting_writes_space_admin_settings() {
+        let body = team_setting_body(TeamSettingChange::GeneralChannelPosting(
+            GeneralChannelPosting::OwnersPost,
+        ));
+        assert_eq!(
+            body,
+            json!({"spaceAdminSettings": "{\"userSettings\":{\"generalChannelSetting\":2}}"})
+        );
+    }
 
     #[test]
     fn the_settings_are_read_with_the_defaults_of_teams() {

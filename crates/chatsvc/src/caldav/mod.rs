@@ -8,6 +8,6 @@ mod xml_tests;
 
 pub use client::{
     CalDavClient, CalDavEvent, ListedCalendar, href_from_object_id, new_event_uid, object_id_for,
-    partstat_for_reply,
+    occurrence_from_object_id, partstat_for_reply, series_from_object_id,
 };
 pub use discovery::{DiscoverResult, discover};

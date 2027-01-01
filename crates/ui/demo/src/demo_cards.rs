@@ -16,6 +16,7 @@ pub fn behaviour_cards() -> Vec<Value> {
         people_card(),
         text_runs_card(),
         layout_card(),
+        columns_card(),
         fallback_card(),
         target_width_card(),
         table_card(),
@@ -231,6 +232,37 @@ fn layout_card() -> Value {
     })
 }
 
+fn columns_card() -> Value {
+    let text = |text: &str| json!([{"type": "TextBlock", "text": text}]);
+    json!({
+        "type": "AdaptiveCard",
+        "body": [
+            {"type": "TextBlock", "weight": "bolder", "text": "Column gaps, lines and empty columns"},
+            {"type": "ColumnSet", "columns": [
+                {"type": "Column", "width": "auto", "items": text("Berlin")},
+                {"type": "Column", "width": "auto", "separator": true, "spacing": "large", "items": text("Oslo")},
+                {"type": "Column", "width": "auto", "separator": true, "spacing": "large", "items": text("Porto")}
+            ]},
+            {"type": "ColumnSet", "columns": [
+                {"type": "Column", "width": "stretch", "style": "emphasis", "items": text("No gap")},
+                {"type": "Column", "width": "stretch", "style": "accent", "spacing": "none", "items": text("after this")},
+                {"type": "Column", "width": "stretch", "style": "good", "spacing": "extraLarge", "items": text("Wide gap")}
+            ]},
+            {"type": "ColumnSet", "columns": [
+                {"type": "Column", "width": "4px", "style": "attention"},
+                {"type": "Column", "width": "stretch", "items": [
+                    {"type": "TextBlock", "weight": "bolder", "text": "Build failed"},
+                    {"type": "TextBlock", "spacing": "none", "isSubtle": true, "text": "The colour is an empty column"}
+                ]}
+            ]},
+            {"type": "ColumnSet", "columns": [
+                {"type": "Column", "width": "stretch"},
+                {"type": "Column", "width": "auto", "items": text("Pushed right by an empty column")}
+            ]}
+        ]
+    })
+}
+
 fn fallback_card() -> Value {
     json!({
         "type": "AdaptiveCard",
@@ -243,6 +275,12 @@ fn fallback_card() -> Value {
             {"type": "TextBlock", "text": "never shown", "requires": {"adaptiveCards": "1.9"}, "fallback": {"type": "TextBlock", "wrap": true, "text": "Needs 1.9, fell back to this"}},
             {"type": "TextBlock", "wrap": true, "text": "Requires 1.x is met", "requires": {"adaptiveCards": "1.x"}},
             {"type": "TextBlock", "wrap": true, "text": "Hidden: unknown feature", "requires": {"fancyFeature": "1.0"}, "fallback": "drop"}
+        ],
+        "actions": [
+            {"type": "Action.Execute", "title": "Place order"},
+            {"type": "Action.Hologram", "title": "Newer button", "fallback": {"type": "Action.OpenUrl", "title": "Older button", "url": "https://example.com/action"}},
+            {"type": "Action.Hologram", "title": "Hidden button", "fallback": "drop"},
+            {"type": "Action.Hologram", "title": "Unknown button"}
         ]
     })
 }

@@ -226,7 +226,7 @@ impl ConversationView {
         }
         if accepted_proposal
             .as_ref()
-            .is_some_and(|id| !crate::agent_api::begin_reaction_execution(id, cx))
+            .is_some_and(|id| !crate::agent_api::begin_reaction_execution(&self.store(cx), id, cx))
         {
             return ReactionAttempt::Blocked;
         }
@@ -238,7 +238,7 @@ impl ConversationView {
             emoticons::without_tone(pending) != emoticons::without_tone(&wanted)
         });
         entries.push((wanted.clone(), added));
-        self.rebuild(false, cx);
+        self.refresh_rows(cx);
         let (message_id, glyph) = (message_id.to_owned(), glyph.to_owned());
         let reaction_type = api_reaction(&wanted);
         let receiver = runtime::spawn({
@@ -279,6 +279,7 @@ impl ConversationView {
                 }
             }
         });
+        let agent_store = self.store(cx);
         cx.spawn(async move |this, cx| {
             let outcome = match receiver.await {
                 Ok(Ok(())) => Ok(()),
@@ -289,6 +290,7 @@ impl ConversationView {
                 cx.update(|cx| {
                     if outcome.is_ok() {
                         crate::agent_api::resolve_reaction_proposal(
+                            &agent_store,
                             &conversation_id,
                             &message_id,
                             proposal_id,
@@ -296,7 +298,7 @@ impl ConversationView {
                             cx,
                         );
                     } else {
-                        crate::agent_api::release_reaction_execution(proposal_id, cx);
+                        crate::agent_api::release_reaction_execution(&agent_store, proposal_id, cx);
                     }
                 });
             }
@@ -347,7 +349,7 @@ impl ConversationView {
                 self.pending_reactions.remove(message_id);
             }
         }
-        self.rebuild(false, cx);
+        self.refresh_rows(cx);
         if let Err(error) = outcome {
             self.show_notice(
                 &crate::i18n::tr_with(

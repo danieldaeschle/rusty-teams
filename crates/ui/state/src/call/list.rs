@@ -221,6 +221,15 @@ impl CallsList {
         self.entries = entries;
     }
 
+    /// The calls with the top and the height of each.
+    pub fn calls(&self) -> impl Iterator<Item = (&CallRow, f32, f32)> {
+        let entries = self.entries.iter().zip(&self.starts);
+        entries.filter_map(|(entry, start)| match entry {
+            ListEntry::Call(row) => Some((row, *start, entry.height())),
+            _ => None,
+        })
+    }
+
     pub fn total_height(&self) -> f32 {
         self.ends.last().copied().unwrap_or(0.)
     }

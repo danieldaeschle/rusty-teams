@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use chatsvc::outlook_contacts::Contact;
+use chatsvc::contact_book::{Contact, ContactCategory, ContactMarks};
 use chrono::{DateTime, Duration, Local, TimeZone, Utc};
 use gpui_kit::{App, Entity};
 use store::{
@@ -16,12 +16,12 @@ use teams_core::substrate_search::{
 };
 use teams_core::{
     ANNOUNCEMENT_BANNER_TYPE, Activity, ActivityHorizons, ActivityItem, ActivitySnapshot,
-    BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, CallEvent, CallPhase, CallType,
-    CardActionOutcome, ChatApp, Citation, FeedbackForm, FolderSort, Gif, Language,
-    LanguageSettings, LinkPreview, MentionCandidate, NOTES_CHAT_ID, POLICY_MARK_TYPE,
-    PersonCandidate, PersonSource, PinnedMessage, PolicyMark, PolicyRule, SavedMessage,
-    SuggestedReply, TaskDialog, TaskDialogKind, Translation, TranslationBehavior,
-    TranslationStatus,
+    BOT_NOTES_TYPE, BotNotes, BotSensitivity, CITATION_LINK_PREFIX, CROSS_POST_TYPE, CallEvent,
+    CallPhase, CallType, CardActionOutcome, ChatApp, Citation, CrossPostChange, CrossPostMark,
+    EMAIL_DETAILS_TYPE, EmailDetails, FeedbackForm, FolderSort, Gif, Language, LanguageSettings,
+    LinkPreview, MentionCandidate, NOTES_CHAT_ID, POLICY_MARK_TYPE, PersonCandidate, PersonSource,
+    PinnedMessage, PolicyMark, PolicyRule, REPLY_LIMIT_TYPE, SavedMessage, SuggestedReply,
+    TaskDialog, TaskDialogKind, Translation, TranslationBehavior, TranslationStatus,
 };
 
 use crate::app_state::{AppState, Selection};
@@ -148,6 +148,7 @@ pub fn contacts() -> Vec<Contact> {
     let colleagues = PEOPLE_DIRECTORY.iter().take(2).map(|person| {
         let (first, last) = person.1.split_once(' ').unwrap_or((person.1, ""));
         Contact {
+            user_id: person.0.into(),
             first_name: first.into(),
             last_name: last.into(),
             company: "Contoso".into(),
@@ -173,6 +174,27 @@ pub fn contacts() -> Vec<Contact> {
         }
     }
     contacts
+}
+
+/// Mara is a favorite, and the people from outside have categories.
+pub fn contact_marks() -> HashMap<String, ContactMarks> {
+    let category = |name: &str, color: u8| ContactCategory {
+        name: name.into(),
+        color: Some(color),
+    };
+    let marks = |contact: Contact| {
+        let categories = match contact.company.as_str() {
+            "Fabrikam" => vec![category("Customers", 7)],
+            "Northwind Traders" => vec![category("Customers", 7), category("Suppliers", 1)],
+            _ => Vec::new(),
+        };
+        let marks = ContactMarks {
+            favorite: contact.user_id == MARA_ID,
+            categories,
+        };
+        (contact.id, marks)
+    };
+    contacts().into_iter().map(marks).collect()
 }
 
 pub struct Palette {
@@ -230,6 +252,17 @@ const DEMO_TEAM_ORDER: [&str; 4] = ["demo-team-2", "demo-team-1", "demo-team-3",
 const DEMO_HIDDEN_TEAM: &str = "demo-team-4";
 /// A channel of Product that is shared with Platform.
 const DEMO_SHARED_CHANNEL: &str = "demo-channel-shared";
+pub const LIMITED_POST: &str = "roadmap1";
+/// A post of the demo user in several channels that did not reach one of them.
+pub const CROSS_POST: &str = "crosspost1";
+/// Where it is.
+pub const CROSS_POST_CHANNELS: [&str; 2] = ["demo-channel-2-1", "demo-channel-1-1"];
+const DEMO_OWNED_CHANNELS: [&str; 4] = [
+    "demo-channel-1-1",
+    "demo-channel-1-2",
+    "demo-channel-1-3",
+    DEMO_SHARED_CHANNEL,
+];
 const DEMO_HIDDEN_CHANNEL: &str = "demo-channel-3-3";
 const DEMO_CHANNEL_MENTIONS: [(&str, ChannelMentions); 4] = [
     ("demo-channel-1-2", mentions(2, 0, 0)),
@@ -939,7 +972,12 @@ pub fn translations(message_ids: &[String]) -> Vec<Translation> {
 }
 
 pub fn channel_read_until(channel_id: &str) -> Option<DateTime<Utc>> {
-    (channel_id == PINNED_CHANNEL).then(|| at(0, 11, 0))
+    match channel_id {
+        PINNED_CHANNEL => Some(at(0, 11, 0)),
+        // Before the double-charges post, so that post is new and already answered by others.
+        DEMO_THREADS_CHANNEL => Some(at(0, 9, 0)),
+        _ => None,
+    }
 }
 
 pub fn chat_read_until(chat_id: &str) -> Option<DateTime<Utc>> {
@@ -1403,6 +1441,7 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_channels(&channels);
     let _ = store.set_channel_shares("demo-team-1", &[DEMO_SHARED_CHANNEL.to_owned()]);
     let _ = store.replace_team_layout(&demo_team_layout(&channels));
+    let _ = teams_core::save_teams_about(store, &demo_teams_about());
     let _ = store.replace_channel_mentions(
         &DEMO_CHANNEL_MENTIONS
             .iter()
@@ -1420,6 +1459,17 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&threads_channel_messages());
     // Jonas sent this reply to the channel as well, so it is a post of the channel too.
     let _ = store.mark_shared_replies(DEMO_THREADS_CHANNEL, &["i3r2".to_owned()]);
+    // Mara answered the post of the user after the user last read its thread: "New" on it until
+    // the thread is opened.
+    let _ = store.upsert_thread_states(
+        DEMO_THREADS_CHANNEL,
+        &[store::ThreadStateRecord {
+            root_id: "i2".to_owned(),
+            follow: None,
+            seen_reply_id: Some(at(1, 15, 2).timestamp_millis()),
+            unread_after: None,
+        }],
+    );
     let _ = store.mark_shared_replies(UNREAD_CHAT, &["u2-r2".to_owned()]);
     let _ = store.upsert_messages(&priority_messages());
     let _ = store.upsert_messages(&notes_messages());
@@ -1523,6 +1573,28 @@ pub const CUSTOM_REACTIONS: [&str; 3] = [
     "team-wave;demo-wave",
 ];
 
+/// Who added the org emoji of the demo.
+pub(crate) fn custom_emoji_origins() -> Vec<chatsvc::custom_emojis::OrgEmoji> {
+    let origin = |key: &str| chatsvc::custom_emojis::OrgEmoji {
+        key: key.to_owned(),
+        creator: Some(MARA_ID.to_owned()),
+        created_at: Some(at(20, 9, 0)),
+    };
+    CUSTOM_REACTIONS.into_iter().map(origin).collect()
+}
+
+/// The key of the new emoji, whose picture is written to a file like a fetched one.
+pub(crate) fn add_custom_emoji(state: &mut AppState, name: &str, picture: &[u8]) -> String {
+    let key = format!("{name};demo-{name}");
+    let folder = std::env::temp_dir().join(format!("teams-demo-emoji-{}", std::process::id()));
+    let path = folder.join(name);
+    let written = std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&path, picture));
+    if let Some(emoji) = chatsvc::custom_emoji(&key).filter(|_| written.is_ok()) {
+        state.directory.set_image(&emoji.image_url(), &path);
+    }
+    key
+}
+
 /// An org emoji typed inline in a message, as Teams sends it.
 fn inline_custom_emoji(key: &str) -> String {
     let emoji = chatsvc::custom_emoji(key).expect("demo custom emoji");
@@ -1599,6 +1671,8 @@ pub fn seed_directory(state: &mut AppState) {
         },
     ];
     state.bot_apps.insert(BOT_CHAT.to_owned(), vec![bot_app()]);
+    state.personal_apps.list = personal_apps();
+    state.personal_apps.can_pin = true;
     state
         .directory
         .mark_image_failed("https://images.example.invalid/missing.png");
@@ -1679,6 +1753,7 @@ pub fn seed_directory(state: &mut AppState) {
             }
         }
         let _ = SEARCHABLE_GIFS.set(demo_gifs::generate(&directory_path));
+        state.keep_emoji_origins(custom_emoji_origins());
         for key in CUSTOM_REACTIONS {
             let emoji = chatsvc::custom_emoji(key).unwrap();
             let name = emoji.object_id.trim_start_matches("demo-");
@@ -2148,6 +2223,57 @@ fn bot_messages() -> Vec<MessageRecord> {
     messages
 }
 
+/// `TEAMS_DEMO_SUGGESTED_REPLIES`: Teams suggests answers in every chat.
+pub(crate) fn suggested_replies(
+    store: &Store,
+    chat_id: &str,
+) -> Option<teams_core::SuggestedReplies> {
+    std::env::var_os("TEAMS_DEMO_SUGGESTED_REPLIES")?;
+    let newest = store.messages(chat_id, None, 1).ok()?.pop()?;
+    Some(suggested_answers(&newest.message_id))
+}
+
+/// Three answers and a file, as Teams keeps them with the chat.
+pub fn suggested_answers(message_id: &str) -> teams_core::SuggestedReplies {
+    let now = Utc::now().to_rfc3339();
+    let action = |kind: &str, title: &str| {
+        serde_json::json!({"type": "imBack", "title": title, "value": title, "channelData": {
+            "id": title, "utcTime": now, "type": kind, "targetMessageId": message_id,
+        }})
+    };
+    let actions = [
+        action("file_sharing", "File"),
+        action("reply", "Yes, that works for me"),
+        action("reply", "I will have a look"),
+        action("reply", "Thanks!"),
+    ];
+    let activity = serde_json::json!({
+        "type": "suggestion",
+        "from": {"id": "28:30005246-e706-444f-ba61-8647ef09db75", "name": "Cortana"},
+        "timestamp": now,
+        "replyToId": message_id,
+        "suggestedActions": {"actions": actions},
+    });
+    let kept = serde_json::json!({ "suggestedActivities": [activity] });
+    teams_core::SuggestedReplies::parse(&kept.to_string())
+}
+
+/// `TEAMS_DEMO_SEND_SUGGESTION`: the other person works tomorrow, not today.
+pub(crate) fn send_suggestion() -> Option<teams_core::SendSuggestion> {
+    std::env::var_os("TEAMS_DEMO_SEND_SUGGESTION")?;
+    let tomorrow = Utc::now().date_naive().succ_opt()?;
+    Some(teams_core::SendSuggestion {
+        hours: graph::MailboxWorkingHours {
+            days: vec![chrono::Datelike::weekday(&tomorrow)],
+            start: chrono::NaiveTime::from_hms_opt(7, 0, 0)?,
+            end: chrono::NaiveTime::from_hms_opt(16, 0, 0)?,
+            time_zone: Some("UTC".to_owned()),
+            locale: None,
+        },
+        quiet_until: None,
+    })
+}
+
 /// A card asking for the full width as Teams documents it, with a stretched bar across it.
 fn full_width_card() -> serde_json::Value {
     let (option, _, percent) = POLL_RESULTS[0];
@@ -2435,13 +2561,98 @@ fn bot_app() -> ChatApp {
         // The demo page dialog shows example.com.
         valid_domains: vec!["example.com".to_owned()],
         tabs: Vec::new(),
+        commands: Vec::new(),
     }
+}
+
+fn personal_apps() -> Vec<teams_core::BarApp> {
+    let page = |id: &str, name: &str| ChatApp {
+        app_id: id.to_owned(),
+        name: name.to_owned(),
+        short_description: None,
+        bot_ids: Vec::new(),
+        tabs: vec![teams_core::AppTab {
+            entity_id: "home".to_owned(),
+            content_url: "https://example.com/".to_owned(),
+            scopes: vec!["personal".to_owned()],
+        }],
+        ..bot_app()
+    };
+    let in_bar = |app: ChatApp, after: Option<&'static str>| teams_core::BarApp {
+        app,
+        outline_url: None,
+        pinned: after.is_some(),
+        after,
+    };
+    vec![
+        in_bar(page("demo-app-tasks", "Task Board"), Some("teams")),
+        in_bar(page("demo-app-expenses", "Expenses"), None),
+        in_bar(page("demo-app-learning", "Learning Paths"), None),
+        in_bar(page("demo-app-rooms", "Meeting Room Finder"), None),
+        in_bar(bot_app(), None),
+    ]
+}
+
+/// The apps of the demo meeting.
+pub fn meeting_apps() -> Vec<teams_core::MeetingApp> {
+    let app = |id: &str, name: &str| teams_core::MeetingApp {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        app: ChatApp {
+            app_id: id.to_owned(),
+            name: name.to_owned(),
+            ..bot_app()
+        },
+        page: teams_core::AppTab {
+            entity_id: "panel".to_owned(),
+            content_url: "https://example.com/".to_owned(),
+            scopes: Vec::new(),
+        },
+        goes_on_stage: id == "demo-app-polls",
+        to_add: None,
+    };
+    vec![
+        app("demo-app-polls", "Polls"),
+        app("demo-app-agenda", "Agenda"),
+    ]
+}
+
+pub fn meeting_offers() -> Vec<teams_core::OfferedApp> {
+    let names = ["Quiz", "Retro board", "Workshop timer"];
+    let offer = |(at, name): (usize, &str)| teams_core::OfferedApp {
+        is_mine: at == 0,
+        found: teams_core::TabApp {
+            app: ChatApp {
+                app_id: format!("demo-app-offer-{at}"),
+                name: name.to_owned(),
+                short_description: Some("Sample app for meetings".to_owned()),
+                ..bot_app()
+            },
+            setup_url: "https://example.com/".to_owned(),
+            to_add: Some(serde_json::json!({})),
+        },
+    };
+    names.into_iter().enumerate().map(offer).collect()
+}
+
+pub fn tab_apps() -> Vec<teams_core::TabApp> {
+    let apps = meeting_apps().into_iter();
+    apps.map(|found| teams_core::TabApp {
+        setup_url: "https://example.com/".to_owned(),
+        to_add: (found.id == "demo-app-agenda").then(|| serde_json::json!({"id": found.id})),
+        app: found.app,
+    })
+    .collect()
 }
 
 pub async fn card_answer(task: CardTask) -> CardAnswer {
     tokio::time::sleep(CARD_ANSWER_DELAY).await;
     let data = match task {
         CardTask::Feedback(..) => return Ok((CardActionOutcome::Sent, None)),
+        CardTask::Command(run, step) => {
+            let outcome = crate::demo_apps::answer(step).await?.into();
+            return Ok((outcome, Some(run.recipient())));
+        }
         CardTask::FeedbackForm(_) => return Err("Not supported".to_owned()),
         CardTask::Submit(_) => {
             return Ok((
@@ -3177,6 +3388,52 @@ fn demo_access(channel: &ChannelRecord) -> store::ChannelAccess {
     }
 }
 
+pub fn channel_email() -> teams_core::ChannelEmail {
+    teams_core::ChannelEmail {
+        address: "0a1b2c3d.contoso.com@emea.teams.ms".to_owned(),
+        senders: teams_core::ChannelEmailSenders::Domains,
+        domains: vec!["contoso.com".to_owned(), "fabrikam.com".to_owned()],
+    }
+}
+
+fn demo_teams_about() -> teams_core::TeamsAbout {
+    use teams_core::TeamRole::{Guest, Member, Owner};
+    [
+        ("demo-team-1", "Runs the shared services", false, 24, Owner),
+        ("demo-team-2", "Plans what is built next", true, 11, Member),
+        ("demo-team-3", "On call and runbooks", true, 8, Member),
+        (
+            "demo-team-4",
+            "Projects that ended in 2025",
+            false,
+            37,
+            Guest,
+        ),
+    ]
+    .into_iter()
+    .map(|(id, description, private, people, role)| {
+        let about = teams_core::TeamAbout {
+            description: description.to_owned(),
+            private: Some(private),
+            people,
+            role,
+            archived: false,
+            mailbox: true,
+            change_email: role == Owner,
+            moderated_channels: (role == Owner)
+                .then(|| DEMO_OWNED_CHANNELS.map(str::to_owned).to_vec())
+                .unwrap_or_default(),
+            warning_channel: (id == "demo-team-2").then(|| "demo-channel-2-1".to_owned()),
+            owned_shared_channels: (id == "demo-team-1")
+                .then(|| DEMO_SHARED_CHANNEL.to_owned())
+                .into_iter()
+                .collect(),
+        };
+        (id.to_owned(), about)
+    })
+    .collect()
+}
+
 fn demo_team_layout(channels: &[ChannelRecord]) -> Vec<TeamLayoutRecord> {
     DEMO_TEAM_ORDER
         .iter()
@@ -3383,6 +3640,9 @@ fn channel_messages() -> Vec<MessageRecord> {
         false,
     ));
     records.extend(code_post(channel, tobias));
+    records.push(email_post(channel));
+    records.push(limited_post(mara));
+    records.push(cross_post((DEMO_USER_ID, DEMO_USER_NAME)));
     records.extend(shared_channel_messages(channel, mara, tobias));
     records.push(with_subject(
         message(
@@ -3524,9 +3784,9 @@ fn threads_channel_messages() -> Vec<MessageRecord> {
         reply(
             "i3r4",
             "i3",
-            me,
+            priya,
             at(0, 10, 20),
-            "Please keep the refund list for the postmortem.",
+            "Refunds are out. I keep the list for the postmortem.",
         ),
         mentioning_me(MessageRecord {
             subject: Some("Postmortem".into()),
@@ -3539,6 +3799,95 @@ fn threads_channel_messages() -> Vec<MessageRecord> {
         }),
         post("i5", me, at(0, 11, 45), "I will bring the timeline."),
     ]
+}
+
+fn cross_post(me: (&str, &str)) -> MessageRecord {
+    let mark = CrossPostMark {
+        id: "demo-cross-post".into(),
+        change: CrossPostChange::Post,
+        failed_channels: vec!["demo-channel-2-2".into()],
+        can_retry: true,
+    };
+    let attachments = serde_json::json!([{
+        "content_type": CROSS_POST_TYPE,
+        "name": null,
+        "url": null,
+        "text": null,
+        "content": serde_json::json!(mark).to_string(),
+    }]);
+    let post = message(
+        "demo-channel-2-1",
+        CROSS_POST,
+        None,
+        me,
+        at(1, 9, 40),
+        "<p>The office is closed on Friday. Please plan your releases for Thursday.</p>",
+        "[]",
+        true,
+    );
+    with_attachments(
+        with_subject(post, "Office closed"),
+        &attachments.to_string(),
+    )
+}
+
+/// Only its author and the moderators answer it, and the demo user is neither.
+fn limited_post(author: (&str, &str)) -> MessageRecord {
+    let limit = serde_json::json!([{
+        "content_type": REPLY_LIMIT_TYPE,
+        "name": null,
+        "url": null,
+        "text": null,
+        "content": null,
+    }]);
+    let post = message(
+        "demo-channel-2-1",
+        LIMITED_POST,
+        None,
+        author,
+        at(1, 9, 15),
+        "<p>The roadmap for the next quarter is final. Please send questions to me directly.</p>",
+        "[]",
+        false,
+    );
+    with_attachments(with_subject(post, "Roadmap"), &limit.to_string())
+}
+
+fn email_post(channel: &str) -> MessageRecord {
+    let email = EmailDetails {
+        recipients: vec![
+            "Incidents".into(),
+            "Mara Lindqvist".into(),
+            "Jonas Ortega".into(),
+        ],
+        others: 2,
+        original_url: Some(
+            "https://demo.sharepoint.example/sites/demo/Disk-almost-full.eml".into(),
+        ),
+    };
+    let details = serde_json::json!([{
+        "content_type": EMAIL_DETAILS_TYPE,
+        "name": null,
+        "url": null,
+        "text": null,
+        "content": serde_json::to_string(&email).unwrap(),
+    }]);
+    let sender = ("", "monitoring@contoso.example");
+    let mail = message(
+        channel,
+        "mail1",
+        None,
+        sender,
+        at(0, 8, 45),
+        "<p>The disk of build-07 is 92 % full. Please free some space before tonight.</p>",
+        "[]",
+        false,
+    );
+    let mail = MessageRecord {
+        sender_id: None,
+        ..mail
+    };
+    with_attachments(with_subject(mail, "Disk almost full"), &details.to_string())
 }
 
 fn code_post(channel: &str, tobias: (&str, &str)) -> Vec<MessageRecord> {
@@ -4028,6 +4377,82 @@ pub fn tag_people(tag_id: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn channel_invites() -> Vec<teams_core::ReceivedInvitation> {
+    use teams_core::InvitationState::{Declined, Pending, Sent};
+    let now = Utc::now();
+    [
+        (
+            "Launch planning",
+            "Nora Feldmann",
+            Some("Fabrikam"),
+            Sent,
+            12 * 24,
+        ),
+        ("Design reviews", "Paul Winter", None, Sent, 5),
+        (
+            "Supplier updates",
+            "Lea Brandt",
+            Some("Northwind"),
+            Pending,
+            6 * 24,
+        ),
+        ("Brand assets", "Paul Winter", None, Declined, 9 * 24),
+    ]
+    .into_iter()
+    .map(
+        |(channel, inviter, organization, state, hours)| teams_core::ReceivedInvitation {
+            id: format!("demo-invite-{channel}"),
+            state,
+            channel_id: format!("demo-invited-{channel}"),
+            channel_name: channel.into(),
+            external: organization.is_some(),
+            organization: organization.map(Into::into),
+            inviter_id: format!("demo-{inviter}"),
+            inviter_name: inviter.into(),
+            team_name: (state != Sent).then(|| "Platform".into()),
+            expires_at: Some(now + Duration::hours(hours) + Duration::minutes(30)),
+        },
+    )
+    .collect()
+}
+
+pub fn teams_activity(range: teams_core::ActivityRange) -> teams_core::TeamsActivity {
+    use teams_core::{ActivityRange, TeamKind};
+    let days: u64 = match range {
+        ActivityRange::Week => 7,
+        ActivityRange::Month => 30,
+        ActivityRange::Quarter => 90,
+    };
+    let end = Utc::now().date_naive() - Duration::days(1);
+    let team = |(id, name, kind, people, guests): (&str, &str, TeamKind, u64, u64)| {
+        teams_core::TeamActivity {
+            group_id: id.into(),
+            name: name.into(),
+            kind: Some(kind),
+            active_users: Some(people),
+            daily_users: (0..days)
+                .map(|day| people.saturating_sub((day * 7 + people) % 5 + day % 3))
+                .collect(),
+            active_guests: Some(guests),
+            posts: Some(people * days / 9),
+            replies: Some(people * days / 4),
+        }
+    };
+    teams_core::TeamsActivity {
+        start: Some(end - Duration::days(days as i64 - 1)),
+        end: Some(end),
+        cut_off: None,
+        teams: [
+            ("demo-team-1", "Platform", TeamKind::Public, 21, 2),
+            ("demo-team-2", "Product", TeamKind::Private, 10, 0),
+            ("demo-team-3", "Operations", TeamKind::Private, 7, 1),
+            ("demo-team-4", "Archive 2025", TeamKind::Public, 0, 0),
+        ]
+        .map(team)
+        .to_vec(),
+    }
+}
+
 pub fn join_candidates() -> Vec<teams_core::JoinCandidate> {
     [
         (
@@ -4361,6 +4786,7 @@ mod tests {
             author: "Synthetic Sender".to_owned(),
             time: "09:00".to_owned(),
             text: text.to_owned(),
+            has_files: false,
         };
         let source = ForwardSource {
             conversation_id: PRIORITY_CHAT.to_owned(),

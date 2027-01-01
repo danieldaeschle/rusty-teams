@@ -1,9 +1,10 @@
 //! The user's saved contacts and the page that lists them, as Teams' People app does.
 
+use std::collections::{HashMap, HashSet};
+
 use app_base::ui_locale::tr;
-use chatsvc::outlook_contacts::{
-    Contact, create_contact, delete_contact, list_contacts, update_contact,
-};
+use chatsvc::contact_book::{BookContact, Contact, ContactBook, ContactMarks};
+use chatsvc::emotions::user_id_from_mri;
 use chatsvc::outlook_people_calendars::error_summary;
 use gpui_kit::{Context, Task};
 use teams_core::PersonProfile;
@@ -18,12 +19,18 @@ pub struct Contacts {
     /// Counts how often the page was opened: each time it starts without a search.
     pub visits: usize,
     pub list: Vec<Contact>,
+    /// What Teams keeps beside the fields, by the id of the contact.
+    pub marks: HashMap<String, ContactMarks>,
+    /// User ids of the blocked people.
+    pub blocked: HashSet<String>,
+    /// The id of the user's organization.
+    pub own_tenant: Option<String>,
     pub loaded: bool,
     pub loading: bool,
     /// The last read failed and there is no list to show.
     pub failed: bool,
     /// A read that began before a change would bring back the old list.
-    changes: usize,
+    pub(crate) changes: usize,
 }
 
 impl Contacts {
@@ -31,8 +38,14 @@ impl Contacts {
         self.list.iter().find(|contact| contact.has_email(email))
     }
 
-    fn put(&mut self, contact: Contact) {
+    pub fn saved_as(&self, user_id: &str, email: &str) -> Option<&Contact> {
+        let of_account = (self.list.iter()).find(|contact| contact.user_id == user_id);
+        of_account.or_else(|| self.with_email(email))
+    }
+
+    fn put(&mut self, BookContact { contact, marks }: BookContact) {
         self.changes += 1;
+        self.marks.insert(contact.id.clone(), marks);
         match self.list.iter_mut().find(|known| known.id == contact.id) {
             Some(known) => *known = contact,
             None => self.list.push(contact),
@@ -42,7 +55,17 @@ impl Contacts {
     fn take(&mut self, id: &str) {
         self.changes += 1;
         self.list.retain(|contact| contact.id != id);
+        self.marks.remove(id);
     }
+}
+
+/// What the list of the page shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ContactFolder {
+    #[default]
+    All,
+    Favorites,
+    Category(String),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -129,6 +152,7 @@ pub fn contact_of_profile(profile: &PersonProfile, name: &str) -> Contact {
     let text = |text: &Option<String>| text.clone().unwrap_or_default();
     let (first_name, last_name) = split_name(name);
     Contact {
+        user_id: profile.user_id.clone(),
         display_name: name.to_owned(),
         first_name,
         last_name,
@@ -192,6 +216,8 @@ impl AppState {
         let Some(engine) = self.engine.clone() else {
             if self.mode.demo && !self.contacts.loaded {
                 self.contacts.list = crate::demo::contacts();
+                self.contacts.marks = crate::demo::contact_marks();
+                self.contacts.own_tenant = Some("contoso".into());
                 self.contacts.loaded = true;
                 self.contacts_changed(cx);
             }
@@ -200,17 +226,31 @@ impl AppState {
         self.contacts.loading = true;
         self.contacts.failed = false;
         let changes = self.contacts.changes;
-        let read =
-            crate::runtime::spawn(async move { list_contacts(engine.remote().session()).await });
+        let read = crate::runtime::spawn(async move {
+            let book = ContactBook::new(engine.remote().session());
+            let (list, blocked, own_tenant) =
+                tokio::join!(book.list(), engine.blocked_people(), engine.my_tenant_id());
+            list.map(|list| (list, blocked.ok(), own_tenant.ok()))
+        });
         cx.spawn(async move |this, cx| {
             let answer = read.await;
             this.update(cx, |state, cx| {
                 state.contacts.loading = false;
                 match answer {
                     Ok(Ok(_)) if state.contacts.changes != changes => state.load_contacts(cx),
-                    Ok(Ok(list)) => {
-                        state.contacts.list = list;
-                        state.contacts.loaded = true;
+                    Ok(Ok((list, blocked, own_tenant))) => {
+                        let contacts = &mut state.contacts;
+                        contacts.marks = (list.iter())
+                            .map(|entry| (entry.contact.id.clone(), entry.marks.clone()))
+                            .collect();
+                        contacts.list = list.into_iter().map(|entry| entry.contact).collect();
+                        if let Some(blocked) = blocked {
+                            let people = blocked.iter();
+                            contacts.blocked =
+                                people.map(|mri| user_id_from_mri(mri).to_owned()).collect();
+                        }
+                        contacts.own_tenant = own_tenant.or(contacts.own_tenant.take());
+                        contacts.loaded = true;
                     }
                     Ok(Err(error)) => {
                         let reason = error_summary(&error);
@@ -227,7 +267,7 @@ impl AppState {
         self.contacts_changed(cx);
     }
 
-    fn contacts_changed(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn contacts_changed(&mut self, cx: &mut Context<Self>) {
         if self.contacts.open {
             cx.emit(AppEvent::Contacts);
         }
@@ -252,15 +292,25 @@ impl AppState {
             if contact.id.is_empty() {
                 contact.id = format!("demo-contact-{}", self.contacts.changes + 100);
             }
-            self.contact_saved(contact, cx);
+            let marks = self.contacts.marks.get(&contact.id).cloned();
+            let marks = marks.unwrap_or_default();
+            self.contact_saved(BookContact { contact, marks }, cx);
             return Task::ready(true);
         };
         let write = crate::runtime::spawn(async move {
-            let session = engine.remote().session();
-            match &before {
-                Some(before) => update_contact(session, before, &changed).await,
-                None => create_contact(session, &changed).await,
+            let book = ContactBook::new(engine.remote().session());
+            if let Some(before) = &before {
+                return book.update(&before.id, before, &changed).await;
             }
+            let mut contact = changed;
+            if !contact.user_id.is_empty() && contact.tenant_id.is_empty() {
+                match engine.my_tenant_id().await {
+                    Ok(tenant) => contact.tenant_id = tenant,
+                    // Saved by its fields alone.
+                    Err(_) => contact.user_id.clear(),
+                }
+            }
+            book.create(&contact).await
         });
         cx.spawn(async move |this, cx| {
             let answer = write.await;
@@ -277,7 +327,7 @@ impl AppState {
         })
     }
 
-    fn contact_saved(&mut self, contact: Contact, cx: &mut Context<Self>) {
+    fn contact_saved(&mut self, contact: BookContact, cx: &mut Context<Self>) {
         self.contacts.put(contact);
         self.raise_notice(tr("contacts.saved"), None, cx);
         self.contacts_changed(cx);
@@ -293,7 +343,9 @@ impl AppState {
         };
         let removed = id.clone();
         let write = crate::runtime::spawn(async move {
-            delete_contact(engine.remote().session(), &removed).await
+            ContactBook::new(engine.remote().session())
+                .delete(&removed)
+                .await
         });
         cx.spawn(async move |this, cx| {
             let answer = write.await;
@@ -316,19 +368,24 @@ impl AppState {
         self.contacts_changed(cx);
     }
 
-    fn contact_action_failed(&mut self, notice: &str, reason: &str, cx: &mut Context<Self>) {
+    pub(crate) fn contact_action_failed(
+        &mut self,
+        notice: &str,
+        reason: &str,
+        cx: &mut Context<Self>,
+    ) {
         self.diagnostics.record(format!("{notice}: {reason}"));
         self.raise_notice(tr(notice), None, cx);
-        // Somebody may have changed or removed it in Outlook meanwhile.
+        // Somebody may have changed or removed it elsewhere meanwhile.
         self.load_contacts(cx);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use chatsvc::outlook_contacts::Contact;
+    use chatsvc::contact_book::Contact;
 
-    use super::{ContactSort, Contacts, listed_contacts, split_name};
+    use super::{BookContact, ContactMarks, ContactSort, Contacts, listed_contacts, split_name};
 
     fn contact(first: &str, last: &str, company: &str, created: &str) -> Contact {
         Contact {
@@ -395,10 +452,16 @@ mod tests {
     #[test]
     fn a_saved_contact_takes_the_place_of_the_old_one() {
         let mut contacts = Contacts::default();
-        contacts.put(contact("Ada", "Example", "", ""));
+        contacts.put(BookContact {
+            contact: contact("Ada", "Example", "", ""),
+            marks: ContactMarks::default(),
+        });
         let mut changed = contact("Ada", "Example", "", "");
         changed.notes = "New".into();
-        contacts.put(changed);
+        contacts.put(BookContact {
+            contact: changed,
+            marks: ContactMarks::default(),
+        });
         assert_eq!(contacts.list.len(), 1);
         assert_eq!(contacts.with_email("ADA@example.com").unwrap().notes, "New");
         contacts.take("AdaExample");

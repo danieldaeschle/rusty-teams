@@ -1196,6 +1196,7 @@ pub struct Window {
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     scroll_viewport_stack: Vec<Bounds<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
+    pub(crate) focused_bounds: Option<(FocusId, Bounds<Pixels>)>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
     /// input session can restart the IME connection).
@@ -1234,6 +1235,7 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
+    key_is_held: bool,
     touch_gestures: TouchGestureRecognizer,
     pub(crate) wheel_glides: WheelGlides,
     touch_prediction_enabled: bool,
@@ -2111,6 +2113,7 @@ impl Window {
             scroll_viewport_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
+            focused_bounds: None,
             last_text_input_configuration: None,
             focused_text_input_active: false,
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
@@ -2142,6 +2145,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            key_is_held: false,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -2414,6 +2418,13 @@ impl Window {
         if let Some(handle) = self.rendered_frame.tab_stops.next(self.focus.as_ref()) {
             self.focus(&handle, cx)
         }
+    }
+
+    /// Where the element with the focus was drawn in the last frame. `None` when that frame was
+    /// drawn before the focus moved there, or took the element from a cached view.
+    pub fn focused_bounds(&self) -> Option<Bounds<Pixels>> {
+        let (drawn, bounds) = self.focused_bounds?;
+        (self.focus == Some(drawn)).then_some(bounds)
     }
 
     /// Move focus to previous tab stop.
@@ -3325,8 +3336,26 @@ impl Window {
         self.last_input_modality == InputModality::Keyboard
     }
 
+    /// Whether the last key event was the repeat of a key that is held. An action has no other
+    /// way to know that its key did not go down just now.
+    pub fn key_is_held(&self) -> bool {
+        self.key_is_held
+    }
+
     pub(crate) fn last_input_was_touch(&self) -> bool {
         self.last_input_modality == InputModality::Touch
+    }
+
+    /// Sends mouse events for a key. The pointer stays where it is, and nothing counts as hovered.
+    pub fn send_mouse_events_for_a_key(&mut self, send: impl FnOnce(&mut Self)) {
+        let pointer = self.mouse_position;
+        let modality = self.last_input_modality;
+        let modifiers = self.modifiers;
+        send(self);
+        self.mouse_position = pointer;
+        self.last_input_modality = modality;
+        self.modifiers = modifiers;
+        self.refresh();
     }
 
     /// The current state of the keyboard's capslock
@@ -3357,6 +3386,7 @@ impl Window {
         debug_assert!(self.rendered_entity_stack.is_empty());
         self.invalidator.set_dirty(false);
         self.requested_autoscroll = None;
+        self.focused_bounds = None;
 
         // Restore the previously-used input handler.
         // Place it back into a None slot (left by a previous .take()) so that
@@ -5569,6 +5599,7 @@ impl Window {
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
+        self.key_is_held = matches!(&event, PlatformInput::KeyDown(key) if key.is_held);
         if self.last_input_modality != old_modality {
             self.refresh();
         }

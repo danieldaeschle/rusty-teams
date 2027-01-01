@@ -375,6 +375,12 @@ impl Notification {
         cx.emit(DismissRequest);
     }
 
+    /// Whether the closing animation runs. It gives everything inside a new id, so a content that
+    /// is said when it appears must not be there any more.
+    pub fn is_closing(&self) -> bool {
+        self.transition_status == ToastTransitionStatus::Ending
+    }
+
     fn begin_close(&mut self, cx: &mut Context<Self>) {
         if self.transition_status != ToastTransitionStatus::Ending {
             self.transition_status = ToastTransitionStatus::Ending;
@@ -427,7 +433,7 @@ impl Render for Notification {
             .map(|builder| builder(self, window, cx).small().mr_3p5());
 
         let transition_status = self.transition_status;
-        let closing = transition_status == ToastTransitionStatus::Ending;
+        let closing = self.is_closing();
         let icon = match self.type_ {
             None => self.icon.clone(),
             Some(type_) => Some(type_.icon(cx)),

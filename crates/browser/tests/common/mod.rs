@@ -343,6 +343,8 @@ pub struct FakeLauncher {
     pub mock: Arc<MockChrome>,
     pub requests: Mutex<Vec<LaunchRequest>>,
     pub fail: Mutex<bool>,
+    /// The browser starts and never answers.
+    pub silent: AtomicBool,
     pub foreign: Mutex<Option<Vec<&'static str>>>,
     pub kills: Mutex<usize>,
     pub own_profile: Mutex<Option<bool>>,
@@ -357,6 +359,9 @@ impl Launcher for FakeLauncher {
         self.requests.lock().unwrap().push(request.clone());
         if *self.fail.lock().unwrap() {
             return Err(BrowserError::ChromeNotFound("fake failure".into()));
+        }
+        if self.silent.load(Ordering::SeqCst) {
+            return Ok(None);
         }
         let mock = self.mock.clone();
         let urls = match self.foreign.lock().unwrap().take() {
@@ -427,6 +432,7 @@ pub async fn harness_with_profile_release(profile_release: Duration) -> Harness 
         mock: mock.clone(),
         requests: Mutex::default(),
         fail: Mutex::new(false),
+        silent: AtomicBool::default(),
         foreign: Mutex::default(),
         kills: Mutex::default(),
         own_profile: Mutex::new(Some(true)),

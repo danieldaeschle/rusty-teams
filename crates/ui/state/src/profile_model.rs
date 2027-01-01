@@ -1,7 +1,12 @@
 use std::time::{Duration, Instant};
 
+use app_base::format::{Zone, clock_label};
+use app_base::ui_locale::tr_with;
+use app_call_model::agenda::day_heading;
 use chrono::{DateTime, Utc};
-use teams_core::{PersonProfile, PresenceStatus, WorkLocation, local_time};
+use teams_core::{
+    PersonProfile, PresenceStatus, StatusMention, WorkLocation, local_time, next_available,
+};
 
 pub const PROFILE_MAX_AGE: Duration = Duration::from_secs(10 * 60);
 
@@ -24,6 +29,7 @@ pub struct ContactRow {
 pub struct StatusBox {
     pub text: String,
     pub out_of_office: bool,
+    pub mentions: Vec<StatusMention>,
 }
 
 pub fn status_line(availability: &str, local_time: Option<&str>) -> String {
@@ -41,8 +47,40 @@ pub fn status_line(availability: &str, local_time: Option<&str>) -> String {
 }
 
 pub fn local_time_label(profile: &PersonProfile, now: DateTime<Utc>) -> Option<String> {
-    let zone = profile.time_zone.as_deref()?;
+    let zone = profile.calendar.time_zone.as_deref()?;
     Some(app_base::format::clock_label(&local_time(zone, now)?))
+}
+
+/// In the time of the person, as the local time beside it.
+pub fn work_hours_label(profile: &PersonProfile) -> Option<String> {
+    let hours = profile.calendar.working_hours.as_ref()?;
+    let range = format!(
+        "{} – {}",
+        clock_label(&hours.start),
+        clock_label(&hours.end)
+    );
+    let range = tr_with("state.profile.local_time", &[("time", &range)]);
+    Some(tr_with("state.profile.work_hours", &[("time", &range)]))
+}
+
+/// In the time of the user. Nothing while the person is out of office: their calendar can be empty.
+pub fn next_available_label(
+    profile: &PersonProfile,
+    now: DateTime<Utc>,
+    zone: impl Into<Zone>,
+) -> Option<String> {
+    if profile.out_of_office.is_some() {
+        return None;
+    }
+    let zone = zone.into();
+    let time = zone.at(next_available(&profile.calendar, now)?);
+    let (day, today) = (time.date_naive(), zone.at(now).date_naive());
+    let when = if day == today {
+        clock_label(&time)
+    } else {
+        format!("{}, {}", day_heading(day, today), clock_label(&time))
+    };
+    Some(tr_with("state.profile.next_available", &[("time", &when)]))
 }
 
 pub fn work_location_label(location: WorkLocation) -> String {
@@ -58,11 +96,13 @@ pub fn status_box(profile: &PersonProfile) -> Option<StatusBox> {
         return Some(StatusBox {
             text,
             out_of_office: true,
+            mentions: Vec::new(),
         });
     }
     profile.status_message.clone().map(|text| StatusBox {
         text,
         out_of_office: false,
+        mentions: profile.status_mentions.clone(),
     })
 }
 
@@ -80,10 +120,10 @@ pub fn overlay_own_status_at(
     let note = status
         .note
         .as_ref()
-        .filter(|note| note.expires_at.is_none_or(|expires| expires > now))
-        .map(|note| note.text.clone());
+        .filter(|note| note.expires_at.is_none_or(|expires| expires > now));
     PersonProfile {
-        status_message: note,
+        status_message: note.map(|note| note.text.clone()),
+        status_mentions: note.map(|note| note.mentions.clone()).unwrap_or_default(),
         out_of_office: status
             .out_of_office
             .then(|| status.out_of_office_note.clone().unwrap_or_default()),
@@ -146,9 +186,10 @@ mod tests {
             mobile_phone: None,
             manager: None,
             direct_reports: Vec::new(),
-            time_zone: None,
+            calendar: Default::default(),
             availability: None,
             status_message: None,
+            status_mentions: Vec::new(),
             out_of_office: None,
             work_location: None,
         }
@@ -170,10 +211,47 @@ mod tests {
         let now = Utc.with_ymd_and_hms(2026, 10, 9, 12, 0, 0).unwrap();
         let mut person = profile();
         assert_eq!(local_time_label(&person, now), None);
-        person.time_zone = Some("W. Europe Standard Time".into());
+        person.calendar.time_zone = Some("W. Europe Standard Time".into());
         assert_eq!(local_time_label(&person, now).as_deref(), Some("14:00"));
-        person.time_zone = Some("Unknown Zone".into());
+        person.calendar.time_zone = Some("Unknown Zone".into());
         assert_eq!(local_time_label(&person, now), None);
+    }
+
+    #[test]
+    fn the_card_says_when_somebody_works_and_can_be_reached_again() {
+        let mut person = profile();
+        let now = Utc.with_ymd_and_hms(2026, 10, 9, 16, 0, 0).unwrap();
+        let utc = chrono::FixedOffset::east_opt(0).unwrap();
+        assert_eq!(work_hours_label(&person), None);
+        assert_eq!(next_available_label(&person, now, utc), None);
+        let hour = |hour| chrono::NaiveTime::from_hms_opt(hour, 0, 0).unwrap();
+        person.calendar.working_hours = Some(teams_core::MailboxWorkingHours {
+            days: vec![chrono::Weekday::Fri, chrono::Weekday::Sat],
+            start: hour(9),
+            end: hour(20),
+            time_zone: Some("UTC".into()),
+            locale: None,
+        });
+        assert_eq!(
+            work_hours_label(&person).as_deref(),
+            Some("Work hours: 09:00 – 20:00 local time")
+        );
+        let until = |day, hour| {
+            let end = Utc.with_ymd_and_hms(2026, 10, day, hour, 0, 0).unwrap();
+            Some(vec![(now, end)])
+        };
+        person.calendar.busy = until(9, 18);
+        let label = |person: &PersonProfile| next_available_label(person, now, utc);
+        assert_eq!(label(&person).as_deref(), Some("Next available: 18:00"));
+        person.calendar.busy = until(9, 21);
+        assert_eq!(
+            label(&person).as_deref(),
+            Some("Next available: Tomorrow, 09:00")
+        );
+        person.calendar.busy = until(11, 0);
+        assert!(label(&person).unwrap().contains("Fri"));
+        person.out_of_office = Some(String::new());
+        assert_eq!(label(&person), None);
     }
 
     #[test]
@@ -209,7 +287,8 @@ mod tests {
             status_box(&person),
             Some(StatusBox {
                 text: "Focus".into(),
-                out_of_office: false
+                out_of_office: false,
+                mentions: Vec::new(),
             })
         );
         person.out_of_office = Some("Back Monday".into());
@@ -217,7 +296,8 @@ mod tests {
             status_box(&person),
             Some(StatusBox {
                 text: "Back Monday".into(),
-                out_of_office: true
+                out_of_office: true,
+                mentions: Vec::new(),
             })
         );
         person.out_of_office = Some(" ".into());
@@ -236,6 +316,7 @@ mod tests {
                 text: "Focusing".into(),
                 expires_at: None,
                 show_when_messaged: false,
+                mentions: Vec::new(),
             }),
             out_of_office: true,
             out_of_office_note: Some("Back Monday".into()),
@@ -267,6 +348,7 @@ mod tests {
                 text: "Old note".into(),
                 expires_at: Some(now - chrono::Duration::seconds(1)),
                 show_when_messaged: false,
+                mentions: Vec::new(),
             }),
             ..cleared
         };

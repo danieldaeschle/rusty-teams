@@ -83,7 +83,9 @@ async fn channel_unread_comes_from_the_read_horizon_and_opening_marks_it_read() 
     engine.mark_read(CHANNEL).await.unwrap();
 
     assert!(!engine.store().channel(CHANNEL).unwrap().unwrap().unread);
-    let call = fake.calls().last().unwrap().clone();
+    let call = (fake.calls().into_iter())
+        .find(|call| call.starts_with("read horizon "))
+        .unwrap();
     assert!(
         call.starts_with(&format!("read horizon {CHANNEL} 9;")),
         "{call}"
@@ -2815,4 +2817,90 @@ async fn saving_app_bar_order_preserves_other_pinned_apps_and_skips_agents_only_
             .is_err()
     );
     assert_eq!(fake.saved_app_bar_pinned.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn apps_of_the_user_are_pinned_moved_and_unpinned_beside_the_parts_of_teams() {
+    use chatsvc::app_bar::{ACTIVITY_APP_ID, CHAT_APP_ID, FILES_APP_ID, TEAMS_APP_ID};
+
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    let pinned = |ids: &[&str]| -> Vec<chatsvc::PinnedApp> {
+        (ids.iter().enumerate())
+            .map(|(index, id)| chatsvc::PinnedApp {
+                app_id: (*id).to_owned(),
+                order: (index + 1) as f64,
+            })
+            .collect()
+    };
+    let app = |id: &str, pinned_at| chatsvc::PersonalApp {
+        app: chatsvc::ChatApp {
+            app_id: id.into(),
+            name: id.into(),
+            short_description: None,
+            bot_ids: Vec::new(),
+            icon_url: None,
+            accent_color: None,
+            web_application_resource: None,
+            valid_domains: Vec::new(),
+            tabs: Vec::new(),
+            commands: Vec::new(),
+        },
+        outline_url: None,
+        pinned_at,
+    };
+    *fake.app_bar_pinned.lock().unwrap() = pinned(&[
+        ACTIVITY_APP_ID,
+        CHAT_APP_ID,
+        FILES_APP_ID,
+        "tasks",
+        TEAMS_APP_ID,
+    ]);
+    *fake.personal_apps.lock().unwrap() = vec![app("tasks", Some(4.)), app("polls", None)];
+
+    let (apps, _) = engine.bar_apps().await.unwrap();
+    let places: Vec<_> = (apps.iter())
+        .map(|it| (it.app.app_id.as_str(), it.pinned, it.after))
+        .collect();
+    assert_eq!(
+        places,
+        [("tasks", true, Some("chat")), ("polls", false, None)]
+    );
+
+    let now = || -> Vec<String> {
+        let apps = fake.app_bar_pinned.lock().unwrap();
+        apps.iter().map(|app| app.app_id.clone()).collect()
+    };
+    engine.pin_app("polls", true).await.unwrap();
+    assert_eq!(now().last().map(String::as_str), Some("polls"));
+    engine
+        .move_pinned_app("polls", &ids(&["calls", "teams"]), true)
+        .await
+        .unwrap();
+    engine
+        .move_pinned_app("tasks", &ids(&["chat"]), true)
+        .await
+        .unwrap();
+    assert_eq!(
+        now(),
+        [
+            ACTIVITY_APP_ID,
+            "tasks",
+            CHAT_APP_ID,
+            FILES_APP_ID,
+            "polls",
+            TEAMS_APP_ID
+        ]
+    );
+    engine.pin_app("TASKS", false).await.unwrap();
+    assert_eq!(
+        now(),
+        [
+            ACTIVITY_APP_ID,
+            CHAT_APP_ID,
+            FILES_APP_ID,
+            "polls",
+            TEAMS_APP_ID
+        ]
+    );
 }

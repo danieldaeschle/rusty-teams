@@ -33,15 +33,16 @@ pub use remote::{ListedTool, ToolSession};
 pub use server::{ServerError, ServerHandle, start};
 pub use settings::{
     LocalServer, load as load_policy, load_or_create_token, local_server, regenerate_token,
-    save as save_policy,
+    replaced_tokens, save as save_policy, save_replaced_tokens, save_server_name, server_name,
 };
 pub use source::{
     AbsenceInfo, ActivityInfo, AttendanceInfo, BusySlot, CalendarInfo, CallInfo, CreatedMeeting,
     DirectoryPerson, DraftInfo, EncodedImage, FileInfo, FilePicture, FolderEdit, ForwardedInfo,
     ImageInfo, ImageKind, Invitation, LinkInfo, ListChange, MEETING_OPTIONS, Meeting,
-    MeetingAttendee, MeetingDraft, MentionInfo, MessageExtras, PersonAvailability, PersonDetails,
-    PresenceInfo, QuoteInfo, ReactionInfo, ReadReceiptInfo, ReceiptReaderInfo, SavedFile,
-    SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource, Transcript, TranscriptTurn,
+    MeetingAttendee, MeetingDraft, MentionInfo, MessageExtras, MessageTranslation,
+    PersonAvailability, PersonDetails, PresenceInfo, QuoteInfo, ReactionInfo, ReadReceiptInfo,
+    ReceiptReaderInfo, SavedFile, SavedInfo, ScheduledInfo, SourceError, SourceFuture, TeamsSource,
+    Transcript, TranscriptTurn,
 };
 pub use tools::{mentioned_at, opened_path, without_hidden_characters};
 

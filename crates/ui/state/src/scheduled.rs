@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+pub use chatsvc::{conversation_of, pending_drafts, thread_root_of};
 use chrono::{DateTime, Utc};
 use gpui_kit::Context;
 use teams_core::ScheduledDraft;
@@ -11,19 +12,6 @@ use crate::runtime;
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 const DELIVERY_SETTLE: Duration = Duration::from_secs(3);
-const THREAD_SUFFIX: &str = ";messageid=";
-
-pub fn conversation_of(inner_thread_id: &str) -> &str {
-    inner_thread_id
-        .split_once(THREAD_SUFFIX)
-        .map_or(inner_thread_id, |(conversation_id, _)| conversation_id)
-}
-
-pub fn thread_root_of(inner_thread_id: &str) -> Option<&str> {
-    inner_thread_id
-        .split_once(THREAD_SUFFIX)
-        .map(|(_, root_id)| root_id)
-}
 
 pub fn keep_unconfirmed(
     mut incoming: Vec<ScheduledDraft>,
@@ -43,22 +31,11 @@ pub fn keep_unconfirmed(
     incoming
 }
 
-fn is_due(draft: &ScheduledDraft, now: DateTime<Utc>) -> bool {
-    draft.delivery_state.is_none() && draft.send_at <= now
-}
-
-pub fn pending_drafts(drafts: Vec<ScheduledDraft>, now: DateTime<Utc>) -> Vec<ScheduledDraft> {
-    drafts
-        .into_iter()
-        .filter(|draft| !is_due(draft, now))
-        .collect()
-}
-
 pub fn due_conversations(drafts: &[ScheduledDraft], now: DateTime<Utc>) -> Vec<String> {
     let mut seen = HashSet::new();
     drafts
         .iter()
-        .filter(|draft| is_due(draft, now))
+        .filter(|draft| draft.is_due(now))
         .map(|draft| conversation_of(&draft.inner_thread_id))
         .filter(|conversation_id| seen.insert(*conversation_id))
         .map(str::to_owned)
