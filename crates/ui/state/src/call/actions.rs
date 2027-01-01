@@ -3438,15 +3438,27 @@ mod tests {
         app.update(cx, |state, cx| {
             state.apply_call_update(7, CallUpdate::Muted(false), cx);
             assert!(!state.call_summary().unwrap().muted);
-            assert!(state.quiet_call(true, true, cx).unwrap().muted);
+            let mute = super::super::summary::QuietChange {
+                mute: true,
+                ..Default::default()
+            };
+            let both = super::super::summary::QuietChange {
+                camera_off: true,
+                ..mute
+            };
+            assert!(state.quiet_call(both, cx).unwrap().muted);
             assert_eq!(
                 control.try_recv_command(),
                 Some(CallCommand::Mute(MuteCommand::Mute))
             );
             assert!(control.try_recv_command().is_none(), "the camera was off");
             state.apply_call_update(7, CallUpdate::Muted(true), cx);
-            assert!(state.quiet_call(true, false, cx).unwrap().muted);
-            assert!(control.try_recv_command().is_none(), "it is muted already");
+            assert!(state.quiet_call(mute, cx).unwrap().muted);
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::Mute(MuteCommand::Mute)),
+                "an unmute may still be on its way"
+            );
         });
     }
 

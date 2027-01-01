@@ -606,7 +606,7 @@ settings:
     status: "Durumumu ayarla"
     status_detail: "\"teams\" komutu durumunuzu, durum iletinizi ve çalışma yerinizi ayarlayabilir. Her değişikliği sohbet listesinin üstündeki bir kartta onaylarsınız"
     calls: "Aramalar"
-    calls_detail: "\"teams\" komutu arama listenizi ve süren aramayı okuyabilir, aramayı kapatabilir, mikrofonu ve kamerayı kapatabilir. Bunları açamaz. Bir sohbeti yalnızca siz onaylayınca arar"
+    calls_detail: "\"teams\" komutu arama listenizi ve süren aramayı okuyabilir, aramayı kapatabilir, mikrofonu ve kamerayı kapatabilir. Bunları yalnızca siz onaylayınca açar, bir sohbeti de yalnızca siz onaylayınca arar"
     runs: "Agent çalıştırmaları"
     runs_detail: "\"teams\" komutu agent'larınızı ve izin verdiğiniz sohbetlerdeki çalıştırmalarını listeleyebilir, bir çalıştırmanın yanıtını okuyabilir ve onu durdurabilir. Yeni bir çalıştırma başlatamaz"
     app_settings: "Uygulama ayarları"

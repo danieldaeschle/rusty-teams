@@ -94,6 +94,43 @@ pub struct CallReactSnapshot {
     pub can_react: bool,
 }
 
+/// What the user can turn on and off for themselves in a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CallSwitch {
+    pub on: bool,
+    pub can_turn_on: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallSwitches {
+    pub call_id: u64,
+    pub title: String,
+    pub mic: CallSwitch,
+    pub camera: CallSwitch,
+    pub hand: CallSwitch,
+    pub captions: CallSwitch,
+    /// On when the user holds the call, not when the other side does.
+    pub hold: CallSwitch,
+}
+
+/// What a card turns on. `hold` is false to go on with a held call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TurnOn {
+    pub mic: bool,
+    pub camera: bool,
+    pub hand: bool,
+    pub hold: Option<bool>,
+}
+
+/// What nobody else notices, or what makes the user less visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct QuietChange {
+    pub mute: bool,
+    pub camera_off: bool,
+    pub lower_hand: bool,
+    pub captions: Option<bool>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceSummary {
     pub id: String,
@@ -116,6 +153,8 @@ pub struct CallSummary {
     pub sharing: bool,
     pub on_hold: bool,
     pub recording: bool,
+    pub hand_raised: bool,
+    pub captions: bool,
 }
 
 fn role_word(role: MeetingRole) -> &'static str {
@@ -146,6 +185,8 @@ impl AppState {
             sharing: model.local_share_source.is_some(),
             on_hold: model.hold != HoldState::Active,
             recording: model.recording,
+            hand_raised: model.own_hand.is_some(),
+            captions: model.captions_on(),
         })
     }
 
@@ -338,6 +379,77 @@ impl AppState {
         true
     }
 
+    pub fn call_switches(&self) -> Option<CallSwitches> {
+        self.active_call_id()?;
+        let call = self.call.as_ref()?;
+        let model = &call.model;
+        let talking = model.is_live() && model.hold == HoldState::Active;
+        // Before the consent to a recording the call refuses both.
+        let may_send = talking && !model.consent_required;
+        Some(CallSwitches {
+            call_id: call.id,
+            title: model.title.clone(),
+            mic: CallSwitch {
+                on: !model.muted,
+                can_turn_on: may_send && model.can_unmute(),
+            },
+            camera: CallSwitch {
+                on: model.camera_on,
+                can_turn_on: may_send && model.can_use_camera(),
+            },
+            hand: CallSwitch {
+                on: model.own_hand.is_some(),
+                can_turn_on: model.can_react() && model.has_reaction_controls(),
+            },
+            captions: CallSwitch {
+                on: model.captions_on(),
+                can_turn_on: model.captions_allowed(),
+            },
+            hold: CallSwitch {
+                on: model.hold == HoldState::Local,
+                can_turn_on: talking && model.can_hold(),
+            },
+        })
+    }
+
+    /// Does all of it or, when the call is another one or cannot do a part of it now, nothing.
+    pub fn turn_on_in_call(&mut self, call_id: u64, asked: TurnOn, cx: &mut Context<Self>) -> bool {
+        let reachable = (self.call.as_ref()).is_some_and(|call| !call.commands.is_closed());
+        let Some(now) = self
+            .call_switches()
+            .filter(|now| reachable && now.call_id == call_id)
+        else {
+            return false;
+        };
+        let wanted = [
+            (asked.mic, now.mic),
+            (asked.camera, now.camera),
+            (asked.hand, now.hand),
+            (asked.hold == Some(true), now.hold),
+        ];
+        if (wanted.iter()).any(|(asked, switch)| *asked && !switch.on && !switch.can_turn_on) {
+            return false;
+        }
+        // A call that is being joined keeps this one on hold.
+        if asked.hold == Some(false) && now.hold.on && self.call_switch_in_flight() {
+            return false;
+        }
+        if asked.mic && !now.mic.on {
+            self.send_call_command(CallCommand::Mute(MuteCommand::Unmute));
+        }
+        if asked.camera && !now.camera.on {
+            self.send_call_command(CallCommand::SetCamera(true));
+        }
+        if asked.hand && !now.hand.on {
+            self.toggle_call_hand(cx);
+        }
+        if asked.hold.is_some_and(|hold| hold != now.hold.on) {
+            self.toggle_call_hold(cx);
+        }
+        cx.notify();
+        true
+    }
+
     pub fn devices_snapshot(
         &self,
         audio: DeviceLists,
@@ -409,6 +521,8 @@ impl AppState {
             sharing: false,
             on_hold: false,
             recording: false,
+            hand_raised: false,
+            captions: false,
         })
     }
 
@@ -430,27 +544,40 @@ impl AppState {
             .as_ref()
             .is_some_and(|call| call.conversation_id.as_deref() == Some(conversation_id));
         if started {
-            self.quiet_call(true, false, cx);
+            let mute = QuietChange {
+                mute: true,
+                ..QuietChange::default()
+            };
+            self.quiet_call(mute, cx);
         }
         started
     }
 
-    /// Never turns anything on. The summary already shows what was asked for: the call itself
+    /// Never turns anything on that others notice. The summary already shows what was asked for: the call itself
     /// follows a moment later.
     pub fn quiet_call(
         &mut self,
-        microphone: bool,
-        camera: bool,
+        asked: QuietChange,
         cx: &mut Context<Self>,
     ) -> Option<CallSummary> {
         let mut summary = self.call_summary()?;
-        if microphone && !summary.muted {
+        // The model shows the microphone and the camera only once they are on. Off must also stop
+        // one that is starting, or a microphone that waits for the consent to a recording.
+        if asked.mute {
             self.send_call_command(CallCommand::Mute(MuteCommand::Mute));
             summary.muted = true;
         }
-        if camera && summary.camera_on {
+        if asked.camera_off && (summary.camera_on || self.live_camera_starting()) {
             self.send_call_command(CallCommand::SetCamera(false));
             summary.camera_on = false;
+        }
+        if asked.lower_hand && summary.hand_raised {
+            self.toggle_call_hand(cx);
+            summary.hand_raised = false;
+        }
+        if let Some(captions) = asked.captions.filter(|on| *on != summary.captions) {
+            self.toggle_call_captions(cx);
+            summary.captions = captions;
         }
         cx.notify();
         Some(summary)
@@ -586,6 +713,142 @@ mod tests {
             drop(control);
             let sent = state.send_call_reaction_for_call(10, "like", cx);
             assert!(!sent, "the call is over, only its last update is missing");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_card_turns_on_everything_it_names_or_nothing(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let since = std::time::Instant::now();
+        let mut model = CallModel::meeting("Standup", true);
+        model.apply(CallUpdate::State(CallState::Connected { since }));
+        model.apply(CallUpdate::Muted(true));
+        app.update(cx, |state, cx| {
+            let (commands, video) = (handle.commands, handle.video);
+            state.call = Some(ActiveCall::new(10, model, commands, None, video));
+            let mic_and_hand = TurnOn {
+                mic: true,
+                hand: true,
+                ..TurnOn::default()
+            };
+            assert!(!state.turn_on_in_call(9, mic_and_hand, cx), "another call");
+            // A meeting cannot be held, and there is no camera.
+            for asked in [
+                TurnOn {
+                    hold: Some(true),
+                    ..TurnOn::default()
+                },
+                TurnOn {
+                    camera: true,
+                    ..mic_and_hand
+                },
+            ] {
+                assert!(!state.turn_on_in_call(10, asked, cx));
+            }
+            assert!(control.try_recv_command().is_none());
+
+            assert!(state.turn_on_in_call(10, mic_and_hand, cx));
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::Mute(MuteCommand::Unmute))
+            );
+            let raised = control.try_recv_command();
+            assert!(matches!(raised, Some(CallCommand::RaiseHand(_))));
+
+            // It is up already, so a second card must not lower it.
+            let hand = TurnOn {
+                hand: true,
+                ..TurnOn::default()
+            };
+            assert!(state.turn_on_in_call(10, hand, cx));
+            assert!(control.try_recv_command().is_none());
+
+            let lower = QuietChange {
+                lower_hand: true,
+                ..QuietChange::default()
+            };
+            assert!(!state.quiet_call(lower, cx).unwrap().hand_raised);
+            assert_eq!(control.try_recv_command(), Some(CallCommand::LowerOwnHand));
+            state.quiet_call(lower, cx);
+            assert!(control.try_recv_command().is_none(), "it is down already");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn off_also_stops_what_is_only_starting(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let since = std::time::Instant::now();
+        let mut model = CallModel::meeting("Standup", true);
+        model.apply(CallUpdate::State(CallState::Connected { since }));
+        model.apply(CallUpdate::Muted(true));
+        app.update(cx, |state, cx| {
+            let (commands, video) = (handle.commands, handle.video);
+            state.call = Some(ActiveCall::new(10, model, commands, None, video));
+            state.send_call_command(CallCommand::SetCamera(true));
+            control.try_recv_command();
+            let off = QuietChange {
+                mute: true,
+                camera_off: true,
+                ..QuietChange::default()
+            };
+            state.quiet_call(off, cx);
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::Mute(MuteCommand::Mute))
+            );
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::SetCamera(false))
+            );
+
+            let mic = TurnOn {
+                mic: true,
+                ..TurnOn::default()
+            };
+            let model = &mut state.call.as_mut().unwrap().model;
+            model.apply(CallUpdate::ConsentRequired(true));
+            assert!(!state.turn_on_in_call(10, mic, cx), "consent first");
+            let model = &mut state.call.as_mut().unwrap().model;
+            model.apply(CallUpdate::ConsentRequired(false));
+            assert!(state.turn_on_in_call(10, mic, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_command_holds_a_call_of_two_and_goes_on_with_it(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let since = std::time::Instant::now();
+        let mut model = CallModel::people("Ada", &[("8:orgid:ada".into(), "Ada".into())]);
+        model.apply(CallUpdate::State(CallState::Connected { since }));
+        model.apply(CallUpdate::Muted(true));
+        app.update(cx, |state, cx| {
+            let (commands, video) = (handle.commands, handle.video);
+            state.call = Some(ActiveCall::new(10, model, commands, None, video));
+            let hold = |on| TurnOn {
+                hold: Some(on),
+                ..TurnOn::default()
+            };
+            assert!(state.turn_on_in_call(10, hold(false), cx));
+            assert!(control.try_recv_command().is_none(), "nobody holds it");
+            assert!(state.turn_on_in_call(10, hold(true), cx));
+            assert_eq!(control.try_recv_command(), Some(CallCommand::Hold(true)));
+
+            let model = &mut state.call.as_mut().unwrap().model;
+            model.apply(CallUpdate::Hold(HoldState::Local));
+            assert!(!state.call_switches().unwrap().mic.can_turn_on);
+            assert!(state.turn_on_in_call(10, hold(false), cx));
+            assert_eq!(control.try_recv_command(), Some(CallCommand::Hold(false)));
+
+            let model = &mut state.call.as_mut().unwrap().model;
+            model.apply(CallUpdate::Hold(HoldState::Remote));
+            assert!(!state.turn_on_in_call(10, hold(true), cx));
+            assert!(control.try_recv_command().is_none());
         });
     }
 

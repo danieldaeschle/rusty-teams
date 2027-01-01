@@ -606,7 +606,7 @@ settings:
     status: "Définir mon statut"
     status_detail: "La commande « teams » peut définir votre statut, votre message de statut et votre lieu de travail. Vous confirmez chaque modification sur une carte au-dessus de la liste des conversations"
     calls: "Appels"
-    calls_detail: "La commande « teams » peut lire votre liste d'appels et l'appel en cours, raccrocher et désactiver le micro et la caméra. Elle ne peut pas les activer. Elle n'appelle une conversation qu'après votre confirmation"
+    calls_detail: "La commande « teams » peut lire votre liste d'appels et l'appel en cours, raccrocher et désactiver le micro et la caméra. Elle ne les active ou n'appelle une conversation qu'après votre confirmation"
     runs: "Exécutions des agents"
     runs_detail: "La commande « teams » peut lister vos agents et leurs exécutions dans les conversations autorisées, lire la réponse d'une exécution et l'arrêter. Elle ne peut pas en démarrer"
     app_settings: "Paramètres de l'application"

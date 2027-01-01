@@ -6,8 +6,8 @@ use gpui_kit::{App, Entity, Global, Task};
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
 use state::call::summary::{
-    CallParticipantsSnapshot, CallReactSnapshot, CallSummary, CallTransferSnapshot, DeviceSummary,
-    ShareSnapshot,
+    CallParticipantsSnapshot, CallReactSnapshot, CallSummary, CallSwitch, CallSwitches,
+    CallTransferSnapshot, DeviceSummary, QuietChange, ShareSnapshot,
 };
 use state::notify::settings as device_settings;
 use store::Store;
@@ -204,6 +204,10 @@ pub(super) fn answer(request: AppRequest, store: &Arc<Store>, cx: &mut App) -> A
             return serde_json::to_value(snapshot.map(react_json))
                 .map_err(|error| error.to_string());
         }
+        AppRequest::CallSwitches => {
+            let switches = app.read(cx).call_switches();
+            return Ok(switches.map_or(Value::Null, switches_json));
+        }
         AppRequest::Report => {
             let written = app.read(cx).create_support_bundle()?;
             return Ok(json!({"path": written.directory.to_string_lossy()}));
@@ -227,6 +231,7 @@ pub(super) fn answer(request: AppRequest, store: &Arc<Store>, cx: &mut App) -> A
             | AppRequest::CallParticipants
             | AppRequest::CallTransferCandidates
             | AppRequest::CallReactState
+            | AppRequest::CallSwitches
             | AppRequest::Devices => None,
             AppRequest::StopShare => {
                 let summary = state.call_summary();
@@ -299,7 +304,20 @@ pub(super) fn answer(request: AppRequest, store: &Arc<Store>, cx: &mut App) -> A
                 }
                 None
             }
-            AppRequest::TurnOff { microphone, camera } => state.quiet_call(microphone, camera, cx),
+            AppRequest::QuietCall {
+                mute,
+                camera_off,
+                lower_hand,
+                captions,
+            } => {
+                let asked = QuietChange {
+                    mute,
+                    camera_off,
+                    lower_hand,
+                    captions,
+                };
+                state.quiet_call(asked, cx)
+            }
         })
         .map(call_now);
     serde_json::to_value(call).map_err(|error| error.to_string())
@@ -407,6 +425,19 @@ fn transfer_json(snapshot: CallTransferSnapshot) -> Value {
     })
 }
 
+fn switches_json(switches: CallSwitches) -> Value {
+    let shown = |switch: CallSwitch| json!({"on": switch.on, "can_turn_on": switch.can_turn_on});
+    json!({
+        "call_id": switches.call_id,
+        "title": switches.title,
+        "mic": shown(switches.mic),
+        "camera": shown(switches.camera),
+        "hand": shown(switches.hand),
+        "captions": shown(switches.captions),
+        "hold": shown(switches.hold),
+    })
+}
+
 fn react_json(snapshot: CallReactSnapshot) -> Value {
     json!({
         "call_id": snapshot.call_id,
@@ -442,5 +473,7 @@ fn call_now(call: CallSummary) -> CallNow {
         sharing: call.sharing,
         on_hold: call.on_hold,
         recording: call.recording,
+        hand_raised: call.hand_raised,
+        captions: call.captions,
     }
 }

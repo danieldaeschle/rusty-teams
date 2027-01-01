@@ -606,7 +606,7 @@ settings:
     status: "Definir meu status"
     status_detail: "O comando \"teams\" pode definir seu status, sua mensagem de status e seu local de trabalho. Você confirma cada alteração em um cartão acima da lista de chats"
     calls: "Chamadas"
-    calls_detail: "O comando \"teams\" pode ler sua lista de chamadas e a chamada em andamento, desligar e desativar o microfone e a câmera. Ele não pode ativá-los. Ele só liga para um chat depois da sua confirmação"
+    calls_detail: "O comando \"teams\" pode ler sua lista de chamadas e a chamada em andamento, desligar e desativar o microfone e a câmera. Ele só os ativa ou liga para um chat depois da sua confirmação"
     runs: "Execuções de agentes"
     runs_detail: "O comando \"teams\" pode listar seus agentes e as execuções deles nos chats permitidos, ler a resposta de uma execução e interrompê-la. Ele não pode iniciar uma"
     app_settings: "Configurações do aplicativo"
