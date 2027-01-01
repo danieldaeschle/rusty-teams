@@ -7206,6 +7206,8 @@ mod tests {
                     view.retry_scheduled("first", window, cx);
                 } else {
                     view.begin_scheduled_edit("first", window, cx);
+                    view.retry_scheduled("first", window, cx);
+                    assert!(change_failed(view, "first", cx), "the box goes on");
                     submit(view, window, cx);
                 }
             });

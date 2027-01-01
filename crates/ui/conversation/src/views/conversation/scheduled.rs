@@ -476,6 +476,12 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The box holds a newer text than the one that failed.
+        if self.composer.read(cx).is_editing_scheduled(draft_id) {
+            self.composer
+                .update(cx, |composer, cx| composer.focus(window, cx));
+            return;
+        }
         let failure = (self.scheduled_failure).take_if(|failure| failure.draft_id == draft_id);
         let text = || {
             let text = self.app.read(cx).failed_edits.scheduled(draft_id)?;
