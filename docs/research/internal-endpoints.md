@@ -228,6 +228,14 @@ The action is in the query, the JSON payload URL-encoded in the header `x-owa-ur
 | Path | Method | Code | Use | R/W | Graph instead |
 |---|---|---|---|---|---|
 
+## Profile card service "Loki" (`loki.delve.office.com`, then the host in `LokiUrl`, token `https://loki.delve.office.com/.default`)
+
+| Path | Method | Module | Used for | R/W | Graph? |
+|---|---|---|---|---|---|
+| `/api/v1/livepersonacard/configuration?cultureName=en-us` | GET | `crates/chatsvc/src/name_details.rs` | the account's host (`LokiUrl`) and what the organization allows (`Flights`: `editpronounsviewenabled`, `enablenamepronunciation`), once per session | R | no |
+| `/api/v2/extendeduserinfo/pronouns?aadObjectId={id}&personaType=User` | GET | `crates/chatsvc/src/name_details.rs` | pronouns on the profile card: the `displayName` shown to `organization` | R | no - Graph has only the admin switch `/admin/people/pronouns` |
+| `/api/v1/namepronunciation?AadObjectId={id}` | GET | `crates/chatsvc/src/name_details.rs` | the recorded name on the profile card, a WAV file in `AudioBlob` | R | no - Graph beta has only the admin switch `/admin/people/namePronunciation` |
+
 ## AMS (`de-prod.asyncgw.teams.microsoft.com/v1/objects`, Skype token)
 
 | Path | Method | Module | Used for | R/W | Graph? |
