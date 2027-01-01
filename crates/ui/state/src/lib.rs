@@ -2,6 +2,7 @@ pub mod absence_notice;
 pub mod account_context;
 pub mod activity;
 pub mod all_teams;
+pub mod all_teams_tabs;
 pub mod app_commands;
 pub mod app_page;
 pub mod app_state;

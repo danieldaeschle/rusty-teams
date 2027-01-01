@@ -4278,6 +4278,82 @@ pub fn tag_people(tag_id: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn channel_invites() -> Vec<teams_core::ReceivedInvitation> {
+    use teams_core::InvitationState::{Declined, Pending, Sent};
+    let now = Utc::now();
+    [
+        (
+            "Launch planning",
+            "Nora Feldmann",
+            Some("Fabrikam"),
+            Sent,
+            12 * 24,
+        ),
+        ("Design reviews", "Paul Winter", None, Sent, 5),
+        (
+            "Supplier updates",
+            "Lea Brandt",
+            Some("Northwind"),
+            Pending,
+            6 * 24,
+        ),
+        ("Brand assets", "Paul Winter", None, Declined, 9 * 24),
+    ]
+    .into_iter()
+    .map(
+        |(channel, inviter, organization, state, hours)| teams_core::ReceivedInvitation {
+            id: format!("demo-invite-{channel}"),
+            state,
+            channel_id: format!("demo-invited-{channel}"),
+            channel_name: channel.into(),
+            external: organization.is_some(),
+            organization: organization.map(Into::into),
+            inviter_id: format!("demo-{inviter}"),
+            inviter_name: inviter.into(),
+            team_name: (state != Sent).then(|| "Platform".into()),
+            expires_at: Some(now + Duration::hours(hours) + Duration::minutes(30)),
+        },
+    )
+    .collect()
+}
+
+pub fn teams_activity(range: teams_core::ActivityRange) -> teams_core::TeamsActivity {
+    use teams_core::{ActivityRange, TeamKind};
+    let days: u64 = match range {
+        ActivityRange::Week => 7,
+        ActivityRange::Month => 30,
+        ActivityRange::Quarter => 90,
+    };
+    let end = Utc::now().date_naive() - Duration::days(1);
+    let team = |(id, name, kind, people, guests): (&str, &str, TeamKind, u64, u64)| {
+        teams_core::TeamActivity {
+            group_id: id.into(),
+            name: name.into(),
+            kind: Some(kind),
+            active_users: Some(people),
+            daily_users: (0..days)
+                .map(|day| people.saturating_sub((day * 7 + people) % 5 + day % 3))
+                .collect(),
+            active_guests: Some(guests),
+            posts: Some(people * days / 9),
+            replies: Some(people * days / 4),
+        }
+    };
+    teams_core::TeamsActivity {
+        start: Some(end - Duration::days(days as i64 - 1)),
+        end: Some(end),
+        cut_off: None,
+        teams: [
+            ("demo-team-1", "Platform", TeamKind::Public, 21, 2),
+            ("demo-team-2", "Product", TeamKind::Private, 10, 0),
+            ("demo-team-3", "Operations", TeamKind::Private, 7, 1),
+            ("demo-team-4", "Archive 2025", TeamKind::Public, 0, 0),
+        ]
+        .map(team)
+        .to_vec(),
+    }
+}
+
 pub fn join_candidates() -> Vec<teams_core::JoinCandidate> {
     [
         (

@@ -6,7 +6,7 @@ use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use state::channel_share::{OwnTeam, refusal_text};
-use teams_core::{ChannelShare, ShareProblem, ShareRefusal, team_avatar_key};
+use teams_core::{ChannelShare, ReceivedInvitation, ShareProblem, ShareRefusal, team_avatar_key};
 
 use super::avatar::team_avatar;
 use super::new_chat::{NewChatDraft, Pick};
@@ -245,6 +245,8 @@ fn cancel_button() -> Button {
 struct ShareTeamForm {
     app: Entity<AppState>,
     channel_id: String,
+    /// The invite the team is picked for, when the channel belongs to somebody else.
+    invite_id: Option<String>,
     teams: Vec<OwnTeam>,
     search: Entity<InputState>,
     picked: Option<String>,
@@ -276,20 +278,33 @@ impl ShareTeamForm {
         let Some(team) = picked.cloned().filter(|_| !self.sending) else {
             return;
         };
-        let with = ChannelShare::Team {
-            group_id: team.group_id,
-            thread_id: team.thread_id,
+        let accepts = self.invite_id.is_some();
+        let sent = match &self.invite_id {
+            Some(invite) => (self.app).update(cx, |state, cx| {
+                state.accept_channel_invite(invite, &team, cx)
+            }),
+            None => {
+                let with = ChannelShare::Team {
+                    group_id: team.group_id.clone(),
+                    thread_id: team.thread_id.clone(),
+                };
+                let shared = (self.app.read(cx)).share_channel(&self.channel_id, with, cx);
+                cx.background_spawn(async move { shared.await.is_some() })
+            }
         };
-        let sent = (self.app.read(cx)).share_channel(&self.channel_id, with, cx);
         self.sending = true;
         window.refresh();
         cx.spawn_in(window, async move |this, cx| {
-            let done = sent.await.is_some();
+            let done = sent.await;
             this.update_in(cx, |form, window, cx| {
                 form.sending = false;
                 form.failed = !done;
                 if done {
-                    let notice = tr_with("channel_share.team_added", &[("team", &team.name)]);
+                    // The owner of the channel still has to agree to an accepted invite.
+                    let notice = match accepts {
+                        true => tr("all_teams.owner_approval"),
+                        false => tr_with("channel_share.team_added", &[("team", &team.name)]),
+                    };
                     (form.app).update(cx, |state, cx| state.raise_notice(notice, None, cx));
                     window.close_dialog(cx);
                 }
@@ -376,13 +391,46 @@ pub fn open_share_with_own_team(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let name = app.read(cx).channel_name(channel_id).unwrap_or_default();
+    pick_own_team(app, channel_id, name, None, window, cx);
+}
+
+/// The user picks which of their teams gets the channel they were invited to.
+pub fn open_accept_invite(
+    app: &Entity<AppState>,
+    invite: &ReceivedInvitation,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (name, id) = (invite.channel_name.clone(), invite.id.clone());
+    if !app.update(cx, |state, cx| state.start_accepting(&id, cx)) {
+        return;
+    }
+    pick_own_team(app, &invite.channel_id, name, Some(id), window, cx);
+}
+
+fn pick_own_team(
+    app: &Entity<AppState>,
+    channel_id: &str,
+    channel: String,
+    invite_id: Option<String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let loading = (app.read(cx)).load_own_teams_to_share_with(channel_id, cx);
     let (app, channel_id) = (app.clone(), channel_id.to_owned());
     window
         .spawn(cx, async move |cx| {
             let teams = loading.await;
-            cx.update(|window, cx| show_own_teams(app, channel_id, teams, window, cx))
-                .ok();
+            cx.update(|window, cx| {
+                if let Some(id) = &invite_id
+                    && !app.update(cx, |state, cx| state.may_pick_team(id, cx))
+                {
+                    return;
+                }
+                show_own_teams(app, channel_id, channel, invite_id, teams, window, cx)
+            })
+            .ok();
         })
         .detach();
 }
@@ -390,13 +438,17 @@ pub fn open_share_with_own_team(
 fn show_own_teams(
     app: Entity<AppState>,
     channel_id: String,
+    channel: String,
+    invite_id: Option<String>,
     teams: Vec<OwnTeam>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let channel = app.read(cx).channel_name(&channel_id).unwrap_or_default();
     if teams.is_empty() {
-        let title = tr_with("channel_share.all_shared", &[("channel", &channel)]);
+        let title = match invite_id {
+            Some(_) => tr("all_teams.no_own_team"),
+            None => tr_with("channel_share.all_shared", &[("channel", &channel)]),
+        };
         window.open_alert_dialog(cx, move |alert, _, _| {
             let close = Button::new("share-channel-close")
                 .label(tr("common.close"))
@@ -413,6 +465,7 @@ fn show_own_teams(
     let form = cx.new(|cx| ShareTeamForm {
         app,
         channel_id,
+        invite_id,
         teams,
         picked: None,
         sending: false,
