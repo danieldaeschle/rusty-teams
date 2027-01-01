@@ -79,7 +79,7 @@ impl Render for ManageChannelPage {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .truncate()
-                                    .child(format!("# {}", open.channel_name)),
+                                    .child(open.channel_name.clone()),
                             )
                             .child(
                                 div()
@@ -251,7 +251,7 @@ impl ManageChannelPage {
             .rounded_md()
             .bg(theme::surface())
             .child(control_row(
-                tr("channel_page.who_can_post"),
+                tr("channel_page.moderation"),
                 "",
                 select("who-can-post", current_post_label, !editable, post_choices),
             ));
@@ -309,7 +309,7 @@ impl ManageChannelPage {
                 .child(caption(tr("channel_page.who_can_post")))
                 .child(self.post_radio(
                     "post-radio-everyone",
-                    tr("channel_page.post_everyone"),
+                    tr("channel_page.post_all"),
                     ChannelPostPermission::Everyone,
                     settings,
                     editable,
