@@ -252,10 +252,10 @@ struct MessageRows {
     end: Option<MessageRow>,
 }
 
-/// The id of the message and the name of the file, which also stay when an edit takes away
-/// another file of the message. Files with the same name are counted.
+/// The id of the message and the address of the file, which also stay when an edit takes away
+/// another file of the message. Only files with the same address are counted.
 fn keyed_message_rows(rows: &[MessageRow], source: &[SharedItem]) -> KeyedRows {
-    let mut namesakes = HashMap::<(&str, &str), usize>::new();
+    let mut copies = HashMap::<(&str, &str), usize>::new();
     let items = rows
         .iter()
         .enumerate()
@@ -268,10 +268,10 @@ fn keyed_message_rows(rows: &[MessageRow], source: &[SharedItem]) -> KeyedRows {
         });
     let keyed = items.map(|place| {
         let item = &source[place.source];
-        let (message_id, name) = (item.message_id.as_str(), item.name());
-        let nth = namesakes.entry((message_id, name)).or_default();
+        let (message_id, address) = (item.message_id.as_str(), item.address());
+        let nth = copies.entry((message_id, address)).or_default();
         *nth += 1;
-        (format!("{message_id}/{nth}/{name}").into(), place)
+        (format!("{message_id}/{nth}/{address}").into(), place)
     });
     Rc::new(keyed.collect())
 }
@@ -2935,15 +2935,21 @@ mod tests {
     fn a_file_keeps_its_key_when_another_one_of_its_message_goes() {
         use crate::channel_files::{SharedContent, SharedItem};
         let created_at = chrono::Utc::now();
-        let link = |url: &str| SharedItem {
-            content: SharedContent::Link(url.into()),
+        let file = |address: &str| SharedItem {
+            content: SharedContent::File(teams_core::FileCard {
+                name: "Plan.pdf".into(),
+                kind: teams_core::FileKind::Pdf,
+                content_type: None,
+                size: None,
+                open_url: address.into(),
+            }),
             author: "Priya Nair".into(),
             post_label: String::new(),
             message_id: "message".into(),
             created_at,
         };
-        let keys = |urls: &[&str]| -> Vec<gpui_kit::SharedString> {
-            let rows = message_rows(urls.iter().map(|url| link(url)).collect());
+        let keys = |addresses: &[&str]| -> Vec<gpui_kit::SharedString> {
+            let rows = message_rows(addresses.iter().map(|address| file(address)).collect());
             rows.keyed.iter().map(|(key, _)| key.clone()).collect()
         };
         let all = keys(&["a", "b", "c", "c"]);
