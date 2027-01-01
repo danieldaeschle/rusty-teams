@@ -10,6 +10,9 @@ use crate::error::Result;
 use crate::rc_sync::ReadingChannel;
 use crate::remote::Remote;
 
+/// How long the writes after a sent reply may take before the reply shows as sent.
+const MARKER_WRITES_WITHIN: std::time::Duration = std::time::Duration::from_secs(3);
+
 impl<R: Remote> SyncEngine<R> {
     /// The thread is shown and its replies up to `newest_reply_id` were seen. Teams gets what it
     /// gets from its own client: `{chb: 0}` alone when the thread was marked unread, `{ch}` when a
@@ -57,7 +60,8 @@ impl<R: Remote> SyncEngine<R> {
     /// `consumptionhorizon` (without it the channel stays unread on other devices, as the reply is
     /// a post of it). `client_message_id` is the id the reply was sent with; a reply that went
     /// through Graph has none, and `0` stands for it, and it is not in the channel. A failure is
-    /// only logged: the reply is sent, and the next open of the thread writes the marker.
+    /// only logged: the reply is sent, and the next open of the thread writes the marker. Called
+    /// before the reply is stored and announced.
     pub(crate) async fn mark_sent_reply_read(
         &self,
         channel_id: &str,
@@ -96,14 +100,22 @@ impl<R: Remote> SyncEngine<R> {
             }
             Ok::<(), crate::error::Error>(())
         };
-        if let Err(error) = written.await {
-            log::warn!("the read marker of a sent reply was not written: {error}");
-            return;
+        // The reply is sent already and the row that shows it as sending waits for this: a slow
+        // answer must not keep it there.
+        match tokio::time::timeout(MARKER_WRITES_WITHIN, written).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                log::warn!("the read marker of a sent reply was not written: {error}");
+                return;
+            }
+            Err(_) => {
+                log::warn!("the read marker of a sent reply was not answered in time");
+                return;
+            }
         }
+        // No announcement: the caller stores and announces the reply itself right after.
         if let Err(error) = self.store.set_thread_read(channel_id, root_id, reply_id) {
             log::warn!("the read marker of a sent reply was not stored: {error}");
-            return;
         }
-        self.announce(channel_id, true);
     }
 }

@@ -146,7 +146,14 @@ impl<R: Remote> SyncEngine<R> {
             }
             (Conversation::Chat, Some(root_id)) => {
                 return self
-                    .send_reply_via_chatsvc(conversation_id, root_id, &html, &mentions, extras)
+                    .send_reply_via_chatsvc(
+                        conversation_id,
+                        root_id,
+                        &html,
+                        &mentions,
+                        extras,
+                        None,
+                    )
                     .await;
             }
             // Graph has no way to send a reply to the channel as well; Teams' own service does.
@@ -166,18 +173,16 @@ impl<R: Remote> SyncEngine<R> {
                     client_message_id: Some(client_message_id.clone()),
                     ..extras.clone()
                 };
-                let sent = self
-                    .send_reply_via_chatsvc(conversation_id, root_id, &html, &mentions, &extras)
-                    .await?;
-                self.mark_sent_reply_read(
-                    conversation_id,
-                    root_id,
-                    &sent.record,
-                    Some(&client_message_id),
-                    true,
-                )
-                .await;
-                return Ok(sent);
+                return self
+                    .send_reply_via_chatsvc(
+                        conversation_id,
+                        root_id,
+                        &html,
+                        &mentions,
+                        &extras,
+                        Some(&client_message_id),
+                    )
+                    .await;
             }
             (Conversation::Channel { team_id }, Some(root_id)) => {
                 self.remote
@@ -197,13 +202,17 @@ impl<R: Remote> SyncEngine<R> {
                 ));
             }
         };
-        let record = self.cache_sent(conversation_id, &sent, &html, extras)?;
         // Only a reply in a thread of a channel that went through Graph gets here: the other
-        // sends returned above. Graph has no client message id to give `rclch`.
-        if let Some(root_id) = thread_root_id {
+        // sends returned above. Graph has no client message id to give `rclch`. The markers are
+        // written before the stored copy shows: the row of the reply that is still sending goes
+        // when this returns, and a copy that is in the store by then would show twice.
+        if let Some(root_id) = thread_root_id
+            && let Some(record) = message_record(conversation_id, &sent)
+        {
             self.mark_sent_reply_read(conversation_id, root_id, &record, None, false)
                 .await;
         }
+        let record = self.cache_sent(conversation_id, &sent, &html, extras)?;
         Ok(SentMessage {
             record,
             kept_target_draft: false,
@@ -211,6 +220,8 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// A reply in a thread of a chat, or of a channel when it goes to the channel as well.
+    /// `channel_reply_id` is the id that a reply for thread and channel was sent with: its read
+    /// markers are written before the stored copy shows (see the Graph reply).
     async fn send_reply_via_chatsvc(
         &self,
         conversation_id: &str,
@@ -218,6 +229,7 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
+        channel_reply_id: Option<&str>,
     ) -> Result<SentMessage> {
         let sent = self
             .send_via_chatsvc(
@@ -229,6 +241,18 @@ impl<R: Remote> SyncEngine<R> {
                 &[],
             )
             .await?;
+        if let Some(client_message_id) = channel_reply_id
+            && let Some(record) = message_record(conversation_id, &sent.message)
+        {
+            self.mark_sent_reply_read(
+                conversation_id,
+                root_id,
+                &record,
+                Some(client_message_id),
+                true,
+            )
+            .await;
+        }
         let record = self.cache_sent(conversation_id, &sent.message, &sent.html, extras)?;
         Ok(SentMessage {
             record,
