@@ -281,7 +281,7 @@ impl AppState {
         else {
             return;
         };
-        app_base::open_link::open_url(cx, url);
+        app_base::open_link::open_url(cx, &calling::whiteboard::browser_page(url));
     }
 
     pub fn open_call_whiteboard(&mut self, cx: &mut Context<Self>) {
@@ -293,7 +293,7 @@ impl AppState {
             return;
         };
         if let Some(url) = call.model.whiteboard_url() {
-            app_base::open_link::open_url(cx, url);
+            app_base::open_link::open_url(cx, &calling::whiteboard::browser_page(url));
             return;
         }
         let title = call.model.title.clone();

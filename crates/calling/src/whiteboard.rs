@@ -1,5 +1,6 @@
 use base64::Engine as _;
 use serde_json::Value;
+use session::trusted_url::{MICROSOFT_HOSTS, trusted_https_url};
 use session::{Method, Request, SPACES, Scope, Session};
 use url::Url;
 
@@ -221,6 +222,51 @@ pub fn board_url(target: &MeetingTarget, meeting_title: &str) -> String {
     )
 }
 
+const BOARD_HOSTS: [&str; 3] = [
+    WHITEBOARD_HOST,
+    "whiteboard.cloud.microsoft",
+    "whiteboard.office.com",
+];
+/// The boards of the person. A meeting without a board has no page that works outside Teams.
+const BOARDS_PAGE: &str = "https://whiteboard.cloud.microsoft/";
+
+/// The page for the browser. Teams tells the address of a board inside Teams, which a browser only
+/// shows an error for; the link to the board's file is in it.
+pub fn browser_page(address: &str) -> String {
+    let Ok(page) = Url::parse(address) else {
+        return BOARDS_PAGE.to_owned();
+    };
+    let parameter = |name: &str| {
+        let mut pairs = page.query_pairs();
+        pairs.find(|(key, _)| key == name).map(|(_, value)| value)
+    };
+    let board_host = page.host_str().is_some_and(|host| {
+        BOARD_HOSTS.contains(&host) || host.ends_with(".whiteboard.microsoft.com")
+    });
+    if !board_host {
+        return address.to_owned();
+    }
+    match parameter("encodedShareLink") {
+        Some(link) => share_link(&link).unwrap_or_else(|| BOARDS_PAGE.to_owned()),
+        None if parameter("embed").is_some() => BOARDS_PAGE.to_owned(),
+        None => address.to_owned(),
+    }
+}
+
+/// Base64 that can be URL encoded once more. A plain `+` arrives as a space.
+fn share_link(encoded: &str) -> Option<String> {
+    let encoded = encoded
+        .replace(' ', "+")
+        .replace("%2B", "+")
+        .replace("%2F", "/")
+        .replace("%3D", "=");
+    let link = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    let link = String::from_utf8(link).ok()?;
+    trusted_https_url(&link, &MICROSOFT_HOSTS).map(Into::into)
+}
+
 pub async fn fetch_board(
     session: &Session,
     target: &MeetingTarget,
@@ -254,6 +300,43 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    fn board_with(link: &str) -> String {
+        let link = base64::engine::general_purpose::STANDARD.encode(link);
+        let mut page = Url::parse("https://app.whiteboard.microsoft.com/meeting?embed=1").unwrap();
+        page.query_pairs_mut()
+            .append_pair("encodedShareLink", &link);
+        page.into()
+    }
+
+    #[test]
+    fn the_browser_opens_the_file_of_the_board() {
+        let file = "https://contoso-my.sharepoint.com/:wb:/g/personal/ana/Ab_c?e=1~2";
+        assert_eq!(browser_page(&board_with(file)), file);
+        let encoded_twice = board_with(file).replace("%3D", "%253D");
+        assert_eq!(browser_page(&encoded_twice), file);
+    }
+
+    #[test]
+    fn the_browser_never_opens_a_page_that_only_works_in_teams() {
+        let no_board = "https://app.whiteboard.microsoft.com/meeting?embed=1&meetingTitle=Plan";
+        assert_eq!(browser_page(no_board), BOARDS_PAGE);
+        assert_eq!(
+            browser_page(&board_with("https://board.example/x")),
+            BOARDS_PAGE
+        );
+        assert_eq!(browser_page(&board_with("file:///tmp/x")), BOARDS_PAGE);
+    }
+
+    #[test]
+    fn other_shared_pages_open_as_they_are() {
+        for page in [
+            "https://contoso.sharepoint.com/deck.pptx?embed=1",
+            "https://whiteboard.microsoft.com/boards/1",
+        ] {
+            assert_eq!(browser_page(page), page);
+        }
+    }
 
     fn share(url: &str, subject: &str) -> Value {
         json!({"contentSharingUpdate": {
