@@ -27,17 +27,23 @@ impl ProfileEntry {
     }
 
     /// Takes what arrived. What failed stays as it was, its reasons come back and the next card
-    /// asks again.
+    /// asks again. What was never read cannot be changed: it would replace something unseen.
     fn take_name(&mut self, answers: teams_core::Result<NameAnswers>) -> Vec<String> {
         let mut failed = Vec::new();
         match answers {
             Ok(answers) => {
                 match answers.pronouns {
-                    Ok(pronouns) => self.name.pronouns = pronouns,
+                    Ok(pronouns) => {
+                        self.name.pronouns = pronouns;
+                        self.name.allowed.pronouns = answers.allowed.pronouns;
+                    }
                     Err(error) => failed.push(short_error(&error)),
                 }
                 match answers.recording {
-                    Ok(recording) => self.name.recording = recording,
+                    Ok(recording) => {
+                        self.name.recording = recording;
+                        self.name.allowed.recording = answers.allowed.recording;
+                    }
                     Err(error) => failed.push(short_error(&error)),
                 }
             }
@@ -265,6 +271,7 @@ impl AppState {
         }
         if self.mode.demo {
             entry.name = demo_profiles::name_details(user_id);
+            entry.name_asked_at = Some(now);
             return;
         }
         let Some(engine) = self.engine.clone() else {
@@ -277,7 +284,12 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let Ok(result) = receiver.await else { return };
             this.update(cx, |state, cx| {
-                let failed = state.profiles.entry(id).or_default().take_name(result);
+                let entry = state.profiles.entry(id).or_default();
+                // Something was saved meanwhile, so this may be from before.
+                if entry.name_asked_at != Some(now) {
+                    return;
+                }
+                let failed = entry.take_name(result);
                 for error in failed {
                     state
                         .diagnostics
@@ -288,6 +300,86 @@ impl AppState {
             .ok();
         })
         .detach();
+    }
+
+    /// Saves the own pronouns; empty ones are removed. Answers whether that worked.
+    pub fn save_my_pronouns(&mut self, pronouns: String, cx: &mut Context<Self>) -> Task<bool> {
+        let shown = pronouns.split_whitespace().collect::<Vec<_>>().join(" ");
+        let shown = (!shown.is_empty()).then_some(shown);
+        self.save_my_name(
+            "profile_card.pronouns_not_saved",
+            move |engine, my_id| async move { engine.save_pronouns(&my_id, &pronouns).await },
+            move |name| name.pronouns = shown,
+            cx,
+        )
+    }
+
+    /// Saves how the user says their name; `None` removes it. Answers whether that worked.
+    pub fn save_my_recorded_name(
+        &mut self,
+        recording: Option<Arc<[u8]>>,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        let failed = match recording {
+            Some(_) => "profile_card.recording_not_saved",
+            None => "profile_card.recording_not_deleted",
+        };
+        let sent = recording.clone();
+        self.save_my_name(
+            failed,
+            move |engine, _| async move { engine.save_recorded_name(sent.as_deref()).await },
+            move |name| name.recording = recording,
+            cx,
+        )
+    }
+
+    fn save_my_name<F>(
+        &mut self,
+        failed: &'static str,
+        save: impl FnOnce(Arc<crate::backend::Engine>, String) -> F + Send + 'static,
+        shown: impl FnOnce(&mut NameDetails) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<bool>
+    where
+        F: Future<Output = teams_core::Result<()>> + Send + 'static,
+    {
+        let Some(my_id) = self.directory.me.as_ref().map(|me| me.user_id.clone()) else {
+            return Task::ready(false);
+        };
+        let Some(engine) = self.chat_action_engine(cx) else {
+            return Task::ready(false);
+        };
+        let id = my_id.clone();
+        let saved = engine.map(|engine| crate::runtime::spawn(save(engine, my_id)));
+        let (done, told) = tokio::sync::oneshot::channel();
+        // Detached: the card must show the result when the dialog was closed before it arrived.
+        cx.spawn(async move |this, cx| {
+            let answer = match saved {
+                Some(saved) => match saved.await {
+                    Ok(answer) => answer.map_err(|error| short_error(&error)),
+                    Err(_) => Err("cancelled".to_owned()),
+                },
+                // The demo has nobody to ask.
+                None => Ok(()),
+            };
+            done.send(answer.is_ok()).ok();
+            this.update(cx, |state, cx| match answer {
+                Ok(()) => {
+                    let entry = state.profiles.entry(id).or_default();
+                    shown(&mut entry.name);
+                    entry.name_asked_at = Some(Instant::now());
+                    state.changed(cx);
+                }
+                Err(error) => {
+                    state.diagnostics.record(format!("{failed}: {error}"));
+                    state.raise_notice(app_base::ui_locale::tr(failed), None, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.background_executor()
+            .spawn(async move { told.await.unwrap_or(false) })
     }
 
     pub fn copy_profile_email(&mut self, email: &str, cx: &mut Context<Self>) {
@@ -389,6 +481,7 @@ impl AppState {
 #[cfg(test)]
 mod name_tests {
     use super::{Instant, NameAnswers, ProfileEntry};
+    use teams_core::NameRules;
 
     #[test]
     fn a_failed_answer_keeps_what_the_card_showed() {
@@ -401,12 +494,26 @@ mod name_tests {
         let all = NameAnswers {
             pronouns: Ok(Some("She/Her".to_owned())),
             recording: Ok(Some(b"RIFF".as_slice().into())),
+            allowed: NameRules {
+                pronouns: true,
+                recording: true,
+            },
         };
+        // Nobody may replace what the card could not read.
+        let unread = NameAnswers {
+            pronouns: Err(refused()),
+            recording: Ok(None),
+            allowed: all.allowed,
+        };
+        entry.take_name(Ok(unread));
+        assert!(!entry.name.allowed.pronouns && entry.name.allowed.recording);
+        entry.name_asked_at = asked;
         assert!(entry.take_name(Ok(all)).is_empty());
         assert_eq!(entry.name_asked_at, asked);
         let half = NameAnswers {
             pronouns: Err(refused()),
             recording: Ok(None),
+            allowed: Default::default(),
         };
         assert_eq!(entry.take_name(Ok(half)).len(), 1);
         assert_eq!(entry.name.pronouns.as_deref(), Some("She/Her"));

@@ -169,7 +169,7 @@ pub use messages::{
     ConversationRef, EditChanges, EditedMessage, Messages, client_message_id, new_client_message_id,
 };
 pub use messaging_policy::{MessagingPolicy, StorylinePolicy};
-pub use name_details::{NameAnswers, NameDetails};
+pub use name_details::{NameAnswers, NameDetails, NameRules, PRONOUNS_LENGTH};
 pub use pins::{
     ChannelAccess, ChannelFeed, ChannelLayout, ChannelLock, ChannelTab, ChatPinbar, FeedFollow,
     Folder, FolderKind, Folders, ListedChannel, ListedTeam, NewTab, PinnedChannels, PinnedChats,

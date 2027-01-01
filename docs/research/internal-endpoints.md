@@ -235,6 +235,8 @@ The action is in the query, the JSON payload URL-encoded in the header `x-owa-ur
 | `/api/v1/livepersonacard/configuration?cultureName=en-us` | GET | `crates/chatsvc/src/name_details.rs` | the account's host (`LokiUrl`) and what the organization allows (`Flights`: `editpronounsviewenabled`, `enablenamepronunciation`), once per session | R | no |
 | `/api/v2/extendeduserinfo/pronouns?aadObjectId={id}&personaType=User` | GET | `crates/chatsvc/src/name_details.rs` | pronouns on the profile card: the `displayName` shown to `organization` | R | no - Graph has only the admin switch `/admin/people/pronouns` |
 | `/api/v1/namepronunciation?AadObjectId={id}` | GET | `crates/chatsvc/src/name_details.rs` | the recorded name on the profile card, a WAV file in `AudioBlob` | R | no - Graph beta has only the admin switch `/admin/people/namePronunciation` |
+| `/api/v2/extendeduserinfo/pronouns` | POST | `crates/chatsvc/src/name_details.rs` | the own pronouns: `entitiesToAdd` with `displayName`, `allowedAudiences` and the `id` of the ones before, or `entitiesToDelete`. Answers `succeeded` for each | W | no |
+| `/api/v1/namepronunciation` | POST, DELETE | `crates/chatsvc/src/name_details.rs` | the own recorded name: `AudioBlob` (WAV, 16 kHz mono), `Id: AadSource`, `AllowedAudiences` | W | no |
 
 ## AMS (`de-prod.asyncgw.teams.microsoft.com/v1/objects`, Skype token)
 

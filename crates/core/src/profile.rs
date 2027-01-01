@@ -126,6 +126,14 @@ impl<R: Remote> SyncEngine<R> {
     pub async fn name_details(&self, user_id: &str) -> Result<NameAnswers> {
         self.remote.name_details(user_id).await
     }
+
+    pub async fn save_pronouns(&self, my_id: &str, pronouns: &str) -> Result<()> {
+        self.remote.save_pronouns(my_id, pronouns).await
+    }
+
+    pub async fn save_recorded_name(&self, recording: Option<&[u8]>) -> Result<()> {
+        self.remote.save_recorded_name(recording).await
+    }
 }
 
 #[cfg(test)]

@@ -687,6 +687,14 @@ pub trait Remote {
         Err(Error::Unsupported("pronouns"))
     }
 
+    async fn save_pronouns(&self, _my_id: &str, _pronouns: &str) -> Result<()> {
+        Err(Error::Unsupported("pronouns"))
+    }
+
+    async fn save_recorded_name(&self, _recording: Option<&[u8]>) -> Result<()> {
+        Err(Error::Unsupported("recorded names"))
+    }
+
     async fn send_suggestion(
         &self,
         _chat_id: &str,
@@ -2284,6 +2292,14 @@ impl Remote for Graph {
 
     async fn name_details(&self, user_id: &str) -> Result<NameAnswers> {
         Ok(chatsvc::name_details::name_details(self.session(), user_id).await?)
+    }
+
+    async fn save_pronouns(&self, my_id: &str, pronouns: &str) -> Result<()> {
+        Ok(chatsvc::name_details::save_pronouns(self.session(), my_id, pronouns).await?)
+    }
+
+    async fn save_recorded_name(&self, recording: Option<&[u8]>) -> Result<()> {
+        Ok(chatsvc::name_details::save_recording(self.session(), recording).await?)
     }
 
     async fn send_suggestion(&self, chat_id: &str, user_id: &str) -> Result<SendSuggestionAnswer> {
