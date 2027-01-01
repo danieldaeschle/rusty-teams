@@ -49,6 +49,7 @@ pub mod download_news;
 pub mod draft_sync;
 pub mod emoji;
 pub mod external_browser;
+pub mod failed_edits;
 pub mod folder_archive;
 mod folder_login;
 pub mod forward_selection;

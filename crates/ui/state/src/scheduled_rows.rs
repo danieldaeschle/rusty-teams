@@ -101,7 +101,7 @@ pub fn scheduled_rows(
     conversation_id: &str,
     my_user_id: Option<&str>,
     now: DateTime<Utc>,
-    change_failed: Option<&str>,
+    change_failed: impl Fn(&str) -> bool,
 ) -> Vec<MessageRow> {
     rows_where(
         drafts,
@@ -118,7 +118,7 @@ pub fn scheduled_feed_rows(
     conversation_id: &str,
     my_user_id: Option<&str>,
     now: DateTime<Utc>,
-    change_failed: Option<&str>,
+    change_failed: impl Fn(&str) -> bool,
 ) -> Vec<MessageRow> {
     rows_where(
         drafts,
@@ -136,7 +136,7 @@ fn rows_where(
     conversation_id: &str,
     my_user_id: Option<&str>,
     now: DateTime<Utc>,
-    change_failed: Option<&str>,
+    change_failed: impl Fn(&str) -> bool,
 ) -> Vec<MessageRow> {
     let mut shown: Vec<&ScheduledDraft> = drafts
         .iter()
@@ -146,7 +146,7 @@ fn rows_where(
     shown
         .into_iter()
         .map(|draft| {
-            let state = if change_failed == Some(draft_key(draft)) {
+            let state = if change_failed(draft_key(draft)) {
                 ScheduledState::ChangeFailed
             } else if draft.delivery_state.is_some() {
                 ScheduledState::DeliveryFailed
@@ -202,7 +202,9 @@ mod tests {
     }
 
     fn rows(drafts: &[ScheduledDraft], thread: &str, failed: Option<&str>) -> Vec<MessageRow> {
-        scheduled_rows(drafts, thread, "chat", Some("me"), now(), failed)
+        scheduled_rows(drafts, thread, "chat", Some("me"), now(), |id| {
+            failed == Some(id)
+        })
     }
 
     #[test]
@@ -229,7 +231,7 @@ mod tests {
             draft("reply", "chan;messageid=m1", 30, false),
             draft("elsewhere", "other;messageid=m1", 30, false),
         ];
-        let shown = scheduled_feed_rows(&drafts, "chan", Some("me"), now(), None);
+        let shown = scheduled_feed_rows(&drafts, "chan", Some("me"), now(), |_| false);
         let roots: Vec<_> = shown
             .iter()
             .map(|row| (row.key.as_str(), row.reply_root.as_deref()))
@@ -337,7 +339,7 @@ mod tests {
     fn a_scheduled_message_shows_its_picture() {
         let mut item = draft("p", "chat", 30, false);
         item.html = r#"<p>look</p><p><img itemtype="http://schema.skype.com/AMSImage" src="https://de-prod.asyncgw.teams.microsoft.com/v1/objects/0-a/views/imgpsh_fullsize" itemid="0-a" alt="image"></p>"#.to_owned();
-        let rows = scheduled_rows(&[item], "chat", "chat", Some("me"), now(), None);
+        let rows = scheduled_rows(&[item], "chat", "chat", Some("me"), now(), |_| false);
         assert_eq!(rows[0].images.len(), 1);
         assert!(rows[0].images[0].url.contains("0-a"));
     }

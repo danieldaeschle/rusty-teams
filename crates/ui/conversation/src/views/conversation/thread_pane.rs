@@ -1154,6 +1154,94 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_edit_refused_after_its_thread_was_closed_waits_in_the_thread(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let s = setup(cx);
+        let reply = a_reply_of(&s);
+        for keeps_file in [false, true] {
+            let app = cx.update_window(s.window, |_, window, cx| {
+                s.view.update(cx, |view, cx| {
+                    let app = view.app.clone();
+                    view.open_thread(s.answered.clone(), window, cx);
+                    let pane = view.pane_composer(cx).unwrap();
+                    pane.update(cx, |composer, cx| {
+                        if keeps_file {
+                            let file = mcp::ProposalFile {
+                                name: "plan.txt".into(),
+                                path: None,
+                                bytes: b"plan".to_vec().into(),
+                            };
+                            composer.add_proposal_files(&[file], cx);
+                        }
+                        composer.set_text("the new words", window, cx);
+                        let mut edited = composer.unsent(cx).unwrap();
+                        edited.files.clear();
+                        edited.edit = Some(crate::views::composer::EditPreview {
+                            message_id: reply.clone(),
+                            excerpt: String::new(),
+                            scheduled: None,
+                            post: false,
+                            kept: Default::default(),
+                        });
+                        composer.set_text("", window, cx);
+                        composer.begin_edit(edited, window, cx);
+                        composer.submit_current(window, cx);
+                    });
+                    app.update(cx, |state, _| {
+                        state.notice = None;
+                        state.mode.demo = false;
+                        state.engine =
+                            Some(crate::app_state::failing_test_engine(state.store.clone()));
+                    });
+                    app
+                })
+            });
+            let app = app.unwrap();
+            cx.update_window(s.window, |_, window, cx| {
+                s.view
+                    .update(cx, |view, cx| view.open_thread(s.fresh.clone(), window, cx));
+                assert_eq!(s.view.read(cx).keeps_pane(&s.answered), keeps_file);
+            })
+            .unwrap();
+            let said = tr("conversation.notice.edit_failed");
+            crate::views::conversation::tests::wait_for(cx, "the refusal", |cx| {
+                let notice = app.read(cx).notice.as_ref();
+                notice.is_some_and(|notice| notice.text == said)
+            });
+            cx.update_window(s.window, |_, window, cx| {
+                app.update(cx, |state, _| {
+                    state.mode.demo = true;
+                    state.engine = None;
+                });
+                s.view.update(cx, |view, cx| {
+                    assert!(!view.pane_composer(cx).unwrap().read(cx).is_editing());
+                    view.open_thread(s.answered.clone(), window, cx);
+                });
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(s.window, |_, window, cx| {
+                s.view.update(cx, |view, cx| {
+                    let pane = view.thread_pane.as_ref().unwrap().view.clone();
+                    pane.update(cx, |pane, cx| {
+                        // A file the user attached is in the box: the edit waits until it is asked for.
+                        assert_eq!(pane.composer.read(cx).is_editing(), !keeps_file);
+                        if keeps_file {
+                            assert!(pane.show_failed_edit(Some(&reply), window, cx));
+                        }
+                    });
+                    view.pane_composer(cx).unwrap().update(cx, |composer, cx| {
+                        assert!(composer.is_editing_message(&reply), "file: {keeps_file}");
+                        assert!(!composer.is_empty(cx));
+                        composer.cancel_edit(window, cx);
+                    });
+                });
+            })
+            .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
     fn a_new_chat_takes_the_pane_away(cx: &mut TestAppContext) {
         let s = setup(cx);
         cx.update_window(s.window, |_, window, cx| {

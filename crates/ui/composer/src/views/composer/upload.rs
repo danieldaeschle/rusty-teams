@@ -73,8 +73,9 @@ impl Composer {
     pub fn carry_images_into(&mut self, conversation_id: String) {
         self.carry_images_into = Some(conversation_id);
     }
-    pub(super) fn discard_uploaded(&self, files: Vec<UploadedFile>, cx: &App) {
+    pub(super) fn discard_uploaded(&self, mut files: Vec<UploadedFile>, cx: &App) {
         let state = self.app.read(cx);
+        files.retain(|file| !state.failed_edits.holds_file(&file.item_id));
         discard_uploaded(state.engine.clone(), state.personal_session.clone(), files);
     }
     pub(super) fn live_image_ids(&self, cx: &App) -> Vec<u64> {
@@ -854,6 +855,7 @@ impl Composer {
             handle.cancel();
         }
         let uploaded = self.tray.remove(id);
+        self.keep_failed_edit(cx);
         self.discard_uploaded(uploaded.into_iter().collect(), cx);
         self.schedule_draft_save(cx);
         cx.notify();

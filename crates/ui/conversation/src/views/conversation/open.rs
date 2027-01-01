@@ -179,6 +179,7 @@ impl ConversationView {
             self.composer
                 .update(cx, |composer, cx| composer.focus(window, cx));
         }
+        self.show_failed_edit(None, window, cx);
         self.hovered_message = None;
         self.pointer_on = PointerOn::default();
         self.reopen_thread_pane(window, cx);

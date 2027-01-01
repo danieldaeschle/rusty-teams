@@ -257,7 +257,7 @@ impl ConversationView {
         }
         let added = self.composer.update(cx, |composer, cx| {
             if composer.is_editing() {
-                composer.cancel_edit(window, cx);
+                composer.leave_edit(window, cx);
             }
             let added = composer.add_reply(preview, cx);
             composer.focus(window, cx);
@@ -1072,6 +1072,9 @@ impl ConversationView {
         let Some(record) = self.own_record(message_id, cx) else {
             return;
         };
+        if self.bring_back_failed_edit(Some(message_id), window, cx) {
+            return;
+        }
         let in_chat = matches!(
             self.current.as_ref().map(|current| &current.selection),
             Some(Selection::Chat(_))
@@ -1212,10 +1215,76 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let number = self.keep_edit(&outgoing, false, cx);
+        self.put_edit_in_box(outgoing, number, window, cx);
+    }
+
+    pub(super) fn put_edit_in_box(
+        &mut self,
+        outgoing: Outgoing,
+        number: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.show_main_composer(cx);
-        self.composer
-            .update(cx, |composer, cx| composer.begin_edit(outgoing, window, cx));
+        self.composer.update(cx, |composer, cx| match number {
+            Some(number) => composer.resume_edit(number, outgoing, window, cx),
+            None => composer.begin_edit(outgoing, window, cx),
+        });
         cx.notify();
+    }
+
+    /// Keeps an edit that is on its way, or that goes back to the box.
+    pub(super) fn keep_edit(
+        &self,
+        outgoing: &Outgoing,
+        sending: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        let (conversation_id, root) = (self.conversation_id()?, self.typing_root());
+        self.app.update(cx, |state, _| {
+            (state.failed_edits).keep(&conversation_id, root, outgoing.clone(), sending)
+        })
+    }
+
+    /// Shows an edit that Teams did not take, the one of `message_id` or any that was written here.
+    /// False while the box is in use: it comes back when this place is opened with an empty box, or
+    /// when its message is edited again.
+    pub(super) fn show_failed_edit(
+        &mut self,
+        message_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let composer = self.composer.read(cx);
+        let in_use = composer.is_editing()
+            || message_id.is_none()
+                && (!composer.is_empty(cx)
+                    || composer.has_restored_subject()
+                    || self.has_subject(cx));
+        !(self.covered || self.recap_only || self.draft_active || in_use)
+            && self.bring_back_failed_edit(message_id, window, cx)
+    }
+
+    fn bring_back_failed_edit(
+        &mut self,
+        message_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(conversation_id) = self.conversation_id() else {
+            return false;
+        };
+        let root = self.typing_root();
+        let failed = self.app.update(cx, |state, _| {
+            state.take_up_failed_edit(&conversation_id, root.as_deref(), message_id)
+        });
+        let Some((number, outgoing)) = failed else {
+            return false;
+        };
+        self.notice = Some(crate::i18n::tr("conversation.notice.edit_failed_restored"));
+        self.put_edit_in_box(outgoing, Some(number), window, cx);
+        true
     }
 
     pub(super) fn send_edit(
@@ -1283,7 +1352,14 @@ impl ConversationView {
                 let _ = store.clear_message_subject(&conversation_id, &record.message_id);
             }
         }
+        let number = (proposal_id.is_none())
+            .then(|| self.keep_edit(&outgoing, true, cx))
+            .flatten();
         if mode.demo {
+            if let Some(number) = number {
+                self.app
+                    .update(cx, |state, _| state.failed_edits.settle(number, false));
+            }
             self.rebuild(false, cx);
             if let Some(proposal_id) = &proposal_id {
                 crate::agent_api::resolve_reaction_proposal(
@@ -1305,6 +1381,7 @@ impl ConversationView {
         }
         let message_id = edit.message_id.clone();
         self.saving_edits.insert(message_id.clone());
+        let (app, thread_root) = (self.app.clone(), self.typing_root());
         self.rebuild(false, cx);
         let mentions = outgoing.mentions.clone();
         let edited_conversation = conversation_id.clone();
@@ -1396,31 +1473,35 @@ impl ConversationView {
                     );
                 });
             }
-            let _ = cx.update_window(window_handle, |_, window, cx| {
+            if let Some(number) = number {
+                app.update(cx, |state, _| state.failed_edits.settle(number, failed));
+            }
+            let in_sight = cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |this, cx| {
                     this.saving_edits.remove(&message_id);
                     this.rebuild(false, cx);
-                    let same_chat =
-                        this.conversation_id().as_deref() == Some(&*edited_conversation);
-                    if failed && (!same_chat || proposal_id.is_some()) {
+                    let same_place = this.conversation_id().as_deref()
+                        == Some(&*edited_conversation)
+                        && this.typing_root() == thread_root;
+                    let shown = failed
+                        && !agent_edit
+                        && same_place
+                        && this.show_failed_edit(Some(&message_id), window, cx);
+                    // A covered view would say it a second time.
+                    if failed && !shown && (agent_edit || !this.covered) {
                         this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
                         cx.notify();
-                    } else if failed {
-                        this.show_main_composer(cx);
-                        if !this.composer.read(cx).is_editing() {
-                            this.notice =
-                                Some(crate::i18n::tr("conversation.notice.edit_failed_restored"));
-                            this.composer.update(cx, |composer, cx| {
-                                composer.begin_edit(outgoing.clone(), window, cx)
-                            });
-                        } else {
-                            this.notice = Some(crate::i18n::tr("conversation.notice.edit_failed"));
-                        }
-                        cx.notify();
                     }
+                    !this.covered
                 })
-                .ok();
+                .unwrap_or(false)
             });
+            if failed && !agent_edit && !in_sight.unwrap_or(false) {
+                app.update(cx, |state, cx| {
+                    let text = crate::i18n::tr("conversation.notice.edit_failed");
+                    state.raise_notice(text, None, cx)
+                });
+            }
         })
         .detach();
     }

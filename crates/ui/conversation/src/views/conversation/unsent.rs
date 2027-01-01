@@ -43,6 +43,7 @@ impl ConversationView {
             || self.has_draft_pending()
             || self.unsent_new_chat.is_some()
             || self.app.read(cx).new_chat_kept
+            || self.app.read(cx).holds_failed_text()
     }
 
     /// Saves what is typed here and in the thread beside it. False when that fails, or when a

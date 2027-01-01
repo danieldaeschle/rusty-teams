@@ -287,6 +287,8 @@ pub struct Composer {
     inline: bool,
     replies: Vec<ReplyPreview>,
     editing: Option<EditPreview>,
+    /// The number and the last known content, when the box holds an edit that Teams did not take.
+    failed_edit: Option<(u64, Outgoing)>,
     /// The draft's attachments while a sent message is edited: `tray` holds the edit's then.
     tray_before_edit: Option<AttachmentTray>,
     /// The text the edit started from.
@@ -498,6 +500,7 @@ impl Composer {
             inline: false,
             replies: Vec::new(),
             editing: None,
+            failed_edit: None,
             tray_before_edit: None,
             edited_text: None,
             mention_inputs: HashMap::new(),
@@ -1579,6 +1582,7 @@ impl Composer {
     }
 
     pub fn begin_edit(&mut self, draft: Outgoing, window: &mut Window, cx: &mut Context<Self>) {
+        self.failed_edit = None;
         if self.editing.is_none() {
             self.save_draft_now(cx);
             let image_ids = self.live_image_ids(cx);
@@ -1592,11 +1596,51 @@ impl Composer {
         self.focus(window, cx);
     }
 
+    /// Goes on with an edit that Teams did not take, see [`state::failed_edits`].
+    pub fn resume_edit(
+        &mut self,
+        number: u64,
+        edit: Outgoing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_edit(edit.clone(), window, cx);
+        self.failed_edit = Some((number, edit));
+    }
+
+    /// The user gives the edit up, also one that Teams did not take.
     pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((number, _)) = self.failed_edit.take() {
+            self.app.update(cx, |state, cx| {
+                state.failed_edits.settle(number, false);
+                cx.emit(AppEvent::Scheduled);
+            });
+        }
+        self.leave_edit(window, cx);
+    }
+
+    /// Something else needs the box. An edit that Teams did not take can go on later.
+    pub fn leave_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_edit_tray(false, cx);
         self.close_edit_menus(window, cx);
         self.editing = None;
         self.restore_draft_before_edit(window, cx);
+    }
+
+    /// What was changed in an edit that Teams did not take is kept with it.
+    pub fn keep_failed_edit(&mut self, cx: &mut Context<Self>) {
+        if self.editing.is_none() || self.failed_edit.is_none() || self.is_empty(cx) {
+            return;
+        }
+        let edit = self.compose(cx);
+        if let Some((number, known)) = &mut self.failed_edit
+            && *known != edit
+        {
+            let number = *number;
+            known.clone_from(&edit);
+            self.app
+                .update(cx, |state, _| state.failed_edits.change(number, edit));
+        }
     }
 
     /// Leaves edit mode without putting the previous draft back. Used when a proposal or
@@ -1732,14 +1776,20 @@ impl Composer {
         {
             (draft, mentions) = converted;
         }
+        // A title that Teams did not take yet goes along where its field does not show.
+        let title = (self.failed_edit.as_ref())
+            .filter(|_| self.editing.is_some() && !self.subject_applies())
+            .filter(|(_, known)| known.edit.as_ref().is_some_and(|edit| edit.post))
+            .map(|(_, known)| known.subject.clone());
+        let has_title = title.is_some();
         Outgoing {
             draft,
-            subject: self.post_subject_text(cx),
+            subject: title.unwrap_or_else(|| self.post_subject_text(cx)),
             mentions,
             replies: self.replies.clone(),
             // Without the subject field, as in a thread, the edit must leave the post's title alone.
             edit: self.editing.clone().map(|edit| EditPreview {
-                post: edit.post && self.subject_applies(),
+                post: has_title || edit.post && self.subject_applies(),
                 ..edit
             }),
             link_preview: (self.link.shown())
@@ -1816,6 +1866,11 @@ impl Composer {
                 .tokens()
                 .iter()
                 .any(|span| image_id(span.token()).is_some_and(|id| self.tray.image(id).is_some()))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn typed_text(&self, cx: &App) -> String {
+        self.input.read(cx).value().to_string()
     }
 
     pub fn is_editing(&self) -> bool {
