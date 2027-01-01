@@ -649,7 +649,15 @@ mod tests {
                 app.update(cx, |state, _| state.sidebar.chats.clear());
                 end_first(view, more, sent(), window, cx);
                 let chats = &app.read(cx).sidebar.chats;
-                assert!(!chats.is_empty(), "New chat has to find the chat");
+                assert!(!chats.is_empty(), "the chat is in the list");
+                // All of it goes into that chat, and not into another one with the same people.
+                assert!(view.kept_new_chats.is_empty());
+                let store = &app.read(cx).store;
+                let draft = store.draft(JONAS_CHAT).unwrap().unwrap();
+                assert_eq!(draft.preview, "The rest");
+                let waiting = store.outbox_for_conversation(JONAS_CHAT).unwrap();
+                assert_eq!(waiting.len(), 1);
+                assert_eq!(waiting[0].state, store::OutboxState::Failed);
             });
         })
         .unwrap();

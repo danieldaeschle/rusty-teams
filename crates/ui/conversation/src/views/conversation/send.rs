@@ -3,6 +3,7 @@ use super::*;
 use super::super::chat_pop_out;
 use super::super::composer::{EditPreview, KeptAttachments, MAX_REPLIES, Outgoing, ReplyPreview};
 use crate::app_state::Selection;
+use crate::local_previews::draft_preview;
 use crate::notice::short_error;
 use crate::outbox::{
     Delivered, client_message_id, deliver, deliver_again, deliver_personal, new_outbox_id,
@@ -14,6 +15,7 @@ use crate::remote_image::RemoteImage;
 use crate::rows::{Delivery, MessageRow, Row, reply_excerpt};
 use crate::runtime;
 use crate::sidebar_model::ChannelKind;
+use crate::stored_outgoing::encode;
 use chrono::{DateTime, Utc};
 use store::{MessageRecord, OutboxState, OutboxTarget};
 
@@ -1049,17 +1051,22 @@ impl ConversationView {
                 }
                 Some("conversation.notice.create_failed")
             }
-            created => {
+            NewChatResult::Sent { ref chat_id, .. }
+            | NewChatResult::Failed {
+                created: Some(ref chat_id),
+                ..
+            } => {
                 if let Some(same) = same {
-                    let kept = &mut self.kept_new_chats[same];
-                    // Without a name New chat finds the chat by its people.
-                    kept.group_name.clear();
-                    if kept.text.is_none() && kept.failed.is_empty() {
-                        self.kept_new_chats.remove(same);
+                    let mut kept = self.kept_new_chats.remove(same);
+                    self.hand_over_new_chat(chat_id, &mut kept, cx);
+                    if kept.text.is_some() || !kept.failed.is_empty() {
+                        // Without a name New chat finds the chat by its people.
+                        kept.group_name.clear();
+                        self.kept_new_chats.insert(same, kept);
                     }
                 }
                 self.app.update(cx, |state, cx| state.reload_sidebar(cx));
-                matches!(created, NewChatResult::Failed { .. })
+                matches!(outcome, NewChatResult::Failed { .. })
                     .then_some("conversation.notice.send_failed")
             }
         };
@@ -1071,30 +1078,46 @@ impl ConversationView {
         }
     }
 
+    /// The chat exists now: what waited for it goes there, the text as its draft. What cannot be
+    /// stored stays in `kept`.
+    fn hand_over_new_chat(&self, chat_id: &str, kept: &mut KeptNewChat, cx: &mut Context<Self>) {
+        let store = self.app.read(cx).store.clone();
+        kept.failed.retain(|(outgoing, error)| {
+            !store_failed_first(&store, chat_id, outgoing, error, Utc::now())
+        });
+        let has_draft = !matches!(store.draft_saved_at(chat_id), Ok(None));
+        let record = (kept.text.as_ref())
+            .filter(|_| !has_draft)
+            .and_then(|text| Some((draft_preview(text), encode(text)?)))
+            .map(|(preview, stored)| store::DraftRecord {
+                conversation_id: chat_id.to_owned(),
+                payload: stored.payload,
+                preview,
+                images: stored.images,
+                updated_at: Utc::now(),
+            });
+        if record.is_some_and(|record| store.save_draft(&record).is_ok()) {
+            kept.text = None;
+        }
+        self.app.update(cx, |state, cx| {
+            state.stored_drafts_changed(cx);
+            state.outbox_changed(chat_id.to_owned(), cx);
+        });
+    }
+
     /// The chat exists now: first messages that failed before wait there, like any failed message.
     fn queue_failed_first_messages(&mut self, chat_id: &str, cx: &mut Context<Self>) {
         let store = self.app.read(cx).store.clone();
-        for row in std::mem::take(&mut self.pending) {
-            if let Delivery::Failed(error) = &row.delivery
-                && row.key.starts_with(PENDING_KEY_PREFIX)
-                && let Some(outgoing) = self.pending_outgoing.get(&row.key)
-                && let Some(mut record) = outbox_record(
-                    &new_outbox_id(),
-                    chat_id,
-                    OutboxTarget::Flat,
-                    None,
-                    outgoing,
-                    row.created_at,
-                )
-            {
-                record.state = OutboxState::Failed;
-                record.last_error = Some(error.clone());
-                if store.put_outbox(&record).is_ok() {
-                    continue;
+        let outgoing = &self.pending_outgoing;
+        self.pending.retain(|row| {
+            let first = row.key.starts_with(PENDING_KEY_PREFIX);
+            match (&row.delivery, outgoing.get(&row.key)) {
+                (Delivery::Failed(error), Some(outgoing)) if first => {
+                    !store_failed_first(&store, chat_id, outgoing, error, row.created_at)
                 }
+                _ => true,
             }
-            self.pending.push(row);
-        }
+        });
         self.app
             .update(cx, |state, cx| state.outbox_changed(chat_id.to_owned(), cx));
     }
@@ -1739,6 +1762,23 @@ impl ConversationView {
             self.sent_previews.pop_front();
         }
     }
+}
+
+/// Stores a first message that failed in the chat that exists now.
+fn store_failed_first(
+    store: &store::Store,
+    chat_id: &str,
+    outgoing: &Outgoing,
+    error: &str,
+    created_at: DateTime<Utc>,
+) -> bool {
+    let id = new_outbox_id();
+    let record = outbox_record(&id, chat_id, OutboxTarget::Flat, None, outgoing, created_at);
+    record.is_some_and(|mut record| {
+        record.state = OutboxState::Failed;
+        record.last_error = Some(error.to_owned());
+        store.put_outbox(&record).is_ok()
+    })
 }
 
 fn is_first_on_its_way(row: &MessageRow) -> bool {
