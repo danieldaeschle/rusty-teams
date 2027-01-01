@@ -55,6 +55,13 @@ impl<T: CsaTransport> UserProfiles<T> {
         .await
     }
 
+    /// The people of these addresses. Who has no account is left out.
+    pub async fn fetch_by_email(&self, emails: &[String]) -> Result<Vec<UserProfile>> {
+        let query = PROFILE_QUERY.replace("isMailAddress=false", "isMailAddress=true");
+        let url = format!("{}/fetchShortProfile?{query}", self.users_url);
+        self.post_names(&url, emails).await
+    }
+
     /// Colleagues and people of other organizations. Who cannot be looked up is left out.
     pub async fn fetch_with_external(&self, user_ids: &[String]) -> Result<Vec<UserProfile>> {
         let mut profiles = self.fetch(user_ids).await?;
@@ -87,18 +94,20 @@ impl<T: CsaTransport> UserProfiles<T> {
     }
 
     async fn post_mris(&self, url: &str, user_ids: &[String]) -> Result<Vec<UserProfile>> {
+        let mris = user_ids.iter();
+        let mris: Vec<String> = mris.map(|id| format!("{ORGID_PREFIX}{id}")).collect();
+        self.post_names(url, &mris).await
+    }
+
+    async fn post_names(&self, url: &str, names: &[String]) -> Result<Vec<UserProfile>> {
         let mut profiles = Vec::new();
-        for chunk in user_ids.chunks(PROFILES_PER_REQUEST) {
-            let mris: Vec<Value> = chunk
-                .iter()
-                .map(|user_id| json!(format!("{ORGID_PREFIX}{user_id}")))
-                .collect();
+        for chunk in names.chunks(PROFILES_PER_REQUEST) {
             let answer = self
                 .transport
                 .send(with_headers(Request::with_body(
                     Method::Post,
                     url.to_owned(),
-                    Value::Array(mris),
+                    json!(chunk),
                 )))
                 .await?;
             ensure_success(&answer)?;
@@ -237,6 +246,20 @@ mod tests {
             Some(json!(["8:orgid:ann", "8:orgid:bob"]))
         );
         assert!(requests[0].url.contains("/users/fetchShortProfile?"));
+    }
+
+    #[tokio::test]
+    async fn people_are_found_by_their_address() {
+        let canned = Canned {
+            requests: Mutex::new(Vec::new()),
+        };
+        UserProfiles::with_transport(&canned, "emea")
+            .fetch_by_email(&["ann@example.com".into()])
+            .await
+            .unwrap();
+        let requests = canned.requests.lock().unwrap();
+        assert!(requests[0].url.contains("?isMailAddress=true&"));
+        assert_eq!(requests[0].body, Some(json!(["ann@example.com"])));
     }
 
     #[tokio::test]

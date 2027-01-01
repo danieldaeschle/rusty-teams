@@ -70,6 +70,8 @@ const TRACKING_GROUPS: [ResponseType; 4] = [
 
 pub enum EventPeekEvent {
     Close,
+    /// Closes the card for the breakout rooms of its meeting, which the call crate shows.
+    BreakoutRooms,
 }
 
 enum AgendaPart {
@@ -986,6 +988,25 @@ impl EventPeek {
         )
     }
 
+    fn rooms_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.state.read(cx).mode.read_only {
+            return None;
+        }
+        crate::call::planned_rooms_target(&self.event, chrono::Utc::now())?;
+        Some(
+            Button::new("calendar-peek-rooms")
+                .outline()
+                .label(tr("calls.breakout.title"))
+                .icon(IconName::DoorOpen)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(EventPeekEvent::BreakoutRooms)))
+                .into_any_element(),
+        )
+    }
+
+    pub fn event(&self) -> &CalendarEvent {
+        &self.event
+    }
+
     fn can_join(&self) -> bool {
         self.event.online && !self.event.cancelled && self.event.join_url.is_some()
     }
@@ -1070,6 +1091,7 @@ impl EventPeek {
             .children(self.google_action_buttons())
             .children(self.edit_button(cx))
             .children(self.options_button(cx))
+            .children(self.rooms_button(cx))
             .children(self.join_chat_buttons(cx))
             .child(self.expand_button(cx))
             .child(

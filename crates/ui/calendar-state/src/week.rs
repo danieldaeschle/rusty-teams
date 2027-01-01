@@ -1464,6 +1464,11 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
             if event.subject == "Q4 all-hands" {
                 with_demo_details(&mut event);
             }
+            if event.subject == "Release review" {
+                event.attendees = with_people(&DEMO_REVIEWERS);
+                // Every week, so there is always a next one to plan.
+                event.series = true;
+            }
             if event.cancelled {
                 event.location = Some("Microsoft Teams meeting".to_owned());
                 event.thread_id = Some("19:meeting_demovendor@thread.v2".to_owned());
@@ -1476,6 +1481,23 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
         })
         .chain(demo_all_day(monday))
         .collect()
+}
+
+const DEMO_REVIEWERS: [&str; 4] = [
+    "Mara Lindqvist",
+    "Priya Nair",
+    "Lea Schneider",
+    "Lena Brandt",
+];
+
+fn with_people(names: &[&str]) -> Vec<EventAttendee> {
+    let accepted = |name: &&str| EventAttendee {
+        name: (*name).to_owned(),
+        address: None,
+        response: ResponseType::Accepted,
+        required: true,
+    };
+    names.iter().map(accepted).collect()
 }
 
 fn demo_categories(subject: &str) -> Vec<String> {

@@ -505,6 +505,7 @@ dependencies = [
  "app-viewers",
  "app-widgets",
  "calling",
+ "chatsvc",
  "chrono",
  "futures-util",
  "gpui-kit",
