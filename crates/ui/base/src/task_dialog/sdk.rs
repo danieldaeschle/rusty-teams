@@ -17,6 +17,9 @@ const LOCALE: &str = "en-us";
 const NOT_SUPPORTED: &str = "not supported";
 /// `ErrorCode.NOT_SUPPORTED_ON_PLATFORM` of the Teams SDK.
 const NOT_SUPPORTED_ON_PLATFORM: u32 = 100;
+/// `ErrorCode.PERMISSION_DENIED` of the Teams SDK.
+const PERMISSION_DENIED: u32 = 1000;
+const NO_PERMISSION: &str = "App doesn't have sufficient permission to use this API";
 const NO_CONTENT_URL: &str = "contentUrl is not an https address";
 const NO_SSO_RESOURCE: &str = "resourceDisabled";
 /// Microsoft's own tabs that sign in to a Microsoft service, and the one service each may ask for.
@@ -70,6 +73,18 @@ pub struct HostContext {
     pub on_stage: bool,
     /// The page asks what a new tab of the app shows.
     pub sets_up_tab: bool,
+    pub meeting: MeetingAccess,
+}
+
+/// What `meeting.getMeetingDetails` tells the page.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum MeetingAccess {
+    /// The page does not stand in a running meeting.
+    #[default]
+    None,
+    /// Nobody gave the app the permission.
+    Denied,
+    Details(Value),
 }
 
 impl HostContext {
@@ -429,6 +444,15 @@ fn call(request: &Request, context: &HostContext) -> Handled {
         "registerHandler" => register_handler(request, context),
         // The OneDrive app stays empty without a list. Storage of others is not offered here.
         "files.getExternalProviders" => answer(request.reply(vec![Value::Null, json!([])])),
+        "meeting.getMeetingDetails" if context.meeting != MeetingAccess::None => {
+            answer(request.reply(match &context.meeting {
+                MeetingAccess::Details(details) => vec![Value::Null, details.clone()],
+                _ => vec![
+                    json!({"errorCode": PERMISSION_DENIED, "message": NO_PERMISSION}),
+                    Value::Null,
+                ],
+            }))
+        }
         name if is_notification(name) => Handled::default(),
         name if answers_with_an_error_first(name) => answer(request.reply(vec![
             json!({"errorCode": NOT_SUPPORTED_ON_PLATFORM, "message": NOT_SUPPORTED}),
@@ -613,6 +637,7 @@ mod tests {
             sub_entity_id: None,
             in_meeting: false,
             on_stage: false,
+            meeting: MeetingAccess::None,
             sets_up_tab: false,
         }
     }
@@ -1003,6 +1028,26 @@ mod tests {
             assert_eq!(args[0]["errorCode"], 100);
             assert_eq!(args[1], Value::Null);
         }
+    }
+
+    #[test]
+    fn only_an_app_with_the_permission_learns_about_the_meeting() {
+        let ask = |meeting: MeetingAccess| {
+            let page = HostContext {
+                meeting,
+                ..context()
+            };
+            reply_args(&handle(
+                &call("meeting.getMeetingDetails", json!([])),
+                &page,
+            ))
+        };
+        let denied = ask(MeetingAccess::Denied);
+        assert_eq!(denied[0]["errorCode"], 1000);
+        assert_eq!(denied[1], Value::Null);
+        let details = json!({"details": {"title": "Standup"}});
+        let allowed = ask(MeetingAccess::Details(details.clone()));
+        assert_eq!(allowed, json!([null, details]));
     }
 
     #[test]

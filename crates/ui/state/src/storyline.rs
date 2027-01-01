@@ -162,6 +162,7 @@ pub async fn storyline_page(
         sub_entity_id,
         in_meeting: false,
         on_stage: false,
+        meeting: Default::default(),
         sets_up_tab: false,
     };
     let html = HostPage {

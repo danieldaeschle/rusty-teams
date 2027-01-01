@@ -10,6 +10,7 @@ use calling::whiteboard::{
 };
 use calling::{CallCommand, MeetingTarget};
 use gpui_kit::Context;
+use serde_json::Value;
 use session::Session;
 use store::ChatRecord;
 use teams_core::AppTab;
@@ -32,7 +33,7 @@ pub struct SharedBoard {
     app_id: Option<String>,
     /// We share it: our page makes the board's file and tells where it is.
     pub is_own: bool,
-    thread_id: String,
+    pub thread_id: String,
     /// `None` is the own tenant.
     meeting_tenant_id: Option<String>,
 }
@@ -157,7 +158,12 @@ impl AppState {
 
 /// The page of an app that the meeting's chat or the user has, and only on the app's own domains:
 /// whoever shares it chose the address, and the page may sign in to the app.
-async fn app_on_stage(engine: Arc<Engine>, board: &SharedBoard, app_id: &str) -> Option<BoardPage> {
+async fn app_on_stage(
+    engine: Arc<Engine>,
+    board: &SharedBoard,
+    app_id: &str,
+    meeting: Option<Value>,
+) -> Option<BoardPage> {
     let app = engine.app_on_stage(&board.thread_id, app_id).await;
     let app = app
         .inspect_err(|error| log::warn!("app on the stage: {error}"))
@@ -171,14 +177,20 @@ async fn app_on_stage(engine: Arc<Engine>, board: &SharedBoard, app_id: &str) ->
         tab: &page,
         sub_entity_id: None,
         place: Place::Stage(&board.thread_id),
+        meeting,
     };
     let HostedPage { html, context, .. } = page_of(engine, &app, opened).await?;
     Some(BoardPage { html, context })
 }
 
-pub async fn shared_board_page(engine: Arc<Engine>, board: &SharedBoard) -> Option<BoardPage> {
+/// `meeting` is what an app on the stage may learn about the meeting.
+pub async fn shared_board_page(
+    engine: Arc<Engine>,
+    board: &SharedBoard,
+    meeting: Option<Value>,
+) -> Option<BoardPage> {
     if let Some(app_id) = &board.app_id {
-        return app_on_stage(engine, board, app_id).await;
+        return app_on_stage(engine, board, app_id, meeting).await;
     }
     let identity = fetch_identity(Some(engine)).await;
     if identity.user_id.is_empty() || identity.tenant_id.is_empty() {
@@ -218,6 +230,7 @@ pub async fn shared_board_page(engine: Arc<Engine>, board: &SharedBoard) -> Opti
             sub_entity_id: None,
             in_meeting: false,
             on_stage: false,
+            meeting: Default::default(),
             sets_up_tab: false,
         },
     })

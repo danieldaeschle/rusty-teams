@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use app_base::open_link::open_url;
-use app_base::task_dialog::sdk::{HOST_NAME, HostContext, HostPage, meeting_id};
+use app_base::task_dialog::sdk::{HOST_NAME, HostContext, HostPage, MeetingAccess, meeting_id};
 use gpui_kit::Context;
 use serde_json::Value;
 use teams_core::{ChatApp, DialogIdentity};
@@ -248,6 +248,8 @@ pub(crate) struct Opened<'a> {
     pub tab: &'a teams_core::AppTab,
     pub sub_entity_id: Option<&'a str>,
     pub place: Place<'a>,
+    /// The running meeting of the chat, for an app that may know about it.
+    pub meeting: Option<Value>,
 }
 
 #[derive(Clone, Copy)]
@@ -296,6 +298,7 @@ async fn hosted_page(engine: Arc<Engine>, link: &AppLink) -> Option<HostedPage> 
         tab: tab_of(app, link.entity_id.as_deref())?,
         sub_entity_id: link.sub_entity_id.as_deref(),
         place: Place::Alone,
+        meeting: None,
     };
     page_of(engine.clone(), app, opened).await
 }
@@ -306,6 +309,17 @@ pub(crate) async fn page_of(
     opened: Opened<'_>,
 ) -> Option<HostedPage> {
     let Opened { tab, .. } = opened;
+    let chat_id = opened.place.chat_id().unwrap_or_default();
+    let meeting = match opened.meeting {
+        None => MeetingAccess::None,
+        Some(mut told) if engine.app_may_read_meeting(chat_id, &app.app_id).await => {
+            if let Some(kind) = engine.meeting_type(chat_id).await {
+                told["details"]["type"] = kind.into();
+            }
+            MeetingAccess::Details(told)
+        }
+        Some(_) => MeetingAccess::Denied,
+    };
     let my_site = if needs_sharepoint(app, &tab.content_url) {
         engine.my_site_host().await.ok()
     } else {
@@ -348,7 +362,7 @@ pub(crate) async fn page_of(
             user_id: identity.user_id,
             user_display_name: identity.display_name,
             tenant_id: identity.tenant_id,
-            conversation_id: opened.place.chat_id().unwrap_or_default().to_owned(),
+            conversation_id: chat_id.to_owned(),
             app_id: app.app_id.clone(),
             session_id,
             dark,
@@ -361,6 +375,7 @@ pub(crate) async fn page_of(
             in_meeting: matches!(opened.place, Place::Meeting(_) | Place::Stage(_)),
             on_stage: matches!(opened.place, Place::Stage(_)),
             sets_up_tab: matches!(opened.place, Place::TabSetup(_)),
+            meeting,
         },
     })
 }

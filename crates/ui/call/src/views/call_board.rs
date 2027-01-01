@@ -30,11 +30,13 @@ impl BoardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let engine = app.read(cx).engine.clone();
+        let state = app.read(cx);
+        let engine = state.engine.clone();
+        let meeting = state.meeting_for_apps(&board.thread_id);
         let session_id = board.session_id.clone();
         let (is_own, is_app) = (board.is_own, board.is_app());
         let told = (board.url.clone(), board.pass_through.clone());
-        let page = async move { shared_board_page(engine?, &board).await };
+        let page = async move { shared_board_page(engine?, &board, meeting).await };
         let page = cx.new(|cx| WebBoard::new(app.clone(), page, window, cx));
         let events = cx.subscribe(&page, Self::on_event);
         BoardView {
