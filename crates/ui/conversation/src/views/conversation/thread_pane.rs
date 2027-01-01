@@ -451,6 +451,26 @@ impl ConversationView {
         });
     }
 
+    /// The thread of a message the user opened gets the keyboard once it shows, unless the user
+    /// went on to another field while it loaded.
+    pub(super) fn focus_opened_thread_soon(&self, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            cx.with_window(this.entity_id(), |window, cx| {
+                this.update(cx, |this, cx| {
+                    let in_the_box = this.composer.read(cx).has_focus(window, cx);
+                    if in_the_box || this.focus_handle.is_focused(window) {
+                        let thread_box = this.pane_composer(cx);
+                        thread_box
+                            .unwrap_or_else(|| this.composer.clone())
+                            .update(cx, |composer, cx| composer.focus(window, cx));
+                    }
+                })
+                .ok();
+            });
+        });
+    }
+
     /// Scrolls the thread to the post a jump is after, or waits for the replies that bring it.
     fn reveal_in_pane(
         &mut self,

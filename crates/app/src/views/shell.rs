@@ -639,9 +639,10 @@ impl AppShell {
             )
         });
         let panel_subscriptions = [
-            cx.subscribe(
+            cx.subscribe_in(
                 &activity_panel,
-                |this, _, event: &ActivityPanelEvent, cx| match event {
+                window,
+                |this, _, event: &ActivityPanelEvent, window, cx| match event {
                     ActivityPanelEvent::OpenSettings => this.state.update(cx, |state, cx| {
                         state.open_settings(SettingsSection::Notifications, cx)
                     }),
@@ -663,9 +664,16 @@ impl AppShell {
                         {
                             this.state
                                 .update(cx, |_, cx| cx.emit(AppEvent::OpenRecap(recap)));
-                        } else if !this.open_message(conversation_id, message_id, cx)
-                            && let Some(link) = link
-                        {
+                        } else if this.open_message(conversation_id, message_id, cx) {
+                            this.conversation.update(cx, |conversation, cx| {
+                                conversation.take_focus_for_message(
+                                    conversation_id,
+                                    message_id,
+                                    window,
+                                    cx,
+                                )
+                            });
+                        } else if let Some(link) = link {
                             this.state
                                 .update(cx, |state, cx| state.open_app_link(link, cx));
                         }

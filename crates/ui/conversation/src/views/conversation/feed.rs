@@ -959,6 +959,19 @@ mod tests {
             view.back_to_threads(cx);
         });
 
+        // A post the user left while it was loading must not get the keyboard later.
+        view.update(cx, |view, cx| {
+            view.opened_by_user = Some("root".into());
+            view.show_loading_post("root".into(), cx);
+            view.back_to_threads(cx);
+            let post = teams_core::OpenedPost {
+                record: root.clone(),
+                replies_loaded: true,
+            };
+            view.finish_loading_post(channel, "root", Ok(Ok(Some(post))), cx);
+            assert_eq!(view.opened_by_user, None);
+        });
+
         // Once the root is cached, the missing reply arrives in the thread refresh instead.
         app.update(cx, |state, cx| state.jump_to(jump("second"), cx));
         view.update(cx, |view, cx| {

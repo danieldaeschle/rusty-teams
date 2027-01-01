@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod activity_key_tests;
+#[cfg(test)]
 mod activity_speech_tests;
 pub mod add_team_members_dialog;
 #[cfg(test)]

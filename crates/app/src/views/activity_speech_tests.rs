@@ -8,13 +8,20 @@ use super::button_speech_tests::mute_controls;
 use super::chat_list_speech_tests::{node, nodes, offers, press};
 use crate::app_state::{AppState, Selection};
 use crate::i18n::locale_test_lock;
-use crate::layout_guard::frames::{collect, mount};
+use crate::layout_guard::frames::{collect, mount_with};
 use crate::views::shortcuts::OpenActivity;
 
 const MARK_READ: &str = "Mark as read, ";
 
-fn activity(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
-    let (handle, app) = mount(cx);
+pub(super) fn activity(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+    activity_with(cx, false)
+}
+
+pub(super) fn activity_with(
+    cx: &mut TestAppContext,
+    proposals: bool,
+) -> (VisualTestContext, Entity<AppState>) {
+    let (handle, app) = mount_with(cx, proposals);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1280.), px(900.)));
     visual.update(|window, _| window.activate_a11y_for_test());
