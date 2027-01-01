@@ -11,7 +11,7 @@ use chrono::Utc;
 use graph::AutomaticRepliesSetting;
 use mcp::{AbsenceInfo, ActivityInfo, SavedFile, SourceError, SourceFuture};
 use session::Session;
-use store::{DraftRecord, FolderRecord, Store};
+use store::{DraftRecord, FolderRecord, SavedRecording, Store};
 use teams_core::{FileCard, MentionInput};
 
 use super::{files, meeting_options};
@@ -216,6 +216,15 @@ impl AppParts for WindowParts {
         max_edge: u32,
     ) -> SourceFuture<'a, SavedFile> {
         Box::pin(files::download(engine, card, folder, max_edge))
+    }
+
+    fn download_recording<'a>(
+        &'a self,
+        engine: &'a Engine,
+        recording: &'a SavedRecording,
+        folder: &'a Path,
+    ) -> SourceFuture<'a, SavedFile> {
+        Box::pin(files::download_recording(engine, recording, folder))
     }
 
     fn save_picture(

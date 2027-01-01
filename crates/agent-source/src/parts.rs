@@ -6,7 +6,7 @@ use chatsvc::CalendarEvent;
 use graph::AutomaticRepliesSetting;
 use mcp::{AbsenceInfo, ActivityInfo, SavedFile, SourceError, SourceFuture};
 use session::Session;
-use store::{DraftRecord, FolderRecord, Store};
+use store::{DraftRecord, FolderRecord, SavedRecording, Store};
 use teams_core::{FileCard, MentionInput};
 
 use crate::source::Engine;
@@ -82,6 +82,13 @@ pub trait AppParts: Send + Sync {
         card: &'a FileCard,
         folder: &'a Path,
         max_edge: u32,
+    ) -> SourceFuture<'a, SavedFile>;
+
+    fn download_recording<'a>(
+        &'a self,
+        engine: &'a Engine,
+        recording: &'a SavedRecording,
+        folder: &'a Path,
     ) -> SourceFuture<'a, SavedFile>;
 
     /// Blocks on the disk.

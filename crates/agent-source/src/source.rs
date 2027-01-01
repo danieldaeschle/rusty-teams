@@ -744,7 +744,7 @@ impl TeamsSource for AppSource {
                 .files_folder
                 .get()
                 .ok_or_else(|| SourceError::Failed("there is no folder for files".to_owned()))?;
-            super::files::download_recording(engine, &recording, folder).await
+            (self.parts.download_recording(engine, &recording, folder)).await
         })
     }
 
