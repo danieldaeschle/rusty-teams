@@ -2280,7 +2280,7 @@ impl AppState {
         let Some(call) = self
             .call
             .as_ref()
-            .filter(|call| call.model.is_active() && call.model.kind == CallKind::Meeting)
+            .filter(|call| call.model.captions_allowed() || call.model.captions_on())
         else {
             return;
         };
@@ -4611,7 +4611,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn captions_toggle_between_on_and_off_and_only_in_meetings(cx: &mut TestAppContext) {
+    fn captions_toggle_between_on_and_off_but_not_in_a_test_call(cx: &mut TestAppContext) {
         let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
@@ -4630,6 +4630,60 @@ mod tests {
         );
         let app = app_with_call(cx);
         cx.update(|cx| app.update(cx, |state, cx| state.toggle_call_captions(cx)));
+    }
+
+    #[gpui_kit::test]
+    fn captions_in_a_call_follow_the_policy_for_its_kind(cx: &mut TestAppContext) {
+        let person = |name: &str| (format!("8:orgid:{name}"), name.to_owned());
+        let direct = CallModel::people("Mara", &[person("mara")]);
+        let group = CallModel::people("Trip", &[person("mara"), person("jonas")]);
+        for (mut model, kind) in [(direct, CallKind::Direct), (group, CallKind::Group)] {
+            assert_eq!(model.kind, kind);
+            assert!(!model.captions_allowed(), "nobody answered yet");
+            model.apply(CallUpdate::State(CallState::Connected {
+                since: Instant::now(),
+            }));
+            let (app, mut control) = app_with_commands(cx, model, None);
+            app.update(cx, |state, cx| {
+                let policy = |calls, meetings| teams_core::RecordingPolicy {
+                    call_captions: calls,
+                    meeting_captions: meetings,
+                    ..Default::default()
+                };
+                let set = |state: &mut AppState, policy| {
+                    state.call.as_mut().unwrap().model.recording_policy = policy;
+                };
+                let one_to_one = kind == CallKind::Direct;
+                set(state, policy(!one_to_one, one_to_one));
+                state.toggle_call_captions(cx);
+                state.show_call_transcript(cx);
+                state.choose_call_caption_language("de-DE", cx);
+                assert_eq!(control.try_recv_command(), None, "{kind:?}");
+                assert!(!state.call.as_ref().unwrap().transcript_open);
+
+                set(state, policy(one_to_one, !one_to_one));
+                state.toggle_call_captions(cx);
+                state.apply_call_update(7, CallUpdate::Captions(calling::CaptionState::On), cx);
+                state.choose_call_caption_language("fr-FR", cx);
+                state.show_call_transcript(cx);
+                assert!(state.call.as_ref().unwrap().transcript_open);
+                // The organization can take them away while they run.
+                set(state, policy(false, false));
+                state.close_call_transcript(cx);
+                state.show_call_transcript(cx);
+                assert!(state.call.as_ref().unwrap().transcript_open);
+                state.toggle_call_captions(cx);
+            });
+            let sent: Vec<_> = std::iter::from_fn(|| control.try_recv_command()).collect();
+            let expected = [
+                CallCommand::SetCaptions(true),
+                // Picked before there were captions.
+                CallCommand::SetCaptionLanguage("de-DE".into()),
+                CallCommand::SetCaptionLanguage("fr-FR".into()),
+                CallCommand::SetCaptions(false),
+            ];
+            assert_eq!(sent, expected, "{kind:?}");
+        }
     }
 
     #[gpui_kit::test]

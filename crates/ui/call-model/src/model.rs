@@ -928,6 +928,17 @@ impl CallModel {
         None
     }
 
+    /// As in Teams: one-to-one calls have a policy of their own, everything else follows the
+    /// one for meetings.
+    pub fn captions_allowed(&self) -> bool {
+        match self.kind {
+            CallKind::Meeting => self.is_active() && self.recording_policy.meeting_captions,
+            CallKind::Group => self.is_live() && self.recording_policy.meeting_captions,
+            CallKind::Direct => self.is_live() && self.recording_policy.call_captions,
+            CallKind::Test => false,
+        }
+    }
+
     pub fn captions_on(&self) -> bool {
         matches!(self.captions, CaptionState::Starting | CaptionState::On)
     }
