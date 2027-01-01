@@ -1195,7 +1195,8 @@ impl ConversationView {
     /// The keyboard stays in the conversation when the message box or the messages go.
     pub fn open_header_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let in_the_box = self.composer.read(cx).has_focus(window, cx);
-        let in_messages = self.message_cursor.list.has_focus(window);
+        let cursor = &self.message_cursor;
+        let in_messages = cursor.list.has_focus(window) || cursor.inside.has_keyboard(window, cx);
         self.show_header_tab(index, cx);
         let is_gone = self.shared_active() || self.recap_active() || self.web_tab_active();
         if (in_the_box || in_messages) && is_gone {
@@ -1770,7 +1771,7 @@ impl ConversationView {
     pub(super) fn on_scroll_key(
         &mut self,
         scroll: MessageScroll,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.shared_active() && self.shared_cursor.list.has_focus(window) {

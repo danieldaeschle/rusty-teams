@@ -5,6 +5,7 @@ use crate::views::image_memory::bounded;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use app_ui_kit::key_stops::key_stops_wanted;
 use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -259,6 +260,7 @@ fn image_view(
     });
     let open_path = path.clone();
     MessagePicture {
+        is_key_stop: key_stops_wanted(),
         frame,
         id: image_id,
         path,

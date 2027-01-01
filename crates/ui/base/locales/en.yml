@@ -852,6 +852,8 @@ calls:
     response_failed: Could not send your response
     delete_failed: Could not delete the meeting
     delete_read_only: Meetings cannot be deleted in read-only mode.
+    may_not_share: "You don't have permission to share content in this meeting."
+    app_address_refused: "The app URL is invalid or not approved. Check the link and try again."
     no_meeting_chat: This meeting chat is not available
     invite_failed: Could not add that person
     merge_failed: "Couldn't merge calls. Try again."
@@ -2757,7 +2759,10 @@ composer:
     suggestions: "Suggestions"
     tag: "Tag"
     team: "Team"
+  preview_message: "Preview message"
   plus:
+    markdown: "Format in Markdown"
+    rich_text: "Format in rich text"
     schedule_meeting: "Schedule meeting"
     schedule_message: "Schedule message"
     who_can_reply: "Who can reply"

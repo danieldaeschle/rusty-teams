@@ -266,6 +266,8 @@ pub enum CallUpdate {
     WhiteboardUrl(String),
     /// The board or app that we share.
     OwnBoard(Option<ContentShare>),
+    /// The app did not get on the stage.
+    AppNotShared(StageApp),
     BreakoutMove(BreakoutMove),
     BreakoutRoom {
         main: MeetingTarget,

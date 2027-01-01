@@ -852,6 +852,8 @@ calls:
     response_failed: Yanıtınız gönderilemedi
     delete_failed: Toplantı silinemedi
     delete_read_only: Salt okunur modda toplantılar silinemez.
+    may_not_share: "Bu toplantıda içerik paylaşma izniniz yok."
+    app_address_refused: "Uygulama URL'si geçersiz veya onaylanmadı. Bağlantıyı denetleyin ve yeniden deneyin."
     no_meeting_chat: Bu toplantı sohbeti kullanılamıyor
     invite_failed: Bu kişi eklenemedi
     merge_failed: "Aramalar birleştirilemedi. Yeniden deneyin."
@@ -2757,7 +2759,10 @@ composer:
     suggestions: "Öneriler"
     tag: Etiket
     team: Ekip
+  preview_message: "İletiyi önizle"
   plus:
+    markdown: "Markdown ile biçimlendir"
+    rich_text: "Zengin metin ile biçimlendir"
     schedule_meeting: "Toplantı zamanla"
     schedule_message: İleti zamanla
     who_can_reply: "Kim cevaplayabilir:"

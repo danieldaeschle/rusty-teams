@@ -585,6 +585,8 @@ impl Render for Composer {
             extra_input_width.set(px(0.));
         }
         let post_header = self.render_post_header(cx);
+        let preview_switch = self.render_preview_switch(cx);
+        let preview = self.render_preview(cx);
         let composer = cx.weak_entity();
         let tokens_composer = composer.clone();
         let menu_composer = composer.clone();
@@ -1224,6 +1226,7 @@ impl Render for Composer {
                             .children(post_header)
                             .children(self.render_cross_post_row(cx))
                             .children(format_bar)
+                            .children(preview_switch)
                             .children(self.render_chat_subject(cx))
                             .children(self.render_importance_label(cx))
                             .children(tray)
@@ -1242,7 +1245,7 @@ impl Render for Composer {
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, _, window, cx| {
-                                            if window.default_prevented() {
+                                            if window.default_prevented() || this.previewing {
                                                 return;
                                             }
                                             window.prevent_default();
@@ -1276,7 +1279,10 @@ impl Render for Composer {
                                                     cx.notify();
                                                 }),
                                             )
-                                            .child(input),
+                                            .map(|area| match preview {
+                                                Some(preview) => area.child(preview),
+                                                None => area.child(input),
+                                            }),
                                     )
                                     .children(row_actions)
                                     .when_some(

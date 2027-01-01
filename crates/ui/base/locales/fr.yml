@@ -852,6 +852,8 @@ calls:
     response_failed: "Impossible d'envoyer votre réponse"
     delete_failed: Impossible de supprimer la réunion
     delete_read_only: Les réunions ne peuvent pas être supprimées en mode lecture seule.
+    may_not_share: "Vous n'êtes pas autorisé à partager du contenu dans cette réunion."
+    app_address_refused: "L'URL de l'application n'est pas valide ou n'est pas approuvée. Vérifiez le lien et réessayez."
     no_meeting_chat: "La conversation de cette réunion n'est pas disponible"
     invite_failed: "Impossible d'ajouter cette personne"
     merge_failed: "Impossible de fusionner les appels. Réessayez."
@@ -2757,7 +2759,10 @@ composer:
     suggestions: "Suggestions"
     tag: "Balise"
     team: "Équipe"
+  preview_message: "Aperçu du message"
   plus:
+    markdown: "Mettre en forme en Markdown"
+    rich_text: "Mettre en forme en texte enrichi"
     schedule_meeting: "Planifier une réunion"
     schedule_message: "Planifier un message"
     who_can_reply: "Qui peut répondre"

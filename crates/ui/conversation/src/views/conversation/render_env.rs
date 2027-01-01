@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::i18n::{tr, tr_with};
+use app_ui_kit::key_stops::with_key_stops;
 use gpui_kit::*;
 use mcp::{MessageAction, ReactionProposal};
 use teams_core::{AnnouncementBanner, FileCard, ImageRef, LinkPreview};
@@ -521,16 +522,6 @@ impl RenderEnv {
             .as_ref()
             .map(|snapshot| self.row_select(snapshot, message));
         let selecting = select.is_some();
-        let voice = (!message.deleted)
-            .then_some(&message.voice_notes)
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .map(|(index, note)| {
-                let id = format!("voice-{}-{index}", message.key);
-                voice_note_card(&self.app, note, &id, !selecting, cx)
-            })
-            .collect();
         let locked = self.reply_lock(cx).is_some();
         let mut menu = menu;
         if let Some(menu) = menu.as_mut().filter(|_| locked) {
@@ -538,9 +529,13 @@ impl RenderEnv {
         }
         let open_context = open_context.filter(|_| !selecting);
         let open_menu = open_context.as_ref().map(|menu| menu.open.clone());
+        let keys = self.keys.of(message, open_menu);
+        let voice = with_key_stops(keys.is_inside(), || {
+            self.voice_cards(message, !selecting, cx)
+        });
         RowActions {
             under_author: None,
-            keys: self.keys.of(message, open_menu),
+            keys,
             select,
             bot,
             delivery,
@@ -591,6 +586,19 @@ impl RenderEnv {
             status_icons: self.app.read(cx).status_icons,
             appear: self.appearing.get(&message.key).cloned(),
         }
+    }
+
+    fn voice_cards(&self, message: &MessageRow, can_play: bool, cx: &App) -> Vec<AnyElement> {
+        if message.deleted {
+            return Vec::new();
+        }
+        let notes = message.voice_notes.iter().enumerate();
+        notes
+            .map(|(index, note)| {
+                let id = format!("voice-{}-{index}", message.key);
+                voice_note_card(&self.app, note, &id, can_play, cx)
+            })
+            .collect()
     }
 
     fn row_select(&self, snapshot: &SelectionSnapshot, message: &MessageRow) -> RowSelect {

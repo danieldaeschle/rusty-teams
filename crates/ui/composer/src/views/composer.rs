@@ -36,6 +36,7 @@ mod emoji_pictures;
 mod enter_hint;
 mod format_menus;
 pub mod link_access;
+pub mod markdown;
 mod menu_press;
 pub mod plus_menu;
 mod post;
@@ -418,6 +419,11 @@ pub struct Composer {
     app_cards: Vec<teams_core::OutgoingCard>,
     /// The menus that were open when the mouse button went down.
     menus_at_press: menu_press::OpenMenus,
+    /// The mode this box last saw.
+    writes_markdown: bool,
+    previewing: bool,
+    preview_focus: FocusHandle,
+    message_look: Option<markdown::MessageLook>,
     _placeholder: Subscription,
     _subscriptions: [Subscription; 6],
 }
@@ -490,6 +496,7 @@ impl Composer {
         });
         let spelling = spelling::Spelling::new(spelling_decorations, &app, cx);
         let recent_emoji = emoji::Recent::load(&app.read(cx).store);
+        let writes_markdown = app.read(cx).markdown_mode;
         Composer {
             app,
             input,
@@ -609,6 +616,10 @@ impl Composer {
             app_picker: None,
             app_cards: Vec::new(),
             menus_at_press: menu_press::OpenMenus::default(),
+            writes_markdown,
+            previewing: false,
+            preview_focus: cx.focus_handle(),
+            message_look: None,
             _placeholder: placeholder,
             _subscriptions: [
                 subscription,
@@ -636,6 +647,7 @@ impl Composer {
             self.table_selection = None;
         }
         if matches!(event, InputEvent::Change) {
+            self.previewing = false;
             self.on_change(window, cx);
             self.sync_text_pictures(window, cx);
             self.update_emoji(cx);
@@ -964,6 +976,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         self.leave_rewrite(window, cx);
+        self.previewing = false;
         let end = draft.text().len();
         self.input.update(cx, |state, cx| {
             state.set_value(content, window, cx);
@@ -1706,6 +1719,19 @@ impl Composer {
         self.can_send(cx).then(|| self.compose(cx))
     }
 
+    /// What the user wrote: all of a new message, and of an edit what is not as it was sent.
+    fn typed_span(&self, text: &str) -> Option<Range<usize>> {
+        let sent = self.edited_text.as_deref();
+        match sent.filter(|_| self.editing.is_some()) {
+            Some(sent) if sent == text => None,
+            Some(sent) => {
+                let (start, _, end) = changed_span(sent, text);
+                Some(start..end)
+            }
+            None => Some(0..text.len()),
+        }
+    }
+
     fn compose(&self, cx: &App) -> Outgoing {
         let state = self.input.read(cx);
         let mut draft = self.current_draft(cx);
@@ -1746,18 +1772,7 @@ impl Composer {
         let mut draft = untrimmed.trimmed();
         // Only blank text is trimmed off, so the first match is the draft itself.
         let trimmed_start = untrimmed.text().find(draft.text());
-        let typed = match self
-            .edited_text
-            .as_deref()
-            .filter(|_| self.editing.is_some())
-        {
-            Some(sent) if sent == untrimmed.text() => None,
-            Some(sent) => {
-                let (start, _, end) = changed_span(sent, untrimmed.text());
-                Some(start..end)
-            }
-            None => Some(0..untrimmed.text().len()),
-        };
+        let typed = self.typed_span(untrimmed.text());
         let attachments_apply = self.can_add_attachments(cx);
         if self.undone_value.as_deref() != Some(state.value().as_ref())
             && let Some((range, glyph)) = emoji::trailing_smiley(draft.text())
@@ -2180,7 +2195,10 @@ impl Composer {
         self.draft.is_blank() && !self.input.read(cx).value().trim().is_empty()
     }
 
-    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.previewing) {
+            cx.notify();
+        }
         self.input.update(cx, |state, cx| state.focus(window, cx));
     }
 

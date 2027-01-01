@@ -813,6 +813,7 @@ impl CallModel {
                 self.whiteboard = share;
                 self.content_aside &= self.has_content();
             }
+            CallUpdate::AppNotShared(_) => {}
             CallUpdate::OwnBoard(share) => {
                 self.own_board = share;
                 self.content_aside &= self.has_content();

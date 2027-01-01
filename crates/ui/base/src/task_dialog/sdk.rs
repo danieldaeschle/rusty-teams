@@ -3,8 +3,10 @@ use serde_json::{Map, Value, json};
 
 mod live_share;
 mod nested_auth;
+mod stage_share;
 
 pub use live_share::{LiveShareCall, LiveShareWish};
+pub use stage_share::{StageCall, StageRefusal, StageWish};
 
 pub const HOST_ORIGIN: &str = "https://teams.cloud.microsoft";
 pub const HOST_PAGE_PATH: &str = "/__rusty/dialog";
@@ -79,6 +81,8 @@ pub struct HostContext {
     pub meeting: MeetingAccess,
     /// The chat gave the app the permission for Live Share.
     pub live_share: bool,
+    /// The app may show itself to everybody in the meeting.
+    pub may_go_on_stage: bool,
 }
 
 /// What `meeting.getMeetingDetails` tells the page.
@@ -119,6 +123,7 @@ pub enum Effect {
     Board(BoardMessage),
     Setup(SetupMessage),
     LiveShare(LiveShareCall),
+    Stage(StageCall),
     /// The page cannot work here, such as one that needs a sign-in this host does not give.
     Failed,
 }
@@ -410,6 +415,11 @@ fn call(request: &Request, context: &HostContext) -> Handled {
     {
         return handled;
     }
+    if context.in_meeting
+        && let Some(handled) = stage_share::respond(request, context)
+    {
+        return handled;
+    }
     match request.func.as_str() {
         "initialize" => answer(request.reply(vec![
             json!(context.frame()),
@@ -658,6 +668,7 @@ mod tests {
             on_stage: false,
             meeting: MeetingAccess::None,
             live_share: false,
+            may_go_on_stage: false,
             sets_up_tab: false,
         }
     }

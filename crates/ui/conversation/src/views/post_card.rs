@@ -1,3 +1,4 @@
+use app_ui_kit::key_stops::{key_stops_wanted, with_key_stops};
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{h_flex, v_flex};
@@ -6,7 +7,7 @@ use gpui_kit::*;
 
 use super::adaptive_card::{cards_text, cards_view};
 use super::announcement_banner::announcement_banner;
-use super::attachments::{attachments_view, message_body};
+use super::attachments::{ImageActions, attachments_view, message_body};
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, post_call_card};
 use super::call_notice::notice_line;
@@ -14,6 +15,7 @@ use super::email_post::{email_avatar, original_button, recipients_line};
 use super::jump_highlight::{jump_news, jump_tint};
 use super::link_preview::{link_preview_card, meeting_join_chip};
 use super::message_actions::{add_reaction_pill, message_toolbar};
+use super::message_keys::content_with_keys;
 use super::message_row::{
     BODY_SIZE, RowActions, deleted_tombstone, delivery_note, forwarded_header, has_text,
     mention_mark, on_right_click, reminder_mark, row_id, subject_heading,
@@ -102,6 +104,30 @@ pub(super) fn pinned_marker() -> Div {
         .child(tr("sidebar.pinned"))
 }
 
+pub(super) fn post_text(
+    row: &MessageRow,
+    directory: &Directory,
+    open_image: Option<&ImageActions>,
+    cx: &App,
+) -> Div {
+    v_flex()
+        .gap(px(6.))
+        .text_size(px(BODY_SIZE))
+        .line_height(relative(1.45))
+        .text_color(theme::text_strong())
+        .children(message_body(
+            &row.blocks,
+            &row.images,
+            &row.local_images,
+            &row.sent_previews,
+            &format!("message-{}", row.key),
+            false,
+            directory,
+            open_image,
+            cx,
+        ))
+}
+
 fn message_content(
     row: &MessageRow,
     directory: &Directory,
@@ -110,34 +136,61 @@ fn message_content(
     fold: &PostFold,
     cx: &App,
 ) -> Div {
-    let mut content = v_flex().gap(px(6.));
     if row.deleted {
-        return content
-            .child(deleted_tombstone(row, actions.undo_delete.clone()))
-            .children(super::cross_post::cross_post_failure(row));
+        return deleted_content(row, actions);
     }
+    if actions.highlight.is_some() {
+        fold.folds.open(&row.key);
+    }
+    // The keyboard must not go to a link that is cut off: "See more" shows it first.
+    let are_key_stops = key_stops_wanted() && !fold.folds.cuts(&row.key, limit);
+    let parts = with_key_stops(are_key_stops, || message_parts(row, directory, actions, cx));
+    let mut content = folded(parts, &row.key, limit, fold)
+        .children(super::bot_feedback::feedback_buttons(row, cx));
+    if !row.reactions.is_empty() {
+        content = content.child(
+            h_flex()
+                .gap(px(4.))
+                .flex_wrap()
+                .items_center()
+                .child(reaction_pills(
+                    &row.reactions,
+                    false,
+                    directory,
+                    actions.react.clone(),
+                    actions.reaction_controls.as_ref(),
+                ))
+                .children(
+                    actions
+                        .add_reaction
+                        .clone()
+                        .map(|adder| add_reaction_pill(adder, PILL_HEIGHT, cx)),
+                ),
+        );
+    }
+    content
+}
+
+fn deleted_content(row: &MessageRow, actions: &RowActions) -> Div {
+    v_flex()
+        .gap(px(6.))
+        .child(deleted_tombstone(row, actions.undo_delete.clone()))
+        .children(super::cross_post::cross_post_failure(row))
+}
+
+/// All that the message says and holds, without the reactions.
+fn message_parts(
+    row: &MessageRow,
+    directory: &Directory,
+    actions: &mut RowActions,
+    cx: &App,
+) -> Div {
+    let mut content = v_flex().gap(px(6.));
     if row.forwarded {
         content = content.child(forwarded_header());
     }
     if has_text(row) {
-        content = content.child(
-            v_flex()
-                .gap(px(6.))
-                .text_size(px(BODY_SIZE))
-                .line_height(relative(1.45))
-                .text_color(theme::text_strong())
-                .children(message_body(
-                    &row.blocks,
-                    &row.images,
-                    &row.local_images,
-                    &row.sent_previews,
-                    &format!("message-{}", row.key),
-                    false,
-                    directory,
-                    actions.open_image.as_ref(),
-                    cx,
-                )),
-        );
+        content = content.child(post_text(row, directory, actions.open_image.as_ref(), cx));
     }
     content = content.children(attachments_view(
         &row.blocks,
@@ -175,32 +228,6 @@ fn message_content(
             .and_then(|actions| actions.share.clone()),
         cx,
     ));
-    if actions.highlight.is_some() {
-        fold.folds.open(&row.key);
-    }
-    let mut content = folded(content, &row.key, limit, fold)
-        .children(super::bot_feedback::feedback_buttons(row, cx));
-    if !row.reactions.is_empty() {
-        content = content.child(
-            h_flex()
-                .gap(px(4.))
-                .flex_wrap()
-                .items_center()
-                .child(reaction_pills(
-                    &row.reactions,
-                    false,
-                    directory,
-                    actions.react.clone(),
-                    actions.reaction_controls.as_ref(),
-                ))
-                .children(
-                    actions
-                        .add_reaction
-                        .clone()
-                        .map(|adder| add_reaction_pill(adder, PILL_HEIGHT, cx)),
-                ),
-        );
-    }
     content
 }
 
@@ -253,6 +280,20 @@ fn message_block(
     row: &MessageRow,
     index: usize,
     role: Role,
+    actions: RowActions,
+    fold: &PostFold,
+    directory: &Directory,
+    cx: &App,
+) -> Stateful<Div> {
+    with_key_stops(actions.keys.is_inside(), || {
+        draw_message_block(row, index, role, actions, fold, directory, cx)
+    })
+}
+
+fn draw_message_block(
+    row: &MessageRow,
+    index: usize,
+    role: Role,
     mut actions: RowActions,
     fold: &PostFold,
     directory: &Directory,
@@ -283,6 +324,7 @@ fn message_block(
     };
     if let (Role::Reply, Some(call)) = (role, &row.call) {
         let recap = std::mem::replace(&mut actions.call, CallActions::none()).recap;
+        let inside = actions.keys.inside.take();
         let label = call_label(row, call);
         let spoken = actions.read_aloud.then_some(label.as_str());
         let news = jump_news(actions.highlight.as_ref(), spoken);
@@ -296,7 +338,10 @@ fn message_block(
             .px(px(CARD_PADDING))
             .pb(px(CARD_PADDING))
             .bg(theme::reply_surface())
-            .child(notice_line(call, directory, recap));
+            .child(content_with_keys(
+                inside,
+                notice_line(call, directory, recap),
+            ));
     }
     let profile_user = row.sender_id.as_deref().filter(|_| actions.bot.is_none());
     let content = match &row.call {
@@ -342,7 +387,7 @@ fn message_block(
         open_context,
         right_press,
         context_menu,
-        keys,
+        mut keys,
         ..
     } = actions;
     let note = delivery_note(row, delivery);
@@ -429,6 +474,7 @@ fn message_block(
                     .child(details),
             ),
     };
+    let layout = content_with_keys(keys.inside.take(), layout);
     let news = jump_news(highlight.as_ref(), spoken.as_deref());
     div()
         .id(row_id(&row.key))

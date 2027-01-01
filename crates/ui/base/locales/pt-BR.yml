@@ -852,6 +852,8 @@ calls:
     response_failed: Não foi possível enviar sua resposta
     delete_failed: Não foi possível excluir a reunião
     delete_read_only: Reuniões não podem ser excluídas no modo somente leitura.
+    may_not_share: "Você não tem permissão para compartilhar conteúdo nesta reunião."
+    app_address_refused: "O URL do aplicativo é inválido ou não foi aprovado. Verifique o link e tente novamente."
     no_meeting_chat: O chat desta reunião não está disponível
     invite_failed: Não foi possível adicionar essa pessoa
     merge_failed: "Não foi possível mesclar as chamadas. Tente novamente."
@@ -2757,7 +2759,10 @@ composer:
     suggestions: "Sugestões"
     tag: "Marca"
     team: "Equipe"
+  preview_message: "Visualizar mensagem"
   plus:
+    markdown: "Formatar em Markdown"
+    rich_text: "Formatar em rich text"
     schedule_meeting: "Agendar reunião"
     schedule_message: "Agendar mensagem"
     who_can_reply: "Quem pode responder"

@@ -2,9 +2,10 @@ use std::rc::Rc;
 
 use crate::i18n::{tr, tr_with};
 use crate::views::image_memory::bounded;
+use app_ui_kit::key_stops::key_stops_wanted;
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::{
-    Disableable as _,
+    Disableable as _, FocusableExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -13,7 +14,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::message_keys::MessageKeys;
+use super::message_keys::{MessageKeys, content_with_keys};
 use super::message_row::{AVATAR_GAP, AVATAR_SIZE, RowAction, day_separator, new_marker, row_id};
 use super::spoken::call_label;
 use super::widgets::symbol;
@@ -73,6 +74,8 @@ pub struct RecapShare {
 
 fn share_button(share: Option<RecapShare>) -> Div {
     let button = Button::new("recap-share")
+        .tab_stop(key_stops_wanted())
+        .focus_ring(!key_stops_wanted())
         .ghost()
         .size(px(BUTTON_HEIGHT))
         .tooltip(tr("recap.share"))
@@ -435,8 +438,9 @@ pub(super) fn notice_row(
     call: &CallCard,
     directory: &Directory,
     actions: RecapActions,
-    keys: MessageKeys,
+    mut keys: MessageKeys,
 ) -> AnyElement {
+    let line = content_with_keys(keys.inside.take(), notice_line(call, directory, actions));
     v_flex()
         .w_full()
         .px(px(20.))
@@ -449,7 +453,7 @@ pub(super) fn notice_row(
                 .aria_label(call_label(row, call))
                 .map(|line| keys.mark(line))
                 .w_full()
-                .child(notice_line(call, directory, actions)),
+                .child(line),
         )
         .into_any_element()
 }

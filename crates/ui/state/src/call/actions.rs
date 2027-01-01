@@ -1008,6 +1008,11 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let update = self.with_known_names(update);
+        match &update {
+            CallUpdate::OwnBoard(Some(share)) => self.app_got_on_stage(call_id, share),
+            CallUpdate::AppNotShared(app) => return self.app_not_shared(call_id, app),
+            _ => {}
+        }
         if let CallUpdate::Cameras(cameras) = &update {
             self.adopt_camera_list(cameras);
         }
@@ -5567,6 +5572,102 @@ mod tests {
                 assert!(state.shared_board().unwrap().is_own);
             })
         });
+    }
+
+    #[gpui_kit::test]
+    async fn the_page_of_an_app_shares_itself_and_learns_how_it_went(cx: &mut TestAppContext) {
+        use app_base::task_dialog::sdk::{self, Effect};
+        use gpui_kit::{Context, Task};
+        use serde_json::{Value, json};
+
+        fn ask(
+            state: &mut AppState,
+            func: &str,
+            args: Value,
+            cx: &mut Context<AppState>,
+        ) -> Task<Value> {
+            let page = sdk::HostContext {
+                app_id: "demo-app-polls".into(),
+                conversation_id: "19:a@thread.v2".into(),
+                user_id: "me".into(),
+                user_display_name: "Ada".into(),
+                tenant_id: "tenant".into(),
+                session_id: "session".into(),
+                dark: false,
+                web_application_resource: None,
+                page_host: None,
+                tab: Some("polls".into()),
+                sub_entity_id: None,
+                in_meeting: true,
+                on_stage: false,
+                sets_up_tab: false,
+                meeting: sdk::MeetingAccess::None,
+                live_share: false,
+                may_go_on_stage: true,
+            };
+            let message = json!({"id": 1, "uuidAsString": "u", "func": func, "args": args});
+            let raw = json!({"kind": "sdk", "message": message}).to_string();
+            let Some(Effect::Stage(call)) = sdk::handle(&raw, &page).effect else {
+                panic!("{func} is not for the stage");
+            };
+            state.answer_stage_call(&page, call, cx)
+        }
+        const SHARE: &str = "meeting.shareAppContentToStage";
+        const STATE: &str = "meeting.getAppContentStageSharingState";
+        const URL: &str = "https://polls.example.com/together?theme={theme}";
+
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        let (shared, again, elsewhere) = app.update(cx, |state, cx| {
+            state.mode.demo = true;
+            state.call.as_mut().unwrap().conversation_id = Some("19:a@thread.v2".into());
+            state.refresh_meeting_apps(cx);
+            for found in &mut state.meeting_apps.found {
+                found.app.valid_domains = vec!["polls.example.com".into()];
+            }
+            state.open_meeting_app("demo-app-polls", cx);
+            let elsewhere = ask(state, SHARE, json!(["https://other.example.com/"]), cx);
+            let shared = ask(state, SHARE, json!([URL]), cx);
+            let again = ask(state, SHARE, json!([URL]), cx);
+            (shared, again, elsewhere)
+        });
+        let error = |answer: &Value| answer["message"]["args"][0]["errorCode"].clone();
+        assert_eq!(error(&elsewhere.await), 501);
+        assert_eq!(error(&again.await), 7000);
+        let told: Vec<_> = std::iter::from_fn(|| control.try_recv_command())
+            .filter_map(|command| match command {
+                CallCommand::ShareApp(app) => Some(app),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].url, URL);
+        let share = calling::ContentShare {
+            session_id: "s".into(),
+            presenter: None,
+            subject: told[0].name.clone(),
+            url: Some(URL.into()),
+            whiteboard: false,
+            app_id: Some(told[0].app_id.clone()),
+            pass_through: None,
+        };
+        let is_shared = app.update(cx, |state, cx| {
+            state.apply_call_update(7, CallUpdate::OwnBoard(Some(share)), cx);
+            ask(state, STATE, json!([]), cx)
+        });
+        let result = |answer: Value| answer["message"]["args"][1].clone();
+        assert_eq!(result(shared.await), true);
+        assert_eq!(
+            result(is_shared.await),
+            json!({"isAppSharing": true, "isShareInitiator": true})
+        );
+
+        let failing = app.update(cx, |state, cx| {
+            state.apply_call_update(7, CallUpdate::OwnBoard(None), cx);
+            let failing = ask(state, SHARE, json!([URL]), cx);
+            state.apply_call_update(7, CallUpdate::AppNotShared(told[0].clone()), cx);
+            failing
+        });
+        assert_eq!(error(&failing.await), 500);
     }
 
     #[gpui_kit::test]

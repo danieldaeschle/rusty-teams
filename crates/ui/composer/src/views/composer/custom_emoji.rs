@@ -20,6 +20,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         match event {
+            AppEvent::ChatSettings => self.follow_markdown_mode(window, cx),
             AppEvent::CustomEmoji => {
                 // The first shortcut can be complete before the catalog arrives.
                 if let Some(pending) = self.pending_shortcode.take()
