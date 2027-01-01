@@ -254,7 +254,8 @@ impl ReactionPicker {
                 self.query = input.read(cx).value().trim().to_owned();
                 self.refresh_results(true, cx);
             }
-            InputEvent::PressEnter { .. } => {
+            // Not the Enter that opened the picker, while it is held.
+            InputEvent::PressEnter { .. } if !window.key_is_held() => {
                 if let Some(first) = self.results.first().cloned() {
                     self.pick(&first, false, window, cx);
                 }

@@ -123,8 +123,8 @@ impl AgentChat {
     }
 
     fn right_click_menu_has_agents(&self, cx: &mut VisualTestContext) -> bool {
-        self.view.update(cx, |view, cx| {
-            view.open_context_menu(&self.message, point(px(300.), px(200.)), None, cx);
+        self.view.update_in(cx, |view, window, cx| {
+            view.open_context_menu(&self.message, point(px(300.), px(200.)), None, window, cx);
             cx.notify();
         });
         self.draw(cx);
@@ -134,8 +134,9 @@ impl AgentChat {
                 .filter_map(|index| menu.try_find(index))
                 .any(|item| item.label() == Some("Agents"))
         });
-        self.view
-            .update(cx, |view, cx| view.close_context_menu(false, cx));
+        self.view.update_in(cx, |view, window, cx| {
+            view.close_context_menu(false, window, cx)
+        });
         self.draw(cx);
         found
     }

@@ -24,6 +24,8 @@ type Messages = Vec<(SharedString, usize)>;
 pub(super) struct MessageCursor {
     pub(super) list: ListCursor,
     had_focus: bool,
+    /// The keyboard is in the menu of the chosen message, which is on the screen.
+    is_in_menu: bool,
     /// What a page key wants.
     choose_next: Option<End>,
     pub(super) inside: InsideMessage,
@@ -34,6 +36,7 @@ impl MessageCursor {
         MessageCursor {
             list: ListCursor::new(MESSAGE_RING_TAG, cx),
             had_focus: false,
+            is_in_menu: false,
             choose_next: None,
             inside: InsideMessage::new(cx),
         }
@@ -171,6 +174,7 @@ impl ConversationView {
         let marks = self.message_cursor.list.marks(&messages, window);
         if !has_focus {
             self.message_cursor.had_focus = false;
+            self.message_cursor.is_in_menu = self.is_in_menu_of_chosen_message(window, cx);
             marks.menu_wanted().set(false);
         }
         MessageMarks {
@@ -188,7 +192,10 @@ impl ConversationView {
         if std::mem::replace(&mut self.message_cursor.had_focus, true) {
             return;
         }
-        if !self.shows_chosen_message(messages, cx) {
+        // A reaction picked in the menu changes the height of the message: where it lies is known
+        // only after this frame.
+        let comes_from_menu = std::mem::take(&mut self.message_cursor.is_in_menu);
+        if !comes_from_menu && !self.shows_chosen_message(messages, cx) {
             let newest = match self.feed_newest_first(cx) {
                 true => End::Top,
                 false => End::Bottom,
@@ -196,6 +203,14 @@ impl ConversationView {
             self.choose_in_view(messages, newest, cx);
         }
         self.message_cursor.list.stay_in_place();
+    }
+
+    fn is_in_menu_of_chosen_message(&self, window: &Window, cx: &App) -> bool {
+        let chosen = self.message_cursor.list.chosen_row();
+        chosen
+            .and_then(|message| self.context_menu_for(message))
+            .is_some_and(|menu| menu.has_keyboard(window, cx))
+            && self.shows_chosen_message(&self.messages(), cx)
     }
 
     /// After a page key it is known only once the messages are drawn which ones are in view.

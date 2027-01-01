@@ -363,11 +363,11 @@ impl RenderEnv {
         let open_context = actionable.then(|| {
             let (view, key) = (view.clone(), message.key.clone());
             let open = Rc::new(
-                move |position: Point<Pixels>, window: &Window, cx: &mut App| {
+                move |position: Point<Pixels>, window: &mut Window, cx: &mut App| {
                     let selection =
                         gpui_kit::base::TextSelection::selected_text_at(position, window, cx);
                     view.update(cx, |this, cx| {
-                        this.open_context_menu(&key, position, selection, cx)
+                        this.open_context_menu(&key, position, selection, window, cx)
                     })
                     .ok();
                 },
@@ -410,14 +410,14 @@ impl RenderEnv {
                 message_context_menu(
                     menu,
                     &open,
-                    Rc::new(move |cx| {
+                    Rc::new(move |window, cx| {
                         closing
-                            .update(cx, |this, cx| this.close_context_menu(false, cx))
+                            .update(cx, |this, cx| this.close_context_menu(false, window, cx))
                             .ok();
                     }),
-                    Rc::new(move |cx| {
+                    Rc::new(move |window, cx| {
                         outside
-                            .update(cx, |this, cx| this.close_context_menu(true, cx))
+                            .update(cx, |this, cx| this.close_context_menu(true, window, cx))
                             .ok();
                     }),
                     window,
