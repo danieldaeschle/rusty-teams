@@ -188,6 +188,14 @@ impl ConversationView {
         }
     }
 
+    /// Closes the card after an edit, once the draft that waited behind it is back. An announcement
+    /// keeps the card, which holds its headline.
+    pub(super) fn close_edited_post(&mut self, cx: &mut Context<Self>) {
+        if !self.composer.read(cx).has_announcement() {
+            self.close_new_post(cx);
+        }
+    }
+
     pub(super) fn take_subject(
         &mut self,
         window: &mut Window,
@@ -565,8 +573,10 @@ impl ConversationView {
         if editing {
             self.composer
                 .update(cx, |composer, cx| composer.cancel_edit(window, cx));
+            self.close_edited_post(cx);
+        } else {
+            self.close_new_post(cx);
         }
-        self.close_new_post(cx);
     }
 
     pub(super) fn on_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

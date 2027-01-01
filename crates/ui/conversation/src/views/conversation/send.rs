@@ -155,7 +155,11 @@ impl ConversationView {
             outgoing.subject = self.take_subject(window, cx);
         }
         if in_feed {
-            self.close_new_post(cx);
+            if outgoing.edit.is_some() {
+                self.close_edited_post(cx);
+            } else {
+                self.close_new_post(cx);
+            }
         }
         match &outgoing.edit {
             Some(edit) if edit.scheduled.is_some() => {
@@ -1200,6 +1204,20 @@ impl ConversationView {
         }
     }
 
+    /// An edit that was not sent goes back to the box. The draft of the chat is in the box again by
+    /// now: it waits behind the edit, as when the edit began.
+    pub(super) fn take_back_edit(
+        &mut self,
+        outgoing: Outgoing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_main_composer(cx);
+        self.composer
+            .update(cx, |composer, cx| composer.begin_edit(outgoing, window, cx));
+        cx.notify();
+    }
+
     pub(super) fn send_edit(
         &mut self,
         outgoing: Outgoing,
@@ -1222,9 +1240,7 @@ impl ConversationView {
         if !mode.demo && engine.is_none() && personal_session.is_none() {
             self.notice = Some(crate::i18n::tr("conversation.notice.read_only_edit"));
             if proposal_id.is_none() {
-                self.show_main_composer(cx);
-                self.composer
-                    .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+                self.take_back_edit(outgoing, window, cx);
             }
             cx.notify();
             return;
@@ -1235,9 +1251,7 @@ impl ConversationView {
         if outgoing.exceeds_message_size_limit() {
             self.notice = Some(crate::i18n::tr("conversation.notice.message_too_large"));
             if proposal_id.is_none() {
-                self.show_main_composer(cx);
-                self.composer
-                    .update(cx, |composer, cx| composer.restore(&outgoing, window, cx));
+                self.take_back_edit(outgoing, window, cx);
             }
             cx.notify();
             return;

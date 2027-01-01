@@ -419,23 +419,18 @@ impl ConversationView {
                 !draft.id.is_empty() && !self.scheduled_in_flight.contains(&draft.id)
             });
         if !changeable {
-            self.restore_unsent(
-                &crate::i18n::tr("conversation.notice.scheduled_edit_lost"),
-                &outgoing,
-                None,
-                window,
-                cx,
-            );
+            self.notice = Some(crate::i18n::tr("conversation.notice.scheduled_edit_lost"));
+            self.take_back_edit(outgoing, window, cx);
             return;
         }
         if outgoing.exceeds_message_size_limit() {
-            self.restore_unsent(
-                &crate::i18n::tr("conversation.notice.message_too_large"),
-                &outgoing,
-                None,
-                window,
-                cx,
-            );
+            self.notice = Some(crate::i18n::tr("conversation.notice.message_too_large"));
+            self.take_back_edit(outgoing, window, cx);
+            return;
+        }
+        // `scheduled_engine` says why.
+        if !self.app.read(cx).mode.demo && self.scheduled_engine(cx).is_none() {
+            self.take_back_edit(outgoing, window, cx);
             return;
         }
         self.change_scheduled(
