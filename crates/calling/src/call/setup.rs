@@ -112,6 +112,7 @@ pub(super) struct DriveState {
     pub(super) capture_notice: crate::recording::CaptureNotice,
     pub(super) meeting_timer: crate::meeting_timer::MeetingTimerWatcher,
     pub(super) interpretation: Interpretation,
+    pub(super) green_room: GreenRoom,
     pub(super) group_request: Option<GroupRequest>,
     pub(super) rename_request: Option<RenameRequest>,
     pub(super) bot_pending: bool,
@@ -1253,6 +1254,7 @@ pub(super) async fn prepare(
         capture_notice: Default::default(),
         meeting_timer,
         interpretation: Interpretation::default(),
+        green_room: GreenRoom::default(),
         group_request: None,
         rename_request: None,
         bot_pending,
@@ -1300,6 +1302,7 @@ pub(super) async fn prepare(
     });
     if let Some(roster) = conversation.roster.as_ref() {
         super::signaling_loop::follow_interpretation(&mut drive_state, control, roster);
+        super::signaling_loop::follow_green_room(&mut drive_state, control, roster);
     }
     if let Some(meeting_state) = conversation.meeting_state.as_ref() {
         super::signaling_loop::apply_conversation_update(

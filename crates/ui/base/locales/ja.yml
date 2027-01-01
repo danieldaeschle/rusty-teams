@@ -729,6 +729,7 @@ calls:
   confirm:
     end_title: "会議を終了しますか?"
     end_detail: "すべてのユーザーの会議を終了します。"
+    start_title: "すべてのユーザーの会議を開始しますか?"
     mute_title: "全員をミュートしますか?"
     mute_detail: "会議に参加している自分以外の全員がミュートになります。"
     lower_title: "すべての手を下げますか?"
@@ -815,6 +816,7 @@ calls:
     remove_participant_failed: このユーザーを削除できませんでした
     mute_participant_failed: このユーザーをミュートできませんでした
     rename_failed: "表示名を更新できませんでした"
+    start_meeting_failed: "会議を開始できません。しばらくしてから、もう一度やり直すか、別の発表者または開催者に会議の開始を依頼してください。"
     muted_by_someone: "ミュートされました。会議の参加者があなたをミュートしました。"
     speaking_while_muted: "マイクがミュートになっています。"
     unmute: "ミュート解除"
@@ -964,6 +966,9 @@ calls:
     you_spoke: "あなたが話し終わったことを確認しました。"
     keep_hand: "手を上げたままにする"
     five_minutes_left: "会議の残り時間は 5 分です。"
+    green_room: "準備ができたらいつでも会議を開始できます。"
+    start_meeting: "会議を開始"
+    starting_meeting: "会議を開始しています"
     spotlighted: "あなたにスポットライトが設定されました。会議中のすべてのユーザーに対して、ビデオが強調表示されます。"
     no_longer_spotlighted: "あなたへのスポットライトの設定が解除されました"
     hand_position: "挙手 %{position}"
@@ -1266,7 +1271,7 @@ calls:
     co_organizers: "共同開催者"
     green_room: "控え室を有効にする"
     green_room_needs_presenters: "先に「発表できるユーザー」を「自分のみ」に設定するか、Teams で特定のユーザーに設定してください。"
-    green_room_start: "出席者は、発表者が会議を開始するまで待機します。現在、開始できるのはコンピューター上の Teams のみです。会議中の変更は次回の開始から有効になります。"
+    green_room_start: "出席者は、発表者が会議を開始するまで待機します。会議中の変更は次回の開始から有効になります。"
     interpretation: "言語通訳を有効にする"
     interpreters: "インタープリター"
     interpreters_need_people: "インタープリターを割り当てるには、まず参加者を会議に追加してください。"

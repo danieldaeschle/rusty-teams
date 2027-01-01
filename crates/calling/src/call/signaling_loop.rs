@@ -1696,6 +1696,7 @@ pub(super) async fn on_callback(
                 inner.record_recovery(detail);
             }
             follow_interpretation(s, control, &body);
+            follow_green_room(s, control, &body);
             let changed = if snapshot {
                 s.roster.apply_snapshot(&body)
             } else {
@@ -2192,6 +2193,13 @@ pub(super) async fn on_callback(
                 None => {}
             }
         }
+        Ok(CallEvent::MeetingLiveStateStatus(body)) => {
+            if s.green_room.answered(&body) {
+                timeline.record("meeting start refused", body.to_string());
+                control.send(CallUpdate::Notice(START_MEETING_FAILED_NOTICE.into()));
+            }
+            control.send(CallUpdate::GreenRoom(s.green_room.clone()));
+        }
         Ok(CallEvent::ParticipantPropertiesStatus(body)) => {
             s.rename_request = None;
             if rename_refused(&body) {
@@ -2231,6 +2239,17 @@ pub(super) fn follow_interpretation(
     }
     if changed {
         control.send(CallUpdate::Interpretation(s.interpretation.clone()));
+    }
+}
+
+pub(super) fn follow_green_room(
+    s: &mut DriveState,
+    control: &CallControl,
+    body: &serde_json::Value,
+) {
+    let own_endpoint = &s.participant.endpoint_id;
+    if s.green_room.apply(body, &s.own_mri, own_endpoint) {
+        control.send(CallUpdate::GreenRoom(s.green_room.clone()));
     }
 }
 
@@ -2288,6 +2307,7 @@ pub(super) fn apply_conversation_update(
         }
     }
     follow_interpretation(s, control, body);
+    follow_green_room(s, control, body);
     if s.capability.apply(body) {
         control.send(CallUpdate::Capability(s.capability));
     }

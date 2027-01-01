@@ -39,6 +39,7 @@ pub mod framing;
 pub mod gpu_compositor;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub mod gpu_effects;
+pub mod green_room;
 pub mod green_screen;
 pub mod health;
 pub mod hold;
@@ -144,6 +145,7 @@ pub use effects::CameraEffects;
 pub use end::EndKind;
 pub use engine::{CallEngine, EngineConfig, EngineEvent, IncomingRing};
 pub use error::{Error, Result};
+pub use green_room::GreenRoom;
 pub use health::{CallHealth, HealthSample, Limitation, NetworkLevel, TransportDetails};
 pub use hold::HoldState;
 pub use incoming_noise::set_incoming_noise_suppression;

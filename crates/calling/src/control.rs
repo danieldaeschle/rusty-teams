@@ -12,6 +12,7 @@ use crate::devices::{DeviceChoice, DeviceLists};
 use crate::diagnostics::{CallDiagnostics, StatsSample};
 use crate::effects::CameraEffects;
 use crate::error::{Error, Result};
+use crate::green_room::GreenRoom;
 use crate::health::CallHealth;
 use crate::hold::HoldState;
 use crate::interpretation::Interpretation;
@@ -87,6 +88,8 @@ pub enum CallCommand {
         mri: String,
     },
     MuteAll,
+    /// Lets the attendees in, from the green room.
+    StartMeeting,
     /// The name this meeting shows for you. Empty brings the own one back.
     RenameSelf(String),
     /// The address of a scene for together mode, for everyone.
@@ -304,6 +307,7 @@ pub enum CallUpdate {
     MeetingTenant(String),
     MeetingTimer(MeetingTimerState),
     Interpretation(Interpretation),
+    GreenRoom(GreenRoom),
     Notice(String),
 }
 

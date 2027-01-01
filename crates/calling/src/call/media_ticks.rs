@@ -114,6 +114,11 @@ pub(super) async fn on_stats(
         timeline.record("language group failed", "no answer");
         super::signaling_loop::take_language_back(s, control);
     }
+    if s.green_room.take_overdue(std::time::Instant::now()) {
+        timeline.record("meeting start failed", "no answer");
+        control.send(CallUpdate::GreenRoom(s.green_room.clone()));
+        control.send(CallUpdate::Notice(START_MEETING_FAILED_NOTICE.into()));
+    }
     if let Some(request) = s
         .rename_request
         .take_if(|request| request.is_overdue(std::time::Instant::now()))

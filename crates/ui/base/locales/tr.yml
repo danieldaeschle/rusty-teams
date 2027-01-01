@@ -829,6 +829,7 @@ calls:
   confirm:
     end_title: "Toplantı sonlandırılsın mı?"
     end_detail: "Toplantıyı herkes için sonlandırırsınız."
+    start_title: "Toplantı herkes için başlatılsın mı?"
     mute_title: "Herkesin sesi kapatılsın mı?"
     mute_detail: "Bu, toplantıda sizin dışınızdaki herkesi sessize alır."
     lower_title: "Tüm eller indirilsin mi?"
@@ -920,6 +921,7 @@ calls:
     remove_participant_failed: Bu kişi çıkarılamadı
     mute_participant_failed: Bu kişinin sesi kapatılamadı
     rename_failed: "Görünen ad güncelleştirilemedi"
+    start_meeting_failed: "Toplantı başlatılamıyor. Bekleyip daha sonra yeniden deneyin veya başka bir sunucudan ya da düzenleyiciden toplantıyı sizin için başlatmasını isteyin."
     muted_by_someone: "Sesiniz kapatıldı. Toplantıdaki biri sesinizi kapattı."
     speaking_while_muted: "Mikrofonunuzun sesi kapalı."
     unmute: "Sesi aç"
@@ -1096,6 +1098,9 @@ calls:
     you_spoke: "Konuşmanızı tamamladığınızı fark ettik."
     keep_hand: "Kaldırılmış durumda tut"
     five_minutes_left: "Toplantınızın bitmesine 5 dakika kaldı."
+    green_room: "Hazır olduğunuzda toplantıyı başlatın."
+    start_meeting: "Toplantıyı başlat"
+    starting_meeting: "Toplantı başlatılıyor"
     spotlighted: "Öne çıkarılıyorsunuz. Videonuz toplantıdaki herkes için vurgulanır."
     no_longer_spotlighted: "Artık öne çıkarılmıyorsunuz"
     hand_position: El %{position}
@@ -1451,7 +1456,7 @@ calls:
     co_organizers: "Ortak düzenleyiciler"
     green_room: "Hazırlık odasını etkinleştir"
     green_room_needs_presenters: "Önce \"Sunucu olabilecek kişiler\" ayarını \"Yalnızca ben\" yapın veya Teams'de belirli kişileri seçin."
-    green_room_start: "Katılımcılar, bir sunucu toplantıyı başlatana kadar bekler. Bu şimdilik yalnızca bilgisayardaki Teams'de yapılabilir. Toplantı sırasındaki değişiklik bir sonraki başlangıçtan itibaren geçerli olur."
+    green_room_start: "Katılımcılar, bir sunucu toplantıyı başlatana kadar bekler. Toplantı sırasındaki değişiklik bir sonraki başlangıçtan itibaren geçerli olur."
     interpretation: "Dil çevirisini etkinleştir"
     interpreters: "Çevirmenler"
     interpreters_need_people: "Çevirmen atamak için öncelikle katılımcıları toplantıya ekleyin."

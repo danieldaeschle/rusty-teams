@@ -829,6 +829,7 @@ calls:
   confirm:
     end_title: "結束會議?"
     end_detail: "您將結束所有人的會議。"
+    start_title: "為所有人開始會議？"
     mute_title: "將所有人靜音?"
     mute_detail: "這會將會議中您以外的所有人設為靜音。"
     lower_title: "要全部把手放下嗎?"
@@ -920,6 +921,7 @@ calls:
     remove_participant_failed: 無法移除該人員
     mute_participant_failed: 無法靜音該人員
     rename_failed: "無法更新顯示名稱"
+    start_meeting_failed: "無法啟動會議。請稍後再試一次，或要求其他簡報者或召集人為您啟動會議。"
     muted_by_someone: "您已被靜音。會議中有人將您靜音。"
     speaking_while_muted: "您的麥克風已設為靜音。"
     unmute: "取消靜音"
@@ -1096,6 +1098,9 @@ calls:
     you_spoke: "您應該已經發言完畢。"
     keep_hand: "維持舉手狀態"
     five_minutes_left: "會議還剩 5 分鐘。"
+    green_room: "無論何時您準備好了，即可開始會議。"
+    start_meeting: "開始會議"
+    starting_meeting: "正在開始會議"
     spotlighted: "您已成為焦點。系統會為會議中的每個人醒目提示您的影片。"
     no_longer_spotlighted: "您已不再是聚焦對象"
     hand_position: "舉手順序 %{position}"
@@ -1451,7 +1456,7 @@ calls:
     co_organizers: "共同召集人"
     green_room: "啟用休息室"
     green_room_needs_presenters: "請先將「誰可以進行簡報」設定為「僅限我」，或在 Teams 中設定為特定人員。"
-    green_room_start: "出席者會等候，直到簡報者開始會議。目前只能在電腦上的 Teams 中開始。會議期間的變更會從下次開始時生效。"
+    green_room_start: "出席者會等候，直到簡報者開始會議。會議期間的變更會從下次開始時生效。"
     interpretation: "啟用語言口譯"
     interpreters: "即時口譯"
     interpreters_need_people: "若要指派即時口譯，請先將參與者新增至會議。"

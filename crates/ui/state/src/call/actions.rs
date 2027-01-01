@@ -2229,6 +2229,13 @@ impl AppState {
         }
     }
 
+    /// Lets the attendees of a meeting with a green room in.
+    pub fn start_meeting_for_all(&mut self) {
+        if (self.call.as_ref()).is_some_and(|call| call.model.can_start_meeting()) {
+            self.send_call_command(CallCommand::StartMeeting);
+        }
+    }
+
     pub fn mute_all_call(&mut self, _cx: &mut Context<Self>) {
         if self
             .call

@@ -6,6 +6,7 @@ mod contract;
 
 use calling::MeetingOptions;
 use calling::breakout_rooms::{self, BreakoutRoom, RoomPerson, RoomSettings};
+use calling::green_room::start_meeting_body;
 use calling::interpretation::{join_group_body, leave_group_body};
 use calling::meeting_timer::{MeetingTimerState, update_meeting_states_body};
 use calling::organizer::{self, Invitee, Target};
@@ -160,6 +161,8 @@ fn a_call_says_what_teams_says() {
     check("listen to an interpreter", join);
     let leave = leave_group_body(from(), "group", status, "operation");
     check("go back to the original sound", leave);
+    let start = start_meeting_body(from(), 3, status, "operation");
+    check("start the meeting from the green room", start);
 }
 
 #[test]

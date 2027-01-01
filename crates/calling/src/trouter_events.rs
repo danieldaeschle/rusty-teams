@@ -162,6 +162,7 @@ pub enum CallEvent {
     UpdateMeetingStatesStatus(Value),
     /// The answer to joining or leaving a language group.
     MeetingGroupStatus(Value),
+    MeetingLiveStateStatus(Value),
     ParticipantPropertiesStatus(Value),
     ConversationEnd(Value),
     Rejection(Value),
@@ -200,6 +201,9 @@ impl CallEvent {
             CallEvent::UpdateMeetingStatesStatus(_) => {
                 "conversation/updateMeetingStatesStatus".into()
             }
+            CallEvent::MeetingLiveStateStatus(_) => {
+                "conversation/updateMeetingLiveStateStatus".into()
+            }
             CallEvent::MeetingGroupStatus(_) => "conversation/meetingGroupStatus".into(),
             CallEvent::ParticipantPropertiesStatus(_) => {
                 "conversation/updateParticipantPropertiesStatus".into()
@@ -231,6 +235,7 @@ pub fn classify(path: &str, body: Value) -> Result<(String, CallEvent)> {
         ("conversation", "receiveMessage") => CallEvent::Reactions(parse_reactions(&body)),
         ("conversation", "addParticipantFailure") => CallEvent::AddParticipantFailure(body),
         ("conversation", "admitParticipantFailure") => CallEvent::AdmitFailure(body),
+        ("conversation", "updateMeetingLiveStateStatus") => CallEvent::MeetingLiveStateStatus(body),
         ("conversation", "updateMeetingStatesStatus") => CallEvent::UpdateMeetingStatesStatus(body),
         ("conversation", "joinMeetingGroupStatus" | "leaveMeetingGroupStatus") => {
             CallEvent::MeetingGroupStatus(body)

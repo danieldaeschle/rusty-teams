@@ -829,6 +829,7 @@ calls:
   confirm:
     end_title: "Zakończyć spotkanie?"
     end_detail: "Zakończysz spotkanie dla wszystkich."
+    start_title: "Rozpocząć spotkanie dla wszystkich?"
     mute_title: "Wyciszyć wszystkich?"
     mute_detail: "Spowoduje to wyciszenie wszystkich osób na spotkaniu oprócz Ciebie."
     lower_title: "Opuścić wszystkie ręce?"
@@ -920,6 +921,7 @@ calls:
     remove_participant_failed: Nie udało się usunąć tej osoby
     mute_participant_failed: Nie udało się wyciszyć tej osoby
     rename_failed: "Nie można zaktualizować nazwy wyświetlanej"
+    start_meeting_failed: "Nie można rozpocząć spotkania. Poczekaj i spróbuj ponownie później lub poproś innego prezentera lub organizatora o rozpoczęcie spotkania za Ciebie."
     muted_by_someone: "Wyciszono Cię. Ktoś na spotkaniu wyciszył Twój mikrofon."
     speaking_while_muted: "Twój mikrofon jest wyciszony."
     unmute: "Wyłącz wyciszenie"
@@ -1096,6 +1098,9 @@ calls:
     you_spoke: "Zauważyliśmy zakończenie wypowiedzi."
     keep_hand: "Trzymaj ją uniesioną"
     five_minutes_left: "Pozostało 5 minut spotkania."
+    green_room: "Rozpocznij spotkanie, gdy wszystko jest gotowe."
+    start_meeting: "Rozpocznij spotkanie"
+    starting_meeting: "Rozpoczynanie spotkania"
     spotlighted: "Jesteś uczestnikiem wyróżnionym. Twoje wideo jest wyróżnione dla wszystkich osób na spotkaniu."
     no_longer_spotlighted: "Nie jesteś już uczestnikiem wyróżnionym"
     hand_position: "Ręka %{position}"
@@ -1451,7 +1456,7 @@ calls:
     co_organizers: "Współorganizatorzy"
     green_room: "Włącz hol"
     green_room_needs_presenters: "Najpierw ustaw „Kto może prezentować” na „Tylko ja” lub w Teams na określone osoby."
-    green_room_start: "Uczestnicy czekają, aż prezenter rozpocznie spotkanie. Na razie jest to możliwe tylko w Teams na komputerze. Zmiana w trakcie spotkania działa od następnego rozpoczęcia."
+    green_room_start: "Uczestnicy czekają, aż prezenter rozpocznie spotkanie. Zmiana w trakcie spotkania działa od następnego rozpoczęcia."
     interpretation: "Włącz tłumaczenie języka"
     interpreters: "Tłumacze"
     interpreters_need_people: "Aby przypisać tłumaczy, najpierw dodaj uczestników do spotkania."

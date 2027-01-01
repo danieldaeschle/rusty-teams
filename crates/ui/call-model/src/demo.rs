@@ -75,6 +75,19 @@ const DEMO_CAPTIONS: [(usize, &str); 4] = [
 ];
 const GUEST_PHASE: u32 = 37;
 const SELF_PHASE: u32 = 211;
+
+fn demo_green_room(phase: &str) -> serde_json::Value {
+    serde_json::json!({
+        "meetingCapability": {
+            "stagingRoomEnabled": true,
+            "meetingLiveState": {"phase": phase, "seqNum": 1},
+        },
+        "participants": {DEMO_OWN_MRI: {"endpoints": {"demo": {
+            "meetingGroupDetails": {"groups": {"greenGroup": [{"id": "green"}]}},
+        }}}},
+    })
+}
+
 fn demo_language_groups() -> serde_json::Value {
     let groups: Vec<_> = ["de", "fr", "pt-br"]
         .map(|label| serde_json::json!({"id": format!("demo-{label}"), "label": label}))
@@ -115,6 +128,7 @@ pub enum DemoScene {
     Consent,
     Timer,
     Interpretation,
+    GreenRoom,
     Hold,
     Held,
     Consult,
@@ -145,6 +159,7 @@ impl DemoScene {
             "consent" => DemoScene::Consent,
             "timer" => DemoScene::Timer,
             "interpretation" => DemoScene::Interpretation,
+            "green-room" => DemoScene::GreenRoom,
             "hold" => DemoScene::Hold,
             "held" => DemoScene::Held,
             "consult" => DemoScene::Consult,
@@ -667,6 +682,7 @@ fn start_scene(control: &CallControl, scene: DemoScene) {
         | DemoScene::Removed
         | DemoScene::Dropped
         | DemoScene::Interpretation
+        | DemoScene::GreenRoom
         | DemoScene::Plain => {}
     }
 }
@@ -774,6 +790,11 @@ async fn speak_until_hangup(
         capability.sensitivity_label = Some(DEMO_SENSITIVITY_LABEL);
     }
     control.send(CallUpdate::Capability(capability));
+    let mut green_room = calling::GreenRoom::default();
+    if scene == DemoScene::GreenRoom {
+        green_room.apply(&demo_green_room("staging"), DEMO_OWN_MRI, "demo");
+        control.send(CallUpdate::GreenRoom(green_room.clone()));
+    }
     let mut interpretation = calling::Interpretation::default();
     if scene == DemoScene::Interpretation {
         interpretation.apply(&demo_language_groups(), DEMO_OWN_MRI, "demo");
@@ -919,6 +940,10 @@ async fn speak_until_hangup(
                         None => roster.push(RosterEntry { mri: DEMO_OWN_MRI.to_owned(), renamed, ..RosterEntry::default() }),
                     }
                     control.send(CallUpdate::Roster(roster.clone()));
+                }
+                Some(CallCommand::StartMeeting) => {
+                    green_room.apply(&demo_green_room("live"), DEMO_OWN_MRI, "demo");
+                    control.send(CallUpdate::GreenRoom(green_room.clone()));
                 }
                 Some(CallCommand::MuteAll) => {
                     roster.iter_mut().filter(|entry| entry.mri != DEMO_OWN_MRI).for_each(|entry| entry.muted = true);
