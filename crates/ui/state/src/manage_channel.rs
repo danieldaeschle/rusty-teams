@@ -315,7 +315,7 @@ mod tests {
     use crate::app_state::Mode;
 
     #[gpui_kit::test]
-    fn localized_general_channel_routes_to_browser_and_pending_save_blocks_reopen_edits(
+    fn localized_general_channel_opens_its_page_and_pending_save_blocks_reopen_edits(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         let store = Arc::new(Store::open_in_memory().unwrap());
@@ -357,7 +357,7 @@ mod tests {
 
         app.update(cx, |state, cx| {
             state.open_manage_channel("19:general@thread.tacv2", cx);
-            assert!(state.manage_channel.is_none());
+            assert!(state.manage_channel.as_ref().unwrap().is_general);
 
             state
                 .manage_channel_saving
