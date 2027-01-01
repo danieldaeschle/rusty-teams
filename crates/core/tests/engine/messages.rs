@@ -914,6 +914,19 @@ async fn local_search_finds_cached_messages_and_titles() {
     );
 }
 #[tokio::test]
+async fn a_saved_change_is_no_failure_when_reading_it_again_fails() {
+    let fake = Arc::new(Fake::default());
+    fake.set_chat_messages(numbered(2));
+    let engine = chat_engine(&fake, small_pages()).await;
+    engine.fetch_newer(CHAT).await.unwrap();
+    fake.set_chat_messages(Vec::new());
+    assert!(engine.refresh_message(CHAT, "m0001").await.is_err());
+    engine.edit_message(CHAT, "m0001", "new").await.unwrap();
+    engine.set_reaction(CHAT, "m0001", "like").await.unwrap();
+    engine.unset_reaction(CHAT, "m0001", "like").await.unwrap();
+}
+
+#[tokio::test]
 async fn an_edit_adds_a_file_and_a_picture_once() {
     let fake = Arc::new(Fake::default());
     fake.set_chat_messages(numbered(2));

@@ -1475,7 +1475,7 @@ impl ConversationView {
         for row in &mut new_rows {
             if let Row::Message(message) = row
                 && message.delivery == Delivery::Delivered
-                && self.saving_edits.contains(&message.key)
+                && self.saving_edits.contains_key(&message.key)
             {
                 message.delivery = Delivery::Sending;
             }

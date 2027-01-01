@@ -57,6 +57,42 @@ impl KeptNewChat {
     }
 }
 
+/// The edits of one message that are on their way. They go out one after the other.
+#[derive(Default)]
+pub(super) struct SavingEdits {
+    pub(super) running: usize,
+    /// More than one was on its way at a time.
+    overlapped: bool,
+    /// What Teams has.
+    saved: Option<MessageRecord>,
+    /// The text of the last edit, which the chat shows until all have ended.
+    newest: Option<MessageRecord>,
+    turn: std::sync::Arc<tokio::sync::Mutex<()>>,
+}
+
+impl SavingEdits {
+    fn start(&mut self, shown: Option<MessageRecord>) {
+        self.overlapped |= self.running > 0;
+        self.running += 1;
+        self.newest = shown.or(self.newest.take());
+    }
+
+    /// Notes the result of an edit: the message with it, or nothing when Teams refused it. Returns
+    /// whether it was the last one, and the message to store when that is not there already.
+    fn finish(&mut self, saved: Option<MessageRecord>) -> (bool, Option<MessageRecord>) {
+        let refused = saved.is_none();
+        self.running -= 1;
+        self.saved = saved.or(self.saved.take());
+        let last = self.running == 0;
+        let now_shown = match last {
+            false => self.newest.as_ref(),
+            true => (self.saved.as_ref()).filter(|_| refused || self.overlapped),
+        };
+        // Alone, an agent's edit has changed nothing here that would have to go back.
+        (last, now_shown.filter(|_| self.newest.is_some()).cloned())
+    }
+}
+
 impl ConversationView {
     /// Call before the screen of the new chat is cleared.
     pub(super) fn keep_new_chat(&mut self, cx: &mut Context<Self>) {
@@ -1473,7 +1509,7 @@ impl ConversationView {
             cx.notify();
             return;
         }
-        if self.saving_edits.contains(&edit.message_id) && proposal_id.is_some() {
+        if self.saving_edits.contains_key(&edit.message_id) && proposal_id.is_some() {
             return;
         }
         if outgoing.exceeds_message_size_limit() {
@@ -1496,9 +1532,7 @@ impl ConversationView {
             .filter(|record| proposal_id.is_none() && record.importance != outgoing.importance)
             .map(|_| outgoing.importance.graph_value());
         let text_html = outgoing.html();
-        if (proposal_id.is_none() || mode.demo)
-            && let Some(mut record) = original.clone()
-        {
+        let edited = original.clone().map(|mut record| {
             // A new picture shows once Teams has it.
             record.body_html = preserved.wrap_body_html(&without_new_images(&text_html));
             record.edited_at = Some(Utc::now());
@@ -1508,10 +1542,14 @@ impl ConversationView {
                 teams_core::remove_files(&mut record, &added.removed_files);
                 teams_core::add_files(&mut record, &added.files);
             }
-            let _ = store.upsert_messages(std::slice::from_ref(&record));
-            if record.subject.is_none() {
-                let _ = store.clear_message_subject(&conversation_id, &record.message_id);
-            }
+            record
+        });
+        // An agent's edit shows once it is saved.
+        let shown = edited
+            .clone()
+            .filter(|_| proposal_id.is_none() || mode.demo);
+        if let Some(record) = &shown {
+            store_edited(&store, record);
         }
         let number = (proposal_id.is_none())
             .then(|| self.keep_edit(&outgoing, true, cx))
@@ -1541,7 +1579,15 @@ impl ConversationView {
             return;
         }
         let message_id = edit.message_id.clone();
-        self.saving_edits.insert(message_id.clone());
+        let edits = self.saving_edits.entry(message_id.clone());
+        let edits = edits.or_insert_with(|| {
+            Rc::new(RefCell::new(SavingEdits {
+                saved: original,
+                ..Default::default()
+            }))
+        });
+        edits.borrow_mut().start(shown);
+        let (edits, turn) = (edits.clone(), edits.borrow().turn.clone());
         let (app, thread_root) = (self.app.clone(), self.typing_root());
         self.rebuild(false, cx);
         let mentions = outgoing.mentions.clone();
@@ -1551,15 +1597,17 @@ impl ConversationView {
             .filter_map(|file| file.uploaded.clone())
             .collect();
         let receiver = runtime::spawn(async move {
+            let _turn = turn.lock().await;
             if let Some(engine) = engine {
                 if agent_edit {
                     return engine
-                        .edit_post_confirmed(
+                        .edit_post_with(
                             &conversation_id,
                             &edit.message_id,
                             &text_html,
                             &mentions,
                             subject.as_deref(),
+                            &Default::default(),
                         )
                         .await
                         .map_err(|error| short_error(&error));
@@ -1598,6 +1646,7 @@ impl ConversationView {
                     Some(&mention_entries),
                 )
                 .await
+                .map(|_| None)
                 .map_err(|error| error.to_string())
             }
         });
@@ -1608,14 +1657,17 @@ impl ConversationView {
             if let Ok(Err(error)) = &saved {
                 log::warn!("chat: edit not saved: {error}");
             }
-            let failed = !matches!(saved, Ok(Ok(())));
-            if failed
-                && !agent_edit
-                && let Some(record) = &original
-            {
-                let _ = store.upsert_messages(std::slice::from_ref(record));
-                if record.subject.is_none() {
-                    let _ = store.clear_message_subject(&edited_conversation, &record.message_id);
+            let saved = match saved {
+                Ok(Ok(refreshed)) => Ok(refreshed.or(edited)),
+                _ => Err(()),
+            };
+            let failed = saved.is_err();
+            let (last, now_shown) = edits.borrow_mut().finish(saved.ok().flatten());
+            if let Some(record) = now_shown {
+                let found = store.messages_by_id(&edited_conversation, &[message_id.clone()]);
+                let stored = found.ok().and_then(|mut found| found.remove(&message_id));
+                if !stored.is_some_and(|stored| stored.deleted) {
+                    store_edited(&store, &record);
                 }
             }
             if let Some(proposal_id) = &proposal_id {
@@ -1639,7 +1691,9 @@ impl ConversationView {
             }
             let in_sight = cx.update_window(window_handle, |_, window, cx| {
                 this.update(cx, |this, cx| {
-                    this.saving_edits.remove(&message_id);
+                    if last {
+                        this.saving_edits.remove(&message_id);
+                    }
                     this.rebuild(false, cx);
                     let same_place = this.conversation_id().as_deref()
                         == Some(&*edited_conversation)
@@ -1792,6 +1846,13 @@ fn is_first_on_its_way(row: &MessageRow) -> bool {
     matches!(row.delivery, Delivery::Sending) && row.key.starts_with(PENDING_KEY_PREFIX)
 }
 
+fn store_edited(store: &store::Store, record: &MessageRecord) {
+    let _ = store.upsert_messages(std::slice::from_ref(record));
+    if record.subject.is_none() {
+        let _ = store.clear_message_subject(&record.conversation_id, &record.message_id);
+    }
+}
+
 fn edited_subject(stored: Option<String>, edited: Option<&str>) -> Option<String> {
     match edited {
         Some(subject) => Some(subject.trim().to_owned()).filter(|subject| !subject.is_empty()),
@@ -1914,7 +1975,9 @@ mod tests {
     use gpui_kit::{AppContext as _, TestAppContext};
     use store::{OutboxRecord, OutboxState, OutboxTarget, Store};
 
-    use super::{Delivered, personal_edit_html, right_click_drops_quote, settle_outbox_row};
+    use super::{
+        Delivered, SavingEdits, personal_edit_html, right_click_drops_quote, settle_outbox_row,
+    };
     use crate::app_state::{AppState, Mode};
 
     #[test]
@@ -2031,6 +2094,35 @@ mod tests {
             assert_eq!(record.body_html.matches(clip).count(), 1);
             assert_eq!(record.body_html.matches("<video").count(), 1);
         }
+    }
+
+    #[test]
+    fn edits_that_overlap_end_with_the_text_that_teams_has() {
+        let text = |text: &str| {
+            Some(store::MessageRecord {
+                body_html: text.into(),
+                ..Default::default()
+            })
+        };
+        let run = |first: Option<&str>, second: Option<&str>| {
+            let mut edits = SavingEdits {
+                saved: text("before"),
+                ..Default::default()
+            };
+            edits.start(text("first"));
+            edits.start(text("second"));
+            let body = |(last, shown): (bool, Option<store::MessageRecord>)| {
+                (last, shown.map(|record| record.body_html))
+            };
+            // The read after the first one has put that into the store.
+            let meanwhile = body(edits.finish(first.and_then(text)));
+            assert_eq!(meanwhile, (false, Some("second".into())));
+            body(edits.finish(second.and_then(text))).1.unwrap()
+        };
+        assert_eq!(run(None, None), "before");
+        assert_eq!(run(Some("first, from Teams"), None), "first, from Teams");
+        assert_eq!(run(None, Some("second")), "second");
+        assert_eq!(run(Some("first, from Teams"), Some("second")), "second");
     }
 
     /// The conversation that sent it is gone: the reply still clears or fails the row, so it does
