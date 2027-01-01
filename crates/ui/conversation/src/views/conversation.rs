@@ -1383,7 +1383,15 @@ impl ConversationView {
         let mut subscriptions = vec![
             cx.subscribe_in(&app, window, Self::on_app_event),
             cx.subscribe_in(&composer, window, Self::on_composer_event),
-            cx.observe(&composer, |this, _, cx| {
+            cx.observe(&composer, |this, composer, cx| {
+                composer.update(cx, |composer, cx| composer.keep_failed_edit(cx));
+                if this.notice.is_some()
+                    && !composer.read(cx).is_editing()
+                    && this.notice == Some(tr("conversation.notice.edit_failed_restored"))
+                {
+                    this.notice = None;
+                    cx.notify();
+                }
                 if this.stays_for.get().is_some() {
                     cx.notify();
                 }
@@ -1676,8 +1684,11 @@ impl ConversationView {
                 .ok();
                 // Later than the render, which covers the other view and so saves its draft.
                 cx.with_window(this.entity_id(), |window, cx| {
-                    this.update(cx, |this, cx| this.take_over_draft(window, cx))
-                        .ok();
+                    this.update(cx, |this, cx| {
+                        this.take_over_draft(window, cx);
+                        this.show_failed_edit(None, window, cx);
+                    })
+                    .ok();
                 });
             });
         }
@@ -3802,7 +3813,7 @@ mod tests {
     use crate::app_state::{AppEvent, AppState, Mode, Selection};
     use crate::channel_files::DownloadSource;
     use crate::image_view_gallery::MediaViewerRequest;
-    use crate::rows::Row;
+    use crate::rows::{Delivery, Row};
 
     #[test]
     fn chat_overlay_names_the_chat_and_the_onedrive() {
@@ -6678,6 +6689,532 @@ mod tests {
             .unwrap();
         assert!(edited.body_html.contains("shorter"));
         assert_eq!(edited.subject.as_deref(), Some("Release plan"));
+    }
+
+    /// The requests of the test engine fail, and they run outside the test's own executor.
+    pub(super) fn wait_for(
+        cx: &mut TestAppContext,
+        what: &str,
+        done: impl Fn(&mut gpui_kit::App) -> bool,
+    ) {
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            if cx.update(|cx| done(cx)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("waited in vain for {what}");
+    }
+
+    /// From here on a change goes to Teams, which refuses it.
+    fn refuse_changes(view: &mut ConversationView, cx: &mut gpui_kit::Context<ConversationView>) {
+        view.app.update(cx, |state, _| {
+            state.mode.demo = false;
+            state.engine = Some(crate::app_state::failing_test_engine(state.store.clone()));
+        });
+    }
+
+    fn back_to_demo(view: &mut ConversationView, cx: &mut gpui_kit::Context<ConversationView>) {
+        view.app.update(cx, |state, _| {
+            state.mode.demo = true;
+            state.engine = None;
+        });
+    }
+
+    /// Sends the edit in the box. Its answer cannot arrive before the executor runs again.
+    fn submit_refused(
+        cx: &mut TestAppContext,
+        handle: gpui_kit::AnyWindowHandle,
+        view: &gpui_kit::Entity<ConversationView>,
+        text: &str,
+    ) {
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                refuse_changes(view, cx);
+                view.composer.update(cx, |composer, cx| {
+                    composer.set_text(text, window, cx);
+                    composer.submit_current(window, cx);
+                });
+            });
+        })
+        .unwrap();
+    }
+
+    fn stored_text(store: &Store, conversation_id: &str, message_id: &str) -> String {
+        store
+            .messages_by_id(conversation_id, &[message_id.into()])
+            .unwrap()
+            .remove(message_id)
+            .unwrap()
+            .body_html
+    }
+
+    const EDIT_CHAT: &str = "demo-chat-jonas";
+
+    /// A chat whose own message has an edit that Teams refused. The edit is back in the box, unless
+    /// `elsewhere`: then another chat was opened before the answer came.
+    fn refused_edit(
+        cx: &mut TestAppContext,
+        elsewhere: bool,
+    ) -> (
+        gpui_kit::AnyWindowHandle,
+        gpui_kit::Entity<ConversationView>,
+        Arc<Store>,
+    ) {
+        cx.executor().allow_parking();
+        let (handle, view, store) = view_of(cx, Selection::Chat(EDIT_CHAT.into()));
+        save_own_message(&store, EDIT_CHAT, None);
+        step(cx, handle, &view, |view, window, cx| {
+            view.begin_edit(OWN_MESSAGE, window, cx)
+        });
+        submit_refused(cx, handle, &view, "the new words");
+        step(cx, handle, &view, |view, window, cx| {
+            if elsewhere {
+                visit(view, "demo-chat-mara", window, cx);
+            }
+        });
+        wait_for(cx, "the refusal", |cx| {
+            view.read(cx).saving_edits.is_empty()
+        });
+        step(cx, handle, &view, |view, _, cx| back_to_demo(view, cx));
+        (handle, view, store)
+    }
+
+    fn visit(
+        view: &mut ConversationView,
+        chat: &str,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<ConversationView>,
+    ) {
+        view.open(Selection::Chat(chat.into()), window, cx);
+    }
+
+    fn come_back(
+        view: &mut ConversationView,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<ConversationView>,
+    ) {
+        visit(view, "demo-chat-mara", window, cx);
+        visit(view, EDIT_CHAT, window, cx);
+    }
+
+    fn box_text(view: &ConversationView, cx: &gpui_kit::App) -> String {
+        view.composer.read(cx).typed_text(cx)
+    }
+
+    fn notice_text(key: &str) -> Option<String> {
+        Some(crate::i18n::tr(&format!("conversation.notice.{key}")))
+    }
+
+    fn scheduled(id: &str) -> teams_core::ScheduledDraft {
+        teams_core::ScheduledDraft {
+            id: id.into(),
+            client_message_id: id.into(),
+            inner_thread_id: EDIT_CHAT.into(),
+            send_at: chrono::Utc::now() + chrono::Duration::days(1),
+            html: "<p>as planned</p>".into(),
+            properties: serde_json::json!({}),
+            delivery_state: None,
+        }
+    }
+
+    fn submit(
+        view: &mut ConversationView,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<ConversationView>,
+    ) {
+        view.composer
+            .update(cx, |composer, cx| composer.submit_current(window, cx));
+    }
+
+    fn cancel(
+        view: &mut ConversationView,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::Context<ConversationView>,
+    ) {
+        view.composer
+            .update(cx, |composer, cx| composer.cancel_edit(window, cx));
+    }
+
+    /// Whether the row of a scheduled message offers Retry.
+    fn change_failed(view: &ConversationView, id: &str, cx: &gpui_kit::App) -> bool {
+        let failed = Delivery::Scheduled(crate::rows::ScheduledState::ChangeFailed);
+        let rows = view.scheduled_rows(None, cx);
+        rows.iter()
+            .any(|row| row.key == format!("scheduled-{id}") && row.delivery == failed)
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_refused_after_another_chat_was_opened_waits_in_its_own(cx: &mut TestAppContext) {
+        let (handle, view, store) = refused_edit(cx, true);
+        step(cx, handle, &view, |view, window, cx| {
+            assert!(!view.composer.read(cx).is_editing());
+            visit(view, EDIT_CHAT, window, cx);
+            view.composer
+                .update(cx, |composer, cx| composer.add_text("and more", window, cx));
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            come_back(view, window, cx);
+            submit(view, window, cx);
+        });
+        assert!(stored_text(&store, EDIT_CHAT, OWN_MESSAGE).contains("the new words and more"));
+        step(cx, handle, &view, |view, window, cx| {
+            come_back(view, window, cx);
+            assert!(!view.composer.read(cx).is_editing(), "sent");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_that_could_not_be_sent_waits_while_another_chat_is_open(cx: &mut TestAppContext) {
+        let (handle, view, store) = view_of(cx, Selection::Chat(EDIT_CHAT.into()));
+        save_own_message(&store, EDIT_CHAT, None);
+        for is_scheduled in [false, true] {
+            step(cx, handle, &view, |view, window, cx| {
+                view.app
+                    .update(cx, |state, _| state.scheduled = vec![scheduled("later")]);
+                match is_scheduled {
+                    true => view.begin_scheduled_edit("later", window, cx),
+                    false => view.begin_edit(OWN_MESSAGE, window, cx),
+                }
+                view.app.update(cx, |state, _| state.mode.demo = false);
+                view.set_composer_text("the new words", window, cx);
+                submit(view, window, cx);
+            });
+            step(cx, handle, &view, |view, window, cx| {
+                back_to_demo(view, cx);
+                come_back(view, window, cx);
+                // A scheduled one waits on its row.
+                assert_eq!(view.composer.read(cx).is_editing(), !is_scheduled);
+                if is_scheduled {
+                    assert!(change_failed(view, "later", cx));
+                    view.begin_scheduled_edit("later", window, cx);
+                }
+                assert_eq!(box_text(view, cx), "the new words");
+                view.rebuild(false, cx);
+                cancel(view, window, cx);
+            });
+            step(cx, handle, &view, |view, _, cx| {
+                assert!(!change_failed(view, "later", cx));
+                let failed = Delivery::Scheduled(crate::rows::ScheduledState::ChangeFailed);
+                let drawn = view
+                    .rows
+                    .borrow()
+                    .iter()
+                    .any(|row| matches!(row, Row::Message(row) if row.delivery == failed));
+                assert!(!drawn, "the row was not built again");
+                assert!(!view.app.read(cx).holds_failed_text());
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_post_edit_keeps_its_title_when_it_goes_on_in_the_thread(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (handle, view, store) = view_of(cx, Selection::Channel(DRAFT_CHANNEL.into()));
+        save_own_message(&store, DRAFT_CHANNEL, Some("Release plan"));
+        step(cx, handle, &view, |view, window, cx| {
+            view.begin_edit(OWN_MESSAGE, window, cx)
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            view.subject.update(cx, |subject, cx| {
+                subject.set_value("New release plan", window, cx)
+            })
+        });
+        submit_refused(cx, handle, &view, "the new words");
+        step(cx, handle, &view, |view, window, cx| {
+            view.open_thread(OWN_MESSAGE.into(), window, cx);
+            assert!(view.mode_thread_root().is_some());
+        });
+        wait_for(cx, "the refusal", |cx| {
+            view.read(cx).saving_edits.is_empty()
+        });
+        // The field of the title does not show in the thread.
+        step(cx, handle, &view, |view, window, cx| {
+            assert!(!view.composer.read(cx).is_editing(), "not in the thread");
+            back_to_demo(view, cx);
+            view.begin_edit(OWN_MESSAGE, window, cx);
+            view.composer
+                .update(cx, |composer, cx| composer.add_text("and more", window, cx));
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            view.composer
+                .update(cx, |composer, cx| composer.submit_current(window, cx));
+        });
+        let edited = store
+            .messages_by_id(DRAFT_CHANNEL, &[OWN_MESSAGE.into()])
+            .unwrap()
+            .remove(OWN_MESSAGE)
+            .unwrap();
+        assert!(edited.body_html.contains("the new words and more"));
+        assert_eq!(edited.subject.as_deref(), Some("New release plan"));
+    }
+
+    #[gpui_kit::test]
+    fn a_waiting_edit_stays_out_of_a_post_that_has_only_a_title(cx: &mut TestAppContext) {
+        let channel = || Selection::Channel(DRAFT_CHANNEL.into());
+        let (handle, view, store) = view_of(cx, channel());
+        save_own_message(&store, DRAFT_CHANNEL, Some("Release plan"));
+        step(cx, handle, &view, |view, window, cx| {
+            view.begin_edit(OWN_MESSAGE, window, cx)
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            view.app.update(cx, |state, _| state.mode.demo = false);
+            view.set_composer_text("the new words", window, cx);
+            submit(view, window, cx);
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            back_to_demo(view, cx);
+            view.composer
+                .update(cx, |composer, cx| composer.leave_edit(window, cx));
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            view.open_new_post(window, cx);
+            view.restore_subject(Some("Only a title"), window, cx);
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            view.open(Selection::Chat(EDIT_CHAT.into()), window, cx)
+        });
+        assert!(store.draft(DRAFT_CHANNEL).unwrap().is_some());
+        step(cx, handle, &view, |view, window, cx| {
+            view.open(channel(), window, cx)
+        });
+        cx.update(|cx| {
+            let view = view.read(cx);
+            assert!(!view.composer.read(cx).is_editing());
+            assert_eq!(view.subject.read(cx).value().as_ref(), "Only a title");
+            assert!(view.app.read(cx).holds_failed_text(), "the edit waits on");
+        });
+        assert!(store.draft(DRAFT_CHANNEL).unwrap().is_some());
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_edit_ends_when_it_is_cancelled_or_its_message_deleted(cx: &mut TestAppContext) {
+        for deleted in [false, true] {
+            let (handle, view, store) = refused_edit(cx, deleted);
+            step(cx, handle, &view, |view, window, cx| {
+                assert!(view.app.read(cx).holds_failed_text());
+                if deleted {
+                    let found = store.messages_by_id(EDIT_CHAT, &[OWN_MESSAGE.into()]);
+                    let mut message = found.unwrap().remove(OWN_MESSAGE).unwrap();
+                    message.deleted = true;
+                    store.upsert_messages(&[message]).unwrap();
+                } else {
+                    cancel(view, window, cx);
+                }
+                come_back(view, window, cx);
+                assert!(!view.composer.read(cx).is_editing(), "deleted: {deleted}");
+                assert!(!view.app.read(cx).holds_failed_text());
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn escape_in_a_second_edit_of_a_message_leaves_the_refused_first(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (handle, view, store) = view_of(cx, Selection::Chat(EDIT_CHAT.into()));
+        save_own_message(&store, EDIT_CHAT, None);
+        step(cx, handle, &view, |view, window, cx| {
+            view.begin_edit(OWN_MESSAGE, window, cx)
+        });
+        submit_refused(cx, handle, &view, "the new words");
+        step(cx, handle, &view, |view, window, cx| {
+            view.begin_edit(OWN_MESSAGE, window, cx);
+            view.set_composer_text("a second edit", window, cx);
+        });
+        wait_for(cx, "the refusal", |cx| {
+            view.read(cx).saving_edits.is_empty()
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            back_to_demo(view, cx);
+            assert_eq!(box_text(view, cx), "a second edit");
+            cancel(view, window, cx);
+            view.begin_edit(OWN_MESSAGE, window, cx);
+            assert_eq!(box_text(view, cx), "the new words");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_waiting_edit_stays_out_of_a_box_that_is_written_in(cx: &mut TestAppContext) {
+        const NEXT: &str = "my-next-message";
+        cx.executor().allow_parking();
+        let (handle, view, store) = view_of(cx, Selection::Chat(EDIT_CHAT.into()));
+        save_own_message(&store, EDIT_CHAT, None);
+        let found = store.messages_by_id(EDIT_CHAT, &[OWN_MESSAGE.into()]);
+        let mut next = found.unwrap().remove(OWN_MESSAGE).unwrap();
+        next.message_id = NEXT.into();
+        store.upsert_messages(&[next]).unwrap();
+        step(cx, handle, &view, |view, window, cx| {
+            view.begin_edit(OWN_MESSAGE, window, cx)
+        });
+        submit_refused(cx, handle, &view, "the new words");
+        step(cx, handle, &view, |view, window, cx| {
+            view.begin_edit(NEXT, window, cx);
+            view.set_composer_text("the next words", window, cx);
+        });
+        wait_for(cx, "the refusal", |cx| {
+            view.read(cx).saving_edits.is_empty()
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            back_to_demo(view, cx);
+            submit(view, window, cx);
+        });
+        assert!(stored_text(&store, EDIT_CHAT, NEXT).contains("the next words"));
+        // Nothing typed yet: another window saved a draft of some chat.
+        for typed in ["", "a new message"] {
+            step(cx, handle, &view, |view, window, cx| {
+                view.set_composer_text(typed, window, cx);
+                view.app.update(cx, |_, cx| cx.emit(AppEvent::StoredDrafts));
+            });
+            cx.update(|cx| assert!(!view.read(cx).composer.read(cx).is_editing()));
+        }
+        step(cx, handle, &view, |view, _, cx| {
+            view.set_covered(true, cx);
+            view.set_covered(false, cx);
+        });
+        let kept = step(cx, handle, &view, |view, window, cx| {
+            assert!(!view.composer.read(cx).is_editing());
+            come_back(view, window, cx);
+        });
+        assert_eq!(kept, holds("a new message", None));
+        step(cx, handle, &view, |view, window, cx| {
+            view.begin_edit(OWN_MESSAGE, window, cx);
+            assert_eq!(box_text(view, cx), "the new words");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_agents_draft_does_not_drop_an_edit_that_came_back(cx: &mut TestAppContext) {
+        let (handle, view, _) = refused_edit(cx, false);
+        step(cx, handle, &view, |view, window, cx| {
+            assert!(view.composer.read(cx).is_editing());
+            let empty = (Vec::new(), &[][..], None);
+            view.load_draft(
+                "from an agent",
+                &[],
+                empty,
+                (None, None, Default::default()),
+                window,
+                cx,
+            );
+            assert_eq!(box_text(view, cx), "from an agent");
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            view.begin_edit(OWN_MESSAGE, window, cx);
+            assert_eq!(box_text(view, cx), "the new words");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_that_came_back_outlives_the_chat_beside_a_call(cx: &mut TestAppContext) {
+        let (handle, view, _) = refused_edit(cx, true);
+        let chat = CallChat {
+            selection: Selection::Chat(EDIT_CHAT.into()),
+            thread_root: None,
+        };
+        let app = view.read_with(cx, |view, _| view.app.clone());
+        let (call, beside) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ConversationView::for_call(app, &chat, window, cx))
+            })
+            .unwrap()
+        });
+        step(cx, call, &beside, |view, window, cx| {
+            assert!(view.composer.read(cx).is_editing());
+            view.composer
+                .update(cx, |composer, cx| composer.add_text("and more", window, cx));
+        });
+        drop(beside);
+        cx.update_window(call, |_, window, _| window.remove_window())
+            .unwrap();
+        cx.run_until_parked();
+        step(cx, handle, &view, |view, window, cx| {
+            visit(view, EDIT_CHAT, window, cx);
+            assert_eq!(box_text(view, cx), "the new words and more");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_notice_of_an_edit_that_came_back_goes_with_it(cx: &mut TestAppContext) {
+        let (handle, view, _) = refused_edit(cx, true);
+        step(cx, handle, &view, |view, window, cx| {
+            visit(view, EDIT_CHAT, window, cx);
+        });
+        step(cx, handle, &view, |view, window, cx| {
+            assert_eq!(view.notice, notice_text("edit_failed_restored"));
+            view.begin_reply(OWN_MESSAGE, window, cx);
+        });
+        cx.update(|cx| assert_eq!(view.read(cx).notice, None, "the box holds a reply"));
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_refused_in_a_covered_chat_is_said_by_the_app(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (handle, view, store) = view_of(cx, Selection::Chat(EDIT_CHAT.into()));
+        save_own_message(&store, EDIT_CHAT, None);
+        step(cx, handle, &view, |view, window, cx| {
+            view.begin_edit(OWN_MESSAGE, window, cx)
+        });
+        submit_refused(cx, handle, &view, "the new words");
+        view.update(cx, |view, cx| view.set_covered(true, cx));
+        wait_for(cx, "the refusal", |cx| {
+            view.read(cx).saving_edits.is_empty()
+        });
+        view.update(cx, |view, cx| {
+            let raised = view.app.read(cx).notice.as_ref();
+            assert_eq!(
+                raised.map(|notice| notice.text.clone()),
+                notice_text("edit_failed")
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_text_of_a_refused_scheduled_edit_is_kept(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (handle, view, _) = view_of(cx, Selection::Chat(EDIT_CHAT.into()));
+        for (other_chat, retries) in [(true, true), (false, false)] {
+            step(cx, handle, &view, |view, window, cx| {
+                back_to_demo(view, cx);
+                view.app.update(cx, |state, _| {
+                    state.scheduled = vec![scheduled("first"), scheduled("second")]
+                });
+                view.begin_scheduled_edit("first", window, cx);
+            });
+            submit_refused(cx, handle, &view, "the new words");
+            step(cx, handle, &view, |view, window, cx| {
+                if other_chat {
+                    visit(view, "demo-chat-mara", window, cx);
+                }
+            });
+            wait_for(cx, "the refusal", |cx| {
+                view.read(cx).scheduled_in_flight.is_empty()
+            });
+            step(cx, handle, &view, |view, window, cx| {
+                // Without a connection the text waits on.
+                view.app.update(cx, |state, _| state.engine = None);
+                visit(view, EDIT_CHAT, window, cx);
+                view.retry_scheduled("first", window, cx);
+                assert!(change_failed(view, "first", cx));
+                back_to_demo(view, cx);
+                if !other_chat {
+                    view.delete_scheduled("second", window, cx);
+                }
+                assert!(change_failed(view, "first", cx));
+                assert!(!change_failed(view, "second", cx));
+                if retries {
+                    view.retry_scheduled("first", window, cx);
+                } else {
+                    view.begin_scheduled_edit("first", window, cx);
+                    submit(view, window, cx);
+                }
+            });
+            step(cx, handle, &view, |view, _, cx| {
+                let html = &view.app.read(cx).scheduled[0].html;
+                assert!(html.contains("the new words"), "{retries}: {html}");
+                assert!(!change_failed(view, "first", cx));
+            });
+        }
     }
 
     #[gpui_kit::test]

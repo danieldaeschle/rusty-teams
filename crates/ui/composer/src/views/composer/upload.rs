@@ -50,6 +50,9 @@ fn clipboard_html() -> Option<String> {
 thread_local! {
     pub(super) static TEST_CLIPBOARD_HTML: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
+    /// The ids of the files that were deleted from Teams.
+    pub(super) static TEST_DISCARDED: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 use crate::i18n::{tr, tr_with};
@@ -73,8 +76,20 @@ impl Composer {
     pub fn carry_images_into(&mut self, conversation_id: String) {
         self.carry_images_into = Some(conversation_id);
     }
-    pub(super) fn discard_uploaded(&self, files: Vec<UploadedFile>, cx: &App) {
+    pub(super) fn discard_uploaded(&self, mut files: Vec<UploadedFile>, cx: &App) {
         let state = self.app.read(cx);
+        // An edit that went on in another box may have been sent with its files.
+        let gone_on = (self.failed_edit.as_ref())
+            .filter(|(number, _)| !state.failed_edits.is_current(*number))
+            .map_or(&[][..], |(_, edit)| &edit.files);
+        files.retain(|file| {
+            !state.failed_edits.holds_file(&file.item_id)
+                && !(gone_on.iter().filter_map(|known| known.uploaded.as_ref()))
+                    .any(|known| known.item_id == file.item_id)
+        });
+        #[cfg(test)]
+        TEST_DISCARDED
+            .with(|ids| (ids.borrow_mut()).extend(files.iter().map(|file| file.item_id.clone())));
         discard_uploaded(state.engine.clone(), state.personal_session.clone(), files);
     }
     pub(super) fn live_image_ids(&self, cx: &App) -> Vec<u64> {
@@ -854,6 +869,7 @@ impl Composer {
             handle.cancel();
         }
         let uploaded = self.tray.remove(id);
+        self.keep_failed_edit(cx);
         self.discard_uploaded(uploaded.into_iter().collect(), cx);
         self.schedule_draft_save(cx);
         cx.notify();

@@ -170,6 +170,10 @@ impl Composer {
         self.previous_subject = previous;
     }
 
+    pub fn has_restored_subject(&self) -> bool {
+        self.restored_subject.is_some()
+    }
+
     /// `Some` while a loaded post draft still waits for its card.
     pub fn take_restored_subject(&mut self) -> Option<Option<String>> {
         self.restored_subject.take()

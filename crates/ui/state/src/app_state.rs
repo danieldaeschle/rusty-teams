@@ -505,6 +505,7 @@ pub struct AppState {
     pub contacts: crate::contacts::Contacts,
     pub personal_apps: crate::personal_apps::PersonalApps,
     pub scheduled: Vec<ScheduledDraft>,
+    pub failed_edits: crate::failed_edits::FailedEdits,
     pub scheduled_polling: bool,
     pub(crate) draft_sync: crate::draft_sync::DraftSyncLock,
     pub(crate) draft_sync_timer: Option<Task<()>>,
@@ -1126,6 +1127,7 @@ impl AppState {
             contacts: crate::contacts::Contacts::default(),
             personal_apps: Default::default(),
             scheduled: Vec::new(),
+            failed_edits: Default::default(),
             scheduled_polling: false,
             draft_sync: Default::default(),
             draft_sync_timer: None,
@@ -3787,6 +3789,7 @@ impl AppState {
         {
             selected.clone_from(&new_id);
         }
+        self.failed_edits.rekey(old_id, &new_id);
         cx.emit(AppEvent::ChatRekeyed {
             old_id: old_id.to_owned(),
             new_id,
@@ -4916,6 +4919,22 @@ fn personal_image_extension(content_type: &str, bytes: &[u8]) -> &'static str {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn test_engine(store: Arc<Store>) -> Arc<Engine> {
+    test_engine_without_browser(session::SessionConfig::default(), store)
+}
+
+/// An engine whose requests fail at once. Those of [`test_engine`] wait a minute for a token.
+#[cfg(any(test, feature = "test-support"))]
+pub fn failing_test_engine(store: Arc<Store>) -> Arc<Engine> {
+    let config = session::SessionConfig {
+        token_wait: std::time::Duration::ZERO,
+        token_poll: std::time::Duration::from_millis(1),
+        ..Default::default()
+    };
+    test_engine_without_browser(config, store)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn test_engine_without_browser(config: session::SessionConfig, store: Arc<Store>) -> Arc<Engine> {
     struct NoBrowser;
 
     impl session::Transport for NoBrowser {
@@ -4943,7 +4962,7 @@ pub fn test_engine(store: Arc<Store>) -> Arc<Engine> {
         }
     }
 
-    test_engine_in(Arc::new(NoBrowser), store)
+    test_engine_with(Arc::new(NoBrowser), config, store)
 }
 
 /// Whose AppState a test looks at.
@@ -4985,18 +5004,24 @@ impl AppState {
 }
 
 /// An engine whose Teams page is `browser`.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn test_engine_in(
     browser: Arc<dyn session::Transport>,
+    store: Arc<Store>,
+) -> Arc<Engine> {
+    test_engine_with(browser, session::SessionConfig::default(), store)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn test_engine_with(
+    browser: Arc<dyn session::Transport>,
+    config: session::SessionConfig,
     store: Arc<Store>,
 ) -> Arc<Engine> {
     let session = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap()
-        .block_on(session::Session::with_transport(
-            browser,
-            session::SessionConfig::default(),
-        ))
+        .block_on(session::Session::with_transport(browser, config))
         .unwrap();
     Arc::new(Engine::new(graph::Graph::new(session), store))
 }

@@ -8154,6 +8154,100 @@ two https://c.d"
         );
     }
 
+    /// An edit of a message that keeps its own file, with these files added.
+    fn edit_with_files(ids: &[&str]) -> super::super::Outgoing {
+        let mut edit = super::super::Outgoing::from_markdown("the new words");
+        edit.edit = Some(super::super::EditPreview {
+            message_id: "m1".into(),
+            excerpt: String::new(),
+            scheduled: None,
+            post: false,
+            kept: super::super::KeptAttachments {
+                placed: Vec::new(),
+                files: true,
+            },
+        });
+        let files = ids.iter().map(|id| crate::outgoing::OutgoingFile {
+            name: "plan.pdf".into(),
+            size: 1,
+            kind: teams_core::FileKind::from_name("plan.pdf"),
+            reference: teams_core::FileReference {
+                attachment_id: (*id).into(),
+                content_url: "https://example.test/plan.pdf".into(),
+                name: "plan.pdf".into(),
+            },
+            uploaded: Some(teams_core::UploadedFile {
+                drive_id: "drive".into(),
+                item_id: (*id).into(),
+                name: "plan.pdf".into(),
+                web_url: "https://example.test/plan.pdf".into(),
+                web_dav_url: None,
+                etag: String::new(),
+                home_drive: false,
+            }),
+            access: None,
+        });
+        edit.files = files.collect();
+        edit
+    }
+
+    #[gpui_kit::test]
+    fn a_box_leaves_the_files_of_an_edit_that_was_sent(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        let discarded = || {
+            super::super::upload::TEST_DISCARDED.with(|ids| std::mem::take(&mut *ids.borrow_mut()))
+        };
+        for sent_here in [true, false] {
+            cx.update_window(handle, |_, window, cx| {
+                composer.update(cx, |composer, cx| {
+                    let (app, edit) = (composer.app.clone(), edit_with_files(&["shared"]));
+                    let keep = |sending, cx: &mut gpui_kit::App| {
+                        app.update(cx, |state, _| {
+                            (state.failed_edits).keep("chat", None, edit.clone(), sending)
+                        })
+                        .unwrap()
+                    };
+                    let number = keep(false, cx);
+                    composer.resume_edit(number, edit.clone(), window, cx);
+                    if sent_here {
+                        composer.submit_current(window, cx);
+                        assert!(!composer.is_editing());
+                    } else {
+                        let both = edit_with_files(&["shared", "added here"]);
+                        composer.tray.restore(&[], &both.files);
+                    }
+                    let sent = keep(true, cx);
+                    app.update(cx, |state, _| state.failed_edits.settle(sent, false));
+                    composer.keep_failed_edit(cx);
+                    composer.cancel_edit(window, cx);
+                });
+            })
+            .unwrap();
+            let expected: &[&str] = if sent_here { &[] } else { &["added here"] };
+            assert_eq!(discarded(), expected, "sent here: {sent_here}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_waiting_edit_that_keeps_a_file_can_lose_its_text(cx: &mut TestAppContext) {
+        let (handle, composer) = demo_composer(cx);
+        cx.update_window(handle, |_, window, cx| {
+            composer.update(cx, |composer, cx| {
+                let (app, edit) = (composer.app.clone(), edit_with_files(&[]));
+                let number = app.update(cx, |state, _| {
+                    (state.failed_edits).keep("chat", None, edit.clone(), false)
+                });
+                composer.resume_edit(number.unwrap(), edit, window, cx);
+                composer.set_text("", window, cx);
+                composer.keep_failed_edit(cx);
+                let waiting =
+                    app.update(cx, |state, _| state.take_up_failed_edit("chat", None, None));
+                assert_eq!(waiting.unwrap().1.text(), "");
+            });
+        })
+        .unwrap();
+    }
+
     #[gpui_kit::test]
     fn a_picture_pasted_before_an_edit_returns_with_the_draft(cx: &mut TestAppContext) {
         use std::cell::Cell;

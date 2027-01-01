@@ -240,6 +240,7 @@ impl ConversationView {
                 #[cfg(target_os = "macos")]
                 composer.apply_macos_subject_typing_aid(window, cx);
                 composer.schedule_draft_save(cx);
+                composer.keep_failed_edit(cx);
             }),
             _ => {}
         }
@@ -321,7 +322,7 @@ impl ConversationView {
                 pane.update(cx, |pane, cx| {
                     let added = pane.composer.update(cx, |composer, cx| {
                         if composer.is_editing() {
-                            composer.cancel_edit(window, cx);
+                            composer.leave_edit(window, cx);
                         }
                         composer.add_reply(quote, cx)
                     });
@@ -659,6 +660,7 @@ impl ConversationView {
             composer.set_conversation_thread(&conversation_id, root.as_deref(), window, cx)
         });
         self.show_unfinished_post(cx);
+        self.show_failed_edit(None, window, cx);
     }
 
     /// An unfinished post must not hide behind the closed card.
@@ -738,7 +740,7 @@ impl ConversationView {
             // still open in the channel composer must not be sent by mistake meanwhile.
             self.composer.update(cx, |composer, cx| {
                 if composer.is_editing() {
-                    composer.cancel_edit(window, cx);
+                    composer.leave_edit(window, cx);
                 }
             });
             self.open_thread_pane(root_id, false, window, cx);
