@@ -240,11 +240,15 @@ impl Shape {
         2. * lines().count() as f32 / sides.max(1) as f32
     }
 
+    /// How much a line has to grow to each side to be as wide as this part of the outline.
+    fn missing_width(&self, part: f32) -> f32 {
+        let (_, _, width, height) = self.bounds().unwrap_or_default();
+        ((part * width.max(height) as f32 - self.line_width()) / 2.).max(0.)
+    }
+
     /// The same outline with lines as wide as this part of it, if they are finer.
     fn with_lines_of(&self, part: f32) -> Shape {
-        let (_, _, width, height) = self.bounds().unwrap_or_default();
-        let wider = (part * width.max(height) as f32 - self.line_width()) / 2.;
-        let wider = wider.max(0.);
+        let wider = self.missing_width(part);
         let room = wider.ceil() as i32;
         let around = disc(wider + 1.);
         let (width, height) = (self.width + 2 * room, self.height + 2 * room);
@@ -266,14 +270,17 @@ impl Shape {
     }
 
     /// The same shape as an area, as the symbols of the other entries have a filled variant:
-    /// what the lines enclose is filled, and the lines inside it are left out.
+    /// what the lines enclose is filled, and the lines inside it are left out, as wide as the lines
+    /// of the outline that is not filled.
     fn filled(&self) -> Shape {
         let (gap, outside) = (0..=WIDEST_GAP)
             .map(|gap| (gap, self.outside(gap)))
             .find(|(_, outside)| self.encloses_an_area(outside))
             .unwrap_or_else(|| (0, self.outside(0)));
+        let gaps = self.with_lines_of(LINE_WIDTH);
+        let room = (gaps.width - self.width) / 2;
         // One more pixel, because the edge of a line is half covered.
-        let border = self.line_width() + 1.;
+        let border = self.line_width() + self.missing_width(LINE_WIDTH) + 1.;
         let around = disc(border);
         let cover = self
             .points()
@@ -291,7 +298,7 @@ impl Shape {
                 } else if distance <= border {
                     1.
                 } else {
-                    1. - cover
+                    1. - gaps.at(x + room, y + room)
                 }
             })
             .collect();
@@ -422,6 +429,21 @@ mod tests {
         assert!((2.5..=3.5).contains(&wider.line_width()));
         let same = wider.with_lines_of(0.05);
         assert_eq!(rows(&same), rows(&wider));
+    }
+
+    #[test]
+    fn the_gaps_of_a_filled_outline_are_as_wide_as_the_lines_of_the_symbols() {
+        let edge = "#".repeat(30);
+        let side = ["#", &".".repeat(13), "#", &".".repeat(14), "#"].concat();
+        let lines: Vec<&str> = (0..30)
+            .map(|row| if matches!(row, 0 | 29) { &edge } else { &side }.as_str())
+            .collect();
+        let filled = rows(&shape(&lines).filled());
+        assert_eq!(
+            filled[15],
+            [&"#".repeat(13), "...", &"#".repeat(14)].concat()
+        );
+        assert_eq!(filled[0], edge);
     }
 
     #[test]
