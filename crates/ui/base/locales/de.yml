@@ -2757,7 +2757,10 @@ composer:
     suggestions: "Vorschläge"
     tag: "Tag"
     team: "Team"
+  preview_message: "Nachrichtenvorschau"
   plus:
+    markdown: "In Markdown formatieren"
+    rich_text: "Als Rich-Text formatieren"
     schedule_meeting: "Besprechung planen"
     schedule_message: "Nachricht planen"
     who_can_reply: "Wer kann antworten?"

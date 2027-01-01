@@ -2757,7 +2757,10 @@ composer:
     suggestions: "Návrhy"
     tag: "Značka"
     team: "Tím"
+  preview_message: "Ukážka správy"
   plus:
+    markdown: "Formátovať v Markdowne"
+    rich_text: "Formátovať ako formátovaný text"
     schedule_meeting: "Naplánovať schôdzu"
     schedule_message: "Naplánovať správu"
     who_can_reply: "Kto môže odpovedať"

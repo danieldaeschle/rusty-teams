@@ -2757,7 +2757,10 @@ composer:
     suggestions: "Предложения"
     tag: "Тег"
     team: "Команда"
+  preview_message: "Предпросмотр сообщения"
   plus:
+    markdown: "Форматировать в Markdown"
+    rich_text: "Форматировать в виде форматированного текста"
     schedule_meeting: "Запланировать собрание"
     schedule_message: "Отложить сообщение"
     who_can_reply: "Кто может ответить"

@@ -2757,7 +2757,10 @@ composer:
     suggestions: "اقتراحات"
     tag: "وسم"
     team: "فريق"
+  preview_message: "معاينة الرسالة"
   plus:
+    markdown: "التنسيق باستخدام Markdown"
+    rich_text: "التنسيق بنص منسّق"
     schedule_meeting: "جدولة اجتماع"
     schedule_message: "جدولة رسالة"
     who_can_reply: "من يمكنه الرد"

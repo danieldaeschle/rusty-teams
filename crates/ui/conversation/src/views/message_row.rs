@@ -16,6 +16,7 @@ use super::attachments::{
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::bot_feedback::{feedback_buttons, feedback_form};
 use super::call_card::{CallActions, call_card_row};
+use super::composer::markdown::Place;
 use super::email_post::{email_avatar, original_button, recipients_line};
 use super::jumbo_emoji::jumbo_row;
 use super::jump_highlight::{JumpHighlight, jump_news, jump_tint};
@@ -1627,6 +1628,22 @@ pub fn select_box(checked: bool, blocked: bool, index: usize) -> Div {
             }
         })
         .when(blocked, |element| element.opacity(SELECT_BLOCKED_OPACITY))
+}
+
+/// A message on its own, for the preview of the message box.
+pub fn preview_row(row: &MessageRow, place: Place, state: &AppState, cx: &App) -> AnyElement {
+    if place == Place::Card {
+        return super::post_card::post_text(row, &state.directory, None, cx).into_any_element();
+    }
+    let compact =
+        state.account_chat_settings().message_density == teams_core::MessageDensity::Compact;
+    let extras = BubbleExtras {
+        compact,
+        ..BubbleExtras::default()
+    };
+    // The tags of the rows are for the list, so the preview has an index that none has.
+    let bubble = bubble(row, usize::MAX, true, &state.directory, &[], extras, cx);
+    div().flex().w_full().child(bubble).into_any_element()
 }
 
 #[cfg(test)]

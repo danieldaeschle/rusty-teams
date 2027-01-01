@@ -2757,7 +2757,10 @@ composer:
     suggestions: "Suggestions"
     tag: "Balise"
     team: "Équipe"
+  preview_message: "Aperçu du message"
   plus:
+    markdown: "Mettre en forme en Markdown"
+    rich_text: "Mettre en forme en texte enrichi"
     schedule_meeting: "Planifier une réunion"
     schedule_message: "Planifier un message"
     who_can_reply: "Qui peut répondre"

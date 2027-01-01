@@ -254,6 +254,7 @@ impl ConversationView {
     ) -> ReplyEditor {
         let composer = cx.new(|cx| {
             let mut composer = Composer::new(self.app.clone(), window, cx).inline();
+            composer.set_message_look(crate::views::message_row::preview_row);
             composer.set_conversation(conversation_id, window, cx);
             composer.set_placeholder(|| tr("composer.reply_in_thread"), window, cx);
             composer

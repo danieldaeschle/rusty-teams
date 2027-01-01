@@ -7,7 +7,7 @@ use gpui_kit::*;
 
 use super::adaptive_card::{cards_text, cards_view};
 use super::announcement_banner::announcement_banner;
-use super::attachments::{attachments_view, message_body};
+use super::attachments::{ImageActions, attachments_view, message_body};
 use super::avatar::{bot_avatar, person_avatar, with_presence};
 use super::call_card::{CallActions, post_call_card};
 use super::call_notice::notice_line;
@@ -104,6 +104,30 @@ pub(super) fn pinned_marker() -> Div {
         .child(tr("sidebar.pinned"))
 }
 
+pub(super) fn post_text(
+    row: &MessageRow,
+    directory: &Directory,
+    open_image: Option<&ImageActions>,
+    cx: &App,
+) -> Div {
+    v_flex()
+        .gap(px(6.))
+        .text_size(px(BODY_SIZE))
+        .line_height(relative(1.45))
+        .text_color(theme::text_strong())
+        .children(message_body(
+            &row.blocks,
+            &row.images,
+            &row.local_images,
+            &row.sent_previews,
+            &format!("message-{}", row.key),
+            false,
+            directory,
+            open_image,
+            cx,
+        ))
+}
+
 fn message_content(
     row: &MessageRow,
     directory: &Directory,
@@ -166,24 +190,7 @@ fn message_parts(
         content = content.child(forwarded_header());
     }
     if has_text(row) {
-        content = content.child(
-            v_flex()
-                .gap(px(6.))
-                .text_size(px(BODY_SIZE))
-                .line_height(relative(1.45))
-                .text_color(theme::text_strong())
-                .children(message_body(
-                    &row.blocks,
-                    &row.images,
-                    &row.local_images,
-                    &row.sent_previews,
-                    &format!("message-{}", row.key),
-                    false,
-                    directory,
-                    actions.open_image.as_ref(),
-                    cx,
-                )),
-        );
+        content = content.child(post_text(row, directory, actions.open_image.as_ref(), cx));
     }
     content = content.children(attachments_view(
         &row.blocks,

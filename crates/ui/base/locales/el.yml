@@ -2757,7 +2757,10 @@ composer:
     suggestions: "Προτάσεις"
     tag: "Ετικέτα"
     team: "Ομάδα"
+  preview_message: "Προεπισκόπηση μηνύματος"
   plus:
+    markdown: "Μορφοποίηση σε Markdown"
+    rich_text: "Μορφοποίηση σε εμπλουτισμένο κείμενο"
     schedule_meeting: "Προγραμματισμός σύσκεψης"
     schedule_message: "Προγραμματισμός μηνύματος"
     who_can_reply: "Ποιος μπορεί να απαντήσει"

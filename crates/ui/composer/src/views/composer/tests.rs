@@ -5259,6 +5259,10 @@ two https://c.d"
         assert!(html.contains("<td>apasted</td>"), "{html}");
     }
 
+    use super::super::markdown::{COMPOSER_PREVIEW_TAG, PREVIEW_SWITCH_TAG, Place};
+    use super::super::plus_menu::PlusAction;
+    use gpui_kit::{Modifiers, VisualTestContext};
+
     fn markdown_typist(cx: &mut TestAppContext) -> Typist<'_> {
         let typist = typist(cx);
         let composer = typist.composer.clone();
@@ -5267,6 +5271,136 @@ two https://c.d"
             app.update(cx, |state, _| state.markdown_mode = true);
         });
         typist
+    }
+
+    #[gpui_kit::test]
+    fn back_in_rich_text_the_typed_markdown_is_formatted(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| composer.update(cx, |composer, _| composer.writes_markdown = true));
+        typist.type_text("**hi** there");
+        let run = |typist: &mut Typist, action| {
+            let composer = typist.composer.clone();
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.run_plus_action(action, window, cx)
+                })
+            });
+        };
+        run(&mut typist, PlusAction::RichText);
+        let app = typist.cx.update(|cx| composer.read(cx).app.clone());
+        assert!(!typist.cx.update(|cx| app.read(cx).markdown_mode));
+        assert_eq!(typist.outgoing().html(), "<p><b>hi</b> there</p>");
+
+        typist.press("secondary-z");
+        assert_eq!(typist.outgoing().text(), "**hi** there");
+        run(&mut typist, PlusAction::Markdown);
+        assert_eq!(typist.outgoing().html(), "<p><b>hi</b> there</p>");
+        let typed = typist.cx.update(|cx| composer.read(cx).typed_text(cx));
+        assert_eq!(typed, "**hi** there");
+    }
+
+    #[gpui_kit::test]
+    fn the_change_of_mode_keeps_the_last_space_and_forgets_undone_text(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        let composer = typist.composer.clone();
+        typist.act(|_, cx| composer.update(cx, |composer, _| composer.writes_markdown = true));
+        let rich = |typist: &mut Typist| {
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| {
+                    composer.run_plus_action(PlusAction::RichText, window, cx)
+                })
+            })
+        };
+        typist.type_text("**a** b");
+        typist.press("secondary-z");
+        let before = typist.cx.update(|cx| composer.read(cx).typed_text(cx));
+        assert_ne!(before, "**a** b");
+        rich(&mut typist);
+        typist.press("secondary-z");
+        let after = typist.cx.update(|cx| composer.read(cx).typed_text(cx));
+        assert_eq!(after, before);
+
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_text("", window, cx);
+                composer.run_plus_action(PlusAction::Markdown, window, cx);
+            })
+        });
+        typist.type_text("**see** this ");
+        rich(&mut typist);
+        typist.type_text("link");
+        assert_eq!(typist.outgoing().html(), "<p><b>see</b> this link</p>");
+    }
+
+    #[gpui_kit::test]
+    fn a_mention_stays_one_when_the_mode_changes(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        let composer = typist.composer.clone();
+        let mention = teams_core::MentionInput::user("bo-id", "Bo Berg");
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.writes_markdown = true;
+                composer.load_proposal("@Bo Berg", &[mention], Vec::new(), window, cx);
+            })
+        });
+        typist.type_text(" **now**");
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.run_plus_action(PlusAction::RichText, window, cx)
+            })
+        });
+        let outgoing = typist.outgoing();
+        assert_eq!(outgoing.html(), "<p>@Bo Berg <b>now</b></p>");
+        assert_eq!(outgoing.mentions.len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn the_preview_takes_the_place_of_the_box_until_the_text_changes(cx: &mut TestAppContext) {
+        let mut typist = markdown_typist(cx);
+        let composer = typist.composer.clone();
+        let handle = typist.handle;
+        let shows = |typist: &mut Typist, tag: &'static str| {
+            let mut visual = VisualTestContext::from_window(handle, typist.cx);
+            visual.run_until_parked();
+            visual.debug_bounds(tag)
+        };
+        assert!(shows(&mut typist, PREVIEW_SWITCH_TAG).is_none());
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, cx| {
+                composer.set_message_look(|row, place, _, _| {
+                    assert_eq!(place, Place::Chat);
+                    assert!(!row.blocks.is_empty());
+                    gpui_kit::IntoElement::into_any_element(gpui_kit::div())
+                });
+                cx.notify();
+            })
+        });
+        let press_switch = |typist: &mut Typist| {
+            let at = shows(typist, PREVIEW_SWITCH_TAG).expect("the switch");
+            let mut visual = VisualTestContext::from_window(handle, typist.cx);
+            visual.simulate_click(at.center(), Modifiers::default());
+        };
+        press_switch(&mut typist);
+        assert!(shows(&mut typist, COMPOSER_PREVIEW_TAG).is_none());
+        typist.act(|window, cx| composer.update(cx, |composer, cx| composer.focus(window, cx)));
+        typist.type_text("**hi**");
+        press_switch(&mut typist);
+        assert!(shows(&mut typist, COMPOSER_PREVIEW_TAG).is_some());
+        press_switch(&mut typist);
+        assert!(shows(&mut typist, COMPOSER_PREVIEW_TAG).is_none());
+        typist.type_text("!");
+        assert_eq!(typist.outgoing().html(), "<p><b>hi</b>!</p>");
+        press_switch(&mut typist);
+        typist.press("escape");
+        assert!(shows(&mut typist, COMPOSER_PREVIEW_TAG).is_none());
+        typist.type_text("?");
+        assert_eq!(typist.outgoing().html(), "<p><b>hi</b>!?</p>");
+        press_switch(&mut typist);
+        typist.act(|window, cx| {
+            composer.update(cx, |composer, cx| composer.add_text("more", window, cx))
+        });
+        assert!(shows(&mut typist, COMPOSER_PREVIEW_TAG).is_none());
     }
 
     /// Opens a sent message for editing in Markdown mode, types `extra` at its end and saves.
