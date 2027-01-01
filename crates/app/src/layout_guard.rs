@@ -7150,7 +7150,7 @@ pub(crate) mod frames {
         });
         assert_eq!(
             saved.as_deref(),
-            Some("activity,calendar,chat,teams,calls,agents")
+            Some("activity,calendar,chat,teams,meet,calls,agents")
         );
     }
 

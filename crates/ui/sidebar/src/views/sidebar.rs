@@ -150,6 +150,7 @@ pub enum SidebarTab {
     Activity,
     Chats,
     Channels,
+    Meet,
     Calendar,
     Calls,
     Agents,
@@ -161,6 +162,7 @@ impl SidebarTab {
             SidebarTab::Activity => tr("rail.activity"),
             SidebarTab::Chats => tr("rail.chat"),
             SidebarTab::Channels => tr("rail.teams"),
+            SidebarTab::Meet => tr("meet.title"),
             SidebarTab::Calendar => tr("rail.calendar"),
             SidebarTab::Calls => tr("rail.calls"),
             SidebarTab::Agents => tr("rail.agents"),
@@ -173,6 +175,7 @@ impl SidebarTab {
             SidebarTab::Activity => "activity",
             SidebarTab::Chats => "chats",
             SidebarTab::Channels => "channels",
+            SidebarTab::Meet => "meet",
             SidebarTab::Calendar => "calendar",
             SidebarTab::Calls => "calls",
             SidebarTab::Agents => "agents",
@@ -184,6 +187,7 @@ impl SidebarTab {
             SidebarTab::Activity,
             SidebarTab::Chats,
             SidebarTab::Channels,
+            SidebarTab::Meet,
             SidebarTab::Calendar,
             SidebarTab::Calls,
             SidebarTab::Agents,
@@ -919,6 +923,7 @@ impl SidebarView {
         let state = self.state.read(cx);
         match tab {
             SidebarTab::Agents => crate::agents::agents_enabled(cx),
+            SidebarTab::Meet => state.mode.capabilities().meet_page(),
             SidebarTab::Calendar => state.calendar_available(),
             SidebarTab::Channels => state.mode.capabilities().teams_and_channels,
             SidebarTab::Calls => state.mode.capabilities().calls(),
@@ -1029,6 +1034,7 @@ impl SidebarView {
             SidebarTab::Chats => self.state.read(cx).adjacent_chat_selection(step),
             SidebarTab::Channels => self.adjacent_channel_id(step, cx).map(Selection::Channel),
             SidebarTab::Activity
+            | SidebarTab::Meet
             | SidebarTab::Calendar
             | SidebarTab::Calls
             | SidebarTab::Agents => None,
@@ -3514,7 +3520,7 @@ impl Render for SidebarView {
                 Some(panel) => panel.clone().into_any_element(),
                 None => div().into_any_element(),
             },
-            SidebarTab::Calls | SidebarTab::Calendar => div().into_any_element(),
+            SidebarTab::Calls | SidebarTab::Calendar | SidebarTab::Meet => div().into_any_element(),
         };
         let (sync_note, sync_line) = self.sync_parts(cx).unzip();
         let header = match self.tab {
@@ -3548,7 +3554,9 @@ impl Render for SidebarView {
                     .child(self.channel_filter_bar(cx)),
             ),
             SidebarTab::Agents => Some(page_header(&self.tab.title())),
-            SidebarTab::Activity | SidebarTab::Calls | SidebarTab::Calendar => None,
+            SidebarTab::Activity | SidebarTab::Calls | SidebarTab::Calendar | SidebarTab::Meet => {
+                None
+            }
         };
         v_flex()
             .debug_selector(|| "shell/islands/sidebar".into())

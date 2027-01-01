@@ -4639,3 +4639,6 @@ chat_apps:
   title: "Gestisci app"
   uninstall: "Disinstalla"
   view_details: "Visualizza dettagli"
+meet:
+  join_with_id: "Partecipa con un ID riunione"
+  title: "Riunioni"

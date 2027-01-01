@@ -4640,3 +4640,6 @@ chat_apps:
   title: "Apps verwalten"
   uninstall: "Deinstallieren"
   view_details: "Details anzeigen"
+meet:
+  join_with_id: "Mit einer Besprechungs-ID beitreten"
+  title: "Besprechungen"

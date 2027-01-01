@@ -64,6 +64,11 @@ impl Capabilities {
     pub fn calls(self) -> bool {
         self.context == TeamsContext::Work || self.personal_calling
     }
+
+    /// A work account joins from its calendar.
+    pub fn meet_page(self) -> bool {
+        self.context == TeamsContext::Personal
+    }
 }
 
 #[cfg(test)]
@@ -79,6 +84,7 @@ mod tests {
         assert!(caps.personal_chat);
         assert!(!caps.calendar());
         assert!(!caps.calls());
+        assert!(caps.meet_page());
     }
 
     #[test]
@@ -88,5 +94,6 @@ mod tests {
         assert!(caps.mcp_agents);
         assert!(caps.calendar());
         assert!(caps.calls());
+        assert!(!caps.meet_page());
     }
 }

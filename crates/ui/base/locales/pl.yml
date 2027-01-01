@@ -4639,3 +4639,6 @@ chat_apps:
   title: "Zarządzanie aplikacjami"
   uninstall: "Odinstaluj"
   view_details: "Wyświetl szczegóły"
+meet:
+  join_with_id: "Dołącz za pomocą identyfikatora spotkania"
+  title: "Spotkanie"

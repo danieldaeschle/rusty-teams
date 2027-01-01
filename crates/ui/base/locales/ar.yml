@@ -4639,3 +4639,6 @@ chat_apps:
   title: "إدارة التطبيقات"
   uninstall: "إلغاء التثبيت"
   view_details: "عرض التفاصيل"
+meet:
+  join_with_id: "الانضمام باستخدام معرف الاجتماع"
+  title: "Meet"

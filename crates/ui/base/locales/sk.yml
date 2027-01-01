@@ -4639,3 +4639,6 @@ chat_apps:
   title: "Správa aplikácií"
   uninstall: "Odinštalovať"
   view_details: "Zobraziť podrobnosti"
+meet:
+  join_with_id: "Pripojiť sa pomocou ID schôdze"
+  title: "Schôdza"

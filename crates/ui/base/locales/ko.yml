@@ -4639,3 +4639,6 @@ chat_apps:
   title: "앱 관리"
   uninstall: "제거"
   view_details: "세부 정보 보기"
+meet:
+  join_with_id: "모임 ID로 참가"
+  title: "모임"

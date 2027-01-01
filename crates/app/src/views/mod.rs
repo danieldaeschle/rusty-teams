@@ -68,6 +68,8 @@ mod manage_team_tags;
 #[cfg(test)]
 mod manage_team_tags_tests;
 #[cfg(test)]
+mod meet_page_tests;
+#[cfg(test)]
 mod meeting_card_speech_tests;
 #[cfg(test)]
 mod meeting_recap_file_tests;
@@ -130,7 +132,7 @@ mod workflows_dialog_tests;
 
 #[cfg(test)]
 pub(crate) use app_calendar::views::calendar_picker;
-pub(crate) use app_calendar::views::{calendar_event_dialog, calendar_view};
+pub(crate) use app_calendar::views::{calendar_event_dialog, calendar_view, meet_page};
 #[cfg(test)]
 pub(crate) use app_call::views::{
     call_banner, call_health, call_mic_meter, call_share_prompt, call_speaker, call_transcript,

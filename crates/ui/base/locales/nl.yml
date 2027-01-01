@@ -1727,3 +1727,6 @@ chat_apps:
   title: "Apps beheren"
   uninstall: "Verwijderen"
   view_details: "Details weergeven"
+meet:
+  join_with_id: "Deelnemen met een vergadering-id"
+  title: "Vergaderen"

@@ -4112,3 +4112,6 @@ chat_apps:
   title: "アプリの管理"
   uninstall: "アンインストール"
   view_details: "詳細を表示"
+meet:
+  join_with_id: "会議 ID で参加する"
+  title: "ミーティング"

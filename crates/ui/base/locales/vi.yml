@@ -4639,3 +4639,6 @@ chat_apps:
   title: "Quản lý ứng dụng"
   uninstall: "Gỡ cài đặt"
   view_details: "Xem chi tiết"
+meet:
+  join_with_id: "Tham gia bằng ID cuộc họp"
+  title: "Họp"

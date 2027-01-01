@@ -4639,3 +4639,6 @@ chat_apps:
   title: "管理应用"
   uninstall: "卸载"
   view_details: "查看详细信息"
+meet:
+  join_with_id: "使用会议 ID 加入"
+  title: "开会"

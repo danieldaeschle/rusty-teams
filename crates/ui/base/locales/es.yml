@@ -1742,3 +1742,6 @@ chat_apps:
   title: "Administrar aplicaciones"
   uninstall: "Desinstalar"
   view_details: "Ver detalles"
+meet:
+  join_with_id: "Unirse con un id. de reunión"
+  title: "Reunirse"

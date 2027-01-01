@@ -4639,3 +4639,6 @@ chat_apps:
   title: "Manage apps"
   uninstall: "Uninstall"
   view_details: "View details"
+meet:
+  join_with_id: "Join with a meeting ID"
+  title: "Meet"

@@ -4639,3 +4639,6 @@ chat_apps:
   title: "管理應用程式"
   uninstall: "解除安裝"
   view_details: "檢視詳細資料"
+meet:
+  join_with_id: "使用會議識別碼加入"
+  title: "開會"

@@ -4639,3 +4639,6 @@ chat_apps:
   title: "Uygulamaları yönetme"
   uninstall: "Kaldır"
   view_details: "Ayrıntıları görüntüle"
+meet:
+  join_with_id: "Bir toplantı kimliği ile katılın"
+  title: "Toplantı yap"
