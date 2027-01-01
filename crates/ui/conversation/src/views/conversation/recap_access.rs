@@ -116,9 +116,10 @@ impl ConversationView {
         .detach();
     }
 
-    /// The page can show another meeting by now.
+    /// The page can show another meeting by now, or have loaded the recording after all.
     fn finish_access_request(&mut self, message_id: &str, cx: &mut Context<Self>) {
-        if self.shows_meeting(message_id) {
+        let waits_for_access = self.recap.details.ready().is_none();
+        if waits_for_access && self.shows_meeting(message_id) {
             self.recap.access = RecordingAccess::Requested;
             cx.notify();
         }

@@ -100,7 +100,7 @@ pub(super) struct RecapState {
     /// (the last [`MAX_LISTED_CHATS`] chats listed).
     listed: Listed<(RecordingsKey, Vec<Occurrence>)>,
     selected: usize,
-    details: Load<RecordingDetails>,
+    pub(super) details: Load<RecordingDetails>,
     transcript: Load<Vec<TranscriptTurn>>,
     attendance: Load<Attendance>,
     query: String,
@@ -310,6 +310,8 @@ impl ConversationView {
         self.recap = RecapState {
             generation: self.recap.generation + 1,
             listed: std::mem::take(&mut self.recap.listed),
+            // A download goes on while another chat is shown.
+            downloads: std::mem::take(&mut self.recap.downloads),
             ..RecapState::default()
         };
         if !self.is_meeting_chat(cx) {

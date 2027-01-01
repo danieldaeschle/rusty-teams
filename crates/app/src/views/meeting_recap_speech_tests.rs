@@ -18,7 +18,7 @@ pub(super) const POP_OUT: &str = "Open recap in new window";
 const FIRST_LENGTH: &str = "Duration: 15:20";
 const SECOND_LENGTH: &str = "Duration: 16:25";
 
-fn meeting(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+pub(super) fn meeting(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
     let meeting = Selection::Chat("demo-chat-meeting-standup".into());
     opened(cx, meeting, 1280.)
 }
@@ -30,10 +30,14 @@ fn top(visual: &mut VisualTestContext) -> Pixels {
 
 pub(super) fn recap(cx: &mut TestAppContext) -> VisualTestContext {
     let (mut visual, _) = meeting(cx);
-    tab_to_name(&mut visual, "Recap");
-    press_key(&mut visual, "enter");
-    collect(&mut visual, None);
+    open_recap(&mut visual);
     visual
+}
+
+pub(super) fn open_recap(visual: &mut VisualTestContext) {
+    tab_to_name(visual, "Recap");
+    press_key(visual, "enter");
+    collect(visual, None);
 }
 
 /// The meetings are named by their time. No other switch has a time in its name.

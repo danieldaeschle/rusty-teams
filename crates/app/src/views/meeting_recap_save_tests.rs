@@ -5,8 +5,11 @@ use gpui_kit::{AccessibleAction, TestAppContext, VisualTestContext};
 
 use super::agent_cards_speech_tests::live_texts;
 use super::calls_page_key_tests::{press_key, tab_to_name};
-use super::chat_list_speech_tests::{nodes, press, spoken_texts};
-use super::meeting_recap_speech_tests::{POP_OUT, chosen_meeting, own_window, recap};
+use super::chat_list_speech_tests::{change, nodes, press, spoken_texts};
+use super::meeting_recap_speech_tests::{
+    POP_OUT, chosen_meeting, meeting, open_recap, own_window, recap,
+};
+use crate::app_state::Selection;
 use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::collect;
 
@@ -84,6 +87,21 @@ fn only_the_meeting_of_a_file_shows_that_it_is_saved(cx: &mut TestAppContext) {
         go_to_meeting(&mut visual, "left");
         assert!(shows(&mut visual, &format!("{button} - Saved")), "{button}");
     }
+}
+
+#[gpui_kit::test]
+fn a_meeting_still_shows_its_saved_file_after_another_chat(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = meeting(cx);
+    open_recap(&mut visual);
+    save(&mut visual, "Download .vtt", |_| {});
+    for chat in ["demo-chat-mara", "demo-chat-meeting-standup"] {
+        change(&mut visual, &app, |state, cx| {
+            state.select(Selection::Chat(chat.into()), cx)
+        });
+    }
+    open_recap(&mut visual);
+    assert!(shows(&mut visual, "Download .vtt - Saved"));
 }
 
 /// The second meeting in a window of its own, where the keys go to another one and `ask` is pressed.
