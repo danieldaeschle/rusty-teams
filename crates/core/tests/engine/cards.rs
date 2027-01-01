@@ -144,7 +144,7 @@ async fn a_matching_sender_app_can_refresh_automatically() {
     let engine = card_engine(&fake, BOT_GUID).await;
     let action = teams_core::ExecuteAction {
         id: None,
-        verb: "refresh".into(),
+        verb: Some("refresh".into()),
         data: json!({}),
     };
     engine
@@ -185,7 +185,7 @@ async fn message_extension_card_routes_by_its_persisted_app_id() {
         .unwrap();
     let action = teams_core::ExecuteAction {
         id: None,
-        verb: "refresh".into(),
+        verb: Some("refresh".into()),
         data: json!({}),
     };
     assert!(

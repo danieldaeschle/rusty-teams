@@ -167,7 +167,7 @@ fn message_back_and_im_back_send_the_teams_value() {
 fn execute_action_carries_verb_id_and_data() {
     let actions = card_actions(json!([
         {"type": "Action.Execute", "id": "a1", "title": "Approve", "verb": "approve", "data": {"n": 3}},
-        {"type": "Action.Execute", "title": "No verb"}
+        {"type": "Action.Execute", "title": "No verb", "data": "edit"}
     ]));
     let payload = actions[0].invoke_payload().unwrap();
     assert_eq!(payload.name.as_deref(), Some("adaptiveCard/action"));
@@ -178,7 +178,11 @@ fn execute_action_carries_verb_id_and_data() {
             "trigger": "manual"
         })
     );
-    assert_eq!(actions[1].kind, CardActionKind::Unsupported);
+    assert!(actions[1].is_clickable());
+    assert_eq!(
+        actions[1].invoke_payload().unwrap().value,
+        json!({"action": {"type": "Action.Execute", "data": "edit"}, "trigger": "manual"})
+    );
 }
 
 #[test]
@@ -368,7 +372,7 @@ fn refresh_card(user_ids: Option<serde_json::Value>) -> AdaptiveCard {
 fn refresh_parses_the_execute_action_and_user_ids() {
     let card = refresh_card(Some(json!(["8:orgid:ABC"])));
     let refresh = card.refresh.unwrap();
-    assert_eq!(refresh.action.verb, "refreshView");
+    assert_eq!(refresh.action.verb.as_deref(), Some("refreshView"));
     assert_eq!(refresh.user_ids, Some(vec!["8:orgid:ABC".to_owned()]));
     assert!(parse(json!({"body": [{"type": "TextBlock", "text": "x"}], "refresh": {"action": {"type": "Action.OpenUrl", "url": "https://a.example"}}})).refresh.is_none());
 }
