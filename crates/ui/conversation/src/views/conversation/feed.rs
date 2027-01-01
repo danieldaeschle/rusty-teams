@@ -583,7 +583,7 @@ impl ConversationView {
         if self.escape_access_panel(window, cx) {
             return true;
         }
-        if self.close_new_folder(cx) {
+        if self.escape_new_folder(window, cx) {
             return true;
         }
         if self.reply_editor.is_some() {

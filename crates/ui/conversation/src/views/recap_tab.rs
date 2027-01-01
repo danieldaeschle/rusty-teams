@@ -19,7 +19,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::meeting_picker::MeetingStops;
-use super::shared_tab::{SharedRun, download_label, item_row};
+use super::shared_tab::{RowFocus, SharedRun, download_label, item_row};
 use super::widgets::icon;
 use crate::attendance_report::{meeting_offset, role_label};
 use crate::channel_files::SharedItem;
@@ -693,7 +693,15 @@ fn files_section(view: &RecapView) -> Option<Div> {
             .child(title("recap-files", tr("recap.files")).px(px(SIDE_PADDING)))
             .children(view.files.iter().enumerate().map(|(index, item)| {
                 let label = view.file_labels.get(index).cloned().flatten();
-                item_row(index, item, label, None, false, &view.file_run)
+                item_row(
+                    index,
+                    item,
+                    label,
+                    None,
+                    false,
+                    RowFocus::default(),
+                    &view.file_run,
+                )
             }))
     })
 }

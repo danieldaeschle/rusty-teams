@@ -531,6 +531,7 @@ pub struct ConversationView {
     channel_tabs: Vec<ChannelTabRecord>,
     tab_links: HashMap<String, String>,
     focus_handle: FocusHandle,
+    shared_cursor: shared::SharedCursor,
     shared: SharedState,
     demo_library: DemoLibrary,
     new_folder_input: Option<Entity<InputState>>,
@@ -1561,6 +1562,7 @@ impl ConversationView {
             channel_tabs: Vec::new(),
             tab_links: HashMap::new(),
             focus_handle: cx.focus_handle(),
+            shared_cursor: shared::SharedCursor::new(cx),
             shared: SharedState::default(),
             demo_library: DemoLibrary::default(),
             new_folder_input: None,
@@ -2890,17 +2892,17 @@ impl Render for ConversationView {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|this, _: &ScrollMessagesPageUp, _, cx| {
-                this.scroll_messages(MessageScroll::PageUp, cx)
+            .on_action(cx.listener(|this, _: &ScrollMessagesPageUp, window, cx| {
+                this.on_scroll_key(MessageScroll::PageUp, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &ScrollMessagesPageDown, _, cx| {
-                this.scroll_messages(MessageScroll::PageDown, cx)
+            .on_action(cx.listener(|this, _: &ScrollMessagesPageDown, window, cx| {
+                this.on_scroll_key(MessageScroll::PageDown, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &ScrollMessagesToTop, _, cx| {
-                this.scroll_messages(MessageScroll::Top, cx)
+            .on_action(cx.listener(|this, _: &ScrollMessagesToTop, window, cx| {
+                this.on_scroll_key(MessageScroll::Top, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &ScrollMessagesToBottom, _, cx| {
-                this.scroll_messages(MessageScroll::Bottom, cx)
+            .on_action(cx.listener(|this, _: &ScrollMessagesToBottom, window, cx| {
+                this.on_scroll_key(MessageScroll::Bottom, window, cx)
             }));
         if self.recap_only {
             self.start_reading_aloud(window, cx);
@@ -3234,7 +3236,7 @@ impl Render for ConversationView {
             let group_name = draft.group_name(cx);
             Some(draft.render_empty(&self.app.read(cx).directory, &group_name))
         } else if self.shared_active() {
-            Some(self.render_shared(cx))
+            Some(self.render_shared(window, cx))
         } else if self.recap_active() {
             Some(self.render_recap(window, cx))
         } else if storyline_active {

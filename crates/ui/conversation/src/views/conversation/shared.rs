@@ -32,6 +32,8 @@ use teams_core::{
     PermissionMutationRefusal, PermissionMutationResult, ShareLinkScope, ShareLinkType,
 };
 
+use app_ui_kit::list_cursor::{ListCursor, ListKey};
+
 use super::transfer_picker::{TransferKind, open_transfer_picker};
 use super::{ConversationView, MessageScroll};
 use crate::active_locale::localized_input;
@@ -61,9 +63,10 @@ use crate::views::chat_tab_dialog::{
     confirm_remove_tab, open_add_tab_dialog, open_rename_tab_dialog,
 };
 use crate::views::shared_tab::{
-    AccessActions, AccessOverviewView, AccessTab, LibraryView, Listing, MessageItemAction,
-    MessageList, MessagesView, SharedCommand, SharedRun, SharedScope, access_unique_change_role,
-    render_access_overview, render_library, render_messages,
+    AccessActions, AccessOverviewView, AccessTab, KeyedRows, LibraryView, Listing,
+    MESSAGE_ROW_HEIGHT, MessageItemAction, MessageList, MessagesView, ROW_HEIGHT, RowKeys,
+    RowPlace, SHARED_CURSOR_TAG, SharedCommand, SharedRun, SharedScope, access_unique_change_role,
+    library_rows, render_access_overview, render_library, render_messages,
 };
 use crate::views::widgets::menu_icon;
 
@@ -446,7 +449,33 @@ pub(super) struct SharedState {
     initial_generation: u64,
     message_cache: MessageCache,
     message_list: MessageList,
+    library_scroll: ScrollHandle,
     listed_at: Option<Instant>,
+}
+
+/// What the list of files shows. Its cursor starts again when this changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ListedFiles {
+    conversation_id: Option<String>,
+    scope: SharedScope,
+    folder: Option<DriveFolder>,
+    filter: MessageFilter,
+    query: String,
+}
+
+/// The keyboard in the files of the "Shared" tab.
+pub(super) struct SharedCursor {
+    list: ListCursor,
+    listed: Option<ListedFiles>,
+}
+
+impl SharedCursor {
+    pub(super) fn new(cx: &App) -> Self {
+        SharedCursor {
+            list: ListCursor::new(SHARED_CURSOR_TAG, cx),
+            listed: None,
+        }
+    }
 }
 
 impl Default for SharedState {
@@ -479,6 +508,7 @@ impl Default for SharedState {
             initial_generation: 0,
             message_cache: MessageCache::default(),
             message_list: MessageList::default(),
+            library_scroll: ScrollHandle::new(),
             listed_at: None,
         }
     }
@@ -1627,7 +1657,179 @@ impl ConversationView {
             .collect()
     }
 
-    pub(super) fn render_shared(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn listed_files(&self) -> ListedFiles {
+        ListedFiles {
+            conversation_id: self.conversation_id(),
+            scope: self.shared.scope,
+            folder: self.shared.path.as_ref().map(|path| path.current().clone()),
+            filter: self.shared.filter,
+            query: self.shared.query.clone(),
+        }
+    }
+
+    fn shared_rows(&self) -> KeyedRows {
+        match (self.shared.scope, &self.shared.listing) {
+            (SharedScope::Library, Listing::Ready(entries)) => {
+                library_rows(entries, &self.shared.query, self.shared.sort)
+            }
+            (SharedScope::Library, _) => Rc::default(),
+            (SharedScope::Messages, _) => self.shared.message_list.keyed_rows(),
+        }
+    }
+
+    /// Gives the plain list that has to move to the row with the cursor.
+    fn follow_shared_cursor(&mut self, rows: &KeyedRows, window: &Window) -> Option<ScrollHandle> {
+        let listed = Some(self.listed_files());
+        if self.shared_cursor.listed != listed {
+            self.shared_cursor.listed = listed;
+            self.shared_cursor.list.reset();
+            self.shared.library_scroll.set_offset(Point::default());
+        }
+        let is_library = self.shared.scope == SharedScope::Library;
+        if is_library && !matches!(self.shared.listing, Listing::Ready(_)) {
+            self.shared_cursor.list.wait_for_rows();
+            return None;
+        }
+        let place = self.shared_cursor.list.follow_row(rows, window)?;
+        let messages = &self.shared.message_list;
+        let plain_list = match self.shared.scope {
+            SharedScope::Library => &self.shared.library_scroll,
+            SharedScope::Messages if self.new_messages.read_aloud => &messages.spoken_scroll,
+            SharedScope::Messages => {
+                messages.reveal(*place);
+                return None;
+            }
+        };
+        if rows.first().is_some_and(|(_, first)| first == place) {
+            // With the heading above it.
+            plain_list.set_offset(Point::default());
+        }
+        Some(plain_list.clone())
+    }
+
+    fn shared_row_keys(
+        &mut self,
+        rows: &KeyedRows,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> RowKeys {
+        let plain_list = self.follow_shared_cursor(rows, window);
+        let view = cx.weak_entity();
+        let on_key = cx.listener(Self::on_shared_key);
+        let on_mouse_down = cx.listener(Self::on_mouse_down_in_files);
+        let marks = self.shared_cursor.list.marks(rows, window);
+        RowKeys {
+            marks: match plain_list {
+                Some(scroll) => marks.reveal_in(&scroll),
+                None => marks,
+            },
+            go_to: Rc::new(move |row, cx| {
+                view.update(cx, |this, _| this.shared_cursor.list.go_to(row))
+                    .ok();
+            }),
+            on_key: Rc::new(on_key),
+            on_mouse_down: Rc::new(on_mouse_down),
+        }
+    }
+
+    /// The keyboard leaves a field above the files, or a control in another row.
+    fn on_mouse_down_in_files(
+        &mut self,
+        _: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.shared_cursor.list.has_focus(window) {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
+    /// For a field or panel that goes: after a key the files go on at the cursor.
+    fn return_to_files(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let list = &self.shared_cursor.list;
+        if list.has_row() && window.last_input_was_keyboard() {
+            list.focus(window, cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
+    fn on_shared_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.shared_rows();
+        let Some(key) = self.shared_cursor.list.key(event, &rows, window) else {
+            return;
+        };
+        cx.stop_propagation();
+        cx.notify();
+        if let ListKey::Press(pressed) = key
+            && let Some((_, place)) = rows.iter().find(|(row, _)| *row == pressed)
+        {
+            self.run_shared(self.open_command(*place), window, cx);
+        }
+    }
+
+    fn open_command(&self, place: RowPlace) -> SharedCommand {
+        match self.shared.scope {
+            SharedScope::Library => SharedCommand::Open(place.source, self.shared.generation),
+            SharedScope::Messages => SharedCommand::MessageItem(
+                place.source,
+                self.shared.message_generation,
+                MessageItemAction::Open,
+            ),
+        }
+    }
+
+    /// Home, End and the page keys move the cursor of the files, or scroll the messages.
+    pub(super) fn on_scroll_key(
+        &mut self,
+        scroll: MessageScroll,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shared_active() && self.shared_cursor.list.has_focus(window) {
+            self.move_shared_cursor(scroll, cx);
+        } else {
+            self.scroll_messages(scroll, cx);
+        }
+    }
+
+    fn move_shared_cursor(&mut self, scroll: MessageScroll, cx: &mut Context<Self>) {
+        let by = match scroll {
+            MessageScroll::PageUp => -self.shared_files_in_view(),
+            MessageScroll::PageDown => self.shared_files_in_view(),
+            MessageScroll::Top => isize::MIN,
+            MessageScroll::Bottom => isize::MAX,
+        };
+        let rows = self.shared_rows();
+        self.shared_cursor.list.move_by(&rows, by);
+        cx.notify();
+    }
+
+    fn shared_files_in_view(&self) -> isize {
+        let messages = &self.shared.message_list;
+        let (list, row_height) = match self.shared.scope {
+            SharedScope::Library => (self.shared.library_scroll.bounds(), ROW_HEIGHT),
+            SharedScope::Messages if self.new_messages.read_aloud => {
+                (messages.spoken_scroll.bounds(), MESSAGE_ROW_HEIGHT)
+            }
+            SharedScope::Messages => (messages.scroll().viewport_bounds(), MESSAGE_ROW_HEIGHT),
+        };
+        ((f32::from(list.size.height) / row_height) as isize).max(1)
+    }
+
+    /// The keys of this frame were made before its files were known.
+    fn draw_again_for_new_files(&self, known: &KeyedRows, window: &Window, cx: &mut Context<Self>) {
+        // Without messages each frame has a new empty list.
+        let is_old = *known != self.shared.message_list.keyed_rows();
+        if is_old && self.shared_cursor.list.has_focus(window) {
+            let view = cx.entity_id();
+            cx.defer(move |cx| cx.notify(view));
+        }
+    }
+
+    pub(super) fn render_shared(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self.shared_rows();
+        let keys = self.shared_row_keys(&rows, window, cx);
         let view = cx.weak_entity();
         let run: SharedRun = Rc::new(move |command, window, cx| {
             view.update(cx, |this, cx| this.run_shared(command, window, cx))
@@ -1697,6 +1899,9 @@ impl ConversationView {
                     });
                 render_library(
                     LibraryView {
+                        keys,
+                        rows,
+                        scroll: &self.shared.library_scroll,
                         path: self.shared.path.as_ref(),
                         listing: &self.shared.listing,
                         selected: &self.shared.selected,
@@ -1767,8 +1972,9 @@ impl ConversationView {
                 let cache_loading = cache.loading_more() || (cache.rereading && !read_aloud);
                 let conversation = self.conversation_id().unwrap_or_default();
                 let app = self.app.clone();
-                render_messages(
+                let page = render_messages(
                     MessagesView {
+                        keys,
                         items: if current {
                             self.shared.message_source()
                         } else {
@@ -1804,7 +2010,9 @@ impl ConversationView {
                     },
                     &run,
                     cx,
-                )
+                );
+                self.draw_again_for_new_files(&rows, window, cx);
+                page
             }
         }
     }
@@ -1935,7 +2143,12 @@ impl ConversationView {
                 });
                 cx.notify();
             }
-            SharedCommand::Crumb(index) => {
+            SharedCommand::Crumb(index, by_keyboard) => {
+                // The pressed folder becomes the heading, and a field of this page goes.
+                match by_keyboard {
+                    true => self.shared_cursor.list.focus(window, cx),
+                    false => window.focus(&self.focus_handle, cx),
+                }
                 self.shared.close_search();
                 if let Some(path) = self.shared.path.as_mut() {
                     path.go_to(index);
@@ -2063,7 +2276,7 @@ impl ConversationView {
                     return;
                 }
                 self.shared.access_overview = None;
-                window.focus(&self.focus_handle, cx);
+                self.return_to_files(window, cx);
                 cx.notify();
             }
             SharedCommand::AccessTab(tab) => {
@@ -3923,15 +4136,30 @@ impl ConversationView {
         &mut self,
         _: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if matches!(event, InputEvent::PressEnter { .. }) {
             self.create_folder(cx);
+            if !self.shared.new_folder_open {
+                self.return_to_files(window, cx);
+            }
         }
     }
 
-    pub(super) fn close_new_folder(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn escape_new_folder(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_closed = self.close_new_folder(cx);
+        if is_closed {
+            self.return_to_files(window, cx);
+        }
+        is_closed
+    }
+
+    fn close_new_folder(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.shared.new_folder_open {
             return false;
         }

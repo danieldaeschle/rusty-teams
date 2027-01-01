@@ -78,34 +78,58 @@ impl RowRing {
             cx.defer(move |cx| cx.notify(view));
         }
         let ring = self.ring(spot);
-        list.child(if !moves && self.menu_wanted.get() {
-            let wanted = self.menu_wanted.clone();
-            ring.on_prepaint(move |row, window, cx| {
-                window.defer(cx, move |window, cx| {
-                    if wanted.take() {
-                        open_menu_in(row, window, cx);
-                    }
-                });
-            })
-            .into_any_element()
-        } else {
-            ring.into_any_element()
+        list.child(match moves {
+            true => ring.into_any_element(),
+            false => with_wanted_menu(ring, &self.menu_wanted),
         })
     }
 
     fn ring(&self, spot: RowSpot) -> Div {
-        let tag = self.tag;
-        div()
-            .debug_selector(move || tag.into())
-            .absolute()
-            .top(px(spot.top))
-            .left(px(RING_INSET))
-            .right(px(RING_INSET))
-            .h(px(spot.height))
-            .rounded(px(RING_RADIUS))
-            .border(px(RING_WIDTH))
-            .border_color(theme::accent())
+        row_ring(self.tag).top(px(spot.top)).h(px(spot.height))
     }
+}
+
+fn row_ring(tag: &'static str) -> Div {
+    div()
+        .debug_selector(move || tag.into())
+        .absolute()
+        .left(px(RING_INSET))
+        .right(px(RING_INSET))
+        .rounded(px(RING_RADIUS))
+        .border(px(RING_WIDTH))
+        .border_color(theme::accent())
+}
+
+/// The next frame has the row in view, and opens its menu if that is wanted.
+fn revealed(ring: Div, scroll: ScrollHandle) -> AnyElement {
+    ring.on_prepaint(move |row, window, cx| {
+        // The bounds lie inside the border of the ring.
+        let row = row.dilate(px(RING_WIDTH));
+        let top = row.top() - scroll.bounds().top() - scroll.offset().y;
+        let spot = RowSpot {
+            top: top.into(),
+            height: row.size.height.into(),
+        };
+        scroll_to(spot, &scroll);
+        window.defer(cx, |window, _| window.refresh());
+    })
+    .into_any_element()
+}
+
+/// Opens the menu of the row below the ring, once it is known where the row is.
+fn with_wanted_menu(ring: Div, wanted: &Rc<Cell<bool>>) -> AnyElement {
+    if !wanted.get() {
+        return ring.into_any_element();
+    }
+    let wanted = wanted.clone();
+    ring.on_prepaint(move |row, window, cx| {
+        window.defer(cx, move |window, cx| {
+            if wanted.take() {
+                open_menu_in(row, window, cx);
+            }
+        });
+    })
+    .into_any_element()
 }
 
 /// Whether the list has to move to show the whole row.
@@ -193,6 +217,11 @@ impl ListCursor {
         self.focus.is_focused(window)
     }
 
+    /// Whether the keyboard or a click chose a row.
+    pub fn has_row(&self) -> bool {
+        self.row.is_some()
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.ring.reveal(true);
         window.focus(&self.focus, cx);
@@ -203,10 +232,26 @@ impl ListCursor {
         self.row = Some(row);
     }
 
+    /// Up for a negative number, and never past an end of the list.
+    pub fn move_by<T>(&mut self, rows: &[(SharedString, T)], by: isize) {
+        if rows.is_empty() {
+            return;
+        }
+        self.settle(rows);
+        let to = self.place.saturating_add_signed(by).min(rows.len() - 1);
+        self.row = Some(rows[to].0.clone());
+        self.ring.reveal(true);
+    }
+
     /// For a list that shows other rows now: it starts at the first one again.
     pub fn reset(&mut self) {
         self.row = None;
         self.place = 0;
+        self.had_focus = false;
+    }
+
+    /// While the rows load again: the cursor stays at its row, which is shown when it is back.
+    pub fn wait_for_rows(&mut self) {
         self.had_focus = false;
     }
 
@@ -217,6 +262,37 @@ impl ListCursor {
         scroll: &ScrollHandle,
         window: &Window,
     ) {
+        let has_focus = self.follow_focus(rows, window);
+        if has_focus && let Some(spot) = spot_with_edges(rows, self.place, scroll) {
+            self.ring.scroll(spot, scroll);
+        }
+    }
+
+    /// Like `follow`, for a list that scrolls to a row by itself. Gives the row it has to show.
+    pub fn follow_row<'a, T>(
+        &mut self,
+        rows: &'a [(SharedString, T)],
+        window: &Window,
+    ) -> Option<&'a T> {
+        let has_focus = self.follow_focus(rows, window);
+        let row = rows.get(self.place).filter(|_| has_focus)?;
+        self.ring.unseen.take().then_some(&row.1)
+    }
+
+    /// What the rows of this frame have to know, for a list that draws them later.
+    pub fn marks<T>(&self, rows: &[(SharedString, T)], window: &Window) -> ListMarks {
+        let first = || rows.first().map(|(row, _)| row.clone());
+        ListMarks {
+            row: self.row.clone().or_else(first),
+            focus: self.focus.clone(),
+            has_focus: self.has_focus(window),
+            tag: self.ring.tag,
+            menu_wanted: self.ring.menu_wanted.clone(),
+            reveal_in: None,
+        }
+    }
+
+    fn follow_focus<T>(&mut self, rows: &[(SharedString, T)], window: &Window) -> bool {
         let has_focus = self.has_focus(window);
         if has_focus && !self.had_focus {
             self.ring.reveal(true);
@@ -225,13 +301,11 @@ impl ListCursor {
         if has_focus || self.row.is_some() {
             self.settle(rows);
         }
-        if has_focus && let Some(spot) = spot_with_edges(rows, self.place, scroll) {
-            self.ring.scroll(spot, scroll);
-        }
+        has_focus
     }
 
     /// When the row goes, the one in its place takes over.
-    fn settle(&mut self, rows: &[(SharedString, RowSpot)]) {
+    fn settle<T>(&mut self, rows: &[(SharedString, T)]) {
         let at = rows
             .iter()
             .position(|(id, _)| Some(id) == self.row.as_ref());
@@ -275,10 +349,10 @@ impl ListCursor {
         self.row_with_the_keys(window).is_some_and(|on| on == row)
     }
 
-    pub fn key(
+    pub fn key<T>(
         &mut self,
         event: &KeyDownEvent,
-        rows: &[(SharedString, RowSpot)],
+        rows: &[(SharedString, T)],
         window: &Window,
     ) -> Option<ListKey> {
         if !self.has_focus(window) || rows.is_empty() {
@@ -293,12 +367,11 @@ impl ListCursor {
         if event.keystroke.modifiers.modified() {
             return None;
         }
-        let last = rows.len() - 1;
-        let to = match event.keystroke.key.as_str() {
-            "up" => self.place.saturating_sub(1),
-            "down" => (self.place + 1).min(last),
-            "home" => 0,
-            "end" => last,
+        let by = match event.keystroke.key.as_str() {
+            "up" => -1,
+            "down" => 1,
+            "home" => isize::MIN,
+            "end" => isize::MAX,
             // A held key presses once.
             "enter" | "space" if event.is_held => return Some(ListKey::Taken),
             "enter" | "space" => {
@@ -307,8 +380,7 @@ impl ListCursor {
             }
             _ => return None,
         };
-        self.row = Some(rows[to].0.clone());
-        self.ring.reveal(true);
+        self.move_by(rows, by);
         Some(ListKey::Taken)
     }
 
@@ -328,12 +400,72 @@ impl ListCursor {
         let marked = self
             .ring
             .mark(list, on.map(|(_, spot)| *spot), scroll, view, cx);
-        marked
-            .id(id)
-            .role(Role::List)
-            .aria_label(name)
-            .track_focus(&self.focus.clone().tab_stop(!rows.is_empty()))
-            .on_any_mouse_down(|_, window, _| window.prevent_default())
+        hold(marked, (id, name), &self.focus, !rows.is_empty())
+    }
+}
+
+/// Keeps a click from taking the keyboard to the list.
+fn hold(
+    list: Div,
+    (id, name): (&'static str, String),
+    focus: &FocusHandle,
+    has_rows: bool,
+) -> Stateful<Div> {
+    list.id(id)
+        .role(Role::List)
+        .aria_label(name)
+        .track_focus(&focus.clone().tab_stop(has_rows))
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
+}
+
+/// The cursor in one frame of a list that scrolls its rows by itself: each row has its own ring.
+#[derive(Clone)]
+pub struct ListMarks {
+    row: Option<SharedString>,
+    focus: FocusHandle,
+    has_focus: bool,
+    tag: &'static str,
+    menu_wanted: Rc<Cell<bool>>,
+    reveal_in: Option<ScrollHandle>,
+}
+
+impl ListMarks {
+    /// For a plain list that draws all its rows: it moves once it is known where the row is.
+    pub fn reveal_in(mut self, scroll: &ScrollHandle) -> Self {
+        self.reveal_in = Some(scroll.clone());
+        self
+    }
+
+    /// Whether the keys work on this row now.
+    pub fn is_on(&self, row: &str) -> bool {
+        self.has_focus && self.is_chosen(row)
+    }
+
+    /// Only the controls of this row are Tab stops, so that Tab doesn't go through the whole list.
+    pub fn is_chosen(&self, row: &str) -> bool {
+        self.row.as_ref().is_some_and(|chosen| chosen == row)
+    }
+
+    pub fn mark(&self, row: &str, drawn: AnyElement) -> Div {
+        let ring = self.is_on(row).then(|| {
+            let ring = row_ring(self.tag).top_0().bottom_0();
+            match &self.reveal_in {
+                Some(scroll) => revealed(ring, scroll.clone()),
+                None => with_wanted_menu(ring, &self.menu_wanted),
+            }
+        });
+        div()
+            .relative()
+            .w_full()
+            .flex_none()
+            .child(drawn)
+            .children(ring)
+    }
+
+    /// The same as `ListCursor::hold`. It goes around the list, so that the keyboard stays while
+    /// the rows load.
+    pub fn hold(&self, list: Div, name: (&'static str, String), has_rows: bool) -> Stateful<Div> {
+        hold(list, name, &self.focus, has_rows)
     }
 }
 
@@ -411,3 +543,31 @@ pub trait TabStop: StatefulInteractiveElement + Styled + ElementExt {
 }
 
 impl TabStop for Stateful<Div> {}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{SharedString, TestAppContext};
+
+    use super::ListCursor;
+
+    #[gpui_kit::test]
+    fn the_cursor_waits_at_its_row_while_the_rows_load(cx: &mut TestAppContext) {
+        let rows = |names: &[&'static str]| -> Vec<_> {
+            let keyed = names.iter().map(|name| (SharedString::from(*name), *name));
+            keyed.collect()
+        };
+        let files = rows(&["a", "b", "c"]);
+        cx.add_empty_window().update(|window, cx| {
+            let mut cursor = ListCursor::new("cursor", cx);
+            cursor.focus(window, cx);
+            assert_eq!(cursor.follow_row(&files, window), Some(&"a"));
+            cursor.move_by(&files, 1);
+            assert_eq!(cursor.follow_row(&files, window), Some(&"b"));
+            assert_eq!(cursor.follow_row(&files, window), None, "it is shown");
+            cursor.wait_for_rows();
+            assert_eq!(cursor.follow_row(&files, window), Some(&"b"));
+            assert_eq!(cursor.follow_row(&rows(&["a", "c"]), window), None);
+            assert!(cursor.is_on("c", window), "the next one takes over");
+        });
+    }
+}

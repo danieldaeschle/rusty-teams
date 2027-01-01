@@ -1,8 +1,9 @@
+use app_ui_kit::list_cursor::{ListMarks, RING_WIDTH, TabStop as _, with_mouse_press};
 use app_ui_kit::spoken::{
     SpokenControl as _, announcement, counted, joined, read_heading, read_news, read_text,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use chrono::{FixedOffset, Local, NaiveDate, Offset as _};
@@ -39,13 +40,15 @@ use crate::i18n::{tr, tr_with};
 use crate::theme;
 
 const SIDE_PADDING: f32 = 20.;
-const ROW_HEIGHT: f32 = 40.;
+pub const ROW_HEIGHT: f32 = 40.;
+/// Of rows that were not drawn yet. Less than the real height leaves a row that the keys jump to cut.
+pub const MESSAGE_ROW_HEIGHT: f32 = 52.;
 const MODIFIED_WIDTH: f32 = 110.;
 const MODIFIED_BY_WIDTH: f32 = 160.;
 const SIZE_WIDTH: f32 = 90.;
 const SKELETON_ROWS: usize = 6;
 const NEW_FOLDER_WIDTH: f32 = 220.;
-const RING_WIDTH: f32 = 2.;
+pub const SHARED_CURSOR_TAG: &str = "shared-tab/cursor";
 pub const CHAT_UPLOAD_TAG: &str = "shared-tab/upload-to-chat";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +85,8 @@ pub enum SharedCommand {
     UploadToChat,
     Sort(LibrarySortField),
     SortDirection(bool),
-    Crumb(usize),
+    /// The folder, and whether the keyboard opened it.
+    Crumb(usize, bool),
     Open(usize, u64),
     OpenInBrowser(usize, u64),
     Download(usize, u64),
@@ -131,7 +135,76 @@ pub enum Listing {
     Ready(Vec<DriveEntry>),
 }
 
+/// Where a row stands in the drawn list, and what it shows in the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowPlace {
+    pub row: usize,
+    pub source: usize,
+}
+
+pub type KeyedRows = Rc<Vec<(SharedString, RowPlace)>>;
+
+type GoToRow = dyn Fn(SharedString, &mut App);
+type OnListEvent<E> = dyn Fn(&E, &mut Window, &mut App);
+
+/// The keyboard in the files of this tab.
+#[derive(Clone)]
+pub struct RowKeys {
+    pub marks: ListMarks,
+    /// A press with the mouse moves the cursor too.
+    pub go_to: Rc<GoToRow>,
+    pub on_key: Rc<OnListEvent<KeyDownEvent>>,
+    pub on_mouse_down: Rc<OnListEvent<MouseDownEvent>>,
+}
+
+/// What the keyboard does in one row.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RowFocus {
+    pub has_keys: bool,
+    /// Tab stops at the controls in the row.
+    pub is_chosen: bool,
+}
+
+impl RowKeys {
+    fn row(&self, key: &SharedString, draw: impl FnOnce(RowFocus) -> AnyElement) -> AnyElement {
+        let drawn = draw(RowFocus {
+            has_keys: self.marks.is_on(key),
+            is_chosen: self.marks.is_chosen(key),
+        });
+        let (go_to, pressed) = (self.go_to.clone(), key.clone());
+        let pressable = with_mouse_press(drawn, move |_, _, cx| go_to(pressed.clone(), cx));
+        self.marks.mark(key, pressable).into_any_element()
+    }
+
+    fn hold(&self, body: AnyElement, name: String, has_rows: bool) -> Stateful<Div> {
+        let on_key = self.on_key.clone();
+        let on_mouse_down = self.on_mouse_down.clone();
+        let list = v_flex().w_full().flex_1().min_h_0().child(body);
+        self.marks
+            .hold(list, ("shared-files", name), has_rows)
+            .on_key_down(move |event, window, cx| on_key(event, window, cx))
+            .on_any_mouse_down(move |event, window, cx| {
+                // A button in the list leaves the keyboard where it is.
+                if !window.default_prevented() {
+                    on_mouse_down(event, window, cx);
+                }
+            })
+    }
+}
+
+pub fn library_rows(entries: &[DriveEntry], query: &str, sort: LibrarySort) -> KeyedRows {
+    let visible = visible_library_indices(entries, query, sort).into_iter();
+    let rows = visible.enumerate().map(|(row, source)| {
+        let place = RowPlace { row, source };
+        (SharedString::from(entries[source].id.clone()), place)
+    });
+    Rc::new(rows.collect())
+}
+
 pub struct LibraryView<'a> {
+    pub keys: RowKeys,
+    pub rows: KeyedRows,
+    pub scroll: &'a ScrollHandle,
     pub path: Option<&'a LibraryPath>,
     pub listing: &'a Listing,
     pub selected: &'a BTreeSet<usize>,
@@ -172,10 +245,33 @@ enum MessageRow {
 struct MessageRows {
     source: Rc<Vec<SharedItem>>,
     rows: Vec<MessageRow>,
+    keyed: KeyedRows,
     generation: u64,
     day: NaiveDate,
     offset: FixedOffset,
     end: Option<MessageRow>,
+}
+
+/// A message can have several files, so its id alone isn't enough.
+fn keyed_message_rows(rows: &[MessageRow], source: &[SharedItem]) -> KeyedRows {
+    let mut files_of = HashMap::<&str, usize>::new();
+    let items = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(row, kind)| match kind {
+            MessageRow::Item(source) => Some(RowPlace {
+                row,
+                source: *source,
+            }),
+            _ => None,
+        });
+    let keyed = items.map(|place| {
+        let message_id = source[place.source].message_id.as_str();
+        let nth = files_of.entry(message_id).or_default();
+        *nth += 1;
+        (format!("{message_id}/{nth}").into(), place)
+    });
+    Rc::new(keyed.collect())
 }
 
 impl MessageRows {
@@ -274,6 +370,7 @@ impl MessageList {
         }
         rows.extend(end);
         let next = Rc::new(MessageRows {
+            keyed: keyed_message_rows(&rows, &view.items),
             source: view.items.clone(),
             rows,
             generation: view.generation,
@@ -285,7 +382,7 @@ impl MessageList {
             self.update_scroll(old, &next);
         } else {
             self.scroll
-                .reset_with_uniform_height(next.rows.len(), px(ROW_HEIGHT));
+                .reset_with_uniform_height(next.rows.len(), px(MESSAGE_ROW_HEIGHT));
         }
         *previous = Some(next.clone());
         next
@@ -322,7 +419,9 @@ impl MessageList {
         );
         // New rows have no height yet. Keep the scrollbar usable across
         // unmeasured items without measuring them eagerly.
-        self.scroll.clone().with_uniform_item_height(px(ROW_HEIGHT));
+        self.scroll
+            .clone()
+            .with_uniform_item_height(px(MESSAGE_ROW_HEIGHT));
         if top.item_ix == 0 && top.offset_in_item == px(0.) {
             self.scroll.scroll_to(ListOffset::default());
         } else if (prefix..old.rows.len() - suffix).contains(&top.item_ix) {
@@ -337,12 +436,37 @@ impl MessageList {
         }
     }
 
+    pub fn keyed_rows(&self) -> KeyedRows {
+        let snapshot = self.snapshot.borrow();
+        snapshot
+            .as_ref()
+            .map_or_else(Rc::default, |rows| rows.keyed.clone())
+    }
+
+    /// With the first file comes its heading, and with the last one the button after it.
+    pub fn reveal(&self, place: RowPlace) {
+        let snapshot = self.snapshot.borrow();
+        let Some(rows) = snapshot.as_ref() else {
+            return;
+        };
+        let is_end =
+            |end: Option<&(SharedString, RowPlace)>| end.is_some_and(|(_, known)| *known == place);
+        if is_end(rows.keyed.first()) {
+            self.scroll.scroll_to(ListOffset::default());
+        } else if is_end(rows.keyed.last()) {
+            self.scroll.scroll_to_end();
+        } else {
+            self.scroll.scroll_to_reveal_item(place.row);
+        }
+    }
+
     pub(crate) fn scroll(&self) -> ListState {
         self.scroll.clone()
     }
 }
 
 pub struct MessagesView<'a> {
+    pub keys: RowKeys,
     pub items: Rc<Vec<SharedItem>>,
     pub generation: u64,
     pub read_aloud: bool,
@@ -382,8 +506,9 @@ fn segment(
     let run = run.clone();
     div()
         .id(id)
-        .px(px(12.))
-        .py(px(4.))
+        .px(px(12. - RING_WIDTH))
+        .py(px(4. - RING_WIDTH))
+        .tab_stop_that_takes_clicks()
         .rounded(px(6.))
         .cursor_pointer()
         .text_size(theme::text_small())
@@ -534,8 +659,10 @@ fn crumb_trail(path: &LibraryPath, run: &SharedRun) -> Div {
                     "library-crumb".into(),
                     index as u64,
                 ))
-                .px(px(4.))
-                .py(px(2.))
+                .map(|folder| match current {
+                    true => folder.px(px(4.)).py(px(2.)),
+                    false => folder.px(px(4. - RING_WIDTH)).tab_stop_with_ring(),
+                })
                 .rounded(px(4.))
                 .truncate()
                 .text_size(theme::text_label())
@@ -555,7 +682,10 @@ fn crumb_trail(path: &LibraryPath, run: &SharedRun) -> Div {
                         .button_named(crumb.name.clone())
                         .cursor_pointer()
                         .hover(|folder| folder.bg(theme::row_hover()))
-                        .on_press(move |_, window, cx| run(SharedCommand::Crumb(index), window, cx))
+                        .on_press(move |press, window, cx| {
+                            let by_keyboard = press.is_keyboard();
+                            run(SharedCommand::Crumb(index, by_keyboard), window, cx)
+                        })
                 })
                 .child(crumb.name.clone()),
         );
@@ -1421,6 +1551,7 @@ fn entry_row(
     folder_archive: bool,
     selectable_folder: bool,
     access_overview: bool,
+    focus: RowFocus,
     run: &SharedRun,
 ) -> impl IntoElement {
     let folder = entry.is_folder();
@@ -1435,6 +1566,7 @@ fn entry_row(
         .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
             press_run(SharedCommand::Open(index, generation), window, cx)
         })
+        .when(focus.has_keys, |name| name.aria_active_descendant())
         .flex_1()
         .min_w_0()
         .gap(px(8.))
@@ -1477,6 +1609,7 @@ fn entry_row(
                         Checkbox::new(("library-check", index))
                             .accessibility_label(entry.name.clone())
                             .checked(selected)
+                            .tab_stop(focus.is_chosen)
                             .on_change(move |checked, window, cx| {
                                 cx.stop_propagation();
                                 select(
@@ -1502,7 +1635,7 @@ fn entry_row(
                         .rounded(px(7.))
                         .tooltip(tr("card.more_actions"))
                         .accessibility_label(format!("{}: {}", tr("card.more_actions"), entry.name))
-                        .tab_stop(true)
+                        .tab_stop(focus.is_chosen)
                         .dropdown_menu(move |popup, window, cx| {
                             library_row_menu(
                                 popup,
@@ -1909,14 +2042,15 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
         Listing::Ready(entries) => entries.as_slice(),
         _ => &[],
     };
-    let visible = visible_library_indices(entries, view.query, view.sort);
-    let files = visible
+    let rows = &view.rows;
+    let files = rows
         .iter()
-        .filter(|&&index| !entries[index].is_folder())
+        .filter(|(_, place)| !entries[place.source].is_folder())
         .count();
-    let selected_files = visible
+    let selected_files = rows
         .iter()
-        .filter(|&&index| view.selected.contains(&index) && !entries[index].is_folder())
+        .map(|(_, place)| place.source)
+        .filter(|index| view.selected.contains(index) && !entries[*index].is_folder())
         .count();
     let includes_folder = view
         .selected
@@ -2121,7 +2255,7 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
             centered_note(read_news("library-empty", tr("shared_tab.empty_library")))
                 .into_any_element()
         }
-        Listing::Ready(_) if visible.is_empty() => {
+        Listing::Ready(_) if rows.is_empty() => {
             centered_note(read_news("library-empty", tr("sidebar.filter.no_matches")))
                 .into_any_element()
         }
@@ -2131,7 +2265,9 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
             .flex_1()
             .min_h_0()
             .overflow_y_scrollbar()
-            .children(visible.into_iter().map(|index| {
+            .track_scroll(view.scroll)
+            .children(rows.iter().map(|(key, place)| {
+                let index = place.source;
                 let entry = &entries[index];
                 let download = view
                     .download_states
@@ -2142,33 +2278,38 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
                         .path
                         .is_some_and(|path| entry.can_modify_in(path.current())))
                 .then_some(view.generation);
-                entry_row(
-                    index,
-                    entry,
-                    view.selected.contains(&index),
-                    download,
-                    view.generation,
-                    generation,
-                    view.folder_archive_available
-                        && entry.is_folder()
-                        && view
-                            .path
-                            .is_some_and(|path| entry.can_modify_in(path.current())),
-                    view.selected_archive_available
-                        && entry.is_folder()
-                        && view
-                            .path
-                            .is_some_and(|path| entry.can_modify_in(path.current())),
-                    view.access_overview_available
-                        && !entry.is_folder()
-                        && view.path.is_some_and(|path| {
-                            let parent = path.current();
-                            entry.drive_id == parent.drive_id
-                                && entry.parent_item_id.as_deref() == Some(parent.item_id.as_str())
-                                && entry.id != parent.item_id
-                        }),
-                    run,
-                )
+                view.keys.row(key, |focus| {
+                    entry_row(
+                        index,
+                        entry,
+                        view.selected.contains(&index),
+                        download,
+                        view.generation,
+                        generation,
+                        view.folder_archive_available
+                            && entry.is_folder()
+                            && view
+                                .path
+                                .is_some_and(|path| entry.can_modify_in(path.current())),
+                        view.selected_archive_available
+                            && entry.is_folder()
+                            && view
+                                .path
+                                .is_some_and(|path| entry.can_modify_in(path.current())),
+                        view.access_overview_available
+                            && !entry.is_folder()
+                            && view.path.is_some_and(|path| {
+                                let parent = path.current();
+                                entry.drive_id == parent.drive_id
+                                    && entry.parent_item_id.as_deref()
+                                        == Some(parent.item_id.as_str())
+                                    && entry.id != parent.item_id
+                            }),
+                        focus,
+                        run,
+                    )
+                    .into_any_element()
+                })
             }))
             .into_any_element(),
     };
@@ -2195,7 +2336,10 @@ pub fn render_library(view: LibraryView, run: &SharedRun) -> AnyElement {
             view.sort,
             run,
         ))
-        .child(body)
+        .child(
+            view.keys
+                .hold(body, tr("shared_tab.in_library"), !rows.is_empty()),
+        )
         .into_any_element()
 }
 
@@ -2344,6 +2488,7 @@ pub fn item_row(
     download: Option<String>,
     generation: Option<u64>,
     can_add_tab: bool,
+    focus: RowFocus,
     run: &SharedRun,
 ) -> AnyElement {
     let (open_run, press_run, post_run) = (run.clone(), run.clone(), run.clone());
@@ -2416,6 +2561,7 @@ pub fn item_row(
                         .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
                             press_run(open, window, cx)
                         })
+                        .when(focus.has_keys, |name| name.aria_active_descendant())
                         .truncate()
                         .text_size(theme::text_label())
                         .text_color(theme::text())
@@ -2448,7 +2594,7 @@ pub fn item_row(
                             tr("card.more_actions"),
                             item.name()
                         ))
-                        .tab_stop(true)
+                        .tab_stop(focus.is_chosen)
                         .dropdown_menu(move |popup, _, _| {
                             message_row_menu(
                                 popup,
@@ -2482,6 +2628,7 @@ pub fn item_row(
 pub fn render_messages(view: MessagesView, run: &SharedRun, cx: &App) -> AnyElement {
     let generation = view.generation;
     let snapshot = view.list.rows(&view);
+    let has_files = !snapshot.keyed.is_empty();
     let server_failed_only = view.server_failed && !view.cache_failed;
     let can_add_tab = view.can_add_tab;
     let load_older_label = if view.query.trim().is_empty() {
@@ -2499,8 +2646,9 @@ pub fn render_messages(view: MessagesView, run: &SharedRun, cx: &App) -> AnyElem
         let download = view.download.clone();
         let read_aloud = view.read_aloud;
         let nothing_found = nothing_found_yet(&snapshot.rows, view.query);
-        let draw_row = move |row: usize, cx: &App| {
-            let Some(&row) = snapshot.rows.get(row) else {
+        let keys = view.keys.clone();
+        let draw_row = move |at: usize, cx: &App| {
+            let Some(&row) = snapshot.rows.get(at) else {
                 return div().into_any_element();
             };
             match row {
@@ -2518,14 +2666,20 @@ pub fn render_messages(view: MessagesView, run: &SharedRun, cx: &App) -> AnyElem
                 .into_any_element(),
                 MessageRow::Item(index) => {
                     let item = &snapshot.source[index];
-                    item_row(
-                        index,
-                        item,
-                        download(item, cx),
-                        Some(generation),
-                        can_add_tab,
-                        &row_run,
-                    )
+                    let keyed = &snapshot.keyed;
+                    let place = keyed.binary_search_by_key(&at, |(_, place)| place.row);
+                    let key = &keyed[place.expect("every file has a key")].0;
+                    keys.row(key, |focus| {
+                        item_row(
+                            index,
+                            item,
+                            download(item, cx),
+                            Some(generation),
+                            can_add_tab,
+                            focus,
+                            &row_run,
+                        )
+                    })
                 }
                 MessageRow::More if read_aloud => load_older_button(
                     load_older_label.clone(),
@@ -2585,6 +2739,7 @@ pub fn render_messages(view: MessagesView, run: &SharedRun, cx: &App) -> AnyElem
             return messages_page(
                 &view,
                 spoken_message_rows(rows, draw_row, nothing_found, view.list, cx),
+                has_files,
                 run,
             );
         }
@@ -2614,7 +2769,7 @@ pub fn render_messages(view: MessagesView, run: &SharedRun, cx: &App) -> AnyElem
                         // GPUI discards height estimates when width changes
                         // (see text_viewer.rs). Restore them once per width.
                         if hinted_width.replace(viewport.size.width) != viewport.size.width {
-                            scroll.with_uniform_item_height(px(ROW_HEIGHT));
+                            scroll.with_uniform_item_height(px(MESSAGE_ROW_HEIGHT));
                         }
                         near_end
                     },
@@ -2630,7 +2785,7 @@ pub fn render_messages(view: MessagesView, run: &SharedRun, cx: &App) -> AnyElem
             })
             .into_any_element()
     };
-    messages_page(&view, body, run)
+    messages_page(&view, body, has_files, run)
 }
 
 /// Older messages that aren't loaded yet can still have a match.
@@ -2683,7 +2838,12 @@ fn load_older_button(label: String, command: SharedCommand, run: &SharedRun) -> 
         .into_any_element()
 }
 
-fn messages_page(view: &MessagesView<'_>, body: AnyElement, run: &SharedRun) -> AnyElement {
+fn messages_page(
+    view: &MessagesView<'_>,
+    body: AnyElement,
+    has_files: bool,
+    run: &SharedRun,
+) -> AnyElement {
     v_flex()
         .size_full()
         .child(header(
@@ -2718,7 +2878,10 @@ fn messages_page(view: &MessagesView<'_>, body: AnyElement, run: &SharedRun) -> 
                     )
                 }),
         )
-        .child(body)
+        .child(
+            view.keys
+                .hold(body, tr("shared_tab.in_messages"), has_files),
+        )
         .into_any_element()
 }
 
@@ -2739,6 +2902,11 @@ mod tests {
     };
     use crate::theme::Shade;
 
+    const CHOSEN: super::RowFocus = super::RowFocus {
+        has_keys: false,
+        is_chosen: true,
+    };
+
     fn message_rows(items: Vec<crate::channel_files::SharedItem>) -> super::MessageRows {
         use super::{MessageRow, MessageRows};
         use crate::channel_files::{MessageFilter, grouped_items};
@@ -2751,6 +2919,7 @@ mod tests {
             rows.extend(indices.into_iter().map(MessageRow::Item));
         }
         MessageRows {
+            keyed: super::keyed_message_rows(&rows, &items),
             source: Rc::new(items),
             rows,
             generation: 1,
@@ -2992,6 +3161,7 @@ mod tests {
                 self.folder_archive,
                 self.selectable_folder,
                 false,
+                CHOSEN,
                 &run,
             ))
         }
@@ -3365,6 +3535,7 @@ mod tests {
                 None,
                 Some(42),
                 true,
+                CHOSEN,
                 &run,
             ))
         }
