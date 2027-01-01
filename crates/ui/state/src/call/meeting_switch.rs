@@ -243,6 +243,7 @@ impl AppState {
         call.meeting_info_open = false;
         self.transcript_panel = None;
         self.breakout_panel = None;
+        self.meeting_apps.open = None;
         call.share_menu_open = false;
         call.share_camera_open = false;
         call.share_stage.popped = false;

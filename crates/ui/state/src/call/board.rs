@@ -177,6 +177,7 @@ pub async fn shared_board_page(engine: Arc<Engine>, board: &SharedBoard) -> Opti
             page_host: Some(page_host),
             tab: Some(BOARD_TAB.to_owned()),
             sub_entity_id: None,
+            in_meeting: false,
         },
     })
 }

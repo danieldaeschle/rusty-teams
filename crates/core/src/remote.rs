@@ -2,11 +2,14 @@ use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
 use chatsvc::ams::ClipUpload;
+use chatsvc::cards::PanelApp;
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
 use chatsvc::cross_posts::{CrossPost, CrossPosts, FailedChannels, NewCrossPost};
 use chatsvc::message_extensions::ExtensionAnswer;
-use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTagSettings, TeamTags};
+use chatsvc::pins::{
+    AppTabPage, TagChange, TagMember, TagOutcome, TagPolicy, TeamTagSettings, TeamTags,
+};
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::sound_settings::{SoundSettings, SoundSettingsClient};
 use chatsvc::substrate_search::{
@@ -933,6 +936,19 @@ pub trait Remote {
 
     async fn chat_apps(&self, _chat_id: &str) -> Result<Vec<ChatApp>> {
         Err(Error::Unsupported("chat apps"))
+    }
+
+    /// The chat's apps with a page for the side panel of its meeting.
+    async fn panel_apps(&self, _chat_id: &str) -> Result<Vec<PanelApp>> {
+        Err(Error::Unsupported("meeting apps"))
+    }
+
+    async fn add_app(&self, _chat_id: &str, _definition: &serde_json::Value) -> Result<()> {
+        Err(Error::Unsupported("adding an app"))
+    }
+
+    async fn app_tabs(&self, _chat_id: &str) -> Result<Vec<AppTabPage>> {
+        Err(Error::Unsupported("tabs of apps"))
     }
 
     async fn remove_chat_agent(&self, _chat_id: &str, _bot_id: &str) -> Result<()> {
@@ -2610,6 +2626,20 @@ impl Remote for Graph {
 
     async fn chat_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
         Ok(CardActions::new(self.session()).chat_apps(chat_id).await?)
+    }
+
+    async fn panel_apps(&self, chat_id: &str) -> Result<Vec<PanelApp>> {
+        Ok(CardActions::new(self.session()).panel_apps(chat_id).await?)
+    }
+
+    async fn add_app(&self, chat_id: &str, definition: &serde_json::Value) -> Result<()> {
+        Ok(CardActions::new(self.session())
+            .add_app(chat_id, definition)
+            .await?)
+    }
+
+    async fn app_tabs(&self, chat_id: &str) -> Result<Vec<AppTabPage>> {
+        Ok(Pins::new(self.session()).app_tabs(chat_id).await?)
     }
 
     async fn remove_chat_agent(&self, chat_id: &str, bot_id: &str) -> Result<()> {

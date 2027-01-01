@@ -68,6 +68,7 @@ impl AppState {
     pub fn open_call_transcript(&mut self, panel: AnyView, cx: &mut Context<Self>) {
         self.transcript_panel = Some(panel);
         self.breakout_panel = None;
+        self.meeting_apps.open = None;
         self.show_call_transcript(cx);
     }
 

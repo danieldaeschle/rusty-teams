@@ -139,6 +139,7 @@ async fn run(
         page_host: None,
         tab: None,
         sub_entity_id: None,
+        in_meeting: false,
     };
     let page_html = HostPage {
         task_url: &dialog.url,

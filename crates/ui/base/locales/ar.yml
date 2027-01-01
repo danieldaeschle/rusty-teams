@@ -654,6 +654,7 @@ rail:
   pin_app: "تثبيت"
   unpin_app: "إلغاء التثبيت"
   get_more_apps: "الحصول على تطبيقات إضافية"
+  app_not_added: "حدث خطأ ما وتعذرت إضافة %{app}."
   other_orgs: "النشاط في حسابات أخرى أو مؤسسات أخرى"
   unread_chats: "رسائل الدردشة غير المقروءة"
   unread_channels: "الفرق والقنوات"

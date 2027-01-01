@@ -21,10 +21,10 @@ use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme;
+use state::personal_apps::APP_STORE_LINK;
 
 pub const MORE_APPS_TAG: &str = "shell/islands/rail/more-apps";
 pub const MORE_APPS_PANEL_TAG: &str = "shell/more-apps-panel";
-const STORE: &str = "https://teams.microsoft.com/l/store";
 const PANEL_WIDTH: f32 = 340.;
 const LIST_MAX_HEIGHT: f32 = 400.;
 const PADDING: f32 = 16.;
@@ -153,7 +153,7 @@ impl MoreApps {
                             let this = this.clone();
                             move |_, _, cx| {
                                 this.update(cx, |this, cx| this.close(cx));
-                                open_url(cx, STORE);
+                                open_url(cx, APP_STORE_LINK);
                             }
                         }),
                 ),

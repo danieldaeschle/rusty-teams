@@ -654,6 +654,7 @@ rail:
   pin_app: "Anheften"
   unpin_app: "Lösen"
   get_more_apps: "Weitere Apps abrufen"
+  app_not_added: "Da hat etwas nicht geklappt, und wir konnten %{app} nicht hinzufügen."
   other_orgs: "Aktivitäten in anderen Konten und Organisationen"
   unread_chats: "Ungelesene Chatnachrichten"
   unread_channels: "Teams und Kanäle"

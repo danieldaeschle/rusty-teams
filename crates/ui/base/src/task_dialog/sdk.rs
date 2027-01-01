@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
 mod nested_auth;
@@ -7,6 +8,7 @@ pub const HOST_PAGE_PATH: &str = "/__rusty/dialog";
 const SDK_VERSION: &str = "2.0.0";
 const DIALOG_FRAME: &str = "task";
 const TAB_FRAME: &str = "content";
+const PANEL_FRAME: &str = "sidePanel";
 const CLIENT_TYPE: &str = "web";
 pub const HOST_NAME: &str = "TeamsModern";
 const LOCALE: &str = "en-us";
@@ -57,11 +59,15 @@ pub struct HostContext {
     pub tab: Option<String>,
     /// Optional sub-entity id for deep-linking inside a tab.
     pub sub_entity_id: Option<String>,
+    /// The page stands beside the meeting of `conversation_id`.
+    pub in_meeting: bool,
 }
 
 impl HostContext {
     fn frame(&self) -> &'static str {
-        if self.tab.is_some() {
+        if self.in_meeting {
+            PANEL_FRAME
+        } else if self.tab.is_some() {
             TAB_FRAME
         } else {
             DIALOG_FRAME
@@ -430,6 +436,11 @@ pub fn runtime_config(context: &HostContext) -> Value {
     config
 }
 
+/// What apps know a meeting by, also in their requests to Teams.
+pub fn meeting_id(thread_id: &str) -> String {
+    base64::engine::general_purpose::STANDARD.encode(format!("0#{thread_id}#0"))
+}
+
 pub fn legacy_context(context: &HostContext) -> Value {
     let mut fields = Map::new();
     let mut put = |key: &str, value: Value| {
@@ -460,6 +471,9 @@ pub fn legacy_context(context: &HostContext) -> Value {
     };
     if !context.conversation_id.is_empty() {
         put(conversation_key, json!(context.conversation_id));
+    }
+    if context.in_meeting {
+        put("meetingId", json!(meeting_id(&context.conversation_id)));
     }
     Value::Object(fields)
 }
@@ -498,6 +512,7 @@ mod tests {
             page_host: None,
             tab: None,
             sub_entity_id: None,
+            in_meeting: false,
         }
     }
 
@@ -541,6 +556,19 @@ mod tests {
         assert_eq!(legacy["frameContext"], "content");
         assert_eq!(legacy["entityId"], "storyline");
         assert_eq!(legacy["chatId"], "19:chat@thread.v2");
+    }
+
+    #[test]
+    fn a_page_beside_a_meeting_is_told_which_one() {
+        let mut panel = context();
+        panel.tab = Some("poll".into());
+        panel.in_meeting = true;
+        let args = reply_args(&handle(&call("initialize", json!([])), &panel));
+        assert_eq!(args[0], "sidePanel");
+        let legacy = legacy_context(&panel);
+        assert_eq!(legacy["frameContext"], "sidePanel");
+        assert_eq!(legacy["meetingId"], "MCMxOTpjaGF0QHRocmVhZC52MiMw");
+        assert!(legacy_context(&context()).get("meetingId").is_none());
     }
 
     #[test]

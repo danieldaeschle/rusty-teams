@@ -2577,6 +2577,29 @@ fn personal_apps() -> Vec<teams_core::BarApp> {
     ]
 }
 
+/// The apps of the demo meeting.
+pub fn meeting_apps() -> Vec<teams_core::MeetingApp> {
+    let app = |id: &str, name: &str| teams_core::MeetingApp {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        app: ChatApp {
+            app_id: id.to_owned(),
+            name: name.to_owned(),
+            ..bot_app()
+        },
+        page: teams_core::AppTab {
+            entity_id: "panel".to_owned(),
+            content_url: "https://example.com/".to_owned(),
+            scopes: Vec::new(),
+        },
+        to_add: None,
+    };
+    vec![
+        app("demo-app-polls", "Polls"),
+        app("demo-app-agenda", "Agenda"),
+    ]
+}
+
 pub async fn card_answer(task: CardTask) -> CardAnswer {
     tokio::time::sleep(CARD_ANSWER_DELAY).await;
     let data = match task {

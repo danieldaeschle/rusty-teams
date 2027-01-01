@@ -23,12 +23,14 @@ impl AppState {
         }
         self.transcript_panel = None;
         self.breakout_panel = Some(panel);
+        self.meeting_apps.open = None;
         self.request_breakout_rooms(RoomsRequest::Load, cx);
         cx.emit(AppEvent::Call);
     }
 
     pub fn close_breakout_rooms(&mut self, cx: &mut Context<Self>) {
         self.breakout_panel = None;
+        self.meeting_apps.open = None;
         cx.emit(AppEvent::Call);
         cx.notify();
     }

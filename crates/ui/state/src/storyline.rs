@@ -160,6 +160,7 @@ pub async fn storyline_page(
         page_host: None,
         tab: Some(STORYLINE_ENTITY_ID.to_owned()),
         sub_entity_id,
+        in_meeting: false,
     };
     let html = HostPage {
         task_url: &url,

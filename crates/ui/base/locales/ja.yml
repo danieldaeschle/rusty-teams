@@ -561,6 +561,7 @@ rail:
   pin_app: "固定"
   unpin_app: "固定表示を解除"
   get_more_apps: "さらにアプリを取得する"
+  app_not_added: "問題が発生したため、%{app} を追加できませんでした。"
   other_orgs: "他のアカウントと組織でのアクティビティ"
   unread_chats: "チャットの未読メッセージ"
   unread_channels: "チームとチャネル"

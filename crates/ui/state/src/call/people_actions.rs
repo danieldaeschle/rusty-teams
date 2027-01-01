@@ -19,6 +19,7 @@ impl AppState {
             call.meeting_info_open = false;
             self.transcript_panel = None;
             self.breakout_panel = None;
+            self.meeting_apps.open = None;
         }
         cx.emit(AppEvent::Call);
         cx.notify();

@@ -15,6 +15,7 @@ pub mod incoming_noise;
 pub mod join;
 pub mod launcher;
 pub mod list;
+pub mod meeting_apps;
 pub mod meeting_create;
 pub mod meeting_edit;
 pub(crate) mod meeting_switch;

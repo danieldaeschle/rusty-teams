@@ -485,6 +485,44 @@ fn the_breakout_rooms_are_read_and_set_up_by_a_press(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_app_of_the_meeting_opens_beside_the_stage(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut call = organized_meeting();
+    call.model.meeting_chat = Some("demo-chat-meeting-standup".into());
+    let mut window = CallWindow::open(cx, call, 1700.);
+    window.visual.update(|_, cx| cx.set_reduce_motion(true));
+    window.click("Apps");
+    assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
+    window.click("Polls");
+    collect(&mut window.visual, None);
+    let opened = |window: &mut CallWindow| {
+        let app = window.app.clone();
+        (window.visual).update(|_, cx| {
+            let state = app.read(cx);
+            let name = (state.meeting_apps.open.as_ref()).map(|open| open.app.name.clone());
+            (name, state.call.as_ref().unwrap().people_open)
+        })
+    };
+    assert_eq!(opened(&mut window), (Some("Polls".into()), false));
+    node(&mut window.visual, "Heading", "Polls");
+    assert!(nodes(&mut window.visual, "Button", "Agenda").is_empty());
+
+    let app = window.app.clone();
+    (window.visual).update(|_, cx| {
+        app.update(cx, |state, cx| {
+            let id = state.meeting_apps.open.as_ref().unwrap().id;
+            state.open_meeting_app("demo-app-polls", cx);
+            assert_eq!(state.meeting_apps.open.as_ref().unwrap().id, id);
+        })
+    });
+
+    window.click("People: 3, Raised hands (1)");
+    assert_eq!(opened(&mut window), (None, true));
+    window.change(|call| call.model.meeting_chat = Some("19:general@thread.tacv2".into()));
+    assert!(nodes(&mut window.visual, "Button", "Apps").is_empty());
+}
+
+#[gpui_kit::test]
 fn shared_content_says_who_shares_it(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let call = sharing_call();

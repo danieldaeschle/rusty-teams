@@ -1215,6 +1215,7 @@ impl AppState {
         for (modality, off) in turned {
             self.attendee_modality_turned(modality, off, cx);
         }
+        self.look_for_meeting_apps(cx);
         if labelled {
             self.load_sensitivity_labels(cx);
         }
@@ -1267,6 +1268,7 @@ impl AppState {
             call.meeting_info_open = false;
             self.transcript_panel = None;
             self.breakout_panel = None;
+            self.meeting_apps.open = None;
         }
         if call.model.screen_sharer != sharer_before {
             call.pictures.forget(&VideoKey::Screen, cx);
@@ -1358,6 +1360,7 @@ impl AppState {
         self.call = None;
         self.transcript_panel = None;
         self.breakout_panel = None;
+        self.meeting_apps.open = None;
         if back_to_held && let Some(held) = self.held_call.take() {
             self.restore_held_call(held, cx);
         }
@@ -1840,6 +1843,7 @@ impl AppState {
             call.transcript_open = false;
             self.transcript_panel = None;
             self.breakout_panel = None;
+            self.meeting_apps.open = None;
             call.people_open = false;
             call.meeting_info_open = false;
         }
@@ -2053,6 +2057,7 @@ impl AppState {
             call.transcript_open = false;
             self.transcript_panel = None;
             self.breakout_panel = None;
+            self.meeting_apps.open = None;
         }
         cx.emit(AppEvent::Call);
         cx.notify();
@@ -2878,6 +2883,7 @@ impl AppState {
                             state.save_call_side_panel_width();
                             state.transcript_panel = None;
                             state.breakout_panel = None;
+                            state.meeting_apps.open = None;
                             state.stop_system_mic();
                         }
                         state.begin_call(handle, model, conversation_id, cx);

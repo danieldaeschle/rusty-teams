@@ -2,6 +2,7 @@
 
 use app_base::ui_locale::tr;
 use chatsvc::ChatApp;
+pub use chatsvc::pins::APP_STORE_LINK;
 use gpui_kit::Context;
 use teams_core::BarApp;
 

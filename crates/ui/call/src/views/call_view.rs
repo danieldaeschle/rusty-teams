@@ -17,6 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::call_apps::{app_panel, apps_button};
 use super::call_banner::{
     banner_buttons, banner_text, call_banner, language_banner, lower_hand_banner,
     meeting_end_banner, rename_banner, role_banner, speaker_banner, spotlight_banner,
@@ -1708,6 +1709,9 @@ fn folded_controls(
     if state.can_manage_breakout_rooms() {
         present.push(Foldable::Rooms);
     }
+    if state.can_show_meeting_apps() {
+        present.push(Foldable::Apps);
+    }
     if model.has_reaction_controls() {
         present.push(Foldable::Reactions);
     }
@@ -1838,6 +1842,7 @@ pub fn render_call_view(
     let shows_chat = state.call_chat_target().is_some() && !folded.folds(Foldable::Chat);
     let shows_rooms = state.can_manage_breakout_rooms() && !folded.folds(Foldable::Rooms);
     let shows_people = model.kind != CallKind::Test && !folded.folds(Foldable::People);
+    let shows_apps = state.can_show_meeting_apps() && !folded.folds(Foldable::Apps);
     let panels_and_reactions = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
@@ -1852,7 +1857,8 @@ pub fn render_call_view(
         })
         .when(shows_rooms, |row| {
             row.child(breakout_button(app, state.breakout_panel.is_some()))
-        });
+        })
+        .when(shows_apps, |row| row.child(apps_button(app)));
     let stage_and_more = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
@@ -1894,7 +1900,7 @@ pub fn render_call_view(
         .child(devices)
         .child(group_divider())
         .map(|row| {
-            if shows_reactions || shows_chat || shows_people {
+            if shows_reactions || shows_chat || shows_people || shows_apps {
                 row.child(panels_and_reactions).child(group_divider())
             } else {
                 cut_where_the_room_ends(row)
@@ -1996,6 +2002,7 @@ pub fn render_call_view(
         )
         .chain(people_panel(app, state, call, people_search))
         .chain(meeting_info_panel(app, call))
+        .chain(app_panel(app, state))
         .collect();
     // The row below the toolbar is as wide as the call.
     let row_width = call_width;

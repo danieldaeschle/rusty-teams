@@ -729,6 +729,13 @@
       "path": "beta/chats/{conversation}/apps/entitlements/{app}",
       "body": null
     },
+    "add an app to a chat": {
+      "source": "Teams web worker inner~4, `createAppEntitlement`, sent by `installApp` of the apps in a meeting with the definition of the app (static trace)",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/chats/{conversation}/apps/entitlements",
+      "body": { "id": "app", "name": "Polls" }
+    },
     "search in an app": {
       "source": "Teams web chunk 732464 and message-extension-flyout-popup-container, `composeExtension/query` (static trace)",
       "method": "POST",

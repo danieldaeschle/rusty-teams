@@ -654,6 +654,7 @@ rail:
   pin_app: "Ghim"
   unpin_app: "Bỏ ghim"
   get_more_apps: "Tải thêm ứng dụng"
+  app_not_added: "Đã xảy ra lỗi và chúng tôi không thể thêm %{app}."
   other_orgs: "Hoạt động trong các tài khoản và tổ chức khác"
   unread_chats: "Tin nhắn trò chuyện chưa đọc"
   unread_channels: "Teams và Kênh"

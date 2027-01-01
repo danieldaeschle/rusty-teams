@@ -1,5 +1,5 @@
 //! A Microsoft Whiteboard, ready to draw on: the page that Teams shows in a call and in the chat
-//! of a meeting.
+//! of a meeting. The page of an app beside a meeting stands in it too.
 
 use std::cell::Cell;
 use std::future::Future;
@@ -89,6 +89,7 @@ impl WebBoard {
                     match handled.effect {
                         Some(Effect::OpenLink(link)) => open_url(cx, &link),
                         Some(Effect::Board(message)) => this.on_message(message, cx),
+                        Some(Effect::Failed) => this.fail(cx),
                         _ => {}
                     }
                 });

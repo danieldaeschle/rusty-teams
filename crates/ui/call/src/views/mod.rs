@@ -1,3 +1,4 @@
+mod call_apps;
 pub mod call_banner;
 mod call_board;
 pub mod call_breakout;

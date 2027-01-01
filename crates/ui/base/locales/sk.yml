@@ -654,6 +654,7 @@ rail:
   pin_app: "Pripnúť"
   unpin_app: "Zrušiť pripnutie"
   get_more_apps: "Získať ďalšie aplikácie"
+  app_not_added: "Vyskytla sa chyba a nepodarilo sa nám pridať %{app}."
   other_orgs: "Aktivita v iných kontách a organizáciách"
   unread_chats: "Neprečítané správy v chate"
   unread_channels: "Tímy a kanály"

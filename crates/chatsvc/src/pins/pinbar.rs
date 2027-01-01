@@ -214,6 +214,8 @@ pub fn change_tab_body(chat_id: &str, tab_id: &str, place: &TabPlace, operation:
     })
 }
 
+pub const APP_STORE_LINK: &str = "https://teams.microsoft.com/l/store";
+
 /// Deep link to an app's static tab inside a chat.
 pub fn entity_tab_link(chat_id: &str, app_id: &str, entity_id: &str) -> String {
     entity_tab_link_with_sub_entity(chat_id, app_id, entity_id, None)
@@ -316,7 +318,7 @@ impl<T: CsaTransport> Pins<T> {
         parse_chat_pinbar(chat_id, &self.read_pinbar(chat_id).await?)
     }
 
-    async fn read_pinbar(&self, chat_id: &str) -> Result<Value> {
+    pub(super) async fn read_pinbar(&self, chat_id: &str) -> Result<Value> {
         let answer = self
             .transport
             .send(Request::get(self.pinbar_url(chat_id)))

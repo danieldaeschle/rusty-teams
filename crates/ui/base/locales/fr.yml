@@ -654,6 +654,7 @@ rail:
   pin_app: "Épingler"
   unpin_app: "Détacher"
   get_more_apps: "Obtenir plus d’applications"
+  app_not_added: "Un problème est survenu et nous n'avons pas pu ajouter %{app}."
   other_orgs: "Activité dans d’autres comptes et d’autres organisations"
   unread_chats: "Messages de conversation non lus"
   unread_channels: "Équipes et canaux"

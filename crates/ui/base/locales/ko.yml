@@ -654,6 +654,7 @@ rail:
   pin_app: "고정"
   unpin_app: "고정 해제"
   get_more_apps: "더 많은 앱 다운로드"
+  app_not_added: "문제가 발생하여 %{app}을(를) 추가할 수 없습니다."
   other_orgs: "다른 계정 및 조직의 활동"
   unread_chats: "읽지 않은 채팅 메시지"
   unread_channels: "Teams 및 채널"

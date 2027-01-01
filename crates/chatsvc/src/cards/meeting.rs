@@ -1,0 +1,204 @@
+//! The apps of a chat that have a page for the side panel of its meeting.
+
+use serde_json::Value;
+use session::{Method, Request};
+
+use super::{AppTab, CardActions, CardTransport, ChatApp, parse_app, parse_tab, spaces_scope};
+use crate::error::{Error, Result};
+use crate::messages::encode;
+
+const CHAT_SCOPE: &str = "GroupChat";
+const PANEL: &str = "MeetingSidePanel";
+const CHAT_TAB: &str = "MeetingChatTab";
+const PANEL_SURFACE: &str = "SidePanel";
+/// Allowed in the chat, and Teams adds it with the first click.
+const ALLOWED: &str = "PreConsented";
+const IN_CHAT: [&str; 6] = [
+    "Installed",
+    "InstalledAndFavorited",
+    "InstalledAndHidden",
+    "InstalledAndPermanent",
+    "InstalledAndDeprecated",
+    "AdminPreInstalled",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelApp {
+    pub app: ChatApp,
+    /// The tabs that people added to the chat with this app may stand in the panel.
+    pub shows_added_tabs: bool,
+    /// The app's own pages for the panel, which nobody has to add.
+    pub own_pages: Vec<AppTab>,
+    /// What adds the app to the chat, which its pages need. `None` when it is there already.
+    pub to_add: Option<Value>,
+}
+
+fn names(tab: &Value, list: &str, wanted: &str) -> bool {
+    let mut names = tab[list].as_array().into_iter().flatten();
+    names.any(|name| {
+        name.as_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
+    })
+}
+
+fn tabs_in_chats<'a>(definition: &'a Value, kind: &str) -> impl Iterator<Item = &'a Value> {
+    let tabs = definition[kind].as_array().into_iter().flatten();
+    tabs.filter(|tab| names(tab, "scopes", CHAT_SCOPE))
+}
+
+fn panel_app(definition: &Value, entitlements: &[Value]) -> Option<PanelApp> {
+    let id = definition["id"].as_str()?;
+    let mut states = entitlements.iter().filter_map(|entry| {
+        let same = entry["id"].as_str()?.eq_ignore_ascii_case(id);
+        same.then(|| entry["state"].as_str())?
+    });
+    let to_add = match states.next() {
+        Some(ALLOWED) => Some(definition.clone()),
+        Some(state) if !IN_CHAT.contains(&state) => return None,
+        _ => None,
+    };
+    let shows_added_tabs = tabs_in_chats(definition, "galleryTabs")
+        .any(|tab| names(tab, "context", PANEL) || names(tab, "meetingSurfaces", PANEL_SURFACE));
+    let own_pages: Vec<AppTab> = tabs_in_chats(definition, "staticTabs")
+        .filter(|tab| names(tab, "context", PANEL) && names(tab, "context", CHAT_TAB))
+        .filter_map(parse_tab)
+        .collect();
+    (shows_added_tabs || !own_pages.is_empty()).then_some(PanelApp {
+        app: parse_app(definition)?,
+        shows_added_tabs,
+        own_pages,
+        to_add,
+    })
+}
+
+pub fn parse_panel_apps(body: &Value) -> Result<Vec<PanelApp>> {
+    let definitions = body
+        .pointer("/value/definitions")
+        .and_then(Value::as_array)
+        .ok_or_else(|| Error::UnexpectedAnswer("no app definitions".into()))?;
+    let entitlements = body
+        .pointer("/value/entitlements")
+        .and_then(Value::as_array);
+    let entitlements = entitlements.map(Vec::as_slice).unwrap_or_default();
+    let apps = definitions.iter();
+    Ok(apps
+        .filter_map(|definition| panel_app(definition, entitlements))
+        .collect())
+}
+
+impl<T: CardTransport> CardActions<T> {
+    pub async fn panel_apps(&self, chat_id: &str) -> Result<Vec<PanelApp>> {
+        let request = Request::get(self.entitlements_url(chat_id));
+        parse_panel_apps(&self.read_apps(request, "chatentitlements").await?)
+    }
+
+    /// Adds an app to a chat. Teams web sends the whole definition of the app.
+    pub async fn add_app(&self, chat_id: &str, definition: &Value) -> Result<()> {
+        let url = format!(
+            "{}/chats/{}/apps/entitlements",
+            self.mt_base,
+            encode(chat_id)
+        );
+        let request = Request::with_body(Method::Post, url, definition.clone());
+        let answer = self.transport.send(request, spaces_scope()).await?;
+        if !answer.is_success() {
+            return Err(Error::Session(session::Error::api(
+                answer.status,
+                "entitlements",
+                answer.body,
+            )));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::parse_panel_apps;
+
+    #[test]
+    fn only_apps_with_a_page_for_the_side_panel_are_offered() {
+        let page = |id: &str, context: &[&str]| {
+            json!({
+                "entityId": id, "contentUrl": "https://app.example/", "scopes": ["GroupChat"],
+                "context": context,
+            })
+        };
+        let added = |tab: serde_json::Value| json!([tab]);
+        let apps = [
+            (
+                "polls",
+                "galleryTabs",
+                added(page("", &["meetingSidePanel"])),
+            ),
+            (
+                "older",
+                "galleryTabs",
+                added(json!({"scopes": ["groupchat"], "meetingSurfaces": ["SidePanel"]})),
+            ),
+            (
+                "team only",
+                "galleryTabs",
+                added(json!({"scopes": ["Team"], "context": ["MeetingSidePanel"]})),
+            ),
+            (
+                "no place",
+                "galleryTabs",
+                added(page("", &["MeetingChatTab"])),
+            ),
+            (
+                "agenda",
+                "staticTabs",
+                json!([
+                    page("panel", &["MeetingSidePanel", "MeetingChatTab"]),
+                    page("half", &["MeetingSidePanel"]),
+                ]),
+            ),
+        ];
+        let definitions: Vec<_> = (apps.iter())
+            .map(|(name, kind, tabs)| json!({"id": name, "name": name, *kind: tabs}))
+            .collect();
+        let found = parse_panel_apps(&json!({"value": {"definitions": definitions}})).unwrap();
+        let found: Vec<(&str, bool, Vec<&str>)> = (found.iter())
+            .map(|found| {
+                let pages = found.own_pages.iter();
+                let pages = pages.map(|page| page.entity_id.as_str()).collect();
+                (found.app.name.as_str(), found.shows_added_tabs, pages)
+            })
+            .collect();
+        let expected = [
+            ("polls", true, vec![]),
+            ("older", true, vec![]),
+            ("agenda", false, vec!["panel"]),
+        ];
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn an_app_that_is_only_allowed_is_added_first() {
+        let app = |id: &str| {
+            json!({"id": id, "name": id, "galleryTabs": [
+                {"scopes": ["GroupChat"], "context": ["MeetingSidePanel"]}]})
+        };
+        let body = json!({"value": {
+            "definitions": [app("there"), app("allowed"), app("offered"), app("unlisted")],
+            "entitlements": [
+                {"id": "there", "state": "InstalledAndPermanent"},
+                {"id": "ALLOWED", "state": "PreConsented"},
+                {"id": "offered", "state": "NotInstalled"},
+            ],
+        }});
+        let found = parse_panel_apps(&body).unwrap();
+        let found: Vec<_> = (found.into_iter())
+            .map(|found| (found.app.name, found.to_add))
+            .collect();
+        let expected = [
+            ("there".to_owned(), None),
+            ("allowed".to_owned(), Some(app("allowed"))),
+            ("unlisted".to_owned(), None),
+        ];
+        assert_eq!(found, expected);
+    }
+}

@@ -126,6 +126,7 @@ mod tests {
             page_host: Some("app.example".into()),
             tab: Some("home".into()),
             sub_entity_id: None,
+            in_meeting: false,
         }
     }
 

@@ -7,6 +7,10 @@ use crate::message_extensions::{AppCommand, ExtensionAnswer, app_commands, parse
 use crate::messages::{encode, messages_scope};
 use crate::pins::DEFAULT_REGION;
 
+mod meeting;
+
+pub use meeting::{PanelApp, parse_panel_apps};
+
 pub const DEFAULT_MT_REGION: &str = "emea";
 pub const FALLBACK_INVOKE_REGION: &str = "de";
 const SPACES_SCOPE: &str = "user_impersonation";

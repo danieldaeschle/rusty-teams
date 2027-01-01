@@ -67,6 +67,7 @@ mod loop_component;
 mod mapping;
 mod markdown;
 mod markdown_preview;
+mod meeting_apps;
 mod meeting_join;
 mod member_changes;
 mod mentions;
@@ -170,6 +171,8 @@ pub use card_width::{TargetWidth, WidthClass};
 pub use channel_invitations::ReceivedInvitation;
 pub use chat_send::{image_file_name, with_ams_images};
 pub use chat_settings_sync::{store_chat_settings, stored_chat_settings};
+pub use meeting_apps::MeetingApp;
+
 pub use chatsvc::DeletedChannel;
 pub use chatsvc::ams::ClipUpload;
 pub use chatsvc::cards::apps_in_answer;

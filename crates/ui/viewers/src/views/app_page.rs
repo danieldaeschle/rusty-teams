@@ -13,6 +13,7 @@ use state::app_page::{AppPage, HostedPage};
 use super::avatar::square_avatar;
 use super::document_page::bar_button;
 use crate::app_state::AppState;
+use crate::data::Directory;
 use crate::i18n::tr;
 use crate::theme;
 use crate::web_embed::Native;
@@ -20,7 +21,6 @@ use crate::web_embed::Native;
 const TITLE_BAR: f32 = 60.;
 const TITLE_PADDING: f32 = 20.;
 const ICON_SIZE: f32 = 32.;
-const ICON_RADIUS: f32 = 6.;
 const NAME_SIZE: f32 = 16.;
 
 struct Shown {
@@ -126,7 +126,10 @@ impl AppPageView {
             .px(px(TITLE_PADDING))
             .gap(px(12.))
             .items_center()
-            .children(page.map(|page| self.icon(page, cx)))
+            .children(page.map(|page| {
+                let directory = &self.app.read(cx).directory;
+                app_picture(directory, &page.name, page.icon.as_deref(), ICON_SIZE)
+            }))
             .child(
                 div()
                     .id("app-page-name")
@@ -148,36 +151,35 @@ impl AppPageView {
                 .on_click(move |_, _, cx| open_url(cx, &link)),
             )
     }
+}
 
-    fn icon(&self, page: &HostedPage, cx: &App) -> AnyElement {
-        let name = page.name.clone();
-        let initials =
-            move || square_avatar(&name, &name, ICON_SIZE, ICON_RADIUS).into_any_element();
-        let directory = &self.app.read(cx).directory;
-        let source: Option<ImageSource> = page.icon.as_ref().and_then(|url| {
-            if teams_core::is_account_image_url(url) {
-                Some(directory.image(url)?.path.clone().into())
-            } else {
-                Some(url.clone().into())
-            }
-        });
-        let Some(source) = source else {
-            return initials();
-        };
-        div()
-            .size(px(ICON_SIZE))
-            .flex_none()
-            .rounded(px(ICON_RADIUS))
-            .overflow_hidden()
-            .child(
-                img(source)
-                    .size_full()
-                    .object_fit(ObjectFit::Cover)
-                    .with_loading(initials.clone())
-                    .with_fallback(initials),
-            )
-            .into_any_element()
-    }
+/// The icon of an app, or the initials of its name until it is there.
+pub fn app_picture(directory: &Directory, name: &str, url: Option<&str>, size: f32) -> AnyElement {
+    let (name, radius) = (name.to_owned(), (size / 5.).round());
+    let initials = move || square_avatar(&name, &name, size, radius).into_any_element();
+    let source: Option<ImageSource> = url.and_then(|url| {
+        if teams_core::is_account_image_url(url) {
+            Some(directory.image(url)?.path.clone().into())
+        } else {
+            Some(url.to_owned().into())
+        }
+    });
+    let Some(source) = source else {
+        return initials();
+    };
+    div()
+        .size(px(size))
+        .flex_none()
+        .rounded(px(radius))
+        .overflow_hidden()
+        .child(
+            img(source)
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .with_loading(initials.clone())
+                .with_fallback(initials),
+        )
+        .into_any_element()
 }
 
 fn slot(view: Entity<AppPageView>) -> impl IntoElement {
