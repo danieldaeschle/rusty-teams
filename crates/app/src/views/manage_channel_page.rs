@@ -722,9 +722,11 @@ impl Render for ManageModeratorsDialog {
 
         if searching {
             let mut results = v_flex()
+                .id("manage-moderators-results")
                 .w_full()
+                .flex_none()
                 .max_h(px(180.))
-                .overflow_y_scrollbar()
+                .overflow_y_scroll()
                 .rounded_md()
                 .bg(theme::surface())
                 .p(px(4.))
@@ -768,8 +770,9 @@ impl Render for ManageModeratorsDialog {
         let mut mod_list = v_flex()
             .id("manage-moderators-list")
             .w_full()
+            .flex_none()
             .max_h(px(260.))
-            .overflow_y_scrollbar()
+            .overflow_y_scroll()
             .gap(px(4.))
             .child(
                 v_flex()
