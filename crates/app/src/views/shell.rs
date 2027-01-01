@@ -401,6 +401,8 @@ pub struct AppShell {
     _call_windows: Entity<CallWindows>,
     forward_dialog: Option<Entity<ForwardDialog>>,
     lightbox: Option<Lightbox>,
+    focus_before_overlay: Option<WeakFocusHandle>,
+    focus_before_click: Option<WeakFocusHandle>,
     status_dialog: Option<Entity<StatusMessageDialog>>,
     calendar_event_peek: Option<Entity<EventPeek>>,
     shortcuts_dialog: Option<Entity<ShortcutsDialog>>,
@@ -929,6 +931,8 @@ impl AppShell {
             _call_windows: call_windows,
             forward_dialog: None,
             lightbox: None,
+            focus_before_overlay: None,
+            focus_before_click: None,
             status_dialog: None,
             calendar_event_peek: None,
             shortcuts_dialog: None,
@@ -1610,10 +1614,11 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if self.switcher.take().is_some() {
-            self.restore_focus(window, cx);
+            self.give_back_focus(window, cx);
             cx.notify();
             return;
         }
+        self.remember_focus(window, cx);
         self.close_lightbox(window, cx);
         let candidates = candidates_from(self.state.read(cx));
         let open_conversation = self.searchable_conversation(cx);
@@ -1696,7 +1701,10 @@ impl AppShell {
             self.show_selected_conversation(cx);
         }
         self.switcher = None;
-        self.restore_focus(window, cx);
+        match event {
+            SwitcherEvent::Close => self.give_back_focus(window, cx),
+            _ => self.restore_focus(window, cx),
+        }
         if matches!(event, SwitcherEvent::FindInConversation) {
             self.conversation
                 .update(cx, |conversation, cx| conversation.open_find(window, cx));
@@ -1729,6 +1737,7 @@ impl AppShell {
         {
             return;
         }
+        self.remember_focus(window, cx);
         self.close_lightbox(window, cx);
         self.switcher = None;
         let app = self.state.clone();
@@ -1738,7 +1747,7 @@ impl AppShell {
             window,
             |this, _, _: &StatusMessageDialogEvent, window, cx| {
                 this.status_dialog = None;
-                this.restore_focus(window, cx);
+                this.give_back_focus(window, cx);
                 cx.notify();
             },
         )
@@ -1755,14 +1764,19 @@ impl AppShell {
         else {
             return;
         };
+        self.remember_focus(window, cx);
         self.switcher = None;
         let app = self.state.clone();
         let peek = cx.new(|cx| EventPeek::new(app, event, window, cx));
-        cx.subscribe_in(&peek, window, |this, _, _: &EventPeekEvent, window, cx| {
-            this.calendar_event_peek = None;
-            this.restore_focus(window, cx);
-            cx.notify();
-        })
+        cx.subscribe_in(
+            &peek,
+            window,
+            |this, peek, _: &EventPeekEvent, window, cx| {
+                this.calendar_event_peek = None;
+                this.leave_overlay(&peek.focus_handle(cx), window, cx);
+                cx.notify();
+            },
+        )
         .detach();
         self.calendar_event_peek = Some(peek);
         cx.notify();
@@ -1792,6 +1806,7 @@ impl AppShell {
             .find(|agent| agent.id == action.agent_id)
             .map(|agent| agent.name.clone())
             .unwrap_or_default();
+        self.remember_focus(window, cx);
         self.switcher = None;
         // The `teams` command can ask while the settings are open; they would cover the dialog.
         self.settings_dialog = None;
@@ -1802,7 +1817,7 @@ impl AppShell {
             window,
             |this, _, _: &StartDialogEvent, window, cx| {
                 this.agent_dialog = None;
-                this.restore_focus(window, cx);
+                this.give_back_focus(window, cx);
                 cx.notify();
             },
         )
@@ -1821,6 +1836,7 @@ impl AppShell {
             dialog.update(cx, |dialog, cx| dialog.show(section, window, cx));
             return;
         }
+        self.remember_focus(window, cx);
         self.close_lightbox(window, cx);
         self.switcher = None;
         let (app, center) = (self.state.clone(), self.notifications.clone());
@@ -1830,7 +1846,7 @@ impl AppShell {
             window,
             |this, _, _: &SettingsDialogEvent, window, cx| {
                 this.settings_dialog = None;
-                this.restore_focus(window, cx);
+                this.give_back_focus(window, cx);
                 cx.notify();
             },
         )
@@ -1843,10 +1859,11 @@ impl AppShell {
         let Some(dialog) = self.shortcuts_dialog.take() else {
             return;
         };
-        if let Some(previous) = dialog.read(cx).previous_focus() {
-            window.focus(&previous, cx);
-        } else {
-            self.restore_focus(window, cx);
+        // They can open over another dialog, which keeps the keyboard then.
+        let previous = dialog.read(cx).previous_focus();
+        match previous.filter(|_| self.has_overlay(cx)) {
+            Some(previous) => window.focus(&previous, cx),
+            None => self.give_back_focus(window, cx),
         }
         cx.notify();
     }
@@ -1856,6 +1873,7 @@ impl AppShell {
             self.close_shortcuts_dialog(window, cx);
             return;
         }
+        self.remember_focus(window, cx);
         self.close_lightbox(window, cx);
         self.switcher = None;
         let dialog = cx.new(|cx| ShortcutsDialog::new(window, cx));
@@ -1878,6 +1896,7 @@ impl AppShell {
         else {
             return;
         };
+        self.remember_focus(window, cx);
         self.close_lightbox(window, cx);
         self.citation_card = None;
         if let Some(card) = &self.profile_card {
@@ -1891,9 +1910,10 @@ impl AppShell {
         cx.subscribe_in(
             &card,
             window,
-            |this, _, _: &ProfileCardEvent, window, cx| {
+            |this, card, _: &ProfileCardEvent, window, cx| {
                 this.drop_profile_card(window, cx);
-                this.restore_focus(window, cx);
+                let card = card.read(cx).focus_handle();
+                this.leave_overlay(&card, window, cx);
                 cx.notify();
             },
         )
@@ -1915,11 +1935,12 @@ impl AppShell {
         let Some((citation, anchor)) = request else {
             return;
         };
+        self.remember_focus(window, cx);
         self.drop_profile_card(window, cx);
         let card = cx.new(|cx| CitationCard::new(citation, anchor, window, cx));
         cx.subscribe_in(&card, window, |this, _, _: &CitationClosed, window, cx| {
             this.citation_card = None;
-            this.restore_focus(window, cx);
+            this.give_back_focus(window, cx);
             cx.notify();
         })
         .detach();
@@ -1937,7 +1958,7 @@ impl AppShell {
         let here = window.window_handle().window_id();
         if target != here {
             if video && self.lightbox.as_ref().is_some_and(Lightbox::is_video) {
-                self.close_lightbox(window, cx);
+                self.leave_lightbox(window, cx);
             }
             return;
         }
@@ -1947,6 +1968,7 @@ impl AppShell {
         else {
             return;
         };
+        self.remember_focus(window, cx);
         self.switcher = None;
         if let Some(previous) = &self.lightbox {
             previous.disarm_fullscreen(cx);
@@ -1957,7 +1979,7 @@ impl AppShell {
             true,
             window,
             cx,
-            Self::close_lightbox,
+            Self::leave_lightbox,
         ));
         cx.notify();
     }
@@ -1985,7 +2007,7 @@ impl AppShell {
             .update(cx, |notifications, cx| notifications.intercept_close(cx));
         if hidden {
             if self.lightbox.as_ref().is_some_and(Lightbox::is_video) {
-                self.close_lightbox(window, cx);
+                self.leave_lightbox(window, cx);
             }
             return false;
         }
@@ -2063,6 +2085,68 @@ impl AppShell {
         }
     }
 
+    /// Closed by the user, and not because something else opens.
+    fn leave_lightbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(lightbox) = self.lightbox.take() {
+            self.leave_overlay(&lightbox.focus_handle(cx), window, cx);
+            cx.notify();
+        }
+    }
+
+    fn has_overlay(&self, cx: &App) -> bool {
+        self.open_dialogs(cx) > 0
+            || self.lightbox.is_some()
+            || self.switcher.is_some()
+            || self.profile_card.is_some()
+            || self.citation_card.is_some()
+            || self.calendar_event_peek.is_some()
+    }
+
+    /// A click on a picture or a name moves the keyboard before the card or the picture opens.
+    fn remember_focus_before_click(&mut self, window: &Window, cx: &App) {
+        self.focus_before_click = window.focused(cx).map(|focus| focus.downgrade());
+    }
+
+    /// Call it before a card or dialog opens. One that replaces another keeps the place.
+    fn remember_focus(&mut self, window: &Window, cx: &App) {
+        if !self.has_overlay(cx) {
+            let now = || window.focused(cx).map(|focus| focus.downgrade());
+            self.focus_before_overlay = self.focus_before_click.take().or_else(now);
+        }
+    }
+
+    /// For a card that was closed. What the user picked in it can have the keyboard already.
+    fn leave_overlay(
+        &mut self,
+        overlay: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_elsewhere = window.focused(cx).is_some_and(|focused| {
+            focused != self.focus_handle
+                && focused != *overlay
+                && !overlay.contains(&focused, window)
+        });
+        if !is_elsewhere {
+            self.give_back_focus(window, cx);
+        }
+    }
+
+    /// For a dialog that was closed: the keyboard goes back to where it was, for example to the
+    /// message box, if that is still on the screen.
+    fn give_back_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_overlay(cx) {
+            self.restore_focus(window, cx);
+            return;
+        }
+        let before = self.focus_before_overlay.take();
+        let is_shown = |before: &FocusHandle| self.focus_handle.contains(before, window);
+        match before.and_then(|before| before.upgrade()).filter(is_shown) {
+            Some(before) => window.focus(&before, cx),
+            None => self.restore_focus(window, cx),
+        }
+    }
+
     /// The card of a meeting, unless one of the windows drawn over it is open.
     fn uncovered_meeting(&self) -> Option<&Entity<EventPeek>> {
         let covered = self.shortcuts_dialog.is_some()
@@ -2113,6 +2197,7 @@ impl AppShell {
         else {
             return;
         };
+        self.remember_focus(window, cx);
         self.switcher = None;
         let candidates = candidates_from(self.state.read(cx));
         let app = self.state.clone();
@@ -2122,7 +2207,7 @@ impl AppShell {
             window,
             |this, _, event: &ForwardDialogEvent, window, cx| {
                 this.forward_dialog = None;
-                this.restore_focus(window, cx);
+                this.give_back_focus(window, cx);
                 if let ForwardDialogEvent::Sent { target, notice } = event {
                     let target = target.clone();
                     let open = NoticeAction::new(&tr("common.open"), move |state, cx| {
@@ -2330,6 +2415,26 @@ impl AppShell {
         };
         islands.relative().children(self.rail_flyout_overlay(cx))
     }
+}
+
+/// What opens after the next frame wasn't opened by the click. This sees a release over a menu or
+/// outside of the window too.
+fn forget_focus_before_click(shell: WeakEntity<AppShell>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _| {
+                if phase.capture() {
+                    let shell = shell.clone();
+                    window.on_next_frame(move |_, cx| {
+                        shell
+                            .update(cx, |shell, _| shell.focus_before_click = None)
+                            .ok();
+                    });
+                }
+            });
+        },
+    )
 }
 
 /// The keys were in a web view, which is gone.
@@ -2609,7 +2714,10 @@ impl Render for AppShell {
         let shell = div()
             .id("app-shell")
             .key_context("AppShell")
-            .track_focus(&self.focus_handle);
+            .track_focus(&self.focus_handle)
+            .capture_any_mouse_down(
+                cx.listener(|this, _, window, cx| this.remember_focus_before_click(window, cx)),
+            );
         // Close (cmd-w) in the macOS Window menu takes the path of the close button:
         // into the tray when the setting says so, otherwise the app quits.
         #[cfg(target_os = "macos")]
@@ -2866,6 +2974,7 @@ impl Render for AppShell {
             .child(crate::frame_log::probe("first"))
             .child(user_activity::input_probe(self.user_input.clone()))
             .child(navigation::side_button_probe(cx.weak_entity()))
+            .child(forget_focus_before_click(cx.weak_entity()))
             .child(app_ui_kit::long_press::long_press_right_click())
             .child(
                 v_flex()
