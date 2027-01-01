@@ -21,6 +21,23 @@ const GROUP_CHAT_KIND: &str = "group";
 /// Locale key of the notice when a picture change is already on its way.
 pub const PICTURE_IN_FLIGHT: &str = "group_picture.in_flight";
 
+/// What a chat goes back to when marking it as unread fails.
+pub(crate) struct UnreadMark {
+    before: ChatRecord,
+    was_kept: bool,
+    /// The read time the latest mark wrote.
+    marked_at: DateTime<Utc>,
+    pub(crate) on_their_way: usize,
+}
+
+impl UnreadMark {
+    fn is_still_in(&self, chat: &ChatRecord) -> bool {
+        chat.unread
+            && chat.last_read_at.map(|at| at.timestamp_millis())
+                == Some(self.marked_at.timestamp_millis())
+    }
+}
+
 impl AppState {
     pub fn keeps_unread(&self, chat_id: &str) -> bool {
         self.keep_unread.contains(chat_id)
@@ -73,15 +90,33 @@ impl AppState {
         };
         let last_read_at =
             message_created_at.unwrap_or(last_message_at) - Duration::milliseconds(1);
+        // The sidebar already shows a chat as read while its read mark is on the way.
+        let before = self.store.chat(chat_id).ok().flatten().unwrap_or(chat);
         let _ = self.store.mark_chat_unread(chat_id, last_read_at);
-        self.keep_unread.insert(chat_id.to_owned());
+        let was_kept = !self.keep_unread.insert(chat_id.to_owned());
         self.reload_sidebar(cx);
         let Some(engine) = engine_or_demo else {
             return;
         };
+        let earlier = self.unread_marks.remove(chat_id);
+        let on_their_way = earlier.as_ref().map_or(0, |mark| mark.on_their_way) + 1;
+        // A second mark goes back to what the chat was before the first one.
+        let (before, was_kept) = match earlier {
+            Some(mark) if mark.is_still_in(&before) => (mark.before, mark.was_kept),
+            _ => (before, was_kept),
+        };
+        self.unread_marks.insert(
+            chat_id.to_owned(),
+            UnreadMark {
+                before,
+                was_kept,
+                marked_at: last_read_at,
+                on_their_way,
+            },
+        );
         let owned_id = chat_id.to_owned();
-        let revert_id = owned_id.clone();
-        let restored_read_at = chat.last_read_at.unwrap_or(last_message_at);
+        let failed_id = owned_id.clone();
+        let marked_id = owned_id.clone();
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.mark_unread"),
             async move {
@@ -91,13 +126,55 @@ impl AppState {
                 }
             },
             move |state, cx| {
-                let _ = state.store.mark_chat_read(&revert_id, restored_read_at);
-                state.keep_unread.remove(&revert_id);
-                state.reload_sidebar(cx);
+                if let Some(mark) = state.finish_unread_mark(&failed_id) {
+                    state.undo_unread_mark(&failed_id, &mark);
+                    state.reload_sidebar(cx);
+                }
             },
-            |_, _| {},
+            move |state, _| state.unread_mark_sent(&marked_id, last_read_at),
             cx,
         );
+    }
+
+    /// The mark is on the server, so a later one that fails goes back to it.
+    pub(crate) fn unread_mark_sent(&mut self, chat_id: &str, marked_at: DateTime<Utc>) {
+        self.finish_unread_mark(chat_id);
+        if let Some(mark) = self.unread_marks.get_mut(chat_id) {
+            mark.before.unread = true;
+            mark.before.last_read_at = Some(marked_at);
+            mark.was_kept = true;
+        }
+    }
+
+    /// Returns the mark once no request for the chat is on its way any more.
+    fn finish_unread_mark(&mut self, chat_id: &str) -> Option<UnreadMark> {
+        let mark = self.unread_marks.get_mut(chat_id)?;
+        mark.on_their_way -= 1;
+        if mark.on_their_way > 0 {
+            return None;
+        }
+        self.unread_marks.remove(chat_id)
+    }
+
+    fn undo_unread_mark(&mut self, chat_id: &str, mark: &UnreadMark) {
+        let before = &mark.before;
+        let now = self.store.chat(chat_id).ok().flatten();
+        let is_read = now.as_ref().is_some_and(|now| !now.unread);
+        // Anything else was read or listed anew while the request was on its way.
+        if let Some(now) = now.filter(|now| mark.is_still_in(now)) {
+            let newer_message = now.last_message_at > before.last_message_at;
+            let _ = if before.unread || newer_message {
+                let read_at = before.last_read_at.unwrap_or(mark.marked_at);
+                self.store.mark_chat_unread(chat_id, read_at)
+            } else {
+                let read_at = before.last_read_at.or(before.last_message_at);
+                self.store
+                    .mark_chat_read(chat_id, read_at.unwrap_or(mark.marked_at))
+            };
+        }
+        if !mark.was_kept || is_read {
+            self.keep_unread.remove(chat_id);
+        }
     }
 
     pub fn set_chat_muted(&mut self, chat_id: &str, muted: bool, cx: &mut Context<Self>) {
