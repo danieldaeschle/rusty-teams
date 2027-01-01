@@ -66,9 +66,13 @@ fn write(
     if entry_of(&document, name).as_ref() != Some(entry) {
         let server = server_table(&mut document, path, name)?;
         server["url"] = value(entry.url.as_str());
-        let mut headers = InlineTable::new();
-        headers.insert("Authorization", entry.authorization.as_str().into());
-        server["http_headers"] = value(headers);
+        let headers = server
+            .entry("http_headers")
+            .or_insert_with(|| value(InlineTable::new()));
+        if !headers.is_table_like() {
+            *headers = value(InlineTable::new());
+        }
+        headers["Authorization"] = value(entry.authorization.as_str());
     }
     let server = server_table(&mut document, path, name)?;
     if !server.contains_key("tool_timeout_sec") {

@@ -141,8 +141,11 @@ impl AppState {
         action: Option<NoticeAction>,
         cx: &mut Context<Self>,
     ) {
-        let covered = self.notice.take_if(|notice| notice.lasting);
-        self.waiting_notices.extend(covered);
+        match self.notice.take() {
+            Some(covered) if covered.lasting => self.waiting_notices.push(covered),
+            Some(replaced) => notice_ended(&replaced, cx),
+            None => {}
+        }
         self.notice_count += 1;
         let id = self.notice_count;
         self.notice = Some(Notice {
@@ -283,6 +286,27 @@ mod tests {
         cx.executor().advance_clock(Duration::from_secs(60));
         cx.run_until_parked();
         assert_eq!(shown(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_replaced_notice_ends_its_copy(cx: &mut TestAppContext) {
+        let org = |cx: &mut TestAppContext| {
+            let store = Arc::new(store::Store::open_in_memory().unwrap());
+            cx.new(|_| AppState::new(store, Mode::default()))
+        };
+        let (app, other) = (org(cx), org(cx));
+        let raise = |state: &gpui_kit::Entity<AppState>, text: &str, cx: &mut TestAppContext| {
+            state.update(cx, |state, cx| {
+                state.raise_notice(text.into(), None, cx);
+                state.notice.as_ref().unwrap().id
+            })
+        };
+        let copy = raise(&other, "failed", cx);
+        raise(&app, "failed", cx);
+        app.update(cx, |state, _| state.copy_notice_is(&other, copy));
+        raise(&app, "copied", cx);
+        cx.run_until_parked();
+        assert!(other.read_with(cx, |state, _| state.notice.is_none()));
     }
 
     #[test]

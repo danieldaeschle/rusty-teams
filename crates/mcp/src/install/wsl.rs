@@ -84,14 +84,17 @@ mod spawn {
         Some((distro, home))
     }
 
-    /// Asked in the registry, because `wsl.exe` can be the one that fails.
+    /// Asked in the registry, because `wsl.exe` can be the one that fails. Yes when that cannot be
+    /// asked either.
     pub fn has_distro() -> bool {
         const DISTROS: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss";
         Command::new("reg.exe")
             .args(["query", DISTROS, "/s", "/v", "DistributionName"])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
-            .is_ok_and(|output| lists_a_distro(&String::from_utf8_lossy(&output.stdout)))
+            .map_or(true, |output| {
+                lists_a_distro(&String::from_utf8_lossy(&output.stdout))
+            })
     }
 
     pub fn reachable(port: u16) -> Option<bool> {

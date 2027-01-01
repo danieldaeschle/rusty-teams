@@ -521,15 +521,20 @@ fn a_moved_codex_entry_keeps_what_the_user_added() {
     install(Target::Codex, SERVER_NAME, &endpoint("two"), &homes).unwrap();
     let path = config(Target::Codex, directory.path());
     let added = "enabled_tools = [\"list_chats\"]\n";
+    let key = "http_headers = { ";
     let text = fs::read_to_string(&path).unwrap();
     let head = "[mcp_servers.teams]\n";
     assert!(text.contains(head));
-    fs::write(&path, text.replace(head, &format!("{head}{added}"))).unwrap();
+    assert!(text.contains(key), "{text}");
+    let text = text.replace(head, &format!("{head}{added}"));
+    let text = text.replace(key, &format!("{key}X-Own = \"kept\", "));
+    fs::write(&path, text).unwrap();
 
     let results = reinstall_all("teams-other", &["two".into()], &endpoint("new"), &homes);
     assert!(results.len() == 1 && results[0].1.is_ok());
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.contains(added), "{text}");
+    assert!(text.contains("X-Own = \"kept\""), "{text}");
     assert!(!text.contains(head), "{text}");
     assert!(!status(Target::Codex, "teams-other", &endpoint("new"), &homes).stale);
 }
