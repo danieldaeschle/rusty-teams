@@ -168,13 +168,14 @@ enum SaveEvent {
     Finished(Result<PathBuf, String>),
 }
 
-/// The meeting by its chat and the id of its message, and its file.
+/// The id of the message alone isn't enough, another chat can have the same.
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct RecapFileKey {
+pub(super) struct MeetingKey {
     conversation_id: String,
     message_id: String,
-    download: RecapDownload,
 }
+
+type RecapFileKey = (MeetingKey, RecapDownload);
 
 /// What the user asked to save. The file dialog can stay open while the tab moves on to another
 /// meeting, so nothing is read from the tab after it.
@@ -189,7 +190,7 @@ struct RecapFile {
 impl RecapFile {
     fn name(&self) -> String {
         let named = |extension| save_name(&self.occurrence, extension);
-        match self.key.download {
+        match self.key.1 {
             RecapDownload::Recording => named(RECORDING_EXTENSION),
             RecapDownload::Transcript(format) => named(format.query()),
             RecapDownload::Attendance => {
@@ -277,8 +278,15 @@ impl ConversationView {
         self.shown_occurrence().cloned()
     }
 
-    pub(super) fn shows_meeting(&self, message_id: &str) -> bool {
-        (self.shown_occurrence()).is_some_and(|shown| shown.message_id == message_id)
+    pub(super) fn shown_meeting(&self) -> Option<MeetingKey> {
+        Some(MeetingKey {
+            conversation_id: self.conversation_id()?,
+            message_id: self.shown_occurrence()?.message_id.clone(),
+        })
+    }
+
+    pub(super) fn shows_meeting(&self, meeting: &MeetingKey) -> bool {
+        self.shown_meeting().as_ref() == Some(meeting)
     }
 
     pub(super) fn recap_active(&self) -> bool {
@@ -879,18 +887,19 @@ impl ConversationView {
 
     /// The page can show another meeting before the answer, so the question names it.
     fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(occurrence), Some(details)) = (
-            self.selected_occurrence(),
+        let (Some(occurrence), Some(asked), Some(details)) = (
+            self.shown_occurrence(),
+            self.shown_meeting(),
             self.recap.details.ready().cloned(),
         ) else {
             return;
         };
         let now = Local::now();
-        let meeting = occurrence_label(&occurrence, now.date_naive(), *now.offset());
+        let meeting = occurrence_label(occurrence, now.date_naive(), *now.offset());
         let view = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, _| {
             let view = view.clone();
-            let (occurrence, details) = (occurrence.clone(), details.clone());
+            let (asked, details) = (asked.clone(), details.clone());
             let cancel = Button::new("recap-delete-cancel")
                 .label(tr("common.cancel"))
                 .on_click(|_, window, cx| window.close_dialog(cx));
@@ -898,10 +907,8 @@ impl ConversationView {
                 .label(tr("common.delete"))
                 .danger()
                 .on_click(move |_, window, cx| {
-                    view.update(cx, |this, cx| {
-                        this.delete_recording(&occurrence, &details, cx)
-                    })
-                    .ok();
+                    view.update(cx, |this, cx| this.delete_recording(&asked, &details, cx))
+                        .ok();
                     window.close_dialog(cx);
                 });
             alert
@@ -914,20 +921,20 @@ impl ConversationView {
 
     fn delete_recording(
         &mut self,
-        occurrence: &Occurrence,
+        meeting: &MeetingKey,
         details: &RecordingDetails,
         cx: &mut Context<Self>,
     ) {
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         if demo {
-            self.finish_delete(occurrence, Ok(()), cx);
+            self.finish_delete(meeting, Ok(()), cx);
             return;
         }
         let Some(engine) = engine else {
             return;
         };
-        let (occurrence, details) = (occurrence.clone(), details.clone());
+        let (meeting, details) = (meeting.clone(), details.clone());
         let receiver = runtime::spawn(async move {
             Recap::new(engine.remote().session())
                 .delete_recording(&details)
@@ -939,7 +946,7 @@ impl ConversationView {
                 Ok(Err(error)) => Err(short_error(&error)),
                 Err(error) => Err(short_error(&error)),
             };
-            this.update(cx, |this, cx| this.finish_delete(&occurrence, outcome, cx))
+            this.update(cx, |this, cx| this.finish_delete(&meeting, outcome, cx))
                 .ok();
         })
         .detach();
@@ -1040,7 +1047,7 @@ impl ConversationView {
 
     fn finish_delete(
         &mut self,
-        occurrence: &Occurrence,
+        meeting: &MeetingKey,
         outcome: Result<(), String>,
         cx: &mut Context<Self>,
     ) {
@@ -1052,11 +1059,14 @@ impl ConversationView {
             cx.notify();
             return;
         }
+        // Another chat can be open by now.
+        if self.conversation_id().as_ref() != Some(&meeting.conversation_id) {
+            return;
+        }
         let Load::Ready(listed) = &mut self.recap.listing else {
             return;
         };
-        let is_deleted = |other: &Occurrence| other.message_id == occurrence.message_id;
-        // Another chat can be open by now.
+        let is_deleted = |other: &Occurrence| other.message_id == meeting.message_id;
         let Some(deleted) = listed.iter().position(is_deleted) else {
             return;
         };
@@ -1072,16 +1082,8 @@ impl ConversationView {
         }
     }
 
-    fn shown_file(&self, download: RecapDownload) -> Option<RecapFileKey> {
-        Some(RecapFileKey {
-            conversation_id: self.conversation_id()?,
-            message_id: self.shown_occurrence()?.message_id.clone(),
-            download,
-        })
-    }
-
     fn download_state(&self, download: RecapDownload) -> Option<&DownloadState> {
-        self.recap.downloads.get(&self.shown_file(download)?)
+        self.recap.downloads.get(&(self.shown_meeting()?, download))
     }
 
     fn recap_file(&self, download: RecapDownload) -> Option<RecapFile> {
@@ -1090,7 +1092,7 @@ impl ConversationView {
             _ => None,
         };
         Some(RecapFile {
-            key: self.shown_file(download)?,
+            key: (self.shown_meeting()?, download),
             occurrence: self.selected_occurrence()?,
             details: self.recap.details.ready().cloned(),
             report,
@@ -1131,9 +1133,9 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let state = finished_state(outcome);
-        if self.shown_file(key.download).as_ref() == Some(&key) {
+        if self.shows_meeting(&key.0) {
             let result = download_label(Some(&state)).unwrap_or_default();
-            self.say(counted(&download_name(key.download), result), cx);
+            self.say(counted(&download_name(key.1), result), cx);
         }
         self.show_download(key, state, cx);
     }
@@ -1212,7 +1214,7 @@ async fn save_download(
     events: &tokio::sync::mpsc::UnboundedSender<SaveEvent>,
 ) -> Result<PathBuf, String> {
     let occurrence = file.occurrence;
-    match file.key.download {
+    match file.key.1 {
         // Written from what the tab shows, without a request.
         RecapDownload::Attendance => {
             return Err(crate::i18n::tr("conversation.notice.not_connected"));
