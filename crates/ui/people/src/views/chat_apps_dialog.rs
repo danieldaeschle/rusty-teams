@@ -1,6 +1,7 @@
 //! "Manage apps" of a chat: what is installed in it, and removing an app for everybody.
 
 use app_base::open_link::open_url;
+use app_ui_kit::scroll_edge::{EdgeTags, scroll_with_edges};
 use app_ui_kit::spinner::spinner;
 use app_ui_kit::spoken::{SpokenControl as _, joined, read_news, read_text};
 use app_widgets::views::app_picture::app_picture;
@@ -9,7 +10,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use state::personal_apps::{APP_STORE_LINK, app_details_link};
@@ -21,6 +21,11 @@ use crate::i18n::{tr, tr_with};
 use crate::{runtime, theme};
 
 const DIALOG_WIDTH: f32 = 520.;
+const DIALOG_PADDING: f32 = 16.;
+const LIST_EDGES: EdgeTags = EdgeTags {
+    start: "chat-apps/line-top",
+    end: "chat-apps/line-bottom",
+};
 const LIST_HEIGHT: f32 = 320.;
 const ROW_PADDING: f32 = 8.;
 const ICON_SIZE: f32 = 32.;
@@ -235,11 +240,7 @@ impl Render for ChatApps {
             .cloned()
             .collect();
         let rows: Vec<_> = found.iter().map(|app| self.row(app, cx)).collect();
-        let list = v_flex()
-            .id("chat-apps")
-            .w_full()
-            .h(px(LIST_HEIGHT))
-            .overflow_y_scrollbar();
+        let list = v_flex().w_full().px(px(DIALOG_PADDING));
         let list = if self.found.is_none() {
             list.child(h_flex().py(px(24.)).justify_center().child(spinner(28.)))
         } else if rows.is_empty() && self.problem.is_none() {
@@ -266,7 +267,12 @@ impl Render for ChatApps {
                     .text_size(theme::text_label())
                     .text_color(theme::red_soft())
             }))
-            .child(list)
+            .child(
+                v_flex()
+                    .h(px(LIST_HEIGHT))
+                    .mx(px(-DIALOG_PADDING))
+                    .child(scroll_with_edges("chat-apps", LIST_EDGES, list)),
+            )
     }
 }
 
