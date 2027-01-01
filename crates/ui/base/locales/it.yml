@@ -3598,7 +3598,20 @@ members:
   remove_title: "Rimuovere %{name} dalla conversazione?"
   view_and_add: Visualizza e aggiungi partecipanti
   view_in_call: "Visualizza partecipanti"
+message_report:
+  explanation: "Inserisci una spiegazione (facoltativo)"
+  failed: "La segnalazione non è stata inviata. Riprova."
+  inappropriate: "Inappropriato - Molestie, violenza, nudità e contenuti inquietanti."
+  inappropriate_privacy: "Questo messaggio, insieme ai cinque messaggi precedenti e successivi, verrà condiviso con un revisore interno (il mittente non riceverà alcuna notifica). Il processo di revisione è completamente determinato dall'organizzazione."
+  length: "%{current}/%{max} caratteri al massimo"
+  not_a_security_risk: "Non è un problema di sicurezza; è stato identificato erroneamente come problema"
+  not_a_security_risk_privacy: "Le informazioni su questo messaggio verranno condivise con Microsoft per migliorare l'accuratezza del rilevamento. La segnalazione non notifica il mittente né rimuove l'avviso dal messaggio."
+  security_risk: "Rischio per la sicurezza - Posta indesiderata, phishing, contenuto dannoso"
+  security_risk_privacy: "Le informazioni su questo messaggio saranno condivise con l'amministratore IT e Microsoft. Microsoft può usare le informazioni per migliorare l'accuratezza del rilevamento."
+  send: "Segnala"
+  sent: "Il report è stato inviato."
 message_menu:
+  report: "Segnala questo messaggio"
   read_by: "Letto da %{count} membri su %{total}"
   edit_reminder: "Modifica promemoria"
   remind_me: "Ricordamelo"

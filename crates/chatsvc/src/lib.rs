@@ -52,6 +52,7 @@ mod mask;
 pub mod members;
 pub mod message_extensions;
 pub mod message_reminders;
+pub mod message_report;
 pub mod messages;
 pub mod messaging_policy;
 pub mod name_details;

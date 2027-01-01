@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
+use chatsvc::message_report::{ReportReason, ReportedMessage};
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::*;
 use store::MessageRecord;
-use teams_core::{PinnedMessage, SavedMessage};
+use teams_core::{PinnedMessage, PolicyRule, SavedMessage};
 
 use crate::app_state::{AppEvent, AppState, Selection, selection_for};
 use crate::channel_menu::{post_pin_failure, post_pin_notice};
@@ -11,7 +12,7 @@ use crate::format;
 use crate::forward_selection::{FORWARD_IMAGE_LIMIT, FORWARD_SELECTION_LIMIT, image_limit_reason};
 use crate::image_view_gallery::{MediaViewerRequest, VideoClipRequest, ViewerRequest};
 use crate::notice::short_error;
-use crate::rows::{ReadBy, message_text, read_by, reply_excerpt};
+use crate::rows::{MessageRow, ReadBy, message_text, read_by, reply_excerpt};
 use crate::runtime;
 
 #[derive(Default)]
@@ -48,6 +49,23 @@ impl SavedSet {
         }
         let position = self.items.iter().position(|item| saved_key(item) == key)?;
         Some(self.items.remove(position))
+    }
+}
+
+impl AppState {
+    /// What the user can report this message for. Without a reason there is no "Report".
+    pub fn report_reasons(&self, message: &MessageRow, in_chat: bool) -> Vec<ReportReason> {
+        // A message still sending has no server id yet.
+        let sent = self.mode.demo || message.key.parse::<u64>().is_ok();
+        if !sent || message.deleted {
+            return Vec::new();
+        }
+        self.reports.reasons(ReportedMessage {
+            own: message.own,
+            in_chat,
+            link_warning: (message.policy_mark)
+                .is_some_and(|mark| mark.rule == PolicyRule::HarmfulLink),
+        })
     }
 }
 

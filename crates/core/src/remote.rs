@@ -8,6 +8,7 @@ use chatsvc::copilot::{Copilot, CopilotAsk};
 use chatsvc::cross_posts::{CrossPost, CrossPosts, FailedChannels, NewCrossPost};
 use chatsvc::live_share::{LiveShare, LiveSharePlace, LiveShareRequest};
 use chatsvc::message_extensions::ExtensionAnswer;
+use chatsvc::message_report::ReportReason;
 use chatsvc::pins::{
     AppTabPage, TagChange, TagMember, TagOutcome, TagPolicy, TeamTagSettings, TeamTags,
 };
@@ -307,6 +308,15 @@ pub trait Remote {
         _decision: &PolicyDecision,
     ) -> Result<()> {
         Err(Error::Unsupported("the rule of a message"))
+    }
+    /// Goes to the administrators of the organization, and to Microsoft.
+    async fn report_message(
+        &self,
+        _target: &MessageTarget,
+        _reason: ReportReason,
+        _explanation: &str,
+    ) -> Result<()> {
+        Err(Error::Unsupported("reporting a message"))
     }
     async fn soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
     async fn undo_soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
@@ -1850,6 +1860,19 @@ impl Remote for Graph {
             chatsvc_conversation(target).ok_or(Error::Unsupported("the rule of a message here"))?;
         Ok(Messages::new(self.session())
             .decide_policy(&conversation, target.message_id(), case, decision)
+            .await?)
+    }
+
+    async fn report_message(
+        &self,
+        target: &MessageTarget,
+        reason: ReportReason,
+        explanation: &str,
+    ) -> Result<()> {
+        let conversation =
+            chatsvc_conversation(target).ok_or(Error::Unsupported("reporting a message here"))?;
+        Ok(Messages::new(self.session())
+            .report_message(&conversation, target.message_id(), reason, explanation)
             .await?)
     }
 

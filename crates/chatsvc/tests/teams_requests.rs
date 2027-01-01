@@ -14,6 +14,7 @@ use chatsvc::custom_emojis::{CustomEmojis, EmojiCreation};
 use chatsvc::followed_people::FollowedPeople;
 use chatsvc::live_share::{LiveShare, LiveSharePlace, LiveShareRequest};
 use chatsvc::message_extensions::{CommandCaller, CommandPlace};
+use chatsvc::message_report::ReportReason;
 use chatsvc::messages::{ConversationRef, EditChanges, MessageTransport, Messages};
 use chatsvc::pins::{CsaTransport, NewTab, Pins, TabTarget};
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
@@ -334,6 +335,21 @@ async fn messages_are_written_as_teams_does() {
     check("delete a message", &request);
     let request = sent!(quiet(), |messages| messages.undelete_message(&chat, "42"));
     check("take a deletion back", &request);
+    for (reason, name) in [
+        (ReportReason::Inappropriate, "report a message"),
+        (ReportReason::SecurityRisk, "report a message"),
+        (
+            ReportReason::NotASecurityRisk,
+            "report a wrong warning about a link",
+        ),
+    ] {
+        let recorder = Recorder::answering(json!({"version": "1700000000000"}));
+        Messages::with_transport(&recorder, "emea")
+            .report_message(&chat, "42", reason, "our own site")
+            .await
+            .unwrap();
+        check(name, &recorder.write());
+    }
     let request = sent!(quiet(), |messages| messages
         .set_emotion(&chat, "42", "like"));
     check("react", &request);
