@@ -102,7 +102,7 @@ impl AppState {
     }
 
     /// The name, or "Name (1)" and so on when it is taken, as in Teams.
-    fn free_tab_name(&self, conversation_id: &str, name: &str) -> String {
+    pub(crate) fn free_tab_name(&self, conversation_id: &str, name: &str) -> String {
         std::iter::once(name.to_owned())
             .chain((1..).map(|number| format!("{name} ({number})")))
             .find(|name| !self.tab_name_taken(conversation_id, name, None))
@@ -142,7 +142,7 @@ impl AppState {
         };
         let conversation_id = conversation_id.to_owned();
         let Some(engine) = engine else {
-            let (TabTarget::Link(url) | TabTarget::File { url, .. }) = tab.target;
+            let url = tab.target.content().url.to_owned();
             let mut tabs = self.tabs_of(&conversation_id);
             tabs.push(ChannelTabRecord {
                 tab_id: format!("{conversation_id}-{}", tab.name),

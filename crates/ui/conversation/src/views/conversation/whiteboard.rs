@@ -103,7 +103,7 @@ impl ConversationView {
         let page = async move { shared_board_page(engine?, &board).await };
         let page = cx.new(|cx| WebBoard::new(app, page, window, cx));
         let events = cx.subscribe(&page, |this, _, event, cx| match event {
-            WebBoardEvent::Ready => {}
+            WebBoardEvent::Ready | WebBoardEvent::Setup(_) => {}
             WebBoardEvent::Address { url, .. } => this.keep_board_address(url.clone()),
             WebBoardEvent::Failed => this.leave_board_for_browser(cx),
         });

@@ -1376,6 +1376,27 @@
         }
       }
     },
+    "add an app as a tab": {
+      "source": "Teams web worker inner~0 `createChatPinbarItem`, with the configuration that inner~2 builds for an ExtensionTab (static trace, 2027-01-01)",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "chats/{conversation}/pinbar",
+      "body": {
+        "pinbarId": "19:chat@thread.v2",
+        "pinbarItemType": "tab",
+        "pinbarItemName": "Budget%2050%25",
+        "pinbarParentItemId": "",
+        "pinbarItemPosition": 1,
+        "pinbarOperation": "add",
+        "pinbarTabAppId": "app",
+        "tabProperties": {
+          "name": "Budget%2050%25",
+          "appId": "app",
+          "configuration": { "entityId": "poll-1", "contentUrl": "https://app.example/poll", "websiteUrl": "https://app.example/" },
+          "directive": "extension-tab"
+        }
+      }
+    },
     "rename a tab": {
       "source": "Teams web worker, `updatePinbarItemCSA` with createChatPinbarItem (static trace, 2026-12-30)",
       "service": "chat list service",

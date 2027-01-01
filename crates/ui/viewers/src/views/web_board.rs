@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::future::Future;
 
 use app_base::open_link::open_url;
-use app_base::task_dialog::sdk::{self, BoardMessage, Effect};
+use app_base::task_dialog::sdk::{self, BoardMessage, Effect, SetupMessage};
 use app_ui_kit::spinner::spinner;
 use gpui_kit::*;
 use state::call::board::BoardPage;
@@ -23,6 +23,8 @@ pub enum WebBoardEvent {
         url: String,
         pass_through: Option<String>,
     },
+    /// The page that sets up a new tab told something.
+    Setup(SetupMessage),
     /// The page did not start or did not load.
     Failed,
 }
@@ -89,6 +91,7 @@ impl WebBoard {
                     match handled.effect {
                         Some(Effect::OpenLink(link)) => open_url(cx, &link),
                         Some(Effect::Board(message)) => this.on_message(message, cx),
+                        Some(Effect::Setup(message)) => cx.emit(WebBoardEvent::Setup(message)),
                         Some(Effect::Failed) => this.fail(cx),
                         _ => {}
                     }
@@ -132,6 +135,13 @@ impl WebBoard {
         let change = sdk::board_address_changed(url, pass_through);
         shown.native.post(change.to_string());
         true
+    }
+
+    /// Asks the page to save the tab that it sets up.
+    pub fn save_tab(&self) {
+        if let Some(shown) = &self.shown {
+            shown.native.post(sdk::save_tab().to_string());
+        }
     }
 
     /// The web view lies above everything the window draws, so it has to go when something else

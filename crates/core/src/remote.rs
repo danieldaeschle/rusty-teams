@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
 use chatsvc::ams::ClipUpload;
-use chatsvc::cards::PanelApp;
+use chatsvc::cards::{PanelApp, TabApp};
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
 use chatsvc::cross_posts::{CrossPost, CrossPosts, FailedChannels, NewCrossPost};
@@ -941,6 +941,10 @@ pub trait Remote {
     /// The chat's apps with a page for the side panel of its meeting.
     async fn panel_apps(&self, _chat_id: &str) -> Result<Vec<PanelApp>> {
         Err(Error::Unsupported("meeting apps"))
+    }
+
+    async fn tab_apps(&self, _chat_id: &str) -> Result<Vec<TabApp>> {
+        Err(Error::Unsupported("apps for a tab"))
     }
 
     async fn add_app(&self, _chat_id: &str, _definition: &serde_json::Value) -> Result<()> {
@@ -2630,6 +2634,10 @@ impl Remote for Graph {
 
     async fn panel_apps(&self, chat_id: &str) -> Result<Vec<PanelApp>> {
         Ok(CardActions::new(self.session()).panel_apps(chat_id).await?)
+    }
+
+    async fn tab_apps(&self, chat_id: &str) -> Result<Vec<TabApp>> {
+        Ok(CardActions::new(self.session()).tab_apps(chat_id).await?)
     }
 
     async fn add_app(&self, chat_id: &str, definition: &serde_json::Value) -> Result<()> {

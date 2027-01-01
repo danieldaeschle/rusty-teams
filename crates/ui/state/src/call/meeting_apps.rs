@@ -6,7 +6,7 @@ use gpui_kit::Context;
 pub use teams_core::MeetingApp;
 
 use crate::account_context::TeamsContext;
-use crate::app_page::{HostedPage, Opened, page_of};
+use crate::app_page::{HostedPage, Opened, Place, page_of};
 use crate::app_state::{AppEvent, AppState};
 use crate::data::card_image;
 use crate::runtime;
@@ -103,12 +103,20 @@ impl AppState {
     }
 
     fn show_meeting_apps(&mut self, found: Vec<MeetingApp>, cx: &mut Context<Self>) {
-        let icons = (found.iter())
-            .filter_map(|app| app.app.icon_url.as_deref())
+        self.request_app_icons(found.iter().map(|found| &found.app), cx);
+        self.meeting_apps.found = found;
+    }
+
+    pub fn request_app_icons<'a>(
+        &mut self,
+        apps: impl Iterator<Item = &'a teams_core::ChatApp>,
+        cx: &mut Context<Self>,
+    ) {
+        let icons = apps
+            .filter_map(|app| app.icon_url.as_deref())
             .filter(|url| teams_core::is_account_image_url(url))
             .map(card_image)
             .collect();
-        self.meeting_apps.found = found;
         self.request_images(icons, cx);
     }
 
@@ -149,12 +157,12 @@ impl AppState {
         let name = app.name.clone();
         let preparing = runtime::spawn(async move {
             if let Some(definition) = to_add {
-                engine.add_meeting_app(&chat_id, &definition).await?;
+                engine.add_app_to_chat(&chat_id, &definition).await?;
             }
             let place = Opened {
                 tab: &app.page,
                 sub_entity_id: None,
-                meeting_chat: Some(&chat_id),
+                place: Place::Meeting(&chat_id),
             };
             teams_core::Result::Ok(page_of(engine, &app.app, place).await)
         });

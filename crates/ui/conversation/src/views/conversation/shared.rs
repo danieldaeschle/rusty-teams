@@ -68,6 +68,7 @@ use crate::views::shared_tab::{
     RowPlace, SHARED_CURSOR_TAG, SharedCommand, SharedRun, SharedScope, access_unique_change_role,
     library_rows, render_access_overview, render_library, render_messages,
 };
+use crate::views::tab_app_dialog::open_tab_picker;
 use crate::views::widgets::menu_icon;
 
 const COPY_SHARE_LINK: &str = "share-copy-created-link";
@@ -1172,9 +1173,7 @@ impl ConversationView {
         let tabs = self.channel_tabs.clone();
         let menu_app = self.app.clone();
         TabChanges {
-            add: Rc::new(move |window, cx| {
-                open_add_tab_dialog(app.clone(), id.clone(), "", window, cx)
-            }),
+            add: Rc::new(move |window, cx| open_tab_picker(app.clone(), id.clone(), window, cx)),
             menu: Rc::new(move |popup, index, _, _| match tabs.get(index) {
                 Some(tab) if !is_storyline(tab) => {
                     tab_menu(popup, &menu_app, &conversation_id, tab)

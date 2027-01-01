@@ -8,8 +8,10 @@ use crate::messages::{encode, messages_scope};
 use crate::pins::DEFAULT_REGION;
 
 mod meeting;
+mod tab_apps;
 
 pub use meeting::{PanelApp, parse_panel_apps};
+pub use tab_apps::{TabApp, parse_tab_apps};
 
 pub const DEFAULT_MT_REGION: &str = "emea";
 pub const FALLBACK_INVOKE_REGION: &str = "de";

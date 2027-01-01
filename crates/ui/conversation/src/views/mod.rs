@@ -38,6 +38,7 @@ pub mod reminder_time_dialog;
 pub mod scheduled_toolbar;
 pub mod shared_tab;
 mod spoken;
+pub mod tab_app_dialog;
 pub mod thread_post;
 pub mod toolbar_placement;
 pub mod translation_line;

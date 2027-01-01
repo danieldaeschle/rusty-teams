@@ -72,6 +72,7 @@ impl BoardView {
                     (self.app).update(cx, |state, _| state.change_board_address(url, data));
                 }
             }
+            WebBoardEvent::Setup(_) => {}
             WebBoardEvent::Failed => {
                 self.failed = true;
                 cx.notify();

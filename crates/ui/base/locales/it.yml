@@ -3511,17 +3511,21 @@ forward:
 chat_tabs:
   add: "Aggiungi una scheda"
   add_website: "Aggiungi sito Web"
+  apps_failed: "Non è stato possibile caricare le app"
   invalid_link: "URL non valido."
   link: "Aggiungi collegamento al sito Web"
   name: "Nome scheda"
   name_taken: "Esiste già una scheda con questo nome. Digitane un altro."
+  page_failed: "Si è verificato un problema durante il caricamento della finestra di dialogo della configurazione della scheda. Riprovare più tardi."
   opens_in_browser: "Questo sito verrà aggiunto come scheda e aperto in una finestra del browser."
   remove: "Rimuovi"
   remove_body: "La scheda %{name} verrà rimossa in modo permanente."
   remove_question: "Rimuovere la scheda?"
   remove_yes: "Sì, rimuovi la scheda"
   rename: "Rinomina"
+  save_failed: "Non è stato possibile salvare la scheda. Riprova"
   title: "Aggiungi titolo sito web (facoltativo)"
+  website: "Sito Web"
 group_name:
   button_tooltip: "Nome chat di gruppo"
   field_label: Nome del gruppo

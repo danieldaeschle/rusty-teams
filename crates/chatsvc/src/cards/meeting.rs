@@ -41,21 +41,40 @@ fn names(tab: &Value, list: &str, wanted: &str) -> bool {
     })
 }
 
-fn tabs_in_chats<'a>(definition: &'a Value, kind: &str) -> impl Iterator<Item = &'a Value> {
+pub(super) fn tabs_in_chats<'a>(
+    definition: &'a Value,
+    kind: &str,
+) -> impl Iterator<Item = &'a Value> {
     let tabs = definition[kind].as_array().into_iter().flatten();
     tabs.filter(|tab| names(tab, "scopes", CHAT_SCOPE))
 }
 
-fn panel_app(definition: &Value, entitlements: &[Value]) -> Option<PanelApp> {
-    let id = definition["id"].as_str()?;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Standing {
+    Added,
+    /// The organization allows it, and it is added when somebody opens it.
+    Allowed,
+    Missing,
+}
+
+pub(super) fn standing(definition: &Value, entitlements: &[Value]) -> Standing {
+    let id = definition["id"].as_str().unwrap_or_default();
     let mut states = entitlements.iter().filter_map(|entry| {
         let same = entry["id"].as_str()?.eq_ignore_ascii_case(id);
         same.then(|| entry["state"].as_str())?
     });
-    let to_add = match states.next() {
-        Some(ALLOWED) => Some(definition.clone()),
-        Some(state) if !IN_CHAT.contains(&state) => return None,
-        _ => None,
+    match states.next() {
+        Some(ALLOWED) => Standing::Allowed,
+        Some(state) if !IN_CHAT.contains(&state) => Standing::Missing,
+        _ => Standing::Added,
+    }
+}
+
+fn panel_app(definition: &Value, entitlements: &[Value]) -> Option<PanelApp> {
+    let to_add = match standing(definition, entitlements) {
+        Standing::Added => None,
+        Standing::Allowed => Some(definition.clone()),
+        Standing::Missing => return None,
     };
     let shows_added_tabs = tabs_in_chats(definition, "galleryTabs")
         .any(|tab| names(tab, "context", PANEL) || names(tab, "meetingSurfaces", PANEL_SURFACE));

@@ -113,6 +113,8 @@ pub mod splash;
 #[cfg(test)]
 mod status_mention_tests;
 #[cfg(test)]
+mod tab_app_tests;
+#[cfg(test)]
 mod tab_stop_tests;
 mod tag_dialog;
 #[cfg(test)]

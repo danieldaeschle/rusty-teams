@@ -1,6 +1,6 @@
 //! The apps that stand in the side panel of a meeting.
 
-use chatsvc::cards::PanelApp;
+use chatsvc::cards::{PanelApp, TabApp};
 use chatsvc::pins::AppTabPage;
 use chatsvc::{AppTab, ChatApp};
 use serde_json::Value;
@@ -16,7 +16,7 @@ pub struct MeetingApp {
     pub name: String,
     pub app: ChatApp,
     pub page: AppTab,
-    /// The app is only allowed in the chat: [`SyncEngine::add_meeting_app`] comes before the page.
+    /// The app is only allowed in the chat: [`SyncEngine::add_app_to_chat`] comes before the page.
     pub to_add: Option<Value>,
 }
 
@@ -67,8 +67,13 @@ impl<R: Remote> SyncEngine<R> {
         Ok(meeting_apps(apps, tabs))
     }
 
+    /// The apps that can become a tab of the chat.
+    pub async fn tab_apps(&self, chat_id: &str) -> Result<Vec<TabApp>> {
+        self.remote.tab_apps(chat_id).await
+    }
+
     /// Everybody in the chat has the app then.
-    pub async fn add_meeting_app(&self, chat_id: &str, definition: &Value) -> Result<()> {
+    pub async fn add_app_to_chat(&self, chat_id: &str, definition: &Value) -> Result<()> {
         self.remote.add_app(chat_id, definition).await
     }
 }

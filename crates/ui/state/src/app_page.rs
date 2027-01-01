@@ -132,7 +132,7 @@ struct Places<'a> {
     dark: bool,
     entity_id: &'a str,
     sub_entity_id: &'a str,
-    meeting_chat: Option<&'a str>,
+    place: Place<'a>,
     /// `contoso-my.sharepoint.com`
     my_site: Option<&'a str>,
 }
@@ -193,10 +193,11 @@ impl Places<'_> {
             }
             "entityId" | "page.id" => self.entity_id,
             "subEntityId" | "page.subPageId" => self.sub_entity_id,
-            "chatId" | "chat.id" => self.meeting_chat.unwrap_or_default(),
-            "frameContext" | "page.frameContext" if self.meeting_chat.is_some() => "sidePanel",
+            "chatId" | "chat.id" => self.place.chat_id().unwrap_or_default(),
+            "frameContext" | "page.frameContext" => self.place.frame(),
             "meetingId" | "meeting.id" => {
-                return self.meeting_chat.map(meeting_id).unwrap_or_default().into();
+                let meeting = self.place.chat_id().map(meeting_id);
+                return meeting.unwrap_or_default().into();
             }
             _ => "",
         };
@@ -246,8 +247,33 @@ pub fn personal_tab(app: &ChatApp) -> Option<&teams_core::AppTab> {
 pub(crate) struct Opened<'a> {
     pub tab: &'a teams_core::AppTab,
     pub sub_entity_id: Option<&'a str>,
-    /// The chat of the meeting, for a page beside the call.
-    pub meeting_chat: Option<&'a str>,
+    pub place: Place<'a>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Place<'a> {
+    Alone,
+    /// Beside the call, with the chat of the meeting.
+    Meeting(&'a str),
+    /// The page asks what a new tab of this chat shows.
+    TabSetup(&'a str),
+}
+
+impl<'a> Place<'a> {
+    fn chat_id(self) -> Option<&'a str> {
+        match self {
+            Place::Alone => None,
+            Place::Meeting(chat_id) | Place::TabSetup(chat_id) => Some(chat_id),
+        }
+    }
+
+    fn frame(self) -> &'static str {
+        match self {
+            Place::Alone => "",
+            Place::Meeting(_) => "sidePanel",
+            Place::TabSetup(_) => "settings",
+        }
+    }
 }
 
 async fn hosted_page(engine: Arc<Engine>, link: &AppLink) -> Option<HostedPage> {
@@ -264,7 +290,7 @@ async fn hosted_page(engine: Arc<Engine>, link: &AppLink) -> Option<HostedPage> 
     let opened = Opened {
         tab: tab_of(app, link.entity_id.as_deref())?,
         sub_entity_id: link.sub_entity_id.as_deref(),
-        meeting_chat: None,
+        place: Place::Alone,
     };
     page_of(engine.clone(), app, opened).await
 }
@@ -289,7 +315,7 @@ pub(crate) async fn page_of(
         dark: crate::theme::custom::is_dark(background),
         entity_id: &tab.entity_id,
         sub_entity_id: opened.sub_entity_id.unwrap_or_default(),
-        meeting_chat: opened.meeting_chat,
+        place: opened.place,
         my_site: my_site.as_deref(),
     };
     let address = places.fill(&tab.content_url);
@@ -317,7 +343,7 @@ pub(crate) async fn page_of(
             user_id: identity.user_id,
             user_display_name: identity.display_name,
             tenant_id: identity.tenant_id,
-            conversation_id: opened.meeting_chat.unwrap_or_default().to_owned(),
+            conversation_id: opened.place.chat_id().unwrap_or_default().to_owned(),
             app_id: app.app_id.clone(),
             session_id,
             dark,
@@ -327,7 +353,8 @@ pub(crate) async fn page_of(
                 .and_then(|page| page.host_str().map(str::to_owned)),
             tab: Some(tab.entity_id.clone()),
             sub_entity_id: opened.sub_entity_id.map(str::to_owned),
-            in_meeting: opened.meeting_chat.is_some(),
+            in_meeting: matches!(opened.place, Place::Meeting(_)),
+            sets_up_tab: matches!(opened.place, Place::TabSetup(_)),
         },
     })
 }
@@ -422,7 +449,7 @@ mod tests {
             dark: true,
             entity_id: "home",
             sub_entity_id: "report 1&2",
-            meeting_chat: None,
+            place: Place::Alone,
             my_site: Some("contoso-my.sharepoint.com"),
         }
     }
@@ -519,12 +546,20 @@ mod tests {
             "https://a.example/?c=&f=&m="
         );
         let beside = Places {
-            meeting_chat: Some("19:chat@thread.v2"),
+            place: Place::Meeting("19:chat@thread.v2"),
             ..places(&identity)
         };
         assert_eq!(
             beside.fill(address),
             "https://a.example/?c=19%3Achat%40thread.v2&f=sidePanel&m=MCMxOTpjaGF0QHRocmVhZC52MiMw"
+        );
+        let setup = Places {
+            place: Place::TabSetup("19:chat@thread.v2"),
+            ..places(&identity)
+        };
+        assert_eq!(
+            setup.fill(address),
+            "https://a.example/?c=19%3Achat%40thread.v2&f=settings&m=MCMxOTpjaGF0QHRocmVhZC52MiMw"
         );
     }
 

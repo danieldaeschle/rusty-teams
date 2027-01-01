@@ -3511,17 +3511,21 @@ forward:
 chat_tabs:
   add: "Sekme ekle"
   add_website: "Web sitesi ekleme"
+  apps_failed: "Uygulamaları yükleyemedik"
   invalid_link: "Bu geçerli bir URL değil."
   link: "Web sitesi bağlantısı ekleyin"
   name: "Sekme adı"
   name_taken: "Bu ada sahip bir sekmeniz zaten var. Farklı bir ad deneyin."
+  page_failed: "Sekme yapılandırması iletişim kutusu yüklenirken bir sorun oluştu, lütfen daha sonra yeniden deneyin."
   opens_in_browser: "Bu site sekme olarak eklenecek ve bir tarayıcı penceresinde açılacaktır."
   remove: "Kaldır"
   remove_body: "%{name} sekmesi kalıcı olarak kaldırılacaktır."
   remove_question: "Bu sekmeyi kaldırmak istiyor musunuz?"
   remove_yes: "Evet, sekmeyi kaldır"
   rename: "Yeniden adlandır"
+  save_failed: "Sekmenizi kaydedemedik. Lütfen yeniden deneyin"
   title: "Web sitesi başlığı ekleyin (isteğe bağlı)"
+  website: "Web sitesi"
 group_name:
   button_tooltip: "Grup sohbetini adlandır"
   field_label: Grup adı

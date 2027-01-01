@@ -117,6 +117,7 @@ pub mod storyline;
 mod suggested_replies;
 pub mod support_actions;
 pub mod support_bundle;
+pub mod tab_apps;
 pub mod task_dialog;
 pub mod team_admin;
 pub mod translation;

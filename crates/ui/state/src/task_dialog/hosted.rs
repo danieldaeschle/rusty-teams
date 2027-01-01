@@ -140,6 +140,7 @@ async fn run(
         tab: None,
         sub_entity_id: None,
         in_meeting: false,
+        sets_up_tab: false,
     };
     let page_html = HostPage {
         task_url: &dialog.url,
@@ -390,8 +391,8 @@ async fn apply(
             state,
             cx,
         ),
-        // Only the whiteboard says that, and it is no dialog.
-        Effect::Board(_) | Effect::Failed => {}
+        // Only the whiteboard and the setup of a tab say that, and they are no dialogs.
+        Effect::Board(_) | Effect::Setup(_) | Effect::Failed => {}
         Effect::OpenLink(link) => {
             cx.update(|cx| app_base::open_link::open_url(cx, &link));
         }

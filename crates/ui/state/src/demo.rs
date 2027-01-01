@@ -2600,6 +2600,16 @@ pub fn meeting_apps() -> Vec<teams_core::MeetingApp> {
     ]
 }
 
+pub fn tab_apps() -> Vec<teams_core::TabApp> {
+    let apps = meeting_apps().into_iter();
+    apps.map(|found| teams_core::TabApp {
+        setup_url: "https://example.com/".to_owned(),
+        to_add: (found.id == "demo-app-agenda").then(|| serde_json::json!({"id": found.id})),
+        app: found.app,
+    })
+    .collect()
+}
+
 pub async fn card_answer(task: CardTask) -> CardAnswer {
     tokio::time::sleep(CARD_ANSWER_DELAY).await;
     let data = match task {

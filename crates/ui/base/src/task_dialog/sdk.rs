@@ -9,10 +9,12 @@ const SDK_VERSION: &str = "2.0.0";
 const DIALOG_FRAME: &str = "task";
 const TAB_FRAME: &str = "content";
 const PANEL_FRAME: &str = "sidePanel";
+const SETUP_FRAME: &str = "settings";
 const CLIENT_TYPE: &str = "web";
 pub const HOST_NAME: &str = "TeamsModern";
 const LOCALE: &str = "en-us";
 const NOT_SUPPORTED: &str = "not supported";
+const NO_CONTENT_URL: &str = "contentUrl is not an https address";
 const NO_SSO_RESOURCE: &str = "resourceDisabled";
 /// Microsoft's own tabs that sign in to a Microsoft service, and the one service each may ask for.
 const MICROSOFT_TABS: [(&str, &str); 1] = [(
@@ -61,11 +63,15 @@ pub struct HostContext {
     pub sub_entity_id: Option<String>,
     /// The page stands beside the meeting of `conversation_id`.
     pub in_meeting: bool,
+    /// The page asks what a new tab of the app shows.
+    pub sets_up_tab: bool,
 }
 
 impl HostContext {
     fn frame(&self) -> &'static str {
-        if self.in_meeting {
+        if self.sets_up_tab {
+            SETUP_FRAME
+        } else if self.in_meeting {
             PANEL_FRAME
         } else if self.tab.is_some() {
             TAB_FRAME
@@ -84,6 +90,7 @@ pub enum Effect {
     },
     OpenLink(String),
     Board(BoardMessage),
+    Setup(SetupMessage),
     /// The page cannot work here, such as one that needs a sign-in this host does not give.
     Failed,
 }
@@ -99,6 +106,50 @@ pub enum BoardMessage {
         url: String,
         pass_through: Option<Value>,
     },
+}
+
+/// What the page that sets up a new tab tells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SetupMessage {
+    /// Whether everything needed is filled in.
+    Valid(bool),
+    Tab(TabSetup),
+    Saved,
+    NotSaved,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TabSetup {
+    pub name: Option<String>,
+    pub entity_id: Option<String>,
+    pub content_url: String,
+    pub website_url: Option<String>,
+    pub remove_url: Option<String>,
+}
+
+impl TabSetup {
+    fn parse(settings: &Value) -> Option<TabSetup> {
+        let text = |key: &str| {
+            let text = settings[key].as_str().map(str::trim)?;
+            (!text.is_empty()).then(|| text.to_owned())
+        };
+        let address = |key: &str| text(key).filter(|url| is_web_link(url));
+        Some(TabSetup {
+            name: text("suggestedDisplayName"),
+            entity_id: text("entityId"),
+            content_url: address("contentUrl").filter(|url| url.starts_with("https://"))?,
+            website_url: address("websiteUrl"),
+            remove_url: address("removeUrl"),
+        })
+    }
+}
+
+/// Tells the page that the user wants to save. It answers with [`SetupMessage::Saved`].
+pub fn save_tab() -> Value {
+    json!({
+        "kind": "post",
+        "message": {"func": "settings.save", "args": [{}]},
+    })
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -288,6 +339,28 @@ fn whiteboard_call(request: &Request, context: &HostContext) -> Option<Handled> 
     })
 }
 
+fn setup_call(request: &Request) -> Option<Handled> {
+    let told = |message: SetupMessage| Handled {
+        directives: Vec::new(),
+        effect: Some(Effect::Setup(message)),
+    };
+    let first = request.args.first();
+    Some(match request.func.as_str() {
+        "settings.setValidityState" => told(SetupMessage::Valid(first.and_then(Value::as_bool)?)),
+        "settings.setSettings" => match first.and_then(TabSetup::parse) {
+            Some(tab) => Handled {
+                directives: vec![request.reply(vec![json!(true)])],
+                ..told(SetupMessage::Tab(tab))
+            },
+            None => answer(request.reply(vec![json!(false), json!(NO_CONTENT_URL)])),
+        },
+        "settings.getSettings" => answer(request.reply(vec![json!({})])),
+        "settings.save.success" => told(SetupMessage::Saved),
+        "settings.save.failure" => told(SetupMessage::NotSaved),
+        _ => return None,
+    })
+}
+
 fn is_host_of_page(resource: &str, context: &HostContext) -> bool {
     let host = resource
         .strip_prefix("https://")
@@ -300,6 +373,11 @@ fn is_host_of_page(resource: &str, context: &HostContext) -> bool {
 fn call(request: &Request, context: &HostContext) -> Handled {
     if is_whiteboard(context)
         && let Some(handled) = whiteboard_call(request, context)
+    {
+        return handled;
+    }
+    if context.sets_up_tab
+        && let Some(handled) = setup_call(request)
     {
         return handled;
     }
@@ -433,6 +511,9 @@ pub fn runtime_config(context: &HostContext) -> Value {
         config["isNAAChannelRecommended"] = json!(true);
         config["supports"]["nestedAppAuth"] = json!({});
     }
+    if context.sets_up_tab {
+        config["supports"]["pages"] = json!({"config": {}});
+    }
     config
 }
 
@@ -472,7 +553,7 @@ pub fn legacy_context(context: &HostContext) -> Value {
     if !context.conversation_id.is_empty() {
         put(conversation_key, json!(context.conversation_id));
     }
-    if context.in_meeting {
+    if context.in_meeting || context.sets_up_tab {
         put("meetingId", json!(meeting_id(&context.conversation_id)));
     }
     Value::Object(fields)
@@ -513,6 +594,7 @@ mod tests {
             tab: None,
             sub_entity_id: None,
             in_meeting: false,
+            sets_up_tab: false,
         }
     }
 
@@ -931,6 +1013,52 @@ mod tests {
             host_page_url(),
             "https://teams.cloud.microsoft/__rusty/dialog"
         );
+    }
+
+    #[test]
+    fn a_page_that_sets_up_a_tab_tells_what_to_save() {
+        let page = HostContext {
+            sets_up_tab: true,
+            ..context()
+        };
+        let told = |func: &str, args: Value| handle(&call(func, args), &page);
+        let setup = |message| Some(Effect::Setup(message));
+        let legacy = legacy_context(&page);
+        assert_eq!(legacy["frameContext"], "settings");
+        assert_eq!(legacy["meetingId"], "MCMxOTpjaGF0QHRocmVhZC52MiMw");
+        let valid = told("settings.setValidityState", json!([true]));
+        assert_eq!(valid.effect, setup(SetupMessage::Valid(true)));
+
+        let chosen = told(
+            "settings.setSettings",
+            json!([{
+                "suggestedDisplayName": " Lunch ", "entityId": "poll-1",
+                "contentUrl": "https://app.example/poll", "websiteUrl": "file:///etc",
+            }]),
+        );
+        assert_eq!(reply_args(&chosen), json!([true]));
+        let tab = TabSetup {
+            name: Some("Lunch".into()),
+            entity_id: Some("poll-1".into()),
+            content_url: "https://app.example/poll".into(),
+            ..TabSetup::default()
+        };
+        assert_eq!(chosen.effect, setup(SetupMessage::Tab(tab)));
+        let unsafe_page = json!([{"contentUrl": "http://app.example/poll"}]);
+        let refused = told("settings.setSettings", unsafe_page);
+        assert_eq!(reply_args(&refused)[0], json!(false));
+        assert_eq!(refused.effect, None);
+
+        let saved = told("settings.save.success", json!([]));
+        assert_eq!(saved.effect, setup(SetupMessage::Saved));
+        let failed = told("settings.save.failure", json!(["full"]));
+        assert_eq!(failed.effect, setup(SetupMessage::NotSaved));
+
+        let elsewhere = call(
+            "settings.setSettings",
+            json!([{"contentUrl": "https://a.example"}]),
+        );
+        assert_eq!(handle(&elsewhere, &context()).effect, None);
     }
 
     #[test]

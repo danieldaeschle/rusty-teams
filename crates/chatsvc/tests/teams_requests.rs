@@ -1346,6 +1346,14 @@ async fn chat_tabs_are_changed_as_teams_does() {
         extension: "XLSX".to_owned(),
     };
     check("add a file as a tab", &add(file).await);
+    let app = TabTarget::App {
+        app_id: "app".to_owned(),
+        entity_id: Some("poll-1".to_owned()),
+        content_url: "https://app.example/poll".to_owned(),
+        website_url: Some("https://app.example/".to_owned()),
+        remove_url: None,
+    };
+    check("add an app as a tab", &add(app).await);
 
     let recorder = Recorder::answering(pinbar.clone());
     let pins = Pins::with_transport(&recorder, "emea");

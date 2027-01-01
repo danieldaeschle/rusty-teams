@@ -16,6 +16,7 @@ const FOLDER_TYPE: &str = "folder";
 const TAB_TYPE: &str = "tab";
 const WEBSITE_APP: &str = "com.microsoft.teamspace.tab.web";
 const WEBSITE_DIRECTIVE: &str = "webpage-tab";
+const APP_DIRECTIVE: &str = "extension-tab";
 const FILE_APP: &str = "com.microsoft.teamspace.tab.file.staticviewer";
 const FILE_DIRECTIVE: &str = "files-pin-tab";
 const SHAREPOINT_HOST: &str = ".sharepoint.com";
@@ -76,6 +77,14 @@ pub enum TabTarget {
         site_url: String,
         extension: String,
     },
+    /// What the configuration page of an app asked for.
+    App {
+        app_id: String,
+        entity_id: Option<String>,
+        content_url: String,
+        website_url: Option<String>,
+        remove_url: Option<String>,
+    },
 }
 
 /// The app that shows a tab, with the ID and address it shows.
@@ -87,6 +96,19 @@ pub struct TabContent<'a> {
 
 impl TabTarget {
     pub fn content(&self) -> TabContent<'_> {
+        if let TabTarget::App {
+            app_id,
+            entity_id,
+            content_url,
+            ..
+        } = self
+        {
+            return TabContent {
+                app_id: app_id.clone(),
+                entity_id: entity_id.as_deref(),
+                url: content_url,
+            };
+        }
         if let TabTarget::File {
             object_id,
             url,
@@ -101,7 +123,11 @@ impl TabTarget {
                 url,
             };
         }
-        let (TabTarget::Link(url) | TabTarget::File { url, .. }) = self;
+        let (TabTarget::Link(url)
+        | TabTarget::File { url, .. }
+        | TabTarget::App {
+            content_url: url, ..
+        }) = self;
         TabContent {
             app_id: WEBSITE_APP.to_owned(),
             entity_id: None,
@@ -156,6 +182,27 @@ pub fn add_tab_body(chat_id: &str, tab: &NewTab, position: usize) -> Value {
                 "fileType": extension.to_ascii_lowercase(),
             }),
         ),
+        (
+            TabTarget::App {
+                website_url,
+                remove_url,
+                ..
+            },
+            entity_id,
+        ) => {
+            let mut configuration = json!({"contentUrl": content.url});
+            let optional = [
+                ("entityId", entity_id),
+                ("websiteUrl", website_url.as_deref()),
+                ("removeUrl", remove_url.as_deref()),
+            ];
+            for (key, value) in optional {
+                if let Some(value) = value {
+                    configuration[key] = json!(value);
+                }
+            }
+            (APP_DIRECTIVE, configuration)
+        }
         _ => (WEBSITE_DIRECTIVE, json!({"websiteUrl": content.url})),
     };
     // Teams decodes the names it reads: a bare "%" in one breaks that.
