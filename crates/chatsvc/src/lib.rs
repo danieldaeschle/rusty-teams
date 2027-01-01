@@ -84,6 +84,7 @@ pub mod team_settings;
 pub mod teams_cdn;
 pub mod tenants;
 pub mod thread_activity;
+pub mod thread_read;
 pub mod transcript_settings;
 pub mod transcripts;
 pub mod translate;
@@ -235,6 +236,7 @@ pub use team_settings::{
 };
 pub use tenants::{Tenant, home_is_ambiguous, list_tenants, settle_home};
 pub use thread_activity::{ThreadActivity, ThreadActivityKind};
+pub use thread_read::ThreadReadMark;
 pub use transcript_settings::{
     TranscriptMeetingSettings, TranscriptSettingsClient, parse_transcript_meeting_settings,
 };

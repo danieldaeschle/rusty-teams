@@ -1002,6 +1002,8 @@ async fn channel_sends_post_and_reply_through_graph() {
         .into_iter()
         .filter(|call| !call.starts_with("channel_delta"))
         .collect();
+    // A channel that is not laid out as Threads gets no read markers: only a Threads channel was
+    // seen writing them.
     assert_eq!(sends, ["post subject=Some(\"Topic\")", "reply to m0030"]);
     assert!(engine.post_to_channel(CHAT, "x", None).await.is_err());
 }
@@ -1393,46 +1395,6 @@ async fn an_interrupted_fill_goes_on_the_next_time_the_channel_opens() {
         engine.fill_channel(CHANNEL).await.unwrap();
         assert_eq!(cached(), 60);
     }
-}
-
-/// The team's General channel, which is not the channel under test: the feed takes the team's
-/// thread id and the channel id, and the two must not be mixed up.
-const GENERAL: &str = "19:general@thread.tacv2";
-
-/// The channel is laid out as Threads in the store, as the sidebar refresh stores it from Teams.
-fn make_threaded(engine: &SyncEngine<Handle>) {
-    engine
-        .store()
-        .upsert_channels(&[store::ChannelRecord {
-            id: GENERAL.into(),
-            team_id: "team-1".into(),
-            name: "General".into(),
-            membership_type: Some("standard".into()),
-            last_message_at: None,
-            unread: false,
-        }])
-        .unwrap();
-    let layout = |channel_id: &str, general, threaded| store::ChannelLayoutRecord {
-        channel_id: channel_id.into(),
-        general,
-        hidden: false,
-        tabs: Vec::new(),
-        notifications: store::ChannelNotifications::default(),
-        substrate_group_id: None,
-        threaded,
-        external_members: false,
-        access: Default::default(),
-    };
-    engine
-        .store()
-        .replace_team_layout(&[store::TeamLayoutRecord {
-            team_id: "team-1".into(),
-            copy_blocked: false,
-            hidden: false,
-            rights: store::TeamRights::default(),
-            channels: vec![layout(GENERAL, true, false), layout(CHANNEL, false, true)],
-        }])
-        .unwrap();
 }
 
 fn feed_calls(fake: &Fake) -> usize {

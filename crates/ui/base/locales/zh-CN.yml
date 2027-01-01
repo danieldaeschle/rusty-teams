@@ -3686,6 +3686,7 @@ message_row:
   only_you: "只有你可以看到此消息"
   forwarded: "已转发"
   new: "新建"
+  last_read: "上次阅读"
   scheduled_change_failed: "无法更改定时消息。"
   scheduled_failed: "未能在预定时间发送。"
   send_failed: "发送失败。"

@@ -972,7 +972,12 @@ pub fn translations(message_ids: &[String]) -> Vec<Translation> {
 }
 
 pub fn channel_read_until(channel_id: &str) -> Option<DateTime<Utc>> {
-    (channel_id == PINNED_CHANNEL).then(|| at(0, 11, 0))
+    match channel_id {
+        PINNED_CHANNEL => Some(at(0, 11, 0)),
+        // Before the double-charges post, so that post is new and already answered by others.
+        DEMO_THREADS_CHANNEL => Some(at(0, 9, 0)),
+        _ => None,
+    }
 }
 
 pub fn chat_read_until(chat_id: &str) -> Option<DateTime<Utc>> {
@@ -1454,6 +1459,17 @@ pub fn seed(store: &Store) {
     let _ = store.upsert_messages(&threads_channel_messages());
     // Jonas sent this reply to the channel as well, so it is a post of the channel too.
     let _ = store.mark_shared_replies(DEMO_THREADS_CHANNEL, &["i3r2".to_owned()]);
+    // Mara answered the post of the user after the user last read its thread: "New" on it until
+    // the thread is opened.
+    let _ = store.upsert_thread_states(
+        DEMO_THREADS_CHANNEL,
+        &[store::ThreadStateRecord {
+            root_id: "i2".to_owned(),
+            follow: None,
+            seen_reply_id: Some(at(1, 15, 2).timestamp_millis()),
+            unread_after: None,
+        }],
+    );
     let _ = store.mark_shared_replies(UNREAD_CHAT, &["u2-r2".to_owned()]);
     let _ = store.upsert_messages(&priority_messages());
     let _ = store.upsert_messages(&notes_messages());
@@ -3768,9 +3784,9 @@ fn threads_channel_messages() -> Vec<MessageRecord> {
         reply(
             "i3r4",
             "i3",
-            me,
+            priya,
             at(0, 10, 20),
-            "Please keep the refund list for the postmortem.",
+            "Refunds are out. I keep the list for the postmortem.",
         ),
         mentioning_me(MessageRecord {
             subject: Some("Postmortem".into()),

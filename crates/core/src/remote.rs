@@ -839,6 +839,21 @@ pub trait Remote {
         Err(Error::Unsupported("following posts"))
     }
 
+    /// The read marker of one thread of a channel (`rcmetadata` of its root).
+    async fn set_thread_read(
+        &self,
+        _channel_id: &str,
+        _root_id: &str,
+        _mark: chatsvc::ThreadReadMark,
+    ) -> Result<()> {
+        Err(Error::Unsupported("marking a thread as read"))
+    }
+
+    /// `rclch`, the channel property that Teams web writes after a reply is sent.
+    async fn set_reply_chain_horizon(&self, _channel_id: &str, _horizon: &str) -> Result<()> {
+        Err(Error::Unsupported("the reply chain horizon of a channel"))
+    }
+
     async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {
         Err(Error::Unsupported("call history"))
     }
@@ -2574,6 +2589,23 @@ impl Remote for Graph {
     ) -> Result<Option<String>> {
         Ok(Messages::new(self.session())
             .set_post_followed(user_id, channel_id, root_id, followed)
+            .await?)
+    }
+
+    async fn set_thread_read(
+        &self,
+        channel_id: &str,
+        root_id: &str,
+        mark: chatsvc::ThreadReadMark,
+    ) -> Result<()> {
+        Ok(Messages::new(self.session())
+            .set_thread_read(channel_id, root_id, mark)
+            .await?)
+    }
+
+    async fn set_reply_chain_horizon(&self, channel_id: &str, horizon: &str) -> Result<()> {
+        Ok(Conversations::new(self.session())
+            .set_reply_chain_horizon(channel_id, horizon)
             .await?)
     }
 

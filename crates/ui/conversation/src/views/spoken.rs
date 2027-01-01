@@ -79,7 +79,7 @@ fn recap_words(recap: &RecapCard) -> String {
 fn separators(row: &MessageRow) -> String {
     joined([
         row.day_header.clone().unwrap_or_default(),
-        when(row.new_marker, "message_row.new"),
+        when(row.new_marker, "message_row.last_read"),
     ])
 }
 
@@ -470,7 +470,7 @@ mod tests {
                 Vec::new(),
                 &Directory::default()
             ),
-            "Today, New, Mara, 9:00 AM, Urgent, Forwarded, Release, Ship it, Plan.pdf, PDF document, \
+            "Today, Last read, Mara, 9:00 AM, Urgent, Forwarded, Release, Ship it, Plan.pdf, PDF document, \
              ❤: 2, Edited, Seen, Pinned, Saved, Reminder at 3:00 PM"
         );
     }

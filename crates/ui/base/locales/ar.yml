@@ -3686,6 +3686,7 @@ message_row:
   only_you: "يمكنك أنت فقط رؤية هذه الرسالة"
   forwarded: "تمت إعادة التوجيه"
   new: "جديد"
+  last_read: "آخر قراءة"
   scheduled_change_failed: "تعذر تغيير الرسالة المجدولة."
   scheduled_failed: "تعذر الإرسال في الوقت المجدول."
   send_failed: "فشل الإرسال."

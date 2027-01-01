@@ -105,6 +105,7 @@ mod team_admin;
 mod team_tags;
 mod teams_about;
 mod teams_quote;
+mod thread_read;
 mod time_zone;
 mod translate_sync;
 mod translation;

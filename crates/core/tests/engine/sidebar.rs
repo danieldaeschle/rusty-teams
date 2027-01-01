@@ -83,7 +83,9 @@ async fn channel_unread_comes_from_the_read_horizon_and_opening_marks_it_read() 
     engine.mark_read(CHANNEL).await.unwrap();
 
     assert!(!engine.store().channel(CHANNEL).unwrap().unwrap().unread);
-    let call = fake.calls().last().unwrap().clone();
+    let call = (fake.calls().into_iter())
+        .find(|call| call.starts_with("read horizon "))
+        .unwrap();
     assert!(
         call.starts_with(&format!("read horizon {CHANNEL} 9;")),
         "{call}"

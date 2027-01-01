@@ -989,6 +989,11 @@ impl ConversationView {
         }
     }
     pub(super) fn first_unread_id(&self, selection: &Selection, cx: &App) -> Option<String> {
+        // A thread of a Threads channel has its own "New" line above the first reply that was not
+        // read. The pane is built before it knows that it is one, so this goes by the thread.
+        if let (Selection::Channel(channel_id), Some(root_id)) = (selection, &self.pinned_thread) {
+            return self.first_unread_reply(channel_id, root_id, selection, cx);
+        }
         let Selection::Chat(chat_id) = selection else {
             return None;
         };
@@ -997,6 +1002,44 @@ impl ConversationView {
             return crate::demo::first_unread(chat_id);
         }
         state.engine.as_ref()?.first_unread_message_id(chat_id)
+    }
+    /// The first reply of a thread of a Threads channel that somebody else wrote after what was
+    /// read of the thread (its unread mark, else the newest reply seen, else the channel's read
+    /// time). The same point as the "New" chip of its footer, but not the same rule: the chip
+    /// also lets a reply of mine that came later count as having read the ones before it, and
+    /// leaves out a reply that went to the channel as well, and the line does neither.
+    fn first_unread_reply(
+        &self,
+        channel_id: &str,
+        root_id: &str,
+        selection: &Selection,
+        cx: &App,
+    ) -> Option<String> {
+        let state = self.app.read(cx);
+        if crate::sidebar_model::channel_kind_of(&state.sidebar, channel_id) != ChannelKind::Threads
+        {
+            return None;
+        }
+        let stored = state.thread_state(channel_id, root_id);
+        // A reply marked unread in Teams, also one of my own, puts the line above itself.
+        let marked = stored
+            .as_ref()
+            .and_then(|stored| stored.unread_after)
+            .is_some_and(|mark| mark > 0);
+        let read_until =
+            crate::rows::thread_read_until(stored.as_ref(), self.read_until(selection, cx))?;
+        let me = self.my_user_id(cx);
+        let replies = state.store.thread_messages(channel_id, root_id).ok()?;
+        replies
+            .into_iter()
+            .find(|reply| {
+                reply.message_id != root_id
+                    && !reply.deleted
+                    && reply.call_event_json.is_none()
+                    && reply.created_at > read_until
+                    && (marked || !(reply.sender_id.is_some() && reply.sender_id == me))
+            })
+            .map(|reply| reply.message_id)
     }
     pub(super) fn my_user_id(&self, cx: &App) -> Option<String> {
         let app = self.app.read(cx);
@@ -1360,6 +1403,9 @@ impl ConversationView {
                     post.mark_new_after(read_until);
                 }
             }
+        }
+        if in_feed && self.channel_kind(cx) == ChannelKind::Threads {
+            self.mark_new_thread_posts(&mut rows, new_after, cx);
         }
         if let Some(read_until) = new_after.filter(|_| plan.is_chat) {
             // A message I sent on another device can arrive only after the chat was opened.
@@ -1972,6 +2018,15 @@ impl ConversationView {
         .detach();
     }
     pub(super) fn mark_read(&mut self, trigger: ReadTrigger, cx: &mut Context<Self>) {
+        // A view of one thread (the pane, or a window of its own) reads that thread, as the web
+        // client does when it shows one. Not by `in_pane`: the pane is built, and opened, before
+        // it is marked as one.
+        if !self.draft_active
+            && !self.recap_only
+            && let Some(root_id) = self.pinned_thread.clone()
+        {
+            return self.mark_thread_read(&root_id, trigger, cx);
+        }
         // Viewing one meeting must not mark the whole channel read.
         if self.draft_active || self.pinned_thread.is_some() || self.recap_only {
             return;
@@ -2026,6 +2081,48 @@ impl ConversationView {
                 self.drop_divider(cx);
             }
         }
+    }
+    /// The thread in the pane is shown: Teams is told what its own client tells, when that
+    /// changes anything. Only in a Threads channel, not in a chat thread (nothing is captured of
+    /// those), and not in a pane that is out of sight or in a window that is not in front.
+    fn mark_thread_read(&mut self, root_id: &str, trigger: ReadTrigger, cx: &mut Context<Self>) {
+        let Some(Selection::Channel(channel_id)) = self
+            .current
+            .as_ref()
+            .map(|current| current.selection.clone())
+        else {
+            return;
+        };
+        if self.channel_kind(cx) != ChannelKind::Threads {
+            return;
+        }
+        let state = self.app.read(cx);
+        if state.mode.read_only || !(state.engine.is_some() || state.mode.demo) {
+            return;
+        }
+        let Some(newest) = state.newest_thread_reply_id(&channel_id, root_id) else {
+            return;
+        };
+        let needed = state::thread_read::thread_read_needed(
+            state.thread_state(&channel_id, root_id).as_ref(),
+            newest,
+        );
+        if plan_read(
+            self.window_active,
+            self.covered,
+            user_active(cx),
+            needed,
+            trigger,
+        )
+        .is_none()
+        {
+            return;
+        }
+        // The "New" line of the thread stays where it is, as Teams' line does, until the thread
+        // is shown again: a redraw or a new reply must not take it away.
+        self.app.update(cx, |state, cx| {
+            state.mark_thread_read(&channel_id, root_id, newest, cx)
+        });
     }
     pub(super) fn request_older(&mut self, cx: &mut Context<Self>) {
         if self.is_detached() {

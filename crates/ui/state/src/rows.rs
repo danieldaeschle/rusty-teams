@@ -1574,13 +1574,34 @@ fn thread_preview(root: &MessageRecord, context: &RowContext) -> String {
 fn thread_summary_row(
     root: MessageRow,
     replies: Vec<&MessageRecord>,
+    shared: &HashSet<String>,
     context: &RowContext,
     _timeline: &CallTimeline,
 ) -> PostRow {
+    // The time of the latest reply of somebody else that I did not answer, for "New". A reply that
+    // went to the channel as well shows as a post of its own, so it is not new in the thread.
+    let unanswered_at = unanswered_at(&replies, shared, context);
     PostRow {
-        summary: Some(thread_summary(replies, context)),
+        summary: Some(ThreadSummary {
+            unanswered_at,
+            ..thread_summary(replies, context)
+        }),
         ..PostRow::local(root)
     }
+}
+
+/// What a thread of a Threads channel counts as read until, for [`ThreadSummary::mark_new_after`]:
+/// the unread mark of the thread when it has one (replies after it are unread), else the newest
+/// reply seen, else what the channel was read until. The ids of a channel are times in ms.
+pub fn thread_read_until(
+    state: Option<&store::ThreadStateRecord>,
+    channel_read_until: Option<DateTime<Utc>>,
+) -> Option<DateTime<Utc>> {
+    state
+        .and_then(|state| state.unread_after.or(state.seen_reply_id))
+        .filter(|id| *id > 0)
+        .and_then(DateTime::from_timestamp_millis)
+        .or(channel_read_until)
 }
 
 /// A reply of mine says that I saw the ones before it, and a shared one is read in the chat.
@@ -1731,7 +1752,9 @@ pub fn thread_channel_rows(
         has_older,
         ChannelPostOrder::OldestFirst,
         true,
-        thread_summary_row,
+        |root, replies, context, timeline| {
+            thread_summary_row(root, replies, shared, context, timeline)
+        },
     );
     if shared.is_empty() {
         return rows;
@@ -1751,6 +1774,7 @@ pub fn thread_channel_rows(
         let mut post = thread_summary_row(
             post_message_row(record, context, &timeline),
             Vec::new(),
+            shared,
             context,
             &timeline,
         );
@@ -3118,6 +3142,85 @@ mod tests {
         let mut deleted = theirs("x1", 11);
         deleted.deleted = true;
         assert!(!is_new(vec![deleted], &none), "nothing left to read");
+    }
+
+    #[test]
+    fn a_thread_of_a_threads_channel_is_new_after_a_reply_of_somebody_else_past_what_was_read() {
+        let root = || record("a", None, 8, 6);
+        let theirs = |id: &str, hour| reply_by(id, "a", "Ada", hour);
+        let mine = |hour| {
+            let mut reply = reply_by("mine", "a", "Me", hour);
+            reply.sender_id = Some("me".into());
+            reply
+        };
+        let read_until = record("read", None, 10, 6).created_at;
+        let is_new = |replies: Vec<MessageRecord>, shared: &HashSet<String>| {
+            let records: Vec<_> = std::iter::once(root()).chain(replies).collect();
+            let context = RowContext {
+                my_user_id: Some("me".into()),
+                ..context()
+            };
+            let mut rows = thread_channel_rows(&records, shared, &context, false);
+            let Row::Post(post) = rows
+                .iter_mut()
+                .find(|row| row.key() == "a")
+                .expect("the post")
+            else {
+                panic!("a post");
+            };
+            let summary = post.summary.as_mut().expect("a summary");
+            assert!(!summary.is_new, "nothing is new without a read time");
+            summary.mark_new_after(read_until);
+            summary.is_new
+        };
+        let none = HashSet::new();
+        assert!(is_new(vec![theirs("x1", 11)], &none));
+        assert!(!is_new(vec![theirs("x1", 10)], &none), "read already");
+        assert!(!is_new(vec![mine(11)], &none), "my own reply");
+        assert!(
+            !is_new(vec![theirs("x1", 11), mine(12)], &none),
+            "I answered it"
+        );
+        assert!(is_new(vec![mine(11), theirs("x1", 12)], &none));
+        let shared = HashSet::from(["x1".to_owned()]);
+        assert!(
+            !is_new(vec![theirs("x1", 11)], &shared),
+            "it stands in the channel as a post of its own"
+        );
+    }
+
+    #[test]
+    fn a_thread_counts_as_read_until_its_unread_mark_else_its_newest_reply_seen_else_the_channel() {
+        let ms = |hour| record("t", None, 8, hour).created_at.timestamp_millis();
+        let time = |hour| record("t", None, 8, hour).created_at;
+        let state = |seen: Option<i64>, unread_after: Option<i64>| store::ThreadStateRecord {
+            root_id: "a".to_owned(),
+            follow: None,
+            seen_reply_id: seen,
+            unread_after,
+        };
+        let channel = Some(time(5));
+        assert_eq!(
+            thread_read_until(Some(&state(Some(ms(9)), Some(ms(7)))), channel),
+            Some(time(7)),
+            "replies after the unread mark are unread, whatever was seen"
+        );
+        assert_eq!(
+            thread_read_until(Some(&state(Some(ms(9)), None)), channel),
+            Some(time(9))
+        );
+        assert_eq!(
+            thread_read_until(Some(&state(None, None)), channel),
+            channel,
+            "a row that says nothing of reading"
+        );
+        assert_eq!(thread_read_until(None, channel), channel);
+        assert_eq!(thread_read_until(None, None), None);
+        assert_eq!(
+            thread_read_until(Some(&state(Some(0), Some(0))), channel),
+            channel,
+            "0 is no mark"
+        );
     }
 
     #[test]

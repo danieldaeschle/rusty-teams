@@ -174,6 +174,9 @@ pub struct SyncEngine<R: Remote = Graph> {
     /// Channels whose `rcmetadata` list is being read right now: a second read of one waits for
     /// nothing and does not start, so an older answer never lands after a newer one.
     pub(crate) rc_in_flight: Mutex<HashSet<String>>,
+    /// Threads whose read marker is being written (`channel`, a newline, `root`): a second open of
+    /// one does not write it twice.
+    pub(crate) thread_reads: crate::thread_read::ThreadReads,
     /// Group pictures this app just set, by chat id: a chat listing fetched before the change landed
     /// would otherwise put the old picture back.
     pub(crate) set_pictures: Mutex<HashMap<String, (String, std::time::Instant)>>,
@@ -273,6 +276,7 @@ impl<R: Remote> SyncEngine<R> {
             feed_read: Mutex::new(HashSet::new()),
             rc_read_at: Mutex::new(HashMap::new()),
             rc_in_flight: Mutex::new(HashSet::new()),
+            thread_reads: Default::default(),
             set_privacy: Mutex::new(HashMap::new()),
             set_pictures: Mutex::new(HashMap::new()),
             chat_changes: Mutex::default(),

@@ -223,10 +223,11 @@ impl ConversationView {
         true
     }
 
-    /// Takes "New" off a thread of a chat, until the next reply. The rows can hold only a part of
-    /// its replies, the pane shows all.
+    /// Takes "New" off a thread of a chat or a Threads channel, until the next reply. The rows can
+    /// hold only a part of its replies, the pane shows all.
     fn note_thread_seen(&mut self, root_id: &str, cx: &App) {
-        if !self.in_chat() {
+        let in_threads_channel = self.channel_kind(cx) == ChannelKind::Threads;
+        if !self.in_chat() && !in_threads_channel {
             return;
         }
         let Some(current) = self.current.as_mut() else {
@@ -240,11 +241,68 @@ impl ConversationView {
                 .or_insert(newest.created_at);
         }
         for row in self.rows.borrow_mut().iter_mut() {
-            if let Row::Message(message) = row
-                && message.key == root_id
-                && let Some(thread) = message.thread.as_mut()
+            match row {
+                Row::Message(message) if message.key == root_id => {
+                    if let Some(thread) = message.thread.as_mut() {
+                        thread.is_new = false;
+                    }
+                }
+                Row::Post(post) if post.root.key == root_id => {
+                    if let Some(summary) = post.summary.as_mut() {
+                        summary.is_new = false;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// "New" on the footer of a thread of a Threads channel: somebody else replied after what was
+    /// read of the thread, or after its unread mark. Teams web shows nothing on the thread there;
+    /// the chip is kept on purpose, in the look of a thread of a chat. A thread that is open, or
+    /// was open since, is not new.
+    pub(super) fn mark_new_thread_posts(
+        &self,
+        rows: &mut [Row],
+        channel_read_until: Option<DateTime<Utc>>,
+        cx: &App,
+    ) {
+        let Some(current) = self.current.as_ref() else {
+            return;
+        };
+        let channel_id = current.selection.conversation_id();
+        let state = self.app.read(cx);
+        for row in rows {
+            let Row::Post(post) = row else {
+                continue;
+            };
+            let key = post.root.key.as_str();
+            if self.pane_root() == Some(key) {
+                continue;
+            }
+            let Some(summary) = post.summary.as_mut() else {
+                continue;
+            };
+            let stored = state.thread_state(channel_id, key);
+            let seen_here = current.threads_seen.get(key).copied();
+            // An unread mark of Teams (a reply marked unread, also one of my own) is the word of
+            // the server: every reply after it is unread, whoever wrote it.
+            if let Some(mark) = stored
+                .as_ref()
+                .and_then(|stored| stored.unread_after)
+                .filter(|mark| *mark > 0)
+                .and_then(DateTime::from_timestamp_millis)
             {
-                thread.is_new = false;
+                let read_until = seen_here.map_or(mark, |seen| seen.max(mark));
+                summary.is_new = summary.last_reply_at.is_some_and(|at| at > read_until);
+                continue;
+            }
+            let read_until = crate::rows::thread_read_until(stored.as_ref(), channel_read_until)
+                .into_iter()
+                .chain(seen_here)
+                .max();
+            if let Some(read_until) = read_until {
+                summary.mark_new_after(read_until);
             }
         }
     }
@@ -710,6 +768,7 @@ mod tests {
     use super::{ConversationView, PaneEvent, send_to_label};
     use crate::app_state::{AppEvent, AppState, Mode, Selection};
     use crate::i18n::tr;
+    use crate::read_state::ReadTrigger;
     use crate::rows::Row;
     use crate::views::composer::ReplyPreview;
     use crate::views::conversation::ChannelKind;
@@ -1585,6 +1644,359 @@ mod tests {
             });
         })
         .unwrap();
+    }
+
+    /// The thread has an unread mark and the replies are past what was seen.
+    fn mark_unread(s: &Setup, cx: &mut TestAppContext) -> i64 {
+        let newest = s
+            .app
+            .read_with(cx, |state, _| {
+                state.newest_thread_reply_id(CHANNEL, &s.answered)
+            })
+            .expect("the demo thread has replies");
+        s.store
+            .upsert_thread_states(
+                CHANNEL,
+                &[store::ThreadStateRecord {
+                    root_id: s.answered.clone(),
+                    follow: Some(2),
+                    seen_reply_id: Some(1),
+                    unread_after: Some(1),
+                }],
+            )
+            .unwrap();
+        newest
+    }
+
+    fn stored_read(s: &Setup) -> (Option<i64>, Option<i64>) {
+        let row = s.store.thread_state(CHANNEL, &s.answered).unwrap().unwrap();
+        (row.seen_reply_id, row.unread_after)
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_shown_in_the_pane_is_stored_as_read_and_its_unread_mark_goes(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        let newest = mark_unread(&s, cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(root, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        pane.update(cx, |pane, cx| {
+            pane.window_active = true;
+            pane.mark_read(ReadTrigger::Open, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(stored_read(&s), (Some(newest), None));
+    }
+
+    #[gpui_kit::test]
+    fn a_pane_out_of_sight_or_in_a_window_behind_reads_nothing(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        let newest = mark_unread(&s, cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(root, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        pane.update(cx, |pane, cx| {
+            pane.window_active = true;
+            pane.set_covered(true, cx);
+            pane.mark_read(ReadTrigger::Open, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(stored_read(&s), (Some(1), Some(1)), "covered");
+        pane.update(cx, |pane, cx| {
+            pane.set_covered(false, cx);
+            pane.window_active = false;
+            pane.mark_read(ReadTrigger::Open, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(stored_read(&s), (Some(1), Some(1)), "window behind");
+        pane.update(cx, |pane, cx| {
+            pane.window_active = true;
+            pane.mark_read(ReadTrigger::Open, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(stored_read(&s), (Some(newest), None), "in front again");
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_that_fills_the_view_of_a_posts_channel_writes_no_thread_marker(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        mark_unread(&s, cx);
+        let root = s.answered.clone();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open(Selection::Channel(OTHER_CHANNEL.into()), window, cx);
+                view.open_thread(root, window, cx);
+                view.window_active = true;
+                view.mark_read(ReadTrigger::Open, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(stored_read(&s), (Some(1), Some(1)));
+    }
+
+    /// Whether the footer of the thread shows "New".
+    fn thread_is_new(s: &Setup, root: &str, cx: &mut TestAppContext) -> bool {
+        s.view.read_with(cx, |view, _| {
+            view.rows
+                .borrow()
+                .iter()
+                .find_map(|row| match row {
+                    Row::Post(post) if post.root.key == root => {
+                        Some(post.summary.as_ref().expect("a summary").is_new)
+                    }
+                    _ => None,
+                })
+                .expect("the post")
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_of_a_threads_channel_is_new_until_it_is_open(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        // The demo: Mara answered the post of the user after its thread was last read.
+        assert!(thread_is_new(&s, "i2", cx), "a reply of somebody else");
+        assert!(
+            !thread_is_new(&s, &s.answered, cx),
+            "the user answered this one last"
+        );
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread("i2".into(), window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let pane = pane_of(&s.view, cx);
+        pane.update(cx, |pane, cx| {
+            pane.window_active = true;
+            pane.mark_read(ReadTrigger::Open, cx);
+        });
+        cx.run_until_parked();
+        let seen = s
+            .store
+            .thread_state(CHANNEL, "i2")
+            .unwrap()
+            .unwrap()
+            .seen_reply_id;
+        assert!(seen > Some(crate::demo::at(1, 15, 2).timestamp_millis()));
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.close_thread_pane(Some(window), cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!thread_is_new(&s, "i2", cx), "it was read in the pane");
+    }
+
+    #[gpui_kit::test]
+    fn the_chip_of_a_thread_goes_at_once_when_its_pane_opens_before_teams_has_the_read(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        assert!(thread_is_new(&s, "i2", cx));
+        // Nothing is written in a read-only app, yet the thread was seen.
+        s.app.update(cx, |state, _| state.mode.read_only = true);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread("i2".into(), window, cx));
+            s.view
+                .update(cx, |view, cx| view.close_thread_pane(Some(window), cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert!(!thread_is_new(&s, "i2", cx));
+        assert_eq!(
+            s.store
+                .thread_state(CHANNEL, "i2")
+                .unwrap()
+                .unwrap()
+                .seen_reply_id,
+            Some(crate::demo::at(1, 15, 2).timestamp_millis()),
+            "a read-only app writes nothing"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_of_a_posts_channel_shows_no_chip(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        cx.update_window(s.window, |_, window, cx| {
+            s.view.update(cx, |view, cx| {
+                view.open(Selection::Channel(OTHER_CHANNEL.into()), window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        s.view.read_with(cx, |view, _| {
+            assert!(view.rows.borrow().iter().all(|row| match row {
+                Row::Post(post) => post.summary.as_ref().is_none_or(|summary| !summary.is_new),
+                _ => true,
+            }));
+        });
+    }
+
+    /// The key of the message that the "New" line of the pane stands above.
+    fn pane_new_line(pane: &Entity<ConversationView>, cx: &mut TestAppContext) -> Option<String> {
+        pane.read_with(cx, |pane, _| {
+            pane.rows.borrow().iter().find_map(|row| match row {
+                Row::Message(message) if message.new_marker => Some(message.key.clone()),
+                _ => None,
+            })
+        })
+    }
+
+    fn open_pane(s: &Setup, root: &str, cx: &mut TestAppContext) -> Entity<ConversationView> {
+        let root = root.to_owned();
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.open_thread(root, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        pane_of(&s.view, cx)
+    }
+
+    #[gpui_kit::test]
+    fn the_pane_puts_a_new_line_above_the_first_reply_that_was_not_read(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        // The demo: Mara's reply to the post of the user came after the marker of its thread.
+        let pane = open_pane(&s, "i2", cx);
+        assert_eq!(pane_new_line(&pane, cx).as_deref(), Some("i2r1"));
+    }
+
+    #[gpui_kit::test]
+    fn the_new_line_stays_through_every_read_and_is_gone_when_the_thread_is_shown_again(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        let pane = open_pane(&s, "i2", cx);
+        assert_eq!(pane_new_line(&pane, cx).as_deref(), Some("i2r1"));
+        for trigger in [
+            ReadTrigger::Open,
+            ReadTrigger::Incoming,
+            ReadTrigger::Activation,
+        ] {
+            // Unread again before each read, as when replies keep coming.
+            s.store
+                .upsert_thread_states(
+                    CHANNEL,
+                    &[store::ThreadStateRecord {
+                        root_id: "i2".into(),
+                        follow: None,
+                        seen_reply_id: Some(1),
+                        unread_after: Some(1),
+                    }],
+                )
+                .unwrap();
+            pane.update(cx, |pane, cx| {
+                pane.window_active = true;
+                pane.mark_read(trigger, cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(
+                pane_new_line(&pane, cx).as_deref(),
+                Some("i2r1"),
+                "{trigger:?}"
+            );
+        }
+        // The thread was read: shown again, it has no line.
+        cx.update_window(s.window, |_, window, cx| {
+            s.view
+                .update(cx, |view, cx| view.close_thread_pane(Some(window), cx));
+        })
+        .unwrap();
+        let pane = open_pane(&s, "i2", cx);
+        assert_eq!(pane_new_line(&pane, cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_is_read_when_its_pane_opens_in_a_window_in_front(cx: &mut TestAppContext) {
+        let s = setup(cx);
+        cx.update_window(s.window, |_, window, _| window.activate_window())
+            .unwrap();
+        cx.run_until_parked();
+        let pane = open_pane(&s, "i2", cx);
+        let seen = s
+            .store
+            .thread_state(CHANNEL, "i2")
+            .unwrap()
+            .unwrap()
+            .seen_reply_id;
+        assert!(
+            seen > Some(crate::demo::at(1, 15, 2).timestamp_millis()),
+            "read while it opened, nobody called mark_read"
+        );
+        assert_eq!(
+            pane_new_line(&pane, cx).as_deref(),
+            Some("i2r1"),
+            "and the line stays"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_reply_of_my_own_marked_unread_in_teams_shows_the_chip_and_the_line(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        // The user answered "i1" last, so it has no chip by itself.
+        assert!(!thread_is_new(&s, "i1", cx));
+        let mine = crate::demo::at(1, 14, 31).timestamp_millis();
+        s.store
+            .upsert_thread_states(
+                CHANNEL,
+                &[store::ThreadStateRecord {
+                    root_id: "i1".into(),
+                    follow: Some(1),
+                    seen_reply_id: Some(mine),
+                    unread_after: Some(mine - 1),
+                }],
+            )
+            .unwrap();
+        s.app
+            .update(cx, |_, cx| cx.emit(AppEvent::Messages(CHANNEL.into())));
+        cx.run_until_parked();
+        assert!(thread_is_new(&s, "i1", cx), "the mark is the server's word");
+        let pane = open_pane(&s, "i1", cx);
+        assert_eq!(pane_new_line(&pane, cx).as_deref(), Some("i1r3"));
+    }
+
+    #[gpui_kit::test]
+    fn a_thread_that_was_read_has_no_new_line_and_neither_has_one_nobody_answered(
+        cx: &mut TestAppContext,
+    ) {
+        let s = setup(cx);
+        let newest = s
+            .app
+            .read_with(cx, |state, _| state.newest_thread_reply_id(CHANNEL, "i2"))
+            .unwrap();
+        s.store.set_thread_read(CHANNEL, "i2", newest).unwrap();
+        let pane = open_pane(&s, "i2", cx);
+        assert_eq!(
+            pane_new_line(&pane, cx),
+            None,
+            "read up to the newest reply"
+        );
+        let fresh = s.fresh.clone();
+        let pane = open_pane(&s, &fresh, cx);
+        assert_eq!(
+            pane_new_line(&pane, cx),
+            None,
+            "no reply to put a line above"
+        );
     }
 
     #[gpui_kit::test]

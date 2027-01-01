@@ -3686,6 +3686,7 @@ message_row:
   only_you: "Somente você pode ver essa mensagem"
   forwarded: "Encaminhada"
   new: "Novo"
+  last_read: "Última lida"
   scheduled_change_failed: "Não foi possível alterar a mensagem agendada."
   scheduled_failed: "Não foi possível enviar no horário agendado."
   send_failed: "Falha ao enviar."

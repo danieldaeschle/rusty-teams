@@ -168,6 +168,20 @@ impl<T: MessageTransport> Conversations<T> {
             .await
     }
 
+    /// A channel's horizon for the replies in its threads, written after a reply is sent.
+    pub async fn set_reply_chain_horizon(
+        &self,
+        conversation_id: &str,
+        horizon: &str,
+    ) -> Result<()> {
+        self.put_property(
+            conversation_id,
+            read_horizon::REPLY_CHAIN_PROPERTY_NAME,
+            json!(horizon),
+        )
+        .await
+    }
+
     /// Teams' "Mark as unread": a bookmark marks the conversation unread even when the last message is my own.
     pub async fn set_read_bookmark(&self, conversation_id: &str, bookmark: &str) -> Result<()> {
         self.put_property(
@@ -678,6 +692,22 @@ mod tests {
             requests[0].body,
             Some(json!({"consumptionhorizon": "9;10;0"}))
         );
+    }
+
+    #[tokio::test]
+    async fn set_reply_chain_horizon_puts_the_rclch_property() {
+        let transport = canned(vec![(200, Value::Null)]);
+        Conversations::with_transport(&transport, "emea")
+            .set_reply_chain_horizon("19:a@thread.tacv2", "9;10;11")
+            .await
+            .unwrap();
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests[0].method, Method::Put);
+        assert_eq!(
+            requests[0].url,
+            format!("{BASE}/19%3Aa%40thread.tacv2/properties?name=rclch")
+        );
+        assert_eq!(requests[0].body, Some(json!({"rclch": "9;10;11"})));
     }
 
     #[tokio::test]

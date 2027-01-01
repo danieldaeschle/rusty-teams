@@ -1163,6 +1163,39 @@
         "consumptionHorizonBookmark": "<string>"
       }
     },
+    "mark the replies of a thread as read": {
+      "source": "Teams web in a Threads channel: sent after a reply you wrote and when newer replies are shown (worker `setReplyChainConsumptionHorizons`), the answer holds `ch` `chb` `chbv` `f` `lu` `sl2` (`f` is kept)",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/rcmetadata/{message}",
+      "body": {
+        "ch": "<number>"
+      }
+    },
+    "clear the unread mark of a thread": {
+      "source": "Teams web in a Threads channel: opening a thread that was marked unread and has nothing newer sends the bookmark alone, no `ch`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/rcmetadata/{message}",
+      "body": {
+        "chb": "<number>"
+      }
+    },
+    "mark the new replies of a thread marked unread as read": {
+      "source": "Teams web, worker `setReplyChainConsumptionHorizons` with update type `L2andL2Bookmark`: one body with both",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/rcmetadata/{message}",
+      "body": {
+        "ch": "<number>",
+        "chb": "<number>"
+      }
+    },
+    "move the reply chain horizon of a channel": {
+      "source": "Teams web in a Threads channel: written after `ch` of a reply you sent; \"N;N;N\" with the arrival time of the reply, the time now and the clientmessageid of the reply",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=rclch",
+      "body": {
+        "rclch": "<string>"
+      }
+    },
     "hide a chat, time": {
       "source": "chunk 129368 `z`, property names in async-entry `HiddenTime`",
       "method": "PUT",

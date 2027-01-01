@@ -147,7 +147,14 @@ impl<R: Remote> SyncEngine<R> {
             }
             (Conversation::Chat, Some(root_id)) => {
                 return self
-                    .send_reply_via_chatsvc(conversation_id, root_id, &html, &mentions, extras)
+                    .send_reply_via_chatsvc(
+                        conversation_id,
+                        root_id,
+                        &html,
+                        &mentions,
+                        extras,
+                        None,
+                    )
                     .await;
             }
             // Graph has no way to send a reply to the channel as well; Teams' own service does.
@@ -159,8 +166,23 @@ impl<R: Remote> SyncEngine<R> {
                         "a picture or file in a channel reply for thread and channel",
                     ));
                 }
+                // Teams web writes the id the reply is sent with into `rclch`: send it with one
+                // of ours when the caller has none.
+                let client_message_id = (extras.client_message_id.clone())
+                    .unwrap_or_else(chatsvc::new_client_message_id);
+                let extras = MessageExtras {
+                    client_message_id: Some(client_message_id.clone()),
+                    ..extras.clone()
+                };
                 return self
-                    .send_reply_via_chatsvc(conversation_id, root_id, &html, &mentions, extras)
+                    .send_reply_via_chatsvc(
+                        conversation_id,
+                        root_id,
+                        &html,
+                        &mentions,
+                        &extras,
+                        Some(&client_message_id),
+                    )
                     .await;
             }
             (Conversation::Channel { team_id }, Some(root_id)) => {
@@ -181,6 +203,21 @@ impl<R: Remote> SyncEngine<R> {
                 ));
             }
         };
+        // Only a reply in a thread of a channel that went through Graph gets here: the other
+        // sends returned above. Only a Threads channel was seen writing these markers. Graph has
+        // no client message id to give `rclch`. The markers are
+        // written before the stored copy shows: the row of the reply that is still sending goes
+        // when this returns, and a copy that is in the store by then would show twice.
+        if let Some(root_id) = thread_root_id
+            && self
+                .store
+                .channel_is_threaded(conversation_id)
+                .unwrap_or(false)
+            && let Some(record) = message_record(conversation_id, &sent)
+        {
+            self.mark_sent_reply_read(conversation_id, root_id, &record, None, false)
+                .await;
+        }
         let record = self.cache_sent(conversation_id, &sent, &html, extras)?;
         Ok(SentMessage {
             record,
@@ -189,6 +226,8 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// A reply in a thread of a chat, or of a channel when it goes to the channel as well.
+    /// `channel_reply_id` is the id that a reply for thread and channel was sent with: its read
+    /// markers are written before the stored copy shows (see the Graph reply).
     async fn send_reply_via_chatsvc(
         &self,
         conversation_id: &str,
@@ -196,6 +235,7 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
+        channel_reply_id: Option<&str>,
     ) -> Result<SentMessage> {
         let sent = self
             .send_via_chatsvc(
@@ -207,6 +247,18 @@ impl<R: Remote> SyncEngine<R> {
                 &[],
             )
             .await?;
+        if let Some(client_message_id) = channel_reply_id
+            && let Some(record) = message_record(conversation_id, &sent.message)
+        {
+            self.mark_sent_reply_read(
+                conversation_id,
+                root_id,
+                &record,
+                Some(client_message_id),
+                true,
+            )
+            .await;
+        }
         let record = self.cache_sent(conversation_id, &sent.message, &sent.html, extras)?;
         Ok(SentMessage {
             record,
@@ -392,6 +444,23 @@ impl<R: Remote> SyncEngine<R> {
         }
         let quoted: Vec<MessageRecord> =
             quoted.into_iter().filter_map(|(_, found)| found).collect();
+        // A quoted reply moves the read markers of its thread like any other reply: in a Threads
+        // channel, and for a reply that goes to the channel as well (which only a Threads channel
+        // has).
+        let marks_thread = matches!(conversation, Conversation::Channel { .. })
+            && root_id.is_some()
+            && (extras.share_in_main
+                || self
+                    .store
+                    .channel_is_threaded(conversation_id)
+                    .unwrap_or(false));
+        // Teams web writes the id the reply is sent with into `rclch`.
+        let client_message_id =
+            (extras.client_message_id.clone()).unwrap_or_else(chatsvc::new_client_message_id);
+        let extras_with_id = MessageExtras {
+            client_message_id: Some(client_message_id.clone()),
+            ..extras.clone()
+        };
         if let Some((sent, html)) = self
             .quote_reply_via_chatsvc(
                 &chatsvc_conversation,
@@ -399,10 +468,27 @@ impl<R: Remote> SyncEngine<R> {
                 &quoted,
                 &html,
                 &mentions,
-                extras,
+                if marks_thread {
+                    &extras_with_id
+                } else {
+                    extras
+                },
             )
             .await?
         {
+            if marks_thread
+                && let Some(root_id) = root_id.as_deref()
+                && let Some(record) = message_record(conversation_id, &sent)
+            {
+                self.mark_sent_reply_read(
+                    conversation_id,
+                    root_id,
+                    &record,
+                    Some(&client_message_id),
+                    extras.share_in_main,
+                )
+                .await;
+            }
             return self.cache_sent(conversation_id, &sent, &html, extras);
         }
         // Graph has no flag for the channel: a reply for both is refused, never sent for the
@@ -438,6 +524,14 @@ impl<R: Remote> SyncEngine<R> {
                 .message
             }
         };
+        // Through Graph: no client message id for `rclch`, and never for the channel.
+        if marks_thread
+            && let Some(root_id) = root_id.as_deref()
+            && let Some(record) = message_record(conversation_id, &sent)
+        {
+            self.mark_sent_reply_read(conversation_id, root_id, &record, None, false)
+                .await;
+        }
         self.cache_sent(conversation_id, &sent, &html, extras)
     }
 
@@ -931,6 +1025,16 @@ impl<R: Remote> SyncEngine<R> {
             "channel read mark accepted in {} ms, {ahead}",
             accepted.duration_since(started).as_millis()
         );
+        // Always, as for a chat: a root post marked unread in Teams keeps the channel unread
+        // until its bookmark is cleared, and another device can have set it since the last
+        // listing. The read itself is done, so a failure is only logged.
+        if let Err(error) = self
+            .remote
+            .set_read_bookmark(channel_id, &read_horizon::cleared_bookmark(now))
+            .await
+        {
+            log::warn!("the unread bookmark of a channel was not cleared: {error}");
+        }
         {
             // Held until the store has it: a refresh with older states must not write in between.
             let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
