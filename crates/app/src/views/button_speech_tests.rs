@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use gpui_kit::{AccessibleAction, TestAppContext, VisualTestContext, point, px};
+use gpui_kit::{
+    AccessibleAction, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, point,
+    px,
+};
 use serde_json::Value;
 use state::manage_team_settings::JoinCodeLoad;
 use state::manage_team_tags::TeamPageTab;
@@ -289,6 +292,80 @@ fn the_card_says_the_pronouns_and_offers_the_recorded_name(cx: &mut TestAppConte
         let play = nodes(&mut visual, "Button", "Play name pronunciation");
         assert_eq!(play.len(), recorded, "{user}");
     }
+}
+
+#[gpui_kit::test]
+fn the_own_card_changes_the_pronouns_and_the_recorded_name(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = opened(cx, chat(), 1280.);
+    let open_card = |visual: &mut VisualTestContext| {
+        change(visual, &app, |state, cx| {
+            let entry = state.profiles.entry(demo::DEMO_USER_ID.into()).or_default();
+            entry.fetching = true;
+            state.open_profile_card(demo::DEMO_USER_ID, point(px(600.), px(200.)), cx)
+        })
+    };
+    let click = |visual: &mut VisualTestContext, tag: &'static str| {
+        // A dialog slides in by the clock on the wall, so its buttons move for a moment.
+        let mut place = visual.debug_bounds(tag).unwrap_or_else(|| panic!("{tag}"));
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            let now = visual.debug_bounds(tag).unwrap();
+            if now == place {
+                break;
+            }
+            place = now;
+        }
+        visual.simulate_click(place.center(), Modifiers::default());
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    let pronouns = |visual: &mut VisualTestContext| {
+        visual.update(|_, cx| {
+            let name = &app.read(cx).profiles[demo::DEMO_USER_ID].name;
+            name.pronouns.clone()
+        })
+    };
+    open_card(&mut visual);
+    assert_eq!(nodes(&mut visual, "Button", "Add pronouns").len(), 1);
+    let record = nodes(&mut visual, "Button", "Record name pronunciation");
+    assert_eq!(record.len(), 1);
+
+    click(&mut visual, "profile-pronouns");
+    click(&mut visual, "pronouns-They/Them");
+    click(&mut visual, "pronouns-save");
+    assert_eq!(pronouns(&mut visual).as_deref(), Some("They/Them"));
+    assert!(visual.debug_bounds("pronouns-form").is_none());
+
+    open_card(&mut visual);
+    assert_eq!(
+        nodes(&mut visual, "Button", "Edit pronouns, They/Them").len(),
+        1
+    );
+    click(&mut visual, "profile-pronouns");
+    visual.simulate_keystrokes("secondary-a backspace enter");
+    visual.run_until_parked();
+    assert_eq!(pronouns(&mut visual), None);
+
+    open_card(&mut visual);
+    click(&mut visual, "profile-record-name");
+    assert!(visual.debug_bounds("recorded-name-start").is_some());
+    visual.update(|window, cx| {
+        let start = window.focused(cx).unwrap();
+        window.focus_next(cx);
+        assert_ne!(window.focused(cx), Some(start));
+    });
+    visual.simulate_keystrokes("enter");
+    let keystroke = Keystroke::parse("enter").unwrap();
+    visual.simulate_event(KeyUpEvent { keystroke });
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(visual.debug_bounds("recorded-name-stop").is_some());
+    // The button that had the keyboard is gone; the dialog still answers.
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    visual.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(visual.debug_bounds("recorded-name-form").is_none());
 }
 
 #[gpui_kit::test]

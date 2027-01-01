@@ -3701,10 +3701,13 @@ org_view:
   show_more_reports: "Mostra altri report"
   view_profile: "Visualizza profilo"
 profile_card:
+  add_pronouns: "Aggiungi pronomi"
   audio_call_with: "Avvia una chiamata audio con %{name}"
   contact: Contatto
   copy_email: Copia email
   direct_reports: "%{count} collaboratori diretti"
+  edit_pronouns: "Modifica pronomi"
+  edit_recording: "Modifica la pronuncia del nome"
   email: Email
   load_failed: Impossibile caricare i dettagli del profilo.
   manager: Responsabile
@@ -3713,6 +3716,23 @@ profile_card:
   office: "Ufficio"
   one_direct_report: 1 collaboratore diretto
   organization: Organizzazione
+  pronouns: "Pronomi"
+  pronouns_examples: "Esempi:"
+  pronouns_field: "Inserisci i tuoi pronomi"
+  pronouns_hint: "I pronomi sono facoltativi. Tutti nell'organizzazione possono vederli nella tua scheda del profilo."
+  pronouns_learn_more: "Altre informazioni sui pronomi"
+  pronouns_not_saved: "I tuoi pronomi non sono stati salvati"
+  pronouns_too_long: "Usa al massimo %{count} caratteri."
+  record_name: "Registra la pronuncia del nome"
+  recording_again: "Registra di nuovo"
+  recording_delete: "Elimina registrazione"
+  recording_delete_text: "La pronuncia del tuo nome verrà rimossa dalla tua scheda del profilo."
+  recording_failed: "Il tuo nome non è stato registrato: %{detail}"
+  recording_hint: "Pronuncia chiaramente il tuo nome, in 10 secondi al massimo. Tutti nell'organizzazione possono ascoltarlo nella tua scheda del profilo."
+  recording_not_deleted: "La pronuncia del tuo nome non è stata eliminata"
+  recording_not_saved: "La pronuncia del tuo nome non è stata salvata"
+  recording_start: "Avvia registrazione"
+  recording_stop: "Interrompi registrazione"
   say_name: "Riproduci la pronuncia del nome"
   schedule_meeting: Pianifica riunione
   unknown_person: Persona sconosciuta

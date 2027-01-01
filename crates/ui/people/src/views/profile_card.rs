@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use crate::i18n::{tr, tr_with};
 use app_base::format::Zone;
-use app_desktop::voice_player::{Playback, Recording};
 use app_ui_kit::spoken::{
     SpokenControl as _, announcement, counted, joined, open_words, read_news,
 };
@@ -21,6 +20,8 @@ use teams_core::{
 
 use super::avatar::{person_avatar, with_presence};
 use super::contact_dialog::open_contact_form;
+use super::name_dialogs::{open_pronouns_form, open_recorded_name_form};
+use super::name_voice::NameVoice;
 use super::new_chat::Pick;
 use super::new_meeting_dialog::open_new_meeting_with;
 use super::widgets::icon;
@@ -50,11 +51,12 @@ const ACTION_HEIGHT: f32 = 30.;
 const HINT_GAP: f32 = 4.;
 const SKELETON_HEIGHT: f32 = 10.;
 const SAY_NAME: &str = "profile-say-name";
-const SAY_NAME_SIZE: f32 = 20.;
+const RECORD_NAME: &str = "profile-record-name";
+const PRONOUNS: &str = "profile-pronouns";
+const NAME_BUTTON_SIZE: f32 = 20.;
 /// Teams' tag for the pronouns, and where it cuts long ones off.
 const PRONOUNS_HEIGHT: f32 = 20.;
 const PRONOUNS_WIDTH: f32 = 163.;
-const PLAYING_CHECK: std::time::Duration = std::time::Duration::from_millis(100);
 /// Reading order of the first contact row among the card's selectable text.
 const CONTACT_ORDER: u64 = 10;
 /// How long a copied contact row shows its check mark.
@@ -86,9 +88,8 @@ pub struct ProfileCard {
     selection_scope: TextSelectionScopeId,
     /// The contact row copied last, shown with a check mark for a moment.
     copied: Option<usize>,
-    /// The recorded name that plays now. It stops with the card.
-    said: Option<Playback>,
-    _saying: Option<Task<()>>,
+    voice: Entity<NameVoice>,
+    _voice_changes: Subscription,
     _observation: Subscription,
     _profile_opened: Option<Subscription>,
     _preview_escape: Option<Subscription>,
@@ -230,6 +231,8 @@ impl ProfileCard {
                 cx,
             );
         }
+        let voice = cx.new(|_| NameVoice::new(app.clone()));
+        let voice_changes = cx.observe(&voice, |_, _, cx| cx.notify());
         ProfileCard {
             app,
             user_id,
@@ -243,8 +246,8 @@ impl ProfileCard {
             focus_handle,
             selection_scope,
             copied: None,
-            said: None,
-            _saying: None,
+            voice,
+            _voice_changes: voice_changes,
             _observation: observation,
             _profile_opened: profile_opened,
             _preview_escape: preview_escape,
@@ -273,7 +276,7 @@ impl ProfileCard {
         // The selection belongs to the person shown; the next person's text reuses its places.
         gpui_kit::base::TextSelection::clear(window, cx);
         self.copied = None;
-        self.stop_name();
+        self.voice.update(cx, |voice, _| voice.stop());
         if remember {
             self.history
                 .push(std::mem::replace(&mut self.user_id, user_id));
@@ -308,97 +311,53 @@ impl ProfileCard {
             cx.emit(ProfileCardEvent::Close);
         } else {
             self.dismissed = true;
-            self.stop_name();
+            self.voice.update(cx, |voice, _| voice.stop());
             cx.notify();
         }
     }
 
-    fn stop_name(&mut self) {
-        self.said = None;
-        self._saying = None;
+    fn is_me(&self, cx: &App) -> bool {
+        let me = self.app.read(cx).directory.me.as_ref();
+        me.is_some_and(|me| me.user_id == self.user_id)
     }
 
-    fn say_name(&mut self, recording: Arc<[u8]>, cx: &mut Context<Self>) {
-        self.stop_name();
-        self._saying = Some(cx.spawn(async move |this, cx| {
-            let decoded = cx
-                .background_executor()
-                .spawn(async move { Recording::decode(recording.to_vec()) })
-                .await;
-            let mut played = decoded.is_ok();
-            if let Ok(recording) = decoded {
-                let started = this.update(cx, |this, cx| {
-                    this.said = Some(Playback::start(recording, Default::default()));
-                    cx.notify();
-                });
-                if started.is_err() {
-                    return;
-                }
-                loop {
-                    cx.background_executor().timer(PLAYING_CHECK).await;
-                    let ended = this.update(cx, |this, cx| {
-                        let said = this.said.as_ref().filter(|said| !said.ended());
-                        if said.is_some() {
-                            return false;
-                        }
-                        played = this.said.take().is_some_and(|said| !said.failed());
-                        cx.notify();
-                        true
-                    });
-                    if ended.unwrap_or(true) {
-                        break;
-                    }
-                }
-            }
-            if !played {
-                this.update(cx, |this, cx| {
-                    this.app.update(cx, |state, cx| {
-                        state.raise_notice(tr("profile_card.name_not_played"), None, cx)
-                    })
-                })
-                .ok();
-            }
-        }));
-    }
-
-    /// As in Teams: the name, the loudspeaker that says it and the pronouns.
-    fn name_line(&self, name: String, details: NameDetails, cx: &mut Context<Self>) -> Div {
-        let say = details.recording.map(|recording| {
-            let color = match self.said {
+    /// As in Teams: the name, the loudspeaker that says it and the pronouns. On the own card both
+    /// can be changed, when the organization allows them.
+    fn name_line(&self, name: String, details: &NameDetails, cx: &mut Context<Self>) -> Div {
+        let mine = self.is_me(cx) && !self.app.read(cx).mode.read_only;
+        let progress = self.voice.read(cx).progress();
+        let say = details.recording.clone().map(|recording| {
+            let color = match progress {
                 Some(_) => theme::accent_text(),
                 None => theme::text_soft(),
             };
-            let label = tr("profile_card.say_name");
-            let button = div()
-                .id(SAY_NAME)
-                .debug_selector(|| SAY_NAME.into())
-                .size(px(SAY_NAME_SIZE))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .cursor_pointer()
-                .hover(|button| button.bg(theme::popup_hover()))
-                .child(icon(IconName::Volume2, 16., color))
-                .button_named(label.clone());
-            self.named_under_mouse(button, SAY_NAME, label, cx)
-                .on_press(cx.listener(move |this, _, _, cx| this.say_name(recording.clone(), cx)))
+            self.name_button(SAY_NAME, IconName::Volume2, color, details, cx)
+                .on_press(cx.listener(move |this, _, _, cx| {
+                    (this.voice).update(cx, |voice, cx| voice.play(recording.clone(), cx))
+                }))
         });
-        let pronouns = details.pronouns.map(|pronouns| {
-            div()
-                .debug_selector(|| "profile-pronouns".into())
-                .h(px(PRONOUNS_HEIGHT))
-                .max_w(px(PRONOUNS_WIDTH))
-                .px(px(5.))
-                .rounded(px(5.))
-                .bg(theme::mention_background(false))
-                .text_size(theme::text_small())
-                .line_height(px(PRONOUNS_HEIGHT))
-                .text_color(theme::mention_text())
-                .truncate()
-                .child(self.text("pronouns", 2, pronouns))
+        let record = (mine && details.allowed.recording).then(|| {
+            let recording = details.recording.clone();
+            let glyph = match recording {
+                Some(_) => IconName::Pencil,
+                None => IconName::Mic,
+            };
+            self.name_button(RECORD_NAME, glyph, theme::text_soft(), details, cx)
+                .on_press(cx.listener(move |this, _, window, cx| {
+                    this.close(cx);
+                    open_recorded_name_form(&this.app, recording.clone(), window, cx);
+                }))
         });
+        let name = div()
+            .min_w_0()
+            .truncate()
+            .text_size(px(15.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme::text())
+            .map(|line| match progress {
+                Some(progress) => line.child(said_name(name, progress)),
+                None => line.child(self.text("name", 1, name)),
+            });
         h_flex()
             .flex_wrap()
             .gap_x(px(6.))
@@ -407,18 +366,84 @@ impl ProfileCard {
                 h_flex()
                     .max_w_full()
                     .gap(px(4.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child(self.text("name", 1, name)),
-                    )
-                    .children(say),
+                    .child(name)
+                    .children(say)
+                    .children(record),
             )
-            .children(pronouns)
+            .children(self.pronouns_tag(mine && details.allowed.pronouns, details, cx))
+    }
+
+    fn pronouns_tag(
+        &self,
+        editable: bool,
+        details: &NameDetails,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let pronouns = details.pronouns.clone();
+        if pronouns.is_none() && !editable {
+            return None;
+        }
+        let tag = div()
+            .id(PRONOUNS)
+            .debug_selector(|| PRONOUNS.into())
+            .h(px(PRONOUNS_HEIGHT))
+            .max_w(px(PRONOUNS_WIDTH))
+            .px(px(5.))
+            .rounded(px(5.))
+            .bg(theme::mention_background(false))
+            .text_size(theme::text_small())
+            .line_height(px(PRONOUNS_HEIGHT))
+            .text_color(theme::mention_text());
+        if !editable {
+            let text = self.text("pronouns", 2, pronouns?);
+            return Some(tag.truncate().child(text));
+        }
+        let label = name_hint(PRONOUNS, details);
+        let shown = match &pronouns {
+            Some(pronouns) => pronouns.clone(),
+            None => format!("+ {}", tr("profile_card.pronouns")),
+        };
+        let tag = tag
+            .cursor_pointer()
+            .hover(|tag| tag.underline())
+            .child(div().truncate().child(shown))
+            .button_named(joined([
+                label.clone(),
+                pronouns.clone().unwrap_or_default(),
+            ]));
+        // The tag can be in a second line, so its hint hangs on it and not on the name.
+        let hint =
+            (self.hint == Some(PRONOUNS)).then(|| deferred(action_hint(PRONOUNS, label.clone())));
+        let tag = self.named_under_mouse(tag.relative().children(hint), PRONOUNS, label, cx);
+        Some(tag.on_press(cx.listener(move |this, _, window, cx| {
+            this.close(cx);
+            open_pronouns_form(&this.app, pronouns.clone(), window, cx);
+        })))
+    }
+
+    fn name_button(
+        &self,
+        id: &'static str,
+        glyph: IconName,
+        color: Hsla,
+        details: &NameDetails,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let label = name_hint(id, details);
+        let button = div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .size(px(NAME_BUTTON_SIZE))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(|button| button.bg(theme::popup_hover()))
+            .child(icon(glyph, 16., color))
+            .button_named(label.clone());
+        self.named_under_mouse(button, id, label, cx)
     }
 
     /// Card text the user can select and copy. Each run has its own handle, because runs sharing
@@ -475,12 +500,12 @@ impl ProfileCard {
     fn header(
         &self,
         profile: Option<&PersonProfile>,
-        details: NameDetails,
+        name_details: NameDetails,
         failed: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let name = self.display_name(profile, cx);
-        let name_line = self.name_line(name.clone(), details, cx);
+        let name_line = self.name_line(name.clone(), &name_details, cx);
         let presence = self.presence(profile, cx);
         let directory = &self.app.read(cx).directory;
         let photo = with_presence(
@@ -543,11 +568,15 @@ impl ProfileCard {
                 .child(details)
                 .when(loading, |column| column.child(skeleton(0.6)))
                 // Last, so the lines under the name are not drawn over it.
-                .when(self.hint == Some(SAY_NAME), |column| {
-                    column
-                        .relative()
-                        .child(action_hint(SAY_NAME, tr("profile_card.say_name")))
-                }),
+                .when_some(
+                    self.hint
+                        .filter(|id| *id != PRONOUNS && is_in_name_line(id)),
+                    |column, id| {
+                        column
+                            .relative()
+                            .child(action_hint(id, name_hint(id, &name_details)))
+                    },
+                ),
         )
     }
 
@@ -628,13 +657,7 @@ impl ProfileCard {
     }
 
     fn actions(&self, email: Option<String>, cx: &mut Context<Self>) -> Div {
-        let is_me = self
-            .app
-            .read(cx)
-            .directory
-            .me
-            .as_ref()
-            .is_some_and(|me| me.user_id == self.user_id);
+        let is_me = self.is_me(cx);
         let profile = self
             .app
             .read(cx)
@@ -862,7 +885,7 @@ impl ProfileCard {
                     cx.notify();
                 })
             })
-            .when(self.hint == Some(id) && id != SAY_NAME, |button| {
+            .when(self.hint == Some(id) && !is_in_name_line(id), |button| {
                 button.child(action_hint(id, label))
             })
     }
@@ -1292,17 +1315,46 @@ fn icon_action(id: &'static str, glyph: IconName, label: String) -> Stateful<Div
         .button_named(label)
 }
 
+fn is_in_name_line(id: &str) -> bool {
+    [SAY_NAME, RECORD_NAME, PRONOUNS].contains(&id)
+}
+
+fn name_hint(id: &str, details: &NameDetails) -> String {
+    tr(match id {
+        RECORD_NAME if details.recording.is_some() => "profile_card.edit_recording",
+        RECORD_NAME => "profile_card.record_name",
+        PRONOUNS if details.pronouns.is_some() => "profile_card.edit_pronouns",
+        PRONOUNS => "profile_card.add_pronouns",
+        _ => "profile_card.say_name",
+    })
+}
+
+fn said_bytes(name: &str, progress: f32) -> usize {
+    let letters = name.chars().count() as f32;
+    (name.char_indices().nth((letters * progress) as usize)).map_or(name.len(), |(index, _)| index)
+}
+
+/// Teams colours the letters that were said while the name plays.
+fn said_name(name: String, progress: f32) -> StyledText {
+    let said = said_bytes(&name, progress);
+    let style = HighlightStyle {
+        color: Some(theme::accent_text()),
+        ..HighlightStyle::default()
+    };
+    StyledText::new(name).with_highlights((said > 0).then_some((0..said, style)))
+}
+
 fn action_hint(id: &'static str, label: String) -> Div {
     let starts_left = matches!(
         id,
-        "profile-video-call" | "profile-audio-call" | "profile-organization" | SAY_NAME
-    );
+        "profile-video-call" | "profile-audio-call" | "profile-organization"
+    ) || is_in_name_line(id);
     div()
         .debug_selector(|| "profile-action-hint".into())
         .absolute()
         // Above the name there is no card any more.
         .map(|hint| match id {
-            SAY_NAME => hint.top(px(SAY_NAME_SIZE + HINT_GAP)),
+            id if is_in_name_line(id) => hint.top(px(NAME_BUTTON_SIZE + HINT_GAP)),
             _ => hint.bottom(px(ACTION_HEIGHT + HINT_GAP)),
         })
         .map(|hint| match starts_left {
@@ -1484,6 +1536,12 @@ impl Render for ProfileCard {
 #[cfg(test)]
 mod tests {
     use super::{audio_call_tooltip, video_call_tooltip};
+
+    #[test]
+    fn a_name_is_said_letter_by_letter() {
+        let said = |progress| &"Zoë Ł"[..super::said_bytes("Zoë Ł", progress)];
+        assert_eq!([said(0.), said(0.6), said(1.)], ["", "Zoë", "Zoë Ł"]);
+    }
 
     #[test]
     fn call_tooltips_use_the_teams_wording() {
