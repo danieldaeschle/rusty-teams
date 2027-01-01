@@ -20,7 +20,7 @@ Observing the lawful web client and implementing an independent interoperable cl
 2. Build a separate personal path for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169) against current `teams.live.com` behaviour, evidence-first. Do not invent hosts; commit them in `docs/research/internal-endpoints.md` only after a live capture.
 3. Model an active context `Work | Personal`, not a permanent human label. One active Microsoft account in this feature; multi-account comes later. Storage paths use an account/context key so multi-account is not blocked later.
 4. Detect context automatically (`userrealm`, then claims / origin after bootstrap login). No manual Work/Personal buttons.
-5. Personal requests use page-fetch inside `teams.live.com`. `NativeHttp` stays work-only so consumer SkypeTokens and bearers are not held in Rust memory.
+5. Personal requests use page-fetch inside `teams.live.com`. `NativeHttp` stays work-only so consumer SkypeTokens and bearers are not held in Rust memory. Since 2027-01-01 they may be: see ADR 0151.
 6. Calling, calendar join metadata and undocumented routes each need their own evidence spike. No unsafe credential replay.
 
 ## Consequences
