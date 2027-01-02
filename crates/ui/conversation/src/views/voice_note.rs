@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use app_desktop::voice_player::{Playback, Recording};
+use app_ui_kit::key_stops::key_stops_wanted;
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::tooltip::Tooltip;
@@ -23,12 +24,30 @@ const CARD_WIDTH: f32 = 280.;
 const BUTTON: f32 = 32.;
 const THUMB: f32 = 14.;
 const TRACK: f32 = 4.;
+/// How far an arrow key moves the slider.
+const STEP: Duration = Duration::from_secs(1);
 const TICK: Duration = Duration::from_millis(200);
 /// The loader gives up earlier; this ends the wait when it never answers.
 const LOAD_TICKS: usize = 5 * 90;
 
 pub const PLAY_TAG: &str = "voice-note/play";
 pub const TRACK_TAG: &str = "voice-note/track";
+
+actions!(voice_slider, [Back, Forward, ToStart, ToEnd]);
+
+const SLIDER_CONTEXT: &str = "VoiceSlider";
+
+pub fn bind_keys(cx: &mut App) {
+    let context = Some(SLIDER_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("left", Back, context),
+        KeyBinding::new("down", Back, context),
+        KeyBinding::new("right", Forward, context),
+        KeyBinding::new("up", Forward, context),
+        KeyBinding::new("home", ToStart, context),
+        KeyBinding::new("end", ToEnd, context),
+    ]);
+}
 
 enum Phase {
     Loading,
@@ -114,9 +133,15 @@ impl VoicePlayer {
         cx.notify();
     }
 
-    fn seek(&mut self, note: &VoiceNote, share: f32, cx: &mut Context<Self>) {
-        let (_, length) = self.times(note);
-        let place = length.mul_f32(share.clamp(0., 1.));
+    /// Moves to where `find` says, from the place and the length, and returns that place.
+    fn seek(
+        &mut self,
+        note: &VoiceNote,
+        find: impl FnOnce(Duration, Duration) -> Duration,
+        cx: &mut Context<Self>,
+    ) -> Duration {
+        let (place, length) = self.times(note);
+        let place = find(place, length).min(length);
         match self.playback(&note.url) {
             Some(playback) => playback.seek(place),
             None => {
@@ -124,6 +149,7 @@ impl VoicePlayer {
             }
         }
         cx.notify();
+        place
     }
 
     /// Keeps the place of the one before, which stops.
@@ -282,11 +308,6 @@ pub fn voice_note_card(
     let state = player.map_or(&empty, |player| player.read(cx));
     let shown = state.shown(&note.url);
     let times = state.times(note);
-    let share = if times.1.is_zero() {
-        0.
-    } else {
-        (times.0.as_secs_f32() / times.1.as_secs_f32()).clamp(0., 1.)
-    };
     let (glyph, label) = match shown {
         Shown::Playing => ("pause", tr("voice_note.pause")),
         Shown::Failed => ("refresh", tr("voice_note.retry")),
@@ -340,76 +361,213 @@ pub fn voice_note_card(
             )
         })
         .when(!failed, |card| {
-            card.child(left_to_right(track(note, id, share, enabled)))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(theme::text_small())
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(clock(time_left(times))),
-                )
+            let track = VoiceTrack {
+                note: note.clone(),
+                id: format!("{id}-track").into(),
+                times,
+                is_playing: shown == Shown::Playing,
+                enabled,
+                is_stop: enabled && key_stops_wanted(),
+            };
+            card.child(left_to_right(track)).child(
+                div()
+                    .flex_none()
+                    .text_size(theme::text_small())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(clock(time_left(times))),
+            )
         })
         .into_any_element()
 }
 
-fn track(note: &VoiceNote, id: &str, share: f32, enabled: bool) -> Stateful<Div> {
+#[derive(IntoElement)]
+struct VoiceTrack {
+    note: VoiceNote,
+    id: SharedString,
+    /// The place and the length.
+    times: (Duration, Duration),
+    is_playing: bool,
+    enabled: bool,
+    is_stop: bool,
+}
+
+/// What a screen reader is told of the place. It reads out each change while the slider has the
+/// keyboard, and would talk over the recording.
+struct Told {
+    focus: FocusHandle,
+    place: Duration,
+}
+
+impl VoiceTrack {
+    fn share(&self) -> f32 {
+        let (place, length) = self.times;
+        match length.is_zero() {
+            true => 0.,
+            false => (place.as_secs_f32() / length.as_secs_f32()).clamp(0., 1.),
+        }
+    }
+
+    fn told(&self, window: &mut Window, cx: &mut App) -> Entity<Told> {
+        let told = window.use_keyed_state(self.id.clone(), cx, |_, cx| Told {
+            focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            place: Duration::ZERO,
+        });
+        let holds_still = self.is_playing && told.read(cx).focus.is_focused(window);
+        if !holds_still {
+            told.update(cx, |told, _| told.place = self.times.0);
+        }
+        told
+    }
+
+    /// Moves the recording, and tells the new place.
+    fn seek(&self, told: &Entity<Told>) -> Seek {
+        let (note, told) = (self.note.clone(), told.clone());
+        Rc::new(move |find, cx| {
+            let place = voice_player(cx).update(cx, |player, cx| player.seek(&note, find, cx));
+            told.update(cx, |told, _| told.place = place);
+        })
+    }
+
+    /// How far the keys go. A recording that plays is over at its end and goes back to its start,
+    /// so they leave its last second.
+    fn end_for_keys(&self) -> Duration {
+        let (place, length) = self.times;
+        match self.is_playing {
+            true => length.saturating_sub(STEP).max(place),
+            false => length,
+        }
+    }
+}
+
+/// Finds the new place from the place and the length.
+type Find<'a> = &'a dyn Fn(Duration, Duration) -> Duration;
+type Seek = Rc<dyn Fn(Find, &mut App)>;
+
+impl RenderOnce for VoiceTrack {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let told = self.told(window, cx);
+        let seek = self.seek(&told);
+        let Told { focus, place } = told.read(cx);
+        let (share, length, end) = (self.share(), self.times.1, self.end_for_keys());
+        div()
+            .id(ElementId::Name(self.id.clone()))
+            .debug_selector(|| TRACK_TAG.into())
+            .role(Role::Slider)
+            .aria_label(tr("voice_note.position"))
+            .aria_numeric_value(place.as_secs() as f64)
+            .aria_min_numeric_value(0.)
+            .aria_max_numeric_value(length.as_secs() as f64)
+            .aria_numeric_value_step(STEP.as_secs_f64())
+            .relative()
+            .min_w_0()
+            .flex_1()
+            .h(px(BUTTON))
+            .children(slider_drawing(share))
+            .when(self.is_stop, |track| {
+                track.track_focus(focus).key_context(SLIDER_CONTEXT)
+            })
+            .when(self.enabled, |track| {
+                let track = moved_by_keys(track, &seek, end);
+                moved_by_mouse(moved_by_screen_reader(track, &seek, end), &seek)
+            })
+    }
+}
+
+fn back(seek: &Seek) -> impl Fn(&mut App) + use<> {
+    let seek = seek.clone();
+    move |cx| seek(&|place, _| place.saturating_sub(STEP), cx)
+}
+
+fn forward(seek: &Seek, end: Duration) -> impl Fn(&mut App) + use<> {
+    let seek = seek.clone();
+    move |cx| seek(&|place, _| (place + STEP).min(end.max(place)), cx)
+}
+
+fn moved_by_keys(track: Stateful<Div>, seek: &Seek, end: Duration) -> Stateful<Div> {
+    let (back, forward) = (back(seek), forward(seek, end));
+    let (to_start, to_end) = (seek.clone(), seek.clone());
+    track
+        .on_action(move |_: &Back, _, cx| back(cx))
+        .on_action(move |_: &Forward, _, cx| forward(cx))
+        .on_action(move |_: &ToStart, _, cx| to_start(&|_, _| Duration::ZERO, cx))
+        .on_action(move |_: &ToEnd, _, cx| to_end(&|_, _| end, cx))
+}
+
+/// macOS asks for a step, Windows and Linux for a value.
+fn moved_by_screen_reader(track: Stateful<Div>, seek: &Seek, end: Duration) -> Stateful<Div> {
+    let (back, forward) = (back(seek), forward(seek, end));
+    let to_value = seek.clone();
+    track
+        .on_a11y_action(AccessibleAction::Decrement, move |_, _, cx| back(cx))
+        .on_a11y_action(AccessibleAction::Increment, move |_, _, cx| forward(cx))
+        .on_a11y_action(AccessibleAction::SetValue, move |value, _, cx| {
+            if let Some(wanted) = wanted_place(value) {
+                to_value(&|_, _| wanted.min(end), cx);
+            }
+        })
+}
+
+fn wanted_place(value: Option<&accesskit::ActionData>) -> Option<Duration> {
+    match value {
+        Some(accesskit::ActionData::NumericValue(seconds)) => {
+            Duration::try_from_secs_f64(seconds.max(0.)).ok()
+        }
+        _ => None,
+    }
+}
+
+fn moved_by_mouse(track: Stateful<Div>, seek: &Seek) -> Stateful<Div> {
     let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
     let seen = bounds.clone();
-    let seek = {
-        let note = note.clone();
-        move |x: Pixels, cx: &mut App| {
-            let bounds = bounds.get();
-            let width = f32::from(bounds.size.width) - THUMB;
-            if width > 0. {
-                let share = (f32::from(x - bounds.left()) - THUMB / 2.) / width;
-                voice_player(cx).update(cx, |player, cx| player.seek(&note, share, cx));
-            }
+    let seek = seek.clone();
+    let seek_to_pointer = move |x: Pixels, cx: &mut App| {
+        let bounds = bounds.get();
+        let width = f32::from(bounds.size.width) - THUMB;
+        if width > 0. {
+            let share = (f32::from(x - bounds.left()) - THUMB / 2.) / width;
+            seek(&|_, length| length.mul_f32(share.clamp(0., 1.)), cx);
         }
     };
-    let (press, drag) = (seek.clone(), seek);
-    div()
-        .id(ElementId::Name(format!("{id}-track").into()))
-        .debug_selector(|| TRACK_TAG.into())
-        .role(Role::Slider)
-        .aria_label(tr("voice_note.position"))
-        .relative()
-        .min_w_0()
-        .flex_1()
-        .h(px(BUTTON))
+    let (press, drag) = (seek_to_pointer.clone(), seek_to_pointer);
+    track
         .child(
             canvas(move |bounds, _, _| seen.set(bounds), |_, _, _, _| {})
                 .absolute()
                 .size_full(),
         )
-        .child(line().w_full().bg(theme::text_muted().opacity(0.4)))
-        .child(line().w(relative(share)).bg(theme::accent()))
-        .child(
-            div().absolute().left_0().right(px(THUMB)).h_full().child(
-                div()
-                    .absolute()
-                    .left(relative(share))
-                    .top(px((BUTTON - THUMB) / 2.))
-                    .size(px(THUMB))
-                    .rounded_full()
-                    .bg(theme::accent()),
-            ),
-        )
-        .when(enabled, |track| {
-            track
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    press(event.position.x, cx);
-                })
-                .on_mouse_move(move |event, _, cx| {
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        cx.stop_propagation();
-                        drag(event.position.x, cx);
-                    }
-                })
-                .on_click(|_, _, cx| cx.stop_propagation())
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+            press(event.position.x, cx);
         })
+        .on_mouse_move(move |event, _, cx| {
+            if event.pressed_button == Some(MouseButton::Left) {
+                cx.stop_propagation();
+                drag(event.position.x, cx);
+            }
+        })
+}
+
+/// The line, its played part and the thumb.
+fn slider_drawing(share: f32) -> [Div; 3] {
+    let thumb = div()
+        .absolute()
+        .left(relative(share))
+        .top(px((BUTTON - THUMB) / 2.))
+        .size(px(THUMB))
+        .rounded_full()
+        .bg(theme::accent());
+    [
+        line().w_full().bg(theme::text_muted().opacity(0.4)),
+        line().w(relative(share)).bg(theme::accent()),
+        div()
+            .absolute()
+            .left_0()
+            .right(px(THUMB))
+            .h_full()
+            .child(thumb),
+    ]
 }
 
 fn line() -> Div {
@@ -426,10 +584,14 @@ mod tests {
     use std::time::Duration;
 
     use app_desktop::voice_player::Recording;
-    use gpui_kit::TestAppContext;
+    use gpui_kit::accesskit::ActionData;
+    use gpui_kit::{
+        Context, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext,
+        VisualTestContext, Window, div,
+    };
     use teams_core::VoiceNote;
 
-    use super::{Shown, clock, time_left, voice_player};
+    use super::{Shown, VoiceTrack, bind_keys, clock, time_left, voice_player, wanted_place};
 
     fn note(url: &str, seconds: u32) -> VoiceNote {
         VoiceNote {
@@ -463,10 +625,87 @@ mod tests {
         let player = cx.update(voice_player);
         player.update(cx, |player, cx| {
             let (first, second) = (note("a", 60), note("b", 10));
-            player.seek(&first, 0.5, cx);
+            player.seek(&first, |_, length| length / 2, cx);
             assert_eq!(player.times(&first).0, Duration::from_secs(30));
             assert_eq!(player.times(&second).0, Duration::ZERO);
             assert_eq!(player.shown("a"), Shown::Idle);
         });
+    }
+
+    /// A message that is at `place` of ten seconds.
+    struct Message {
+        place: Duration,
+        is_playing: bool,
+    }
+
+    impl Render for Message {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().flex().child(VoiceTrack {
+                note: note("a", 10),
+                id: "slider".into(),
+                times: (self.place, Duration::from_secs(10)),
+                is_playing: self.is_playing,
+                enabled: true,
+                is_stop: true,
+            })
+        }
+    }
+
+    fn spoken_place(visual: &mut VisualTestContext) -> f64 {
+        let tree = visual.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window
+                .debug_a11y_tree_json()
+                .expect("an accessibility tree")
+        });
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let mut nodes = tree["nodes"].as_object().unwrap().values();
+        let slider = nodes.find(|node| node["aria"]["role"] == "Slider");
+        slider.unwrap()["aria"]["numeric_value"].as_f64().unwrap()
+    }
+
+    /// Otherwise a screen reader talks over the recording, second by second.
+    #[gpui_kit::test]
+    fn the_spoken_place_holds_still_while_it_plays_until_a_key(cx: &mut TestAppContext) {
+        cx.update(bind_keys);
+        let (message, visual) = cx.add_window_view(|window, _| {
+            window.activate_a11y_for_test();
+            Message {
+                place: Duration::from_secs(3),
+                is_playing: true,
+            }
+        });
+        let go_to = |visual: &mut VisualTestContext, seconds: u64, is_playing: bool| {
+            message.update(visual, |message, _| {
+                message.place = Duration::from_secs(seconds);
+                message.is_playing = is_playing;
+            });
+            spoken_place(visual)
+        };
+        assert_eq!(spoken_place(visual), 3.);
+        assert_eq!(go_to(visual, 4, true), 4.);
+        visual.update(|window, cx| window.focus_next(cx));
+        assert_eq!(go_to(visual, 5, true), 4.);
+        // The end would finish the recording, which then starts again.
+        visual.simulate_keystrokes("end");
+        assert_eq!(spoken_place(visual), 9.);
+        visual.simulate_keystrokes("right left");
+        assert_eq!(spoken_place(visual), 8.);
+        assert_eq!(go_to(visual, 6, false), 6.);
+        visual.simulate_keystrokes("end");
+        let place = cx
+            .update(voice_player)
+            .update(cx, |player, _| player.times(&note("a", 10)).0);
+        assert_eq!(place, Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_screen_reader_asks_for_a_place_in_seconds() {
+        let wanted = |seconds: f64| wanted_place(Some(&ActionData::NumericValue(seconds)));
+        assert_eq!(wanted(2.), Some(Duration::from_secs(2)));
+        assert_eq!(wanted(-2.), Some(Duration::ZERO));
+        assert_eq!(wanted(f64::INFINITY), None);
+        assert_eq!(wanted_place(None), None);
     }
 }
