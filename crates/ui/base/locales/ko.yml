@@ -60,7 +60,7 @@ search_page:
   file_type: "파일 유형"
   modified_by: "수정한 사람"
   text_file: "텍스트 파일"
-  from_day: "보낸 사람"
+  from_day: "시작일"
   hide_apps: "앱 및 봇 숨기기(&B)"
   in: "위치"
   messages: "메시지"

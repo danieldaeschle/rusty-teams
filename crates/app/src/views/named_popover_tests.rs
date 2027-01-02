@@ -1,7 +1,7 @@
 //! What a screen reader says when a popover opens: its name, as it gets the keyboard.
 
-use calling::{CallHealth, MediaPath, NetworkLevel};
-use gpui_kit::{AccessibleAction, TestAppContext, VisualTestContext, px, size};
+use calling::{CallHealth, MediaPath, NetworkLevel, SharePicker};
+use gpui_kit::{AccessibleAction, Entity, TestAppContext, VisualTestContext, px, size};
 use serde_json::Value;
 
 use super::button_speech_tests::mute_controls;
@@ -9,7 +9,8 @@ use super::calendar_speech_tests::calendar_page;
 use super::chat_list_speech_tests::{change, nodes, press, tree};
 use super::dialog_speech_tests::{chat, focused};
 use super::message_speech_tests::opened;
-use crate::app_state::Selection;
+use crate::app_state::{AppState, Selection};
+use crate::call::ActiveCall;
 use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::{call_window_context, collect, gallery_call, mount};
 
@@ -95,19 +96,12 @@ fn the_date_picker_of_the_calendar_has_a_name(cx: &mut TestAppContext) {
     every_popover_is_named(&mut visual, &[("November 1", "Select a date")]);
 }
 
-#[gpui_kit::test]
-fn the_popovers_of_a_call_have_a_name(cx: &mut TestAppContext) {
-    let _english = locale_test_lock();
+fn open_call_window(
+    call: ActiveCall,
+    cx: &mut TestAppContext,
+) -> (VisualTestContext, Entity<AppState>) {
     let (handle, app) = mount(cx);
     let mut main = VisualTestContext::from_window(handle, cx);
-    let mut call = gallery_call();
-    call.model.health.apply(CallHealth {
-        level: NetworkLevel::Good,
-        cpu_limited: false,
-        sample: Default::default(),
-        transport: Default::default(),
-        path: MediaPath::Mixer,
-    });
     change(&mut main, &app, |state, cx| {
         state.call = Some(call);
         cx.notify();
@@ -116,6 +110,38 @@ fn the_popovers_of_a_call_have_a_name(cx: &mut TestAppContext) {
     visual.simulate_resize(size(px(1700.), px(900.)));
     visual.update(|window, _| window.activate_a11y_for_test());
     collect(&mut visual, None);
+    (visual, app)
+}
+
+#[gpui_kit::test]
+fn the_popovers_of_a_call_have_a_name(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut call = gallery_call();
+    call.model.health.apply(CallHealth {
+        level: NetworkLevel::Good,
+        cpu_limited: false,
+        sample: Default::default(),
+        transport: Default::default(),
+        path: MediaPath::Mixer,
+    });
+    let (mut visual, _app) = open_call_window(call, cx);
     let popovers = [("Reactions", "Reactions"), ("Call health", "Call health")];
     every_popover_is_named(&mut visual, &popovers);
+}
+
+/// Another meeting closes the menu without a key or a click in it.
+#[gpui_kit::test]
+fn the_share_menu_has_the_keyboard_each_time_it_opens(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut call = gallery_call();
+    call.model.share_picker = SharePicker::Portal;
+    let (mut visual, app) = open_call_window(call, cx);
+    for _ in 0..2 {
+        press(&mut visual, "Share", AccessibleAction::Click);
+        collect(&mut visual, None);
+        assert_eq!(focused(&mut visual)["role"], "Menu");
+        change(&mut visual, &app, |state, cx| {
+            state.set_call_share_menu(false, cx);
+        });
+    }
 }

@@ -143,6 +143,10 @@ where
         let listbox = self.listbox;
         let menu_state =
             window.use_keyed_state(self.id.clone(), cx, |_, _| DropdownMenuState::default());
+        // Closed from outside there is no DismissEvent, and only a new menu takes the focus.
+        if self.open == Some(false) {
+            menu_state.update(cx, |state, _| state.menu = None);
+        }
 
         Popover::new(SharedString::from(format!("popover:{}", self.id)))
             .holds_menu()

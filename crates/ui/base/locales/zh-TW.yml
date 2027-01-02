@@ -60,7 +60,7 @@ search_page:
   file_type: "檔案類型"
   modified_by: "修改者"
   text_file: "文字檔"
-  from_day: "寄件者"
+  from_day: "開始日期"
   hide_apps: "隱藏應用程式與 Bot"
   in: "於"
   messages: "訊息"
