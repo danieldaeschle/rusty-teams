@@ -14,10 +14,10 @@ pub struct DesktopTarget {
     pub pending: Option<Box<super::rules::Incoming>>,
     /// The message, for the card that keeps a reply which could not be sent.
     pub message: Option<Box<super::rules::Incoming>>,
-    /// The card of an alert that is no new message, until the system took it.
+    /// The card of an alert that is no message of a loaded org, until the system took it.
     pub card: Option<Box<ToastModel>>,
-    /// A reminder, a calendar change or a status: it stays when messages of its chat come or are
-    /// read.
+    /// A reminder, a calendar change, a status or a message of an org that is not loaded: it stays
+    /// when messages of its chat come or are read in a loaded org.
     pub stands_alone: bool,
     pub conversation_id: String,
     pub message_id: String,
@@ -93,6 +93,15 @@ impl DesktopTargets {
             !target.stands_alone
                 && target.conversation_id == conversation_id
                 && target.source.as_ref() == Some(source)
+        })
+    }
+
+    /// The alerts of a chat in an org that is not loaded.
+    pub fn withdraw_watched(&mut self, conversation_id: &str) -> Vec<u64> {
+        self.take_ids(|target| {
+            target.source.is_none()
+                && target.watched_by.is_some()
+                && target.conversation_id == conversation_id
         })
     }
 

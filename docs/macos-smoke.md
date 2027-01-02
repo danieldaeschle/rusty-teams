@@ -24,6 +24,7 @@ Run on a real Mac (`.app` from `scripts/build-macos.sh` or a release zip). Unit 
 2. Settings → General → Close to tray: close hides/reopens via the tray (new window path like Linux).
 3. Settings → Notifications → "Use system notifications" on, then "Send test notification": macOS asks for permission and shows the test.
 4. A chat message, a message reminder that comes due, a calendar invitation and a followed person's status each show in Notification Center. A click opens the message, the event or the chat. A new message of the same chat leaves the reminder there.
+   A message of an organization that is not open shows there too, with its name, and a click switches to it.
 5. Notifications blocked in System Settings: the same alerts come as the app's own cards.
 6. A ringing call, a meeting reminder and an agent result keep the app's own cards.
 

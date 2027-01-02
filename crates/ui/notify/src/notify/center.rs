@@ -1125,10 +1125,23 @@ impl NotificationCenter {
         source: &Entity<AppState>,
         cx: &App,
     ) {
+        // One of them can be from before the org was loaded.
+        self.withdraw_native_watched(conversation_id, cx);
         for id in self
             .desktop_targets
             .withdraw_messages(conversation_id, source)
         {
+            cx.dismiss_system_notification(&format!("{}{id}", native_prefix()));
+        }
+    }
+
+    /// The chat of an org that is not loaded got a newer message, or is open now.
+    fn withdraw_native_watched(&mut self, conversation_id: &str, cx: &App) {
+        // As in `withdraw_native`.
+        if cfg!(target_os = "linux") && !self.demo_mode {
+            return;
+        }
+        for id in self.desktop_targets.withdraw_watched(conversation_id) {
             cx.dismiss_system_notification(&format!("{}{id}", native_prefix()));
         }
     }
@@ -1161,14 +1174,16 @@ impl NotificationCenter {
         let text = describe(&card, self.previews(&card, cx));
         let title = if card.reminder {
             format!("{} - {}", text.title, tr("state.reminder.toast_subtitle"))
+        } else if card.watched() {
+            self.withdraw_native_watched(&card.conversation_id, cx);
+            format!("{} - {}", text.title, text.subtitle)
         } else {
             text.title
         };
         // The window can show another org by the time the alert is clicked.
-        let source = card
-            .source
-            .clone()
-            .or_else(|| (!card.conversation_id.is_empty()).then(|| self.app.clone()));
+        let source = card.source.clone().or_else(|| {
+            (!card.watched() && !card.conversation_id.is_empty()).then(|| self.app.clone())
+        });
         let evicted = self.desktop_targets.remember(
             id,
             super::desktop_targets::DesktopTarget {
@@ -1181,7 +1196,7 @@ impl NotificationCenter {
                 message_id: card.message_id.clone(),
                 org: card.org.clone(),
                 source,
-                watched_by: None,
+                watched_by: card.watched_by.clone(),
                 is_channel: matches!(card.kind, ChatKind::Channel { .. }),
                 proposal_id: None,
                 from_agent: false,
@@ -1209,6 +1224,7 @@ impl NotificationCenter {
             .map(|selection| selection.conversation_id().to_owned());
         if let Some(conversation_id) = selected {
             self.withdraw_native(Some((&conversation_id, &self.app.clone())), cx);
+            self.withdraw_native_watched(&conversation_id, cx);
             self.stack.remove_conversation(&conversation_id);
             self.urgent_repeats.stop_conversation(&conversation_id);
             self.tag_lookups
@@ -1631,8 +1647,7 @@ impl NotificationCenter {
         if decision.sound && self.throttle.allow(&message.conversation_id, now) {
             self.trigger_toast_sound(id, false, cx);
         }
-        // No system alert on macOS and Windows, see ADR 0140.
-        self.sync_windows(cx);
+        self.show_alert(id, cx);
     }
 
     /// Teams takes these from the mailbox, which the home org has.
@@ -5813,6 +5828,76 @@ mod tests {
                 center.withdraw_native(Some((&chat, &app)), cx);
                 assert!(center.desktop_targets.get(id).is_none());
             });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_message_of_an_unopened_org_goes_to_the_system(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_app_identity("test.teams", "Teams"));
+        let window = cx.add_empty_window();
+        let (first, second, center) = window.update(two_accounts);
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let AppEvent::OrgMessage(message) = unopened_org_message() else {
+            unreachable!()
+        };
+        let hand = |window: &mut gpui_kit::VisualTestContext| {
+            window.update(|_, cx| {
+                center.update(cx, |center, cx| {
+                    let id = center.stack.push_org_message(&message, Instant::now());
+                    center.stack.get_mut(id).unwrap().watched_by = Some(second.clone());
+                    center.hand_to_system(id, cx);
+                    assert!(center.stack.is_empty());
+                    id
+                })
+            })
+        };
+        window.update(|_, cx| {
+            let asked = asked.clone();
+            cx.subscribe(&second, move |_, event: &AppEvent, _| {
+                if let AppEvent::Org(OrgRequest::Show { org, .. }) = event {
+                    asked.borrow_mut().push(org.id.clone());
+                }
+            })
+            .detach();
+        });
+        let tag = |id: u64| format!("{}{id}", super::native_prefix());
+        let older = hand(window);
+        let newer = hand(window);
+        let shown = window.shown_system_notifications();
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[1].title, "Chat - Guest");
+        assert!(shown[1].actions.is_empty());
+        // The Linux desktop keeps its alerts, and a click on one needs its target.
+        let replaced = window.update(|_, cx| center.read(cx).desktop_targets.get(older).is_none());
+        assert_eq!(replaced, !cfg!(target_os = "linux"));
+        if replaced {
+            assert_eq!(window.dismissed_system_notifications(), [tag(older)]);
+        }
+        respond(window, &tag(newer), Some("rusty:accepted"));
+        respond(window, &tag(newer), None);
+        assert_eq!(*asked.borrow(), ["guest"]);
+        // The org is loaded now and its chat gets a newer message.
+        let before = hand(window);
+        window.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                center.withdraw_native_messages(&message.conversation_id, &first, cx);
+                let kept = center.desktop_targets.get(before).is_some();
+                assert_eq!(kept, cfg!(target_os = "linux"));
+            });
+        });
+        let opened = hand(window);
+        window.update(|_, cx| {
+            let chat = Selection::Chat(message.conversation_id.clone());
+            first.update(cx, |state, _| state.selection = Some(chat));
+            center.update(cx, |center, cx| center.on_selection(cx));
+            let kept = center.read(cx).desktop_targets.get(opened).is_some();
+            assert_eq!(kept, cfg!(target_os = "linux"));
+        });
+        let refused = hand(window);
+        respond(window, &tag(refused), Some("rusty:denied"));
+        window.update(|_, cx| {
+            assert!(center.read(cx).stack.get(refused).unwrap().watched());
         });
     }
 
