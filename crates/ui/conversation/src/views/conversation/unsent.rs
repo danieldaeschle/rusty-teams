@@ -801,7 +801,7 @@ mod tests {
         let (_, window, view) = open_channel(cx);
         cx.update_window(window, |_, _, cx| {
             view.update(cx, |view, cx| {
-                view.saving_edits.insert("m1".into());
+                view.saving_edits.insert("m1".into(), Default::default());
                 assert!(!view.save_all_typed(cx), "it comes back when it fails");
                 view.saving_edits.clear();
                 assert!(view.save_all_typed(cx));
