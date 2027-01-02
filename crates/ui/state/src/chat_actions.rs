@@ -1445,7 +1445,8 @@ mod tests {
                 include_replies: true,
                 ..Default::default()
             };
-            let actions: [&dyn Fn(&mut AppState, &mut gpui_kit::Context<AppState>); 5] = [
+            let actions: [&dyn Fn(&mut AppState, &mut gpui_kit::Context<AppState>); 6] = [
+                &|state, cx| state.mark_all_channels_read(cx),
                 &|state, cx| state.set_channel_notifications("c1", all, cx),
                 &|state, cx| state.set_channel_shown("c1", false, cx),
                 &|state, cx| state.set_team_shown("t2", false, cx),

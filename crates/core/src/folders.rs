@@ -1486,7 +1486,7 @@ impl<R: Remote> SyncEngine<R> {
         let mark = self.layout_writes.mark();
         let answer = source.team_layout().await?;
         let mut layout = answer.teams;
-        let before = self.store.sidebar()?.teams;
+        let before = self.store.sidebar_teams()?;
         let order = match source.teams_order().await {
             Ok(order) => order,
             Err(error) => {
@@ -1504,7 +1504,7 @@ impl<R: Remote> SyncEngine<R> {
         crate::copy_restriction::save_blocked_chats(&self.store, &answer.copy_blocks)?;
         let about_changed = save_teams_about(&self.store, &answer.about)?;
         self.store.set_meta_time(META_TEAM_LAYOUT_AT, Utc::now())?;
-        if about_changed || self.store.sidebar()?.teams != before {
+        if about_changed || self.store.sidebar_teams()? != before {
             let _ = self.events.send(CoreEvent::SidebarChanged);
         }
         Ok(true)

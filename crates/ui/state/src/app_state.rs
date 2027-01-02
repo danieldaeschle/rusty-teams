@@ -3578,7 +3578,7 @@ impl AppState {
             for channel_id in channel_ids {
                 let _ = self.store.mark_channel_read(channel_id);
             }
-            self.reload_sidebar(cx);
+            self.show_changed_teams(cx);
             return;
         }
         self.send_work_read_marks(channel_ids, cx);
@@ -3609,7 +3609,7 @@ impl AppState {
         };
         let Some(engine) = engine_or_demo else {
             let _ = self.store.mark_all_channels_read();
-            self.reload_sidebar(cx);
+            self.show_changed_teams(cx);
             return;
         };
         self.marking_channels_read = true;
@@ -3619,7 +3619,7 @@ impl AppState {
             |state, _| state.marking_channels_read = false,
             |state, cx| {
                 state.marking_channels_read = false;
-                state.reload_sidebar(cx);
+                state.show_changed_teams(cx);
             },
             cx,
         );
