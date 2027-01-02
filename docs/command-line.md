@@ -175,7 +175,7 @@ teams conversation list --kind meeting --all -o jsonl | jq -r '.id' |
 while IFS= read -r chat; do teams conversation set "$chat" --muted on; done
 ```
 
-Turn on **Organize my chat list** in Settings first. `--pinned`, `--muted` and `--hidden` take `on` or `off` and change only your own list, so there is no review. Channels cannot be muted. `--folder` takes the id of a section you made, or `none` to take the conversation out. `folder set ID --title` renames your section and `folder delete ID` removes it, its conversations stay in the chat list. `team set ID --hidden on|off` hides or shows a team with a channel you allowed. Keep the id of a chat you hide: a hidden chat is not in `conversation list`, and `--hidden off` needs it.
+Turn on **Organize my chat list** in Settings first. `--pinned`, `--muted` and `--hidden` take `on` or `off` and change only your own list, so there is no review. Channels cannot be muted. `--folder` takes the id of a section you made, or `none` to take the conversation out. `folder set ID --title` renames your section, `folder set ID --position N` moves it to the place it should stand in `folder list`, counting from 1, and `folder delete ID` removes it, its conversations stay in the chat list. `team set ID --hidden on|off` hides or shows a team with a channel you allowed. Keep the id of a chat you hide: a hidden chat is not in `conversation list`, and `--hidden off` needs it.
 
 `conversation set ID --read off` marks a chat as unread, `message set ID MESSAGE --read off` from that message on. `conversation set ID --read on` works for channels only: in a chat the others could see that you read it, so open it in the app.
 

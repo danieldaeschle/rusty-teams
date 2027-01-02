@@ -440,9 +440,21 @@ pub enum ListChange {
 /// A change of the sections the user made in the own chat list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderEdit {
-    Create { title: String },
-    Rename { folder_id: String, title: String },
-    Delete { folder_id: String },
+    Create {
+        title: String,
+    },
+    Rename {
+        folder_id: String,
+        title: String,
+    },
+    /// To where the target section stands now.
+    Move {
+        folder_id: String,
+        target_folder_id: String,
+    },
+    Delete {
+        folder_id: String,
+    },
 }
 
 pub trait TeamsSource: Send + Sync + 'static {

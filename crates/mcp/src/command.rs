@@ -325,7 +325,7 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Err(error) => Err(error),
         },
         ("folder", "set") => match parse(&body) {
-            Ok(asked) => commands.rename_folder(asked).await,
+            Ok(asked) => commands.set_folder(asked).await,
             Err(error) => Err(error),
         },
         ("folder", "delete") => match parse(&body) {
@@ -649,9 +649,10 @@ struct NewFolderAsked {
 }
 
 #[derive(Debug, Deserialize)]
-struct FolderTitleAsked {
+struct FolderSetAsked {
     folder: String,
-    title: String,
+    title: Option<String>,
+    position: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1566,19 +1567,66 @@ impl Commands {
         Ok(json!({"id": id, "title": title}))
     }
 
-    async fn rename_folder(&self, asked: FolderTitleAsked) -> Answer {
+    async fn set_folder(&self, asked: FolderSetAsked) -> Answer {
         self.may_organize()?;
-        let title = folder_title(&asked.title)?;
-        let folder_id = self.own_folder(&asked.folder)?.id;
-        let edit = FolderEdit::Rename {
-            folder_id,
-            title: title.clone(),
+        if asked.title.is_none() && asked.position.is_none() {
+            return Err(Failure::argument(
+                "name what changes: --title or --position",
+            ));
+        }
+        let folder = self.own_folder(&asked.folder)?;
+        // Everything is checked before anything changes, so a bad position
+        // does not leave a rename behind.
+        let title = asked.title.as_deref().map(folder_title).transpose()?;
+        let target = match asked.position {
+            Some(position) => {
+                let folders = self.store()?.folders().map_err(Failure::internal)?;
+                let target = position
+                    .checked_sub(1)
+                    .and_then(|index| folders.get(index))
+                    .ok_or_else(|| {
+                        Failure::argument(format!(
+                            "there are {} sections, so --position goes from 1 to {}",
+                            folders.len(),
+                            folders.len()
+                        ))
+                    })?;
+                Some(target.id.clone())
+            }
+            None => None,
         };
-        self.source
-            .edit_folders(edit)
-            .await
-            .map_err(Failure::from_source)?;
-        Ok(json!({"id": asked.folder, "title": title}))
+        if let Some(title) = &title {
+            let edit = FolderEdit::Rename {
+                folder_id: folder.id.clone(),
+                title: title.clone(),
+            };
+            self.source
+                .edit_folders(edit)
+                .await
+                .map_err(Failure::from_source)?;
+        }
+        if let Some(target_folder_id) = target
+            && target_folder_id != folder.id
+        {
+            let edit = FolderEdit::Move {
+                folder_id: folder.id.clone(),
+                target_folder_id,
+            };
+            self.source
+                .edit_folders(edit)
+                .await
+                .map_err(Failure::from_source)?;
+        }
+        let mut item = json!({"id": asked.folder, "title": title.unwrap_or(folder.name)});
+        if asked.position.is_some() {
+            // The target came from the stored order, which can be behind
+            // Teams, so the section can land elsewhere. The move stored
+            // the new order: report where it stands now.
+            let folders = self.store()?.folders().map_err(Failure::internal)?;
+            let index = folders.iter().position(|it| it.id == folder.id);
+            item["position"] = json!(index.map(|index| index + 1));
+        }
+        Ok(item)
     }
 
     async fn delete_folder(&self, asked: FolderAsked) -> Answer {

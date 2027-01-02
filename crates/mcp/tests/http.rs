@@ -392,6 +392,18 @@ impl TeamsSource for FakeSource {
                 let found = folders.iter_mut().find(|folder| folder.id == folder_id);
                 found.unwrap().name = title;
             }
+            mcp::FolderEdit::Move {
+                folder_id,
+                target_folder_id,
+            } => {
+                let source = folders.iter().position(|it| it.id == folder_id).unwrap();
+                let target = folders
+                    .iter()
+                    .position(|it| it.id == target_folder_id)
+                    .unwrap();
+                let moved = folders.remove(source);
+                folders.insert(target, moved);
+            }
             mcp::FolderEdit::Delete { folder_id } => folders.retain(|it| it.id != folder_id),
         }
         self.store.replace_folders(&folders, &[]).unwrap();
@@ -4536,9 +4548,44 @@ async fn the_command_changes_only_the_sections_the_user_made() {
     let (_, renamed) = command(&harness, "folder/set", rename).await;
     assert_eq!(renamed["title"], "Done");
 
+    // To the front, in the order `folder list` shows, counting from 1.
+    let move_to_front = json!({"folder": "new", "position": 1});
+    let (status, moved) = command(&harness, "folder/set", move_to_front).await;
+    assert_eq!(status, 200, "{moved}");
+    assert_eq!(moved, json!({"id": "new", "title": "Done", "position": 1}));
+    let (_, listed) = command(&harness, "folder/list", json!({})).await;
+    let ids: Vec<&str> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["new", "pinned"]);
+
+    // Down again, with a rename in the same command.
+    let down = json!({"folder": "new", "title": "Later", "position": 2});
+    let (status, moved) = command(&harness, "folder/set", down).await;
+    assert_eq!(status, 200, "{moved}");
+    assert_eq!(moved, json!({"id": "new", "title": "Later", "position": 2}));
+    let (_, listed) = command(&harness, "folder/list", json!({})).await;
+    let ids: Vec<&str> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["pinned", "new"]);
+
     for (path, asked, expected) in [
         ("folder/create", json!({"title": " "}), 400),
         ("folder/set", json!({"folder": "pinned", "title": "x"}), 400),
+        (
+            "folder/set",
+            json!({"folder": "pinned", "position": 1}),
+            400,
+        ),
+        ("folder/set", json!({"folder": "new", "position": 3}), 400),
+        ("folder/set", json!({"folder": "new"}), 400),
         ("folder/delete", json!({"folder": "pinned"}), 400),
         ("folder/delete", json!({"folder": "unknown"}), 404),
         (

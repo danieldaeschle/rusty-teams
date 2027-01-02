@@ -403,22 +403,20 @@ impl OutOfOfficeForm {
                     "out_of_office.save_failed",
                 )))
             });
-            this.update_in(cx, |form, window, cx| match outcome {
-                Ok(()) => window.close_dialog(cx),
-                Err(SaveOutOfOfficeError::Conflict(latest)) => {
-                    form.saving = false;
-                    form.apply_loaded(&latest, window, cx);
-                    form.dirty = false;
-                    form.error = Some(tr("out_of_office.conflict"));
-                    window.refresh();
-                    cx.notify();
+            this.update_in(cx, |form, window, cx| {
+                // Also when it worked: another dialog may be on top, and closes instead.
+                form.saving = false;
+                match outcome {
+                    Ok(()) => window.close_dialog(cx),
+                    Err(SaveOutOfOfficeError::Conflict(latest)) => {
+                        form.apply_loaded(&latest, window, cx);
+                        form.dirty = false;
+                        form.error = Some(tr("out_of_office.conflict"));
+                    }
+                    Err(SaveOutOfOfficeError::Failed(message)) => form.error = Some(message),
                 }
-                Err(SaveOutOfOfficeError::Failed(message)) => {
-                    form.saving = false;
-                    form.error = Some(message);
-                    window.refresh();
-                    cx.notify();
-                }
+                window.refresh();
+                cx.notify();
             })
             .ok();
         })
