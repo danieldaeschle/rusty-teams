@@ -39,8 +39,6 @@ const REFUSED_REFRESH_EVERY: Duration = Duration::from_secs(2 * 60);
 const REREGISTER_AFTER: Duration = Duration::from_secs(40 * 60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const ADDRESS_TIMEOUT: Duration = Duration::from_secs(5);
-/// Short enough that a direct connection still gets its turn within the connect budget.
-const PROXY_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// The loss reason while Microsoft refuses a token until the user signs in or Teams renews the login.
 const LOGIN_REFUSED: &str = "login_refused";
@@ -1048,19 +1046,13 @@ async fn open_socket(
 ) -> Result<Socket, tokio_tungstenite::tungstenite::Error> {
     let mut proxy_error = None;
     if let Some(proxy) = proxy_for(host) {
-        match timeout(PROXY_TIMEOUT, connect_through(&proxy, host)).await {
-            Ok(Ok(stream)) => {
+        match connect_through(&proxy, host).await {
+            Ok(stream) => {
                 let (socket, _) =
                     client_async_tls_with_config(url, stream, None, system_trust()).await?;
                 return Ok(socket);
             }
-            Ok(Err(error)) => proxy_error = Some(error),
-            Err(_) => {
-                proxy_error = Some(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "proxy: timed out",
-                ))
-            }
+            Err(error) => proxy_error = Some(error),
         }
     }
     let mut addresses: Vec<std::net::SocketAddr> = match tokio::net::lookup_host((host, 443)).await

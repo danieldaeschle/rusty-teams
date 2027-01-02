@@ -1,17 +1,22 @@
 //! The way through a company proxy, for connections that `reqwest` does not make.
 
 use std::io;
+use std::time::Duration;
 
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::connect::proxy::{SocksV5, Tunnel};
-use hyper_util::client::proxy::matcher::{Intercept, Matcher};
+pub use hyper_util::client::proxy::matcher::{Intercept, Matcher};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::http::Uri;
 use tower_service::Service;
 
+/// Short enough that a direct connection still gets its turn within the connect budget of the
+/// live connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+
 /// The proxy that the environment or the system names for this host, as `reqwest` picks it.
 /// Read anew each time: a VPN changes it while the app runs.
-pub(super) fn proxy_for(host: &str) -> Option<Intercept> {
+pub fn proxy_for(host: &str) -> Option<Intercept> {
     Matcher::from_system().intercept(&destination(host).ok()?)
 }
 
@@ -25,7 +30,21 @@ fn failed(step: impl std::fmt::Display) -> io::Error {
     io::Error::other(format!("proxy: {step}"))
 }
 
-pub(super) async fn connect_through(proxy: &Intercept, host: &str) -> io::Result<TcpStream> {
+/// Whether [`connect_through`] knows this kind of proxy.
+pub fn is_supported(proxy: &Intercept) -> bool {
+    matches!(
+        proxy.uri().scheme_str(),
+        Some("http" | "socks5" | "socks5h")
+    )
+}
+
+pub async fn connect_through(proxy: &Intercept, host: &str) -> io::Result<TcpStream> {
+    tokio::time::timeout(CONNECT_TIMEOUT, connect(proxy, host))
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "proxy: timed out"))?
+}
+
+async fn connect(proxy: &Intercept, host: &str) -> io::Result<TcpStream> {
     let destination = destination(host)?;
     let address = proxy.uri().clone();
     let connector = HttpConnector::new();
@@ -112,6 +131,13 @@ mod tests {
         let error = connect_through(&proxy, HOST).await.unwrap_err().to_string();
         assert!(error.starts_with("proxy: "), "{error}");
         assert!(!error.contains("secret"), "{error}");
+    }
+
+    #[test]
+    fn a_proxy_that_wants_tls_itself_is_not_supported() {
+        assert!(is_supported(&matched("http://proxy.example:8080".into())));
+        assert!(is_supported(&matched("socks5://proxy.example:1080".into())));
+        assert!(!is_supported(&matched("https://proxy.example:443".into())));
     }
 
     #[test]

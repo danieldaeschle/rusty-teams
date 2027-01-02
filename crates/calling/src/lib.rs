@@ -86,6 +86,7 @@ pub mod push;
 pub mod reaction;
 pub mod recording;
 pub mod relay;
+mod relay_tunnel;
 pub mod renegotiation;
 pub mod ring;
 pub mod roster;

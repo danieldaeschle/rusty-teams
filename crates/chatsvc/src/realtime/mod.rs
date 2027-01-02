@@ -3,7 +3,7 @@ mod event;
 mod host;
 mod liveness;
 mod native;
-mod proxy;
+pub mod proxy;
 mod runner;
 
 use std::pin::Pin;

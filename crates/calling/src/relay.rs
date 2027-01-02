@@ -1,5 +1,6 @@
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ use tokio::net::{TcpSocket, TcpStream, UdpSocket, lookup_host};
 use tokio::task::JoinSet;
 
 use crate::error::{Error, Result};
+use crate::relay_tunnel::RelayTunnel;
 
 pub const TOKENS_URL: &str = "https://teams.microsoft.com/trap/tokens";
 /// Consumer TRAP relay token endpoint used by personal Teams Free (`teams.live.com`)
@@ -64,19 +66,30 @@ struct TokensAnswer {
 pub struct RelayGrant {
     pub credentials: RelayCredentials,
     pub expires_in_seconds: u64,
+    /// The way through a company proxy, for one call. Never part of the cached grant.
+    pub tunnel: Option<Arc<RelayTunnel>>,
 }
 
 impl RelayGrant {
     pub fn ice_server(&self, relay_host: &str) -> IceServer {
+        let mut urls = vec![
+            format!("turn:{relay_host}:3478?transport=udp"),
+            format!("turn:{relay_host}:443?transport=tcp"),
+            format!("turns:{relay_host}:443"),
+        ];
+        // WebRTC ranks this like the direct TCP relay, below UDP.
+        urls.extend(self.tunnel.as_ref().map(|tunnel| tunnel.url()));
         IceServer {
-            urls: vec![
-                format!("turn:{relay_host}:3478?transport=udp"),
-                format!("turn:{relay_host}:443?transport=tcp"),
-                format!("turns:{relay_host}:443"),
-            ],
+            urls,
             username: self.credentials.username.clone(),
             password: self.credentials.password.clone(),
         }
+    }
+
+    /// Windows does not let a connection bound to the network card reach 127.0.0.1, where the
+    /// tunnel is.
+    pub fn needs_unbound_ports(&self) -> bool {
+        (cfg!(windows) && self.tunnel.is_some()) || binding_is_blocked()
     }
 }
 
@@ -124,6 +137,7 @@ fn parse_relay_grant(body: serde_json::Value) -> Result<RelayGrant> {
     Ok(RelayGrant {
         credentials,
         expires_in_seconds: answer.expires,
+        tunnel: None,
     })
 }
 
@@ -520,6 +534,7 @@ mod tests {
                 password: "p".into(),
             },
             expires_in_seconds: 604800,
+            tunnel: None,
         };
         let server = grant.ice_server(DEFAULT_RELAY_HOST);
         assert_eq!(server.urls.len(), 3);

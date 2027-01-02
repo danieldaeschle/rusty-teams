@@ -324,7 +324,7 @@ pub(super) fn open_peer(
 ) -> Result<PeerSession> {
     let mut configuration = RtcConfiguration::default();
     configuration.ice_servers = vec![grant.ice_server(relay_host)];
-    configuration.unbound_ports = crate::relay::binding_is_blocked();
+    configuration.unbound_ports = grant.needs_unbound_ports();
     let peer = factory
         .create_peer_connection(configuration)
         .map_err(|error| Error::Webrtc(error.to_string()))?;
@@ -1736,6 +1736,7 @@ pub(super) mod re_offer_tests {
                 password: "test".into(),
             },
             expires_in_seconds: 60,
+            tunnel: None,
         };
         for (offer, expected) in [
             (with_line(OFFER, "data_2", DATA_LINE), true),
