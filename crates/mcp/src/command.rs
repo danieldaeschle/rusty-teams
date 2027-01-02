@@ -3408,9 +3408,15 @@ impl Commands {
             },
         )?;
         // The ring may have ended between the snapshot and the card, before any event
-        // could expire it. Ask again so the wait does not hang on a dead ring.
-        let now = self.ask_app(AppRequest::RingingCall).await?;
-        self.hub.expire_stale_ring_changes(now["ring_id"].as_u64());
+        // could expire it. Ask again so the wait does not hang on a dead ring. Only
+        // this card: the answer may be older than another command's card. A failed
+        // recheck leaves the card to the ring events, and the caller still gets it.
+        if let Ok(now) = self.ask_app(AppRequest::RingingCall).await
+            && let Some(proposal_id) = answer["proposal_id"].as_str()
+        {
+            self.hub
+                .expire_ring_change(proposal_id, now["ring_id"].as_u64());
+        }
         Ok(answer)
     }
 

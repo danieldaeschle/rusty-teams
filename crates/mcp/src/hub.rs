@@ -3082,15 +3082,21 @@ impl AgentHub {
     /// or about a ring whose `ring_id` no longer matches `ringing_id`, as stale so they
     /// cannot act on another call.
     pub fn expire_stale_call_changes(&self, active_call_id: Option<u64>, ringing_id: Option<u64>) {
-        self.expire_call_changes(Some(active_call_id), ringing_id);
+        self.expire_call_changes(Some(active_call_id), ringing_id, None);
     }
 
-    /// Only the cards about a ring, for when no call is known to be active or not.
-    pub fn expire_stale_ring_changes(&self, ringing_id: Option<u64>) {
-        self.expire_call_changes(None, ringing_id);
+    /// Only this card, when its ring no longer rings. A snapshot taken for one
+    /// command must not expire another command's card for a newer ring.
+    pub fn expire_ring_change(&self, proposal_id: &str, ringing_id: Option<u64>) {
+        self.expire_call_changes(None, ringing_id, Some(proposal_id));
     }
 
-    fn expire_call_changes(&self, active_call_id: Option<Option<u64>>, ringing_id: Option<u64>) {
+    fn expire_call_changes(
+        &self,
+        active_call_id: Option<Option<u64>>,
+        ringing_id: Option<u64>,
+        only_proposal: Option<&str>,
+    ) {
         let mut expired = Vec::new();
         {
             let mut state = self.lock();
@@ -3108,6 +3114,9 @@ impl AgentHub {
                     &state.pending_changes[i].change,
                     ReviewedChange::CallAccept { ring_id, .. } if Some(*ring_id) != ringing_id
                 );
+                let stale = stale
+                    && only_proposal
+                        .is_none_or(|proposal_id| state.pending_changes[i].id == proposal_id);
                 if stale {
                     expired.push(state.pending_changes.remove(i).id);
                 } else {

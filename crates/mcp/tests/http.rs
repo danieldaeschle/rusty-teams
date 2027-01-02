@@ -4104,6 +4104,24 @@ async fn accepting_a_ringing_call_waits_on_a_card() {
         ..policy
     });
 
+    // A newer ring's card survives this card's recheck against its own snapshot.
+    let newer = harness
+        .hub
+        .propose_change(
+            String::new(),
+            mcp::ReviewedChange::CallAccept {
+                ring_id: 6,
+                call_title: "Ben Example".to_owned(),
+                video: false,
+            },
+            None,
+        )
+        .unwrap();
+    harness.hub.expire_ring_change(&pending[0].id, Some(6));
+    let left = harness.hub.pending_changes();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, newer.id);
+
     // The ring is gone: the card is stale and a new accept finds nothing.
     harness.hub.expire_stale_call_changes(None, None);
     assert!(harness.hub.pending_changes().is_empty());
