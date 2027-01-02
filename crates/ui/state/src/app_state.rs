@@ -5213,7 +5213,6 @@ mod tests {
         ));
     }
 
-    /// Rows saved by a lookup that could not find pictures must not hide them for good.
     #[gpui_kit::test]
     fn files_that_the_other_teams_cannot_open_are_told(cx: &mut TestAppContext) {
         let store = Arc::new(Store::open_in_memory().unwrap());
@@ -5227,6 +5226,7 @@ mod tests {
         });
     }
 
+    /// Rows saved by a lookup that could not find pictures must not hide them for good.
     #[gpui_kit::test]
     fn only_a_recent_answer_says_a_person_has_no_picture(cx: &mut TestAppContext) {
         let store = Arc::new(Store::open_in_memory().unwrap());
