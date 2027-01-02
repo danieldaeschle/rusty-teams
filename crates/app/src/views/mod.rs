@@ -105,6 +105,8 @@ mod page_news;
 #[cfg(test)]
 mod people_speech_tests;
 #[cfg(test)]
+mod person_color_tests;
+#[cfg(test)]
 mod popup_tooltip_tests;
 #[cfg(test)]
 mod profile_hint_tests;

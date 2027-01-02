@@ -20,7 +20,8 @@ use crate::{
 const CONTEXT: &str = "ColorPicker";
 
 /// The hex values this picker's text field accepts while being typed.
-const HEX_PATTERN: &str = r"^#[0-9a-fA-F]{0,8}$";
+/// Takes what [`parse_hex`] takes, so that a pasted value is not refused.
+const HEX_PATTERN: &str = r"^[\s#]*[0-9a-fA-F]{0,8}\s*$";
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
@@ -29,9 +30,11 @@ pub(crate) fn init(cx: &mut App) {
     ]);
 }
 
-/// Parses `#rgb`, `#rgba`, `#rrggbb`, and `#rrggbbaa`, with or without the `#`.
+/// Parses `#rgb`, `#rgba`, `#rrggbb`, and `#rrggbbaa`. Spaces around it and the `#` don't count.
 fn parse_hex(value: &str) -> Option<Hsla> {
-    let value = value.strip_prefix('#').unwrap_or(value);
+    let value = value
+        .trim_start_matches(|letter: char| letter == '#' || letter.is_whitespace())
+        .trim_end();
     // `from_str_radix` accepts a leading sign, so reject anything that is not
     // purely hexadecimal before slicing components out of it.
     if !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -68,7 +71,7 @@ fn parse_hex(value: &str) -> Option<Hsla> {
 /// Formats a color as `#RRGGBB`, or `#RRGGBBAA` when it is translucent.
 fn hex_string(color: Hsla) -> String {
     let rgba = Rgba::from(color);
-    let channel = |value: f32| (value * 255.) as u32;
+    let channel = |value: f32| (value * 255.).round() as u32;
     if rgba.a < 1. {
         format!(
             "#{:02X}{:02X}{:02X}{:02X}",
@@ -185,7 +188,6 @@ pub struct ColorPickerState {
     /// A builder-supplied value cannot reach the sliders without a `Window`,
     /// so the first render flushes it through [`Self::sync_pending_value`].
     needs_slider_sync: bool,
-    suppress_input_change: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -201,10 +203,6 @@ impl ColorPickerState {
             window,
             |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
-                    if this.suppress_input_change {
-                        this.suppress_input_change = false;
-                        return;
-                    }
                     let value = input.read(cx).value();
                     if this.preview_hex(value.as_str(), window, cx) {
                         let color = this.preview.expect("valid hex leaves a preview");
@@ -244,7 +242,6 @@ impl ColorPickerState {
             hex_input,
             sliders,
             needs_slider_sync: false,
-            suppress_input_change: false,
             _subscriptions: subscriptions,
         }
     }
@@ -431,10 +428,9 @@ impl ColorPickerState {
         cx.notify();
     }
 
-    /// Writes the hex field, suppressing the change it would otherwise feed
-    /// back through `Hsla` → hex → `Hsla` and lose precision to.
+    /// Writes the hex field. `set_value` sends no change, which would feed back through
+    /// `Hsla` → hex → `Hsla` and lose precision.
     fn write_hex_input(&mut self, value: Option<Hsla>, window: &mut Window, cx: &mut App) {
-        self.suppress_input_change = true;
         let text = value.map(hex_string).unwrap_or_default();
         self.hex_input
             .update(cx, |input, cx| input.set_value(text, window, cx));
@@ -808,7 +804,7 @@ mod tests {
     #[test]
     fn formats_alpha_only_when_translucent() {
         assert_eq!(hex_string(hsla(0., 1., 0.5, 1.)), "#FF0000");
-        assert_eq!(hex_string(hsla(0., 1., 0.5, 0.5)), "#FF00007F");
+        assert_eq!(hex_string(hsla(0., 1., 0.5, 0.5)), "#FF000080");
     }
 
     fn state(cx: &mut TestAppContext) -> (Entity<ColorPickerState>, &mut gpui::VisualTestContext) {
