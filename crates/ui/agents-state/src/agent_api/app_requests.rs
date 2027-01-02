@@ -435,6 +435,7 @@ fn switches_json(switches: CallSwitches) -> Value {
         "hand": shown(switches.hand),
         "captions": shown(switches.captions),
         "hold": shown(switches.hold),
+        "can_end_meeting": switches.can_end_meeting,
     })
 }
 
