@@ -111,6 +111,7 @@ pub struct CallSwitches {
     pub captions: CallSwitch,
     /// On when the user holds the call, not when the other side does.
     pub hold: CallSwitch,
+    pub can_end_meeting: bool,
 }
 
 /// What a card turns on. `hold` is false to go on with a held call.
@@ -409,7 +410,23 @@ impl AppState {
                 on: model.hold == HoldState::Local,
                 can_turn_on: talking && model.can_hold(),
             },
+            can_end_meeting: model.can_end_meeting && model.is_live() && !model.lobby,
         })
+    }
+
+    pub fn end_meeting_for_call(&mut self, call_id: u64, cx: &mut Context<Self>) -> bool {
+        let allowed = self.call.as_ref().is_some_and(|call| {
+            call.id == call_id
+                && !call.commands.is_closed()
+                && call.model.can_end_meeting
+                && call.model.is_live()
+                && !call.model.lobby
+        });
+        if !allowed {
+            return false;
+        }
+        self.end_meeting_for_all(cx);
+        true
     }
 
     /// Does all of it or, when the call is another one or cannot do a part of it now, nothing.
@@ -886,6 +903,30 @@ mod tests {
             let devices = state.devices_snapshot(audio, vec![camera]);
             let camera = devices.iter().find(|device| device.id == "cam").unwrap();
             assert!(camera.selected, "saved under its earlier key");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn end_meeting_for_call_requires_matching_call_and_permission(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let since = std::time::Instant::now();
+        let mut model = CallModel::meeting("Standup", false);
+        model.apply(CallUpdate::State(CallState::Connected { since }));
+        app.update(cx, |state, cx| {
+            let (commands, video) = (handle.commands, handle.video);
+            state.call = Some(ActiveCall::new(10, model, commands, None, video));
+
+            assert!(!state.end_meeting_for_call(10, cx));
+            assert!(control.try_recv_command().is_none());
+
+            state.call.as_mut().unwrap().model.can_end_meeting = true;
+            assert!(!state.end_meeting_for_call(99, cx));
+            assert!(control.try_recv_command().is_none());
+
+            assert!(state.end_meeting_for_call(10, cx));
+            assert_eq!(control.try_recv_command(), Some(CallCommand::EndMeeting));
         });
     }
 }

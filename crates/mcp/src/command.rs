@@ -458,7 +458,10 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Err(error) => Err(error),
         },
         ("call", "get") => commands.call(AppRequest::Get).await,
-        ("call", "leave") => commands.call(AppRequest::Leave).await,
+        ("call", "leave") => match parse(&body) {
+            Ok(asked) => commands.leave_call(asked).await,
+            Err(error) => Err(error),
+        },
         ("call", "decline") => commands.call(AppRequest::Decline).await,
         ("call", "join") => match parse(&body) {
             Ok(asked) => commands.join_call(asked).await,
@@ -793,6 +796,12 @@ fn call_reaction(asked: &str) -> Option<&'static str> {
         "surprised" | "😮" => "surprised",
         _ => return None,
     })
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct LeaveCallAsked {
+    #[serde(default)]
+    for_everyone: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3312,6 +3321,30 @@ impl Commands {
         }
         let change = ReviewedChange::Call { video: asked.video };
         self.propose(asked.conversation, change)
+    }
+
+    async fn leave_call(&self, asked: LeaveCallAsked) -> Answer {
+        if !asked.for_everyone {
+            return self.call(AppRequest::Leave).await;
+        }
+        self.may_use_calls()?;
+        let now = self.ask_app(AppRequest::CallSwitches).await?;
+        if now.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        if now["can_end_meeting"] != true {
+            return Err(Failure::argument(
+                "you cannot end this meeting for everyone",
+            ));
+        }
+        let (call_id, call_title) = call_snapshot_meta(&now)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallEnd {
+                call_id,
+                call_title,
+            },
+        )
     }
 
     /// What others notice waits on a card, the rest is done at once.

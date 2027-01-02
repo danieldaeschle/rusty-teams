@@ -1094,6 +1094,7 @@ impl TeamsSource for AppSource {
                 | ReviewedChange::CallTransfer { .. }
                 | ReviewedChange::CallSet { .. }
                 | ReviewedChange::CallReact { .. }
+                | ReviewedChange::CallEnd { .. }
                 | ReviewedChange::SetStatus(_)
                 | ReviewedChange::ResetStatus
                 | ReviewedChange::SetAbsence(_)
