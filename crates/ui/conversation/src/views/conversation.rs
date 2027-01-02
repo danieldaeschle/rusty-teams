@@ -442,6 +442,9 @@ pub struct ConversationView {
     draft_created: Option<(Vec<String>, String)>,
     /// In the order they were left.
     kept_new_chats: Vec<send::KeptNewChat>,
+    /// What Teams is creating a chat for, by the key of its first message. Also after New chat was
+    /// left or discarded.
+    chats_being_created: HashMap<String, send::NewChatFor>,
     /// The people and the group name the failed first messages on screen were written for.
     failed_for: send::KeptNewChat,
     draft_error: Option<String>,
@@ -451,7 +454,7 @@ pub struct ConversationView {
     rows: Rc<RefCell<Vec<Row>>>,
     current: Option<Current>,
     pending: Vec<MessageRow>,
-    saving_edits: HashSet<String>,
+    saving_edits: HashMap<String, Rc<RefCell<send::SavingEdits>>>,
     deleting_messages: HashSet<String>,
     pending_counter: usize,
     pending_outgoing: HashMap<String, Outgoing>,
@@ -1504,6 +1507,7 @@ impl ConversationView {
             feedback: None,
             draft_created: None,
             kept_new_chats: Vec::new(),
+            chats_being_created: HashMap::new(),
             failed_for: Default::default(),
             draft_error: None,
             saved_jump: None,
@@ -1511,7 +1515,7 @@ impl ConversationView {
             rows: Rc::new(RefCell::new(Vec::new())),
             current: None,
             pending: Vec::new(),
-            saving_edits: HashSet::new(),
+            saving_edits: HashMap::new(),
             deleting_messages: HashSet::new(),
             pending_counter: 0,
             pending_outgoing: HashMap::new(),
@@ -7170,6 +7174,29 @@ mod tests {
             view.begin_edit(OWN_MESSAGE, window, cx);
             assert_eq!(box_text(view, cx), "the new words");
         });
+    }
+
+    #[gpui_kit::test]
+    fn two_refused_edits_leave_the_text_that_teams_has(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (handle, view, store) = view_of(cx, Selection::Chat(EDIT_CHAT.into()));
+        save_own_message(&store, EDIT_CHAT, None);
+        let before = stored_text(&store, EDIT_CHAT, OWN_MESSAGE);
+        for text in ["the first edit", "the second edit"] {
+            // Without `step`, which would wait for the first refusal.
+            cx.update_window(handle, |_, window, cx| {
+                view.update(cx, |view, cx| view.begin_edit(OWN_MESSAGE, window, cx))
+            })
+            .unwrap();
+            submit_refused(cx, handle, &view, text);
+            assert!(stored_text(&store, EDIT_CHAT, OWN_MESSAGE).contains(text));
+        }
+        let running = cx.update(|cx| view.read(cx).saving_edits[OWN_MESSAGE].borrow().running);
+        assert_eq!(running, 2);
+        wait_for(cx, "the refusals", |cx| {
+            view.read(cx).saving_edits.is_empty()
+        });
+        assert_eq!(stored_text(&store, EDIT_CHAT, OWN_MESSAGE), before);
     }
 
     #[gpui_kit::test]
