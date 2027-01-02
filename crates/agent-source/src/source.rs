@@ -773,6 +773,13 @@ impl TeamsSource for AppSource {
                     name: Some(title),
                     emoji: None,
                 },
+                FolderEdit::Move {
+                    folder_id,
+                    target_folder_id,
+                } => FolderChange::Move {
+                    folder_id,
+                    target_folder_id,
+                },
                 FolderEdit::Delete { folder_id } => FolderChange::Delete { folder_id },
             };
             self.engine()?
