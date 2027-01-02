@@ -241,7 +241,8 @@ fn discard_banner_image(banner: &teams_core::AnnouncementBanner) {
     }
 }
 
-fn is_permanent(error: &teams_core::Error) -> bool {
+/// Sending the same request again would not help.
+pub(crate) fn is_permanent(error: &teams_core::Error) -> bool {
     match error {
         teams_core::Error::Graph(graph::Error::Session(session::Error::Api { status, .. })) => {
             (400..500).contains(status) && !matches!(status, 408 | 429)

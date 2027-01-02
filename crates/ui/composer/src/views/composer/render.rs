@@ -454,6 +454,7 @@ impl Render for Composer {
                 fun_open.set(true);
             }
             Popover::new("composer-fun-popover")
+                .accessibility_label(tr("composer.emoji_gifs_stickers"))
                 .anchor(Anchor::BottomRight)
                 .offset(px(10.))
                 .p_0()

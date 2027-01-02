@@ -200,6 +200,7 @@ fn own_dates_can_be_chosen(cx: &mut TestAppContext) {
     let (mut visual, _) = find_pane(cx);
     click(&mut visual, "Date");
     click(&mut visual, "From ");
+    node(&mut visual, "Dialog", "From, Select a date");
     let today = chrono::Local::now().date_naive();
     let name = |day| app_base::format::weekday_long_date_label(day);
     let tomorrow = node(&mut visual, "Button", &name(today + chrono::Days::new(1)));

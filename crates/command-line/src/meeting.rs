@@ -231,8 +231,22 @@ pub enum CallVerb {
         captions: Option<Switch>,
         /// Holds a call of two or goes on with it.
         #[arg(long, value_name = "on|off", hide_possible_values = true, group = "part",
-              conflicts_with_all = ["mic", "camera", "hand", "captions"])]
+              conflicts_with_all = ["mic", "camera", "hand", "captions", "record", "locked", "background"])]
         hold: Option<Switch>,
+        /// Starts or stops recording or transcription. You confirm it in the app.
+        #[arg(long, value_name = "off|audio|video|transcript", group = "part")]
+        record: Option<RecordChoice>,
+        /// Locks or unlocks the meeting for new participants. You confirm it in the app.
+        #[arg(
+            long,
+            value_name = "on|off",
+            hide_possible_values = true,
+            group = "part"
+        )]
+        locked: Option<Switch>,
+        /// Camera background: none, blur, or a path to an image file.
+        #[arg(long, value_name = "none|blur|PATH", group = "part")]
+        background: Option<String>,
         #[command(flatten)]
         review: Review,
     },
@@ -249,6 +263,25 @@ pub enum CallVerb {
         #[command(flatten)]
         review: Review,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum RecordChoice {
+    Off,
+    Audio,
+    Video,
+    Transcript,
+}
+
+impl RecordChoice {
+    fn word(self) -> &'static str {
+        match self {
+            RecordChoice::Off => "off",
+            RecordChoice::Audio => "audio",
+            RecordChoice::Video => "video",
+            RecordChoice::Transcript => "transcript",
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -622,15 +655,34 @@ pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> 
             hand,
             captions,
             hold,
+            record,
+            locked,
+            background,
             review,
         } => {
             let on = |part: Option<Switch>| part.map(|part| part == Switch::On);
+            let background = background.map(|value| match value.as_str() {
+                "none" | "blur" => value,
+                _ => {
+                    let path = Path::new(&value);
+                    if path.is_relative()
+                        && let Ok(cwd) = std::env::current_dir()
+                    {
+                        cwd.join(path).display().to_string()
+                    } else {
+                        value
+                    }
+                }
+            });
             let asked = json!({
                 "mic": on(mic),
                 "camera": on(camera),
                 "hand": on(hand),
                 "captions": on(captions),
                 "hold": on(hold),
+                "record": record.map(RecordChoice::word),
+                "locked": on(locked),
+                "background": background,
             });
             return write::run(&client, ["call", "set"], &asked, &review, printer).await;
         }

@@ -49,6 +49,7 @@ pub fn members_popover(
     let app = app.clone();
     let chat_id = chat_id.to_owned();
     Popover::new("chat-members")
+        .accessibility_label(tr("members.view_and_add"))
         .anchor(Anchor::TopRight)
         .offset(px(POPUP_OFFSET))
         .p(px(0.))

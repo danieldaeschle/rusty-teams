@@ -261,7 +261,9 @@ impl OrgActivityBar {
         };
         let open = self.open.as_ref() == Some(&flyout);
         let opened = flyout.clone();
+        let pinned = flyout != Flyout::Others;
         Popover::new(SharedString::from(id))
+            .accessibility_label(panel_title(&orgs, pinned))
             .anchor(Anchor::LeftCenter)
             .p(px(0.))
             .trigger(trigger)
@@ -277,10 +279,7 @@ impl OrgActivityBar {
                     cx.notify();
                 })
             })
-            .content(move |_, _, cx| {
-                let pinned = flyout != Flyout::Others;
-                panel(&bar, &orgs, pinned, full, cx)
-            })
+            .content(move |_, _, cx| panel(&bar, &orgs, pinned, full, cx))
     }
 }
 
@@ -409,6 +408,14 @@ fn org_tile(org: &OtherOrg) -> Div {
         .child(format::team_initials(&org.name))
 }
 
+fn panel_title(orgs: &[OtherOrg], pinned: bool) -> String {
+    match orgs.first() {
+        Some(org) if pinned && org.current => tr("rail.current_org"),
+        Some(org) if pinned => org.name.clone(),
+        _ => tr("rail.other_orgs"),
+    }
+}
+
 fn panel(
     bar: &Entity<OrgActivityBar>,
     orgs: &[OtherOrg],
@@ -416,11 +423,6 @@ fn panel(
     full: bool,
     cx: &App,
 ) -> AnyElement {
-    let title = match orgs.first() {
-        Some(org) if pinned && org.current => tr("rail.current_org"),
-        Some(org) if pinned => org.name.clone(),
-        _ => tr("rail.other_orgs"),
-    };
     let blocks = orgs
         .iter()
         .enumerate()
@@ -430,7 +432,7 @@ fn panel(
         .w(px(PANEL_WIDTH))
         .max_h(px(PANEL_MAX_HEIGHT))
         .child(
-            read_heading("other-orgs-title", title)
+            read_heading("other-orgs-title", panel_title(orgs, pinned))
                 .px(px(PANEL_PADDING))
                 .pt(px(PANEL_PADDING))
                 .pb(px(8.))

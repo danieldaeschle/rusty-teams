@@ -350,6 +350,7 @@ impl Render for AppsFlyout {
         let face = tool_face("call-apps-face", ICON, name.clone(), active);
         let toggled = this.clone();
         Popover::new("call-apps-popover")
+            .accessibility_label(name.clone())
             .anchor(Anchor::TopRight)
             .offset(px(6.))
             .p(px(0.))

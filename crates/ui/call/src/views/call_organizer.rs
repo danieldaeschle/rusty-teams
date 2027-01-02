@@ -189,6 +189,7 @@ pub fn lobby_banner(
                 banner_buttons()
                     .child(
                         Popover::new("call-lobby-popover")
+                            .accessibility_label(tr("calls.organizer.lobby_title"))
                             .anchor(Anchor::TopLeft)
                             .offset(px(8.))
                             .open(list_open)

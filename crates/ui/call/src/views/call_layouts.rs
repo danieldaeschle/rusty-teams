@@ -309,6 +309,7 @@ fn overflow_tile(
         );
     let app = app.clone();
     Popover::new("call-hidden-popover")
+        .accessibility_label(tr("search_page.more_people"))
         .anchor(Anchor::BottomLeft)
         .offset(px(8.))
         .trigger(

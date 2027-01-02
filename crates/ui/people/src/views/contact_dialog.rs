@@ -299,15 +299,21 @@ pub fn open_contact_form(
     };
     let app = app.clone();
     let form = cx.new(|cx| ContactForm::new(app, saved, start, window, cx));
+    open_form(form, title, window, cx);
+}
+
+fn open_form(form: Entity<ContactForm>, title: &'static str, window: &mut Window, cx: &mut App) {
     let first = form.read(cx).inputs.first().map(|(_, input)| input.clone());
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let submit = form.clone();
         let shown = form.read(cx);
-        let blocked = shown.saving.is_some() || !shown.contact(cx).can_be_saved();
+        let saving = shown.saving.is_some();
+        let blocked = saving || !shown.contact(cx).can_be_saved();
         let footer = DialogFooter::new()
             .child(
                 Button::new("contact-cancel")
                     .label(tr("common.cancel"))
+                    .disabled(saving)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
@@ -315,6 +321,7 @@ pub fn open_contact_form(
                     .debug_selector(|| "contact-save".into())
                     .primary()
                     .label(tr("common.save"))
+                    .loading(saving)
                     .disabled(blocked)
                     .on_click(move |_, window, cx| {
                         submit.update(cx, |form, cx| form.submit(window, cx));
@@ -327,6 +334,8 @@ pub fn open_contact_form(
             .footer(footer)
             // Enter in a field submits, and a contact without anything keeps the dialog open.
             .on_ok(|_, _, _| false)
+            // The contact is listed, or the failure told, by the form that waits for the answer.
+            .on_cancel(move |_, _, _| !saving)
     });
     window.defer(cx, move |window, cx| {
         if let Some(first) = first {
@@ -366,9 +375,50 @@ pub fn confirm_delete_contact(
 
 #[cfg(test)]
 mod tests {
-    use chatsvc::contact_book::Contact;
+    use std::sync::Arc;
 
-    use super::{Field, filled, is_email};
+    use chatsvc::contact_book::Contact;
+    use gpui_kit::{
+        AppContext as _, Modifiers, Task, TestAppContext, VisualTestContext, WindowOptions, point,
+        px,
+    };
+
+    use super::{ContactForm, Field, filled, is_email, open_form};
+    use crate::app_state::AppState;
+
+    #[gpui_kit::test]
+    fn the_form_stays_open_while_the_contact_is_saved(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let (handle, _) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| gpui_kit::Empty)
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let form = visual.update(|window, cx| {
+            let app = cx.new(|_| AppState::new(store, Default::default()));
+            let start = Contact::default();
+            let form = cx.new(|cx| ContactForm::new(app, None, start, window, cx));
+            open_form(form.clone(), "contacts.new_contact", window, cx);
+            form
+        });
+        for saving in [true, false] {
+            visual.update(|window, cx| {
+                form.update(cx, |form, _| form.saving = saving.then(|| Task::ready(())));
+                window.refresh();
+            });
+            visual.run_until_parked();
+            visual.simulate_keystrokes("escape");
+            if saving {
+                visual.simulate_click(point(px(5.), px(200.)), Modifiers::default());
+            }
+            visual.run_until_parked();
+            assert_eq!(visual.debug_bounds("contact-form").is_some(), saving);
+        }
+    }
 
     #[test]
     fn what_has_no_field_stays_when_a_contact_is_edited() {
