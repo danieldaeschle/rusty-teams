@@ -441,7 +441,7 @@ impl SearchPageView {
         let generation = self.generation;
         let receiver = runtime::spawn(async move { engine.people_with_email(&query).await });
         cx.spawn(async move |this, cx| {
-            let found = receiver.await.unwrap_or_default();
+            let found = receiver.await.ok().and_then(Result::ok);
             this.update(cx, |view, cx| {
                 if view.generation == generation {
                     view.add_directory_people(found, cx);
@@ -453,11 +453,15 @@ impl SearchPageView {
     }
 
     /// They come first, because the All tab shows only a few people.
-    fn add_directory_people(&mut self, found: Vec<SearchPerson>, cx: &mut Context<Self>) {
+    fn add_directory_people(&mut self, found: Option<Vec<SearchPerson>>, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(found) = found else {
+            self.status = Status::Failed;
+            return;
+        };
         self.status = Status::Ready;
         self.server.people.splice(0..0, found);
         self.load_photos(cx);
-        cx.notify();
     }
 
     /// A personal account finds people by their address only.
@@ -1686,7 +1690,15 @@ mod tests {
         assert!(search(EMAIL, SearchTab::People, answer));
 
         view.update(cx, |view, cx| {
-            view.add_directory_people(vec![ada], cx);
+            view.add_directory_people(None, cx);
+            assert_eq!(view.status, Status::Failed);
+            assert_eq!(
+                names(view, SearchTab::People, cx),
+                ["Adam", "Ada"],
+                "nothing is lost"
+            );
+            view.add_directory_people(Some(vec![ada]), cx);
+            assert_eq!(view.status, Status::Ready);
             assert_eq!(names(view, SearchTab::People, cx), ["Ada", "Adam"]);
             assert!(!view.misses_person_with_email());
         });
