@@ -43,7 +43,7 @@ const IMAGE_RADIUS: f32 = 10.;
 const FILE_CARD_WIDTH: f32 = 300.;
 /// Tables and lists need more room than a file name.
 const LOOP_CARD_WIDTH: f32 = 480.;
-const LOOP_PADDING: f32 = 10.;
+const LOOP_BLOCK_GAP: f32 = 6.;
 const LOOP_MAX_HEIGHT: f32 = 480.;
 pub const LOOP_BODY_TAG: &str = "loop-body";
 const FILE_CARD_TAG: &str = "file-card";
@@ -427,36 +427,47 @@ struct LoopBody {
 
 impl RenderOnce for LoopBody {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let is_cut = window.use_keyed_state(format!("{}-cut", self.id), cx, |_, _| false);
-        // The keyboard must not go to a link that is cut off.
-        let has_key_stops = self.has_key_stops && !is_cut.read(cx);
-        let text = with_key_stops(has_key_stops, || {
-            render_blocks_in_full(&self.blocks, &self.id, cx)
+        let in_view = window.use_keyed_state(format!("{}-in-view", self.id), cx, |_, _| usize::MAX);
+        let count = *in_view.read(cx);
+        let blocks = self.blocks.chunks(1).enumerate().map(|(index, block)| {
+            // The keyboard must not go to a link that is cut off.
+            with_key_stops(self.has_key_stops && index < count, || {
+                render_blocks_in_full(block, &format!("{}-{index}", self.id), cx)
+            })
         });
+        let blocks: Vec<AnyElement> = blocks.collect();
         div()
             .debug_selector(|| LOOP_BODY_TAG.into())
             .w_full()
             .max_h(px(LOOP_MAX_HEIGHT))
             .overflow_hidden()
             .px(px(12.))
-            .pb(px(LOOP_PADDING))
-            .child(div().relative().child(text).child(measure_cut(is_cut)))
+            .pb(px(10.))
+            .child(
+                v_flex()
+                    .gap(px(LOOP_BLOCK_GAP))
+                    .on_children_prepainted(move |places, _, cx| {
+                        count_in_view(&places, &in_view, cx)
+                    })
+                    .children(blocks),
+            )
     }
 }
 
-fn measure_cut(is_cut: Entity<bool>) -> impl IntoElement {
-    let measure = move |bounds: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
-        let cuts = bounds.size.height > px(LOOP_MAX_HEIGHT - LOOP_PADDING);
-        if *is_cut.read(cx) != cuts {
-            cx.defer(move |cx| {
-                is_cut.update(cx, |is_cut, cx| {
-                    *is_cut = cuts;
-                    cx.notify();
-                })
-            });
-        }
-    };
-    canvas(measure, |_, _, _, _| {}).absolute().inset_0()
+/// How many blocks of a Loop component can be seen whole.
+fn count_in_view(places: &[Bounds<Pixels>], in_view: &Entity<usize>, cx: &mut App) {
+    let Some(first) = places.first() else { return };
+    let cut = first.top() + px(LOOP_MAX_HEIGHT);
+    let count = places.iter().filter(|place| place.bottom() <= cut).count();
+    if *in_view.read(cx) != count {
+        let in_view = in_view.clone();
+        cx.defer(move |cx| {
+            in_view.update(cx, |in_view, cx| {
+                *in_view = count;
+                cx.notify();
+            })
+        });
+    }
 }
 
 fn file_view(

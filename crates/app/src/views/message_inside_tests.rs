@@ -1152,25 +1152,22 @@ fn a_card_picture_that_can_be_pressed_opens_its_menu(cx: &mut TestAppContext) {
 
 /// The text of a Loop component is drawn after the message it lies in.
 #[gpui_kit::test]
-fn the_tab_key_reaches_the_links_of_a_loop_component_that_is_not_cut_off(cx: &mut TestAppContext) {
+fn the_tab_key_reaches_the_links_of_a_loop_component_that_can_be_seen(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let (mut visual, app) = messages_of(cx, Selection::Chat(MEETING.into()), 700.);
-    enter(&mut visual, "Loop component");
-    go_to_control(&mut visual, "Priya Nair");
-    press(&mut visual, "escape");
-
-    let long = LOOP_HTML.replace("</body>", &"<p>One more line</p>".repeat(40));
-    change(&mut visual, &app, |state, cx| {
-        state.loop_arrived(LOOP_URL, &long, cx)
-    });
-    enter(&mut visual, "Loop component");
-    let found = controls(&mut visual);
-    assert!(
-        found.iter().any(|name| name.starts_with("Loop component")),
-        "{found:?}"
-    );
-    assert!(
-        !found.iter().any(|name| name.starts_with("Priya Nair")),
-        "{found:?}"
-    );
+    let links = |visual: &mut VisualTestContext| {
+        let found = controls(visual);
+        ["Priya Nair", "Last line"].map(|name| found.iter().any(|found| found.starts_with(name)))
+    };
+    let last = r#"<p><a href="https://example.com/last">Last line</a></p></body>"#;
+    for (lines, seen) in [(0, [true, true]), (40, [true, false])] {
+        let more = "<p>One more line</p>".repeat(lines) + last;
+        let html = LOOP_HTML.replace("</body>", &more);
+        change(&mut visual, &app, |state, cx| {
+            state.loop_arrived(LOOP_URL, &html, cx)
+        });
+        enter(&mut visual, "Loop component");
+        assert_eq!(links(&mut visual), seen, "{lines} more lines");
+        press(&mut visual, "escape");
+    }
 }
