@@ -94,6 +94,7 @@ pub struct ActiveCall {
     pub explicit_join_url: Option<String>,
     pub meeting_info: MeetingInfo,
     pub options_dialog: Option<OptionsDialog>,
+    pub options_scroll: gpui_kit::ScrollHandle,
     pub meeting_target: Option<MeetingTarget>,
     /// Selected on the pre-join screen, invited once connected.
     pub pending_room: Option<PendingRoom>,
@@ -218,6 +219,7 @@ impl ActiveCall {
             explicit_join_url: None,
             meeting_info: MeetingInfo::default(),
             options_dialog: None,
+            options_scroll: gpui_kit::ScrollHandle::new(),
             meeting_target: None,
             pending_room: None,
             pending_move: None,

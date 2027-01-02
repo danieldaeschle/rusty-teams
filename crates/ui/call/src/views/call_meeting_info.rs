@@ -1,4 +1,5 @@
 use app_ui_kit::copied::CopyButton;
+use app_ui_kit::key_stops::with_stops_in_view;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_heading, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -51,14 +52,9 @@ pub fn meeting_info_panel(app: &Entity<AppState>, call: &ActiveCall) -> Option<A
     let dial_in = dial_in_card(info);
     let no_join_details = copy_button.is_none() && meeting_id.is_none() && dial_in.is_none();
     let schedule_line = format_schedule(info);
-    let body = v_flex()
-        .id("call-meeting-info-body")
-        .flex_1()
-        .min_h_0()
-        .min_w_0()
+    let details = v_flex()
         .w_full()
-        .overflow_y_scrollbar()
-        .track_scroll(&call.meeting_info_scroll)
+        .min_w_0()
         .px(px(20.))
         .pt(px(8.))
         .pb(px(16.))
@@ -101,6 +97,20 @@ pub fn meeting_info_panel(app: &Entity<AppState>, call: &ActiveCall) -> Option<A
                     .text_color(theme::text_muted()),
             )
         });
+
+    let body = div()
+        .id("call-meeting-info-body")
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .w_full()
+        .overflow_y_scrollbar()
+        .track_scroll(&call.meeting_info_scroll)
+        .child(with_stops_in_view(
+            "call-meeting-info-stops",
+            &call.meeting_info_scroll,
+            details,
+        ));
 
     let close_app = app.clone();
     Some(

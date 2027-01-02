@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl as _, joined, read_text};
 use calling::VideoKey;
 use gpui_kit::assets::IconName;
@@ -13,6 +14,7 @@ use crate::window_corners::WindowCorners as _;
 
 use gpui_kit::component::tooltip::Tooltip;
 
+use super::covers::Covers;
 use super::widgets::icon;
 use crate::app_state::AppState;
 use crate::call::{ShareStage, ZoomStep};
@@ -163,6 +165,7 @@ fn zoom_chip(app: &Entity<AppState>, stage: &ShareStage) -> Option<AnyElement> {
                     .tooltip(|window, cx| {
                         Tooltip::new(tr("calls.stage.reset_zoom")).build(window, cx)
                     })
+                    .tab_stop_with_ring_inside()
                     .button_named(joined([tr("calls.stage.reset_zoom"), zoom.clone()]))
                     .child(icon(IconName::Search, 15., theme::white()))
                     .child(zoom)
@@ -202,6 +205,7 @@ pub fn popped_placeholder(app: &Entity<AppState>) -> AnyElement {
                 .font_weight(FontWeight::SEMIBOLD)
                 .cursor_pointer()
                 .hover(|button| button.opacity(0.9))
+                .tab_stop_with_ring_inside()
                 .button_named(tr("calls.stage.bring_back"))
                 .child(tr("calls.stage.bring_back"))
                 .on_press(move |_, _, cx| {
@@ -324,6 +328,7 @@ pub fn render_stage(
 pub fn render_stage_overlay(
     app: &Entity<AppState>,
     state: &AppState,
+    covers: &Covers,
     corners: Corners<Pixels>,
 ) -> Option<AnyElement> {
     if !state.stage_fullscreen()
@@ -335,19 +340,18 @@ pub fn render_stage_overlay(
         return None;
     }
     let stage = render_stage(app, state, StageMode::Fullscreen, corners)?;
-    Some(
-        v_flex()
-            .id("call-stage-overlay")
-            .occlude()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .bg(stage_black())
-            .corners(corners)
-            .child(stage)
-            .into_any_element(),
-    )
+    let overlay = v_flex()
+        .id("call-stage-overlay")
+        .group_named(tr("calls.stage.shared_content"))
+        .occlude()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .bg(stage_black())
+        .corners(corners)
+        .child(stage);
+    Some(covers.shared_content(overlay))
 }
 
 #[cfg(test)]

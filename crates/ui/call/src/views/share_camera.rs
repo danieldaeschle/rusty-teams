@@ -8,7 +8,7 @@ use calling::{ContentCamera, ContentLook, DeviceEntry, ShareSource, camera_entri
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::radio::{Radio, RadioGroup};
-use gpui_kit::component::{Disableable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, FocusTrapElement as _, h_flex, v_flex};
 use gpui_kit::*;
 
 use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_news, read_text};
@@ -370,7 +370,6 @@ impl Render for ShareCameraPage {
                 v_flex()
                     .id(SHARE_CAMERA_TAG)
                     .debug_selector(|| SHARE_CAMERA_TAG.into())
-                    .track_focus(&self.focus)
                     .on_key_down(cx.listener(|page, event: &KeyDownEvent, _, cx| {
                         if event.keystroke.key == "escape" {
                             page.close(cx);
@@ -401,7 +400,8 @@ impl Render for ShareCameraPage {
                             .text_color(theme::text_muted())
                     }))
                     .child(self.controls(cx))
-                    .child(buttons),
+                    .child(buttons)
+                    .focus_trap("call-share-camera-keyboard", &self.focus),
             )
     }
 }

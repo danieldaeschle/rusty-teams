@@ -2,6 +2,7 @@
 //! stage.
 
 use app_base::open_link::open_url;
+use app_ui_kit::key_stops::with_stops_in_view;
 use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::scroll_edge::{EdgeTags, edge_lines};
 use app_ui_kit::spinner::spinner;
@@ -196,13 +197,7 @@ impl AppsFlyout {
             v_flex().flex_none().gap(px(4.)).children(rows)
         };
         let others_shown = &others[..others.len().min(self.offers_shown)];
-        let list = v_flex()
-            .id("call-apps-list")
-            .max_h(px(LIST_MAX_HEIGHT))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .px(px(PADDING))
-            .gap(px(4.));
+        let list = v_flex().px(px(PADDING)).gap(px(4.));
         let list =
             if !is_empty || loading {
                 let recent = tr("rail.recent_apps");
@@ -224,6 +219,12 @@ impl AppsFlyout {
                         .text_color(theme::text_muted()),
                 )
             };
+        let list = div()
+            .id("call-apps-list")
+            .max_h(px(LIST_MAX_HEIGHT))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(with_stops_in_view("call-apps-stops", &self.scroll, list));
         let closes = this.clone();
         let manages = this.clone();
         let manage = state.meeting_to_manage_apps_of().map(|chat_id| {

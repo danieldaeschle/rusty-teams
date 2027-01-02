@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl as _, joined};
 use calling::{CaptionState, HoldState, MeetingRole, Modality, VideoKey};
 use gpui_kit::assets::IconName;
@@ -32,6 +33,7 @@ use crate::i18n::{tr, tr_with};
 use crate::notice::truncated;
 use crate::theme::{self, ElevatedSurface as _};
 
+pub const LOBBY_MUTE_TAG: &str = "call-lobby/mute";
 const PILL_HEIGHT: f32 = 26.;
 const LOBBY_LIST_WIDTH: f32 = 340.;
 const LOBBY_NAME_LIMIT: usize = 28;
@@ -61,7 +63,9 @@ pub(super) fn pill(
     filled: bool,
 ) -> Stateful<Div> {
     let label = label.into();
-    pill_face(id, label.clone(), filled).button_named(label)
+    pill_face(id, label.clone(), filled)
+        .tab_stop_with_ring_inside()
+        .button_named(label)
 }
 
 /// Looks like a pill, for a button that is already one to a screen reader.
@@ -226,11 +230,11 @@ pub fn lobby_banner(
                         }),
                     )
                     .child(
-                        pill("call-lobby-mute", tr("calls.organizer.lobby_mute"), false).on_press(
-                            move |_, _, cx| {
+                        pill("call-lobby-mute", tr("calls.organizer.lobby_mute"), false)
+                            .debug_selector(|| LOBBY_MUTE_TAG.into())
+                            .on_press(move |_, _, cx| {
                                 mute_app.update(cx, |state, cx| state.mute_call_lobby(true, cx))
-                            },
-                        ),
+                            }),
                     ),
             )
             .into_any_element(),

@@ -1,6 +1,7 @@
 //! The colored lines above the stage of a call. Where the buttons don't fit beside the text, in a
 //! small window, beside a wide chat or in another language, they go on in the next line.
 
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::SpokenControl as _;
 use calling::MeetingRole;
 use gpui_kit::component::button::Button;
@@ -78,13 +79,14 @@ pub(super) fn banner_buttons() -> Div {
 pub(super) fn close_button(id: &'static str) -> Stateful<Div> {
     div()
         .id(id)
+        .rounded_full()
+        .tab_stop_with_ring_inside()
         .button_named(tr("common.close"))
         .size(px(24.))
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded_full()
         .cursor_pointer()
         .hover(|button| button.bg(dark_text().opacity(0.12)))
         .child(symbol("close", 16., dark_text()))

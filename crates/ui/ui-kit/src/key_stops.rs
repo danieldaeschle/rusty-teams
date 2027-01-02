@@ -152,3 +152,35 @@ impl StopScroll {
         window.defer(cx, |window, _| window.refresh());
     }
 }
+
+/// The content of an area that scrolls down and keeps its own handle: it shows the stop that the
+/// Tab key went to.
+pub fn with_stops_in_view(
+    id: impl Into<ElementId>,
+    handle: &ScrollHandle,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    StopsInView {
+        id: id.into(),
+        handle: handle.clone(),
+        content: content.into_any_element(),
+    }
+}
+
+#[derive(IntoElement)]
+struct StopsInView {
+    id: ElementId,
+    handle: ScrollHandle,
+    content: AnyElement,
+}
+
+impl RenderOnce for StopsInView {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let kept = window.use_keyed_state(self.id, cx, |_, _| StopScroll::default());
+        let scroll = StopScroll {
+            handle: self.handle,
+            ..kept.read(cx).clone()
+        };
+        scroll.content(self.content).flex_none()
+    }
+}
