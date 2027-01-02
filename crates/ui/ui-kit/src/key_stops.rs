@@ -1,6 +1,6 @@
 //! Controls that the Tab key stops at only for a while: those of a message while the user is in it.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui_kit::*;
@@ -88,5 +88,67 @@ impl StopArea {
         )
         .absolute()
         .inset_0()
+    }
+}
+
+/// What a scroll area leaves free around its stop, for a ring outside the stop.
+pub const RING_ROOM: f32 = 3.;
+
+/// For an area that scrolls down: it shows the stop that the Tab key went to. Keep it from frame to
+/// frame.
+#[derive(Clone, Default)]
+pub struct StopScroll {
+    pub handle: ScrollHandle,
+    shown: Rc<RefCell<Option<FocusHandle>>>,
+}
+
+impl StopScroll {
+    /// What the area holds.
+    pub fn content(&self, content: impl IntoElement) -> Div {
+        let scroll = self.clone();
+        let drawn_before = Rc::new(Cell::new(false));
+        let is_outside = drawn_before.clone();
+        // The window knows the stop with the keyboard once it is drawn: here, or before the content.
+        let before = canvas(
+            move |_, window, _| drawn_before.set(window.focused_bounds().is_some()),
+            |_, _, _, _| {},
+        );
+        let after = canvas(
+            move |_, window, _| window.focused_bounds().filter(|_| !is_outside.get()),
+            move |_, stop, window, cx| scroll.follow_keyboard(stop, window, cx),
+        );
+        div()
+            .relative()
+            .w_full()
+            .child(before.absolute().size_0())
+            .child(content)
+            .child(after.absolute().size_0())
+    }
+
+    fn follow_keyboard(&self, stop: Option<Bounds<Pixels>>, window: &mut Window, cx: &mut App) {
+        let focused = window.focused(cx).filter(|_| stop.is_some());
+        let is_new = *self.shown.borrow() != focused;
+        self.shown.replace(focused);
+        if let Some(stop) = stop
+            && is_new
+            && window.last_input_was_keyboard()
+        {
+            self.scroll_to(stop.dilate(px(RING_ROOM)), window, cx);
+        }
+    }
+
+    fn scroll_to(&self, place: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let view = self.handle.bounds();
+        let to_top = view.top() - place.top();
+        let distance = if place.top() < view.top() {
+            to_top
+        } else if place.bottom() > view.bottom() {
+            (view.bottom() - place.bottom()).max(to_top)
+        } else {
+            return;
+        };
+        self.handle
+            .set_offset(self.handle.offset() + point(px(0.), distance));
+        window.defer(cx, |window, _| window.refresh());
     }
 }
