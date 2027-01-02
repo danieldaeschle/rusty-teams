@@ -250,7 +250,14 @@ impl CallLauncher {
         on_event: impl Fn(EngineEvent) + Send + 'static,
         on_consumer_refusal: impl Future<Output = ()> + Send + 'static,
     ) -> Arc<CallLauncher> {
-        Self::start_in_tenant(transport, None, ringable, log, on_event, on_consumer_refusal)
+        Self::start_in_tenant(
+            transport,
+            None,
+            ringable,
+            log,
+            on_event,
+            on_consumer_refusal,
+        )
     }
 
     /// Starts the work calling engine, optionally pinned to a guest `tenant` when the account's

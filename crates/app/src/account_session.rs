@@ -212,15 +212,7 @@ impl AccountSession {
             orgs.active_guest().cloned().filter(|_| !needs_email_prompt)
         };
         if let Some(tenant_id) = primary_guest.as_deref() {
-            if !orgs.list.iter().any(|org| org.id == tenant_id) {
-                orgs.list.push(app_base::orgs::Org {
-                    id: tenant_id.to_owned(),
-                    name: tenant_id.to_owned(),
-                    guest: true,
-                    member: false,
-                });
-            }
-            orgs.active = Some(tenant_id.to_owned());
+            orgs.enter_guest(tenant_id);
         } else {
             orgs.active = None;
         }

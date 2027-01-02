@@ -362,7 +362,19 @@ fn core_error_state(error: &teams_core::Error, renewal: &RenewalWait) -> Connect
 /// (issue #350). If the picker is already behind us, the user chose the personal account:
 /// follow it into the personal path as before.
 async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
-    if refusal.guest_active.load(std::sync::atomic::Ordering::SeqCst) {
+    if refusal
+        .guest_active
+        .load(std::sync::atomic::Ordering::SeqCst)
+    {
+        // Windows may have signed in with another personal account than the guest.
+        if refusal.handled.get().is_none()
+            && let ConsumerRefusal::RetryWithoutOsSso =
+                consumer_refusal(crate::account_context::os_sso_refused(&refusal.account))
+            && crate::account_context::mark_os_sso_refused(&refusal.account)
+            && refusal.handled.set(()).is_ok()
+        {
+            let _ = events.send(BackendEvent::RetryWithoutOsSso);
+        }
         return;
     }
     let hints = refusal.transport.tenant_hints().await;
@@ -654,10 +666,7 @@ fn select_consumer_guest_tenant(
     hints: &session::TenantHints,
     account: &Account,
 ) -> Option<String> {
-    if let Some(tenant) = explicit
-        .map(str::trim)
-        .filter(|tenant| !tenant.is_empty())
-    {
+    if let Some(tenant) = explicit.map(str::trim).filter(|tenant| !tenant.is_empty()) {
         return Some(tenant.to_ascii_lowercase());
     }
     if !hints.is_consumer_home() {
@@ -724,6 +733,10 @@ async fn supervise(
             if home.refusal.handled.set(()).is_ok() {
                 events.record(format!(
                     "orgs: consumer home account found guest tenant {tenant}; relaunching in guest tenant"
+                ));
+                // Stays when a custom database keeps the app from switching.
+                let _ = events.send(BackendEvent::Connection(
+                    ConnectionState::UnsupportedAccount,
                 ));
                 let _ = events.send(BackendEvent::SwitchToGuest { tenant });
             }
@@ -3504,7 +3517,7 @@ mod tests {
 
     #[test]
     fn selects_guest_tenant_for_consumer_home_account() {
-        let account = Account::default();
+        let account = Account::named("guest-tenant-test").unwrap();
         let consumer_with_guest = session::TenantHints {
             home_tenant: Some(session::CONSUMER_TENANT_ID.to_owned()),
             guest_tenants: vec!["aaaa-0001".to_owned(), "bbbb-0002".to_owned()],
@@ -3540,10 +3553,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn consumer_refusal_does_not_switch_to_personal_when_guest_is_active() {
         let (sender, mut receiver) = EventSender::test_channel();
+        let handled = Arc::new(std::sync::OnceLock::new());
+        handled.set(()).unwrap();
         let refusal = RefusalOnce {
-            account: Account::default(),
+            account: Account::named("guest-active-test").unwrap(),
             transport: Arc::new(AccountTransport(Some("ada@example.test"))),
-            handled: Arc::default(),
+            handled,
             guest_active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         };
         refuse_consumer_token(&refusal, &sender).await;

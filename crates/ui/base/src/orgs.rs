@@ -76,8 +76,11 @@ impl Orgs {
     pub fn consumer_guest(&self) -> Option<&Org> {
         self.consumer_home
             .then(|| {
-                self.active_guest()
-                    .or_else(|| self.list.iter().find(|org| org.guest && is_tenant_id(&org.id)))
+                self.active_guest().or_else(|| {
+                    self.list
+                        .iter()
+                        .find(|org| org.guest && is_tenant_id(&org.id))
+                })
             })
             .flatten()
     }
@@ -114,11 +117,41 @@ impl Orgs {
     }
 
     /// Takes the account's current org list; an active org that is gone falls back to home.
-    pub fn replace_list(&mut self, list: Vec<Org>) {
+    pub fn replace_list(&mut self, mut list: Vec<Org>) {
+        if self.consumer_home {
+            // A tenant can have a personal account as a member. It is not its home for that.
+            for org in &mut list {
+                org.guest = true;
+            }
+        }
         self.list = list;
         if self.active_guest().is_none() {
             self.active = None;
         }
+    }
+
+    /// Runs the account in `tenant_id`, also before its name is known.
+    pub fn enter_guest(&mut self, tenant_id: &str) {
+        match self.list.iter_mut().find(|org| org.id == tenant_id) {
+            Some(org) => org.guest = true,
+            None => self.list.push(Org {
+                id: tenant_id.to_owned(),
+                name: tenant_id.to_owned(),
+                guest: true,
+                member: false,
+            }),
+        }
+        self.active = Some(tenant_id.to_owned());
+    }
+
+    /// Another account can sign in next, with a home tenant of its own.
+    pub fn forget_consumer_home(path: &Path) -> std::io::Result<()> {
+        let mut orgs = Orgs::load(path);
+        if !std::mem::take(&mut orgs.consumer_home) {
+            return Ok(());
+        }
+        orgs.active = None;
+        orgs.save(path)
     }
 
     pub fn activate(&mut self, org: &Org) {
@@ -230,5 +263,35 @@ mod tests {
 
         orgs.consumer_home = false;
         assert_eq!(orgs.consumer_guest(), None);
+    }
+
+    #[test]
+    fn a_tenant_with_the_personal_account_as_a_member_stays_the_one_to_start_in() {
+        let mut orgs = Orgs {
+            list: vec![org("aaaa-01", false)],
+            consumer_home: true,
+            ..Orgs::default()
+        };
+        orgs.enter_guest("aaaa-01");
+        assert_eq!(orgs.consumer_guest().unwrap().id, "aaaa-01");
+        orgs.replace_list(vec![org("aaaa-01", false)]);
+        assert_eq!(orgs.consumer_guest().unwrap().id, "aaaa-01");
+        assert_eq!(orgs.database_file(), "cache-aaaa-01.sqlite3");
+    }
+
+    #[test]
+    fn another_account_does_not_start_in_the_tenant_of_the_personal_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(ORGS_FILE);
+        let mut orgs = Orgs {
+            consumer_home: true,
+            ..Orgs::default()
+        };
+        orgs.enter_guest("aaaa-01");
+        orgs.save(&path).unwrap();
+        Orgs::forget_consumer_home(&path).unwrap();
+        let orgs = Orgs::load(&path);
+        assert_eq!(orgs.consumer_guest(), None);
+        assert_eq!(orgs.active, None);
     }
 }

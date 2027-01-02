@@ -136,7 +136,7 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
                 arguments.demo_personal = true;
             }
             "--personal" => arguments.personal = true,
-            "--tenant" => {
+            app_base::start_flags::TENANT_FLAG => {
                 arguments.tenant = input
                     .next()
                     .map(|value| value.trim().to_ascii_lowercase())

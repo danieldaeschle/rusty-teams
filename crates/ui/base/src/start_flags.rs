@@ -10,6 +10,7 @@ pub const HANG_UP_FLAG: &str = "--hang-up";
 pub const ADMIT_ALL_FLAG: &str = "--admit-all";
 pub const UNMUTE_FLAG: &str = "--unmute";
 pub const CALL_FLAG: &str = "--call";
+pub const TENANT_FLAG: &str = "--tenant";
 
 const ONE_SHOT_WITH_VALUE: [&str; 10] = [
     "--query",
@@ -92,6 +93,15 @@ pub fn context_switch_arguments(
             continue;
         }
         if argument == "--personal" {
+            continue;
+        }
+        // The tenant belongs to the account that the next start may replace.
+        if argument == TENANT_FLAG {
+            let value = current.next();
+            if !drop_database {
+                arguments.push(argument);
+                arguments.extend(value);
+            }
             continue;
         }
         // Work and Personal keep separate caches. A custom Work database must not follow the
@@ -224,6 +234,19 @@ mod tests {
         assert_eq!(
             context_switch_arguments(current, false, true),
             arguments(&["--account", "work", "--read-only",])
+        );
+    }
+
+    #[test]
+    fn only_a_restart_of_the_same_account_keeps_the_tenant() {
+        let current = arguments(&["--tenant", "aaaa-01", "--read-only"]);
+        assert_eq!(
+            context_switch_arguments(current.clone(), true, false),
+            current
+        );
+        assert_eq!(
+            context_switch_arguments(current, false, true),
+            arguments(&["--read-only"])
         );
     }
 
