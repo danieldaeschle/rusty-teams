@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.rustyteams.mobile.experimental">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Vulkan 1.1+ preferred by gpui-mobile / wgpu -->
+    <uses-feature
+        android:name="android.hardware.vulkan.level"
+        android:required="false" />
+
+    <application
+        android:allowBackup="false"
+        android:debuggable="true"
+        android:label="Rusty Teams"
+        android:icon="@mipmap/ic_launcher"
+        android:enableOnBackInvokedCallback="true"
+        android:hasCode="true">
+
+        <!-- GpuiInputActivity extends NativeActivity with a UI-thread InputConnection
+             so Android soft keyboards and multistage IMEs work with GPUI. -->
+        <activity
+            android:name="dev.gpui.mobile.GpuiInputActivity"
+            android:configChanges="orientation|keyboardHidden|screenSize|uiMode"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="rusty_teams_android" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
