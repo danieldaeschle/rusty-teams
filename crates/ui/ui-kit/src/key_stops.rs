@@ -1,6 +1,7 @@
 //! Controls that the Tab key stops at only for a while: those of a message while the user is in it.
 
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::*;
@@ -94,8 +95,7 @@ impl StopArea {
 /// What a scroll area leaves free around its stop, for a ring outside the stop.
 pub const RING_ROOM: f32 = 3.;
 
-/// For an area that scrolls down: it shows the stop that the Tab key went to. Keep it from frame to
-/// frame.
+/// For a scroll area: it shows the stop that the Tab key went to. Keep it from frame to frame.
 #[derive(Clone, Default)]
 pub struct StopScroll {
     pub handle: ScrollHandle,
@@ -103,8 +103,19 @@ pub struct StopScroll {
 }
 
 impl StopScroll {
-    /// What the area holds.
+    /// What an area that scrolls down holds.
     pub fn content(&self, content: impl IntoElement) -> Div {
+        let (before, after) = self.around(Axis::Vertical);
+        div()
+            .relative()
+            .w_full()
+            .child(before)
+            .child(content)
+            .child(after)
+    }
+
+    /// The first and the last child of the area, for an area that must hold its content itself.
+    pub fn around(&self, axis: Axis) -> (impl IntoElement + use<>, impl IntoElement + use<>) {
         let scroll = self.clone();
         let drawn_before = Rc::new(Cell::new(false));
         let is_outside = drawn_before.clone();
@@ -115,17 +126,18 @@ impl StopScroll {
         );
         let after = canvas(
             move |_, window, _| window.focused_bounds().filter(|_| !is_outside.get()),
-            move |_, stop, window, cx| scroll.follow_keyboard(stop, window, cx),
+            move |_, stop, window, cx| scroll.follow_keyboard(stop, axis, window, cx),
         );
-        div()
-            .relative()
-            .w_full()
-            .child(before.absolute().size_0())
-            .child(content)
-            .child(after.absolute().size_0())
+        (before.absolute().size_0(), after.absolute().size_0())
     }
 
-    fn follow_keyboard(&self, stop: Option<Bounds<Pixels>>, window: &mut Window, cx: &mut App) {
+    fn follow_keyboard(
+        &self,
+        stop: Option<Bounds<Pixels>>,
+        axis: Axis,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let focused = window.focused(cx).filter(|_| stop.is_some());
         let is_new = *self.shown.borrow() != focused;
         self.shown.replace(focused);
@@ -133,22 +145,18 @@ impl StopScroll {
             && is_new
             && window.last_input_was_keyboard()
         {
-            self.scroll_to(stop.dilate(px(RING_ROOM)), window, cx);
+            self.scroll_to(stop.dilate(px(RING_ROOM)), axis, window, cx);
         }
     }
 
-    fn scroll_to(&self, place: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    fn scroll_to(&self, place: Bounds<Pixels>, axis: Axis, window: &mut Window, cx: &mut App) {
         let view = self.handle.bounds();
-        let to_top = view.top() - place.top();
-        let distance = if place.top() < view.top() {
-            to_top
-        } else if place.bottom() > view.bottom() {
-            (view.bottom() - place.bottom()).max(to_top)
-        } else {
+        let by = distance_into(axis_part(view, axis), axis_part(place, axis));
+        if by == px(0.) {
             return;
-        };
-        self.handle
-            .set_offset(self.handle.offset() + point(px(0.), distance));
+        }
+        let offset = self.handle.offset().apply_along(axis, |offset| offset + by);
+        self.handle.set_offset(offset);
         window.defer(cx, |window, _| window.refresh());
     }
 }
@@ -182,5 +190,27 @@ impl RenderOnce for StopsInView {
             ..kept.read(cx).clone()
         };
         scroll.content(self.content).flex_none()
+    }
+}
+
+/// In the direction that the scroll offset counts: from the right in a mirrored interface.
+fn axis_part(bounds: Bounds<Pixels>, axis: Axis) -> Range<Pixels> {
+    let start = bounds.origin.along(axis);
+    let end = start + bounds.size.along(axis);
+    match axis == Axis::Horizontal && mirrored() {
+        true => -end..-start,
+        false => start..end,
+    }
+}
+
+/// How far a place has to move into view. If it is larger than the view, its start shows.
+fn distance_into(view: Range<Pixels>, place: Range<Pixels>) -> Pixels {
+    let to_start = view.start - place.start;
+    if place.start < view.start {
+        to_start
+    } else if place.end > view.end {
+        (view.end - place.end).max(to_start)
+    } else {
+        px(0.)
     }
 }

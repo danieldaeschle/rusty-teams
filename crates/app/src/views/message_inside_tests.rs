@@ -3,10 +3,12 @@
 use app_conversation::views::call_controls::HEADER_CALL_TAG;
 use app_conversation::views::conversation::TIMELINE_TAG;
 use app_conversation::views::message_keys::MESSAGE_RING_TAG;
+use app_ui_kit::render::{TABLE_SCROLL_TAG, TABLE_TAG};
 use gpui_kit::component::Root;
 use gpui_kit::{
     AccessibleAction, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels,
-    Point, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px, size,
+    Point, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px,
+    set_mirrored_on_this_thread, size,
 };
 use serde_json::{Value, json};
 use teams_core::CoreEvent;
@@ -268,6 +270,42 @@ fn a_control_below_the_fold_is_scrolled_to(cx: &mut TestAppContext) {
         );
         press(&mut visual, "tab");
     }
+}
+
+/// Eight columns that don't fit, with a link in the first and in the last one.
+fn wide_table() -> String {
+    let link = |name: &str| format!(r#"<a href="https://example.com/{name}">{name}</a>"#);
+    let words = "<td>Responsibilities</td>".repeat(6);
+    let (first, last) = (link("Runbook"), link("Dashboard"));
+    format!("<p>Who does what</p><table><tr><td>{first}</td>{words}<td>{last}</td></tr></table>")
+}
+
+#[gpui_kit::test]
+fn a_wide_table_scrolls_to_the_link_with_the_keyboard(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    for from_right in [false, true] {
+        set_mirrored_on_this_thread(Some(from_right));
+        let (mut visual, app) = messages_of(cx, Selection::Chat(RELEASE.into()), 800.);
+        receive(&mut visual, &app, (RELEASE, PICTURE_MESSAGE), |message| {
+            message.body_html = wide_table();
+            message.attachments_json = "[]".into();
+        });
+        enter(&mut visual, "Who does what");
+        for name in ["Runbook", "Dashboard", "Runbook"] {
+            go_to_control(&mut visual, name);
+            assert_link_in_table_view(&mut visual, name);
+        }
+    }
+    set_mirrored_on_this_thread(None);
+}
+
+fn assert_link_in_table_view(visual: &mut VisualTestContext, name: &str) {
+    let view = visual.debug_bounds(TABLE_SCROLL_TAG).expect("a table");
+    let table = visual.debug_bounds(TABLE_TAG).expect("a table");
+    assert!(table.size.width > view.size.width, "{table:?} {view:?}");
+    let link = visual.update(|window, _| window.focused_bounds()).unwrap();
+    let in_view = link.left() >= view.left() && link.right() <= view.right();
+    assert!(in_view, "{name}: {link:?} in {view:?}");
 }
 
 /// A message of the chat holds only this card.
