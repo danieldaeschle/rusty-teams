@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use app_ui_kit::key_stops::with_stops_in_view;
 use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
 use gpui_kit::assets::IconName;
@@ -710,13 +711,8 @@ pub fn people_panel(
             })
             .into_any_element()
     });
-    let body = v_flex()
-        .id("call-people-list")
-        .flex_1()
-        .min_h_0()
+    let people = v_flex()
         .w_full()
-        .overflow_y_scrollbar()
-        .track_scroll(&call.people_scroll)
         .pb(px(12.))
         .children(
             model
@@ -779,6 +775,18 @@ pub fn people_panel(
                     .child(tr("calls.people.no_results")),
             )
         });
+    let body = div()
+        .id("call-people-list")
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_y_scrollbar()
+        .track_scroll(&call.people_scroll)
+        .child(with_stops_in_view(
+            "call-people-stops",
+            &call.people_scroll,
+            people,
+        ));
     Some(
         v_flex()
             .id("call-people-panel")
@@ -857,7 +865,12 @@ pub fn options_dialog(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(meeting_options_body(&edit_options, dialog)),
+                .track_scroll(&call.options_scroll)
+                .child(with_stops_in_view(
+                    "options-stops",
+                    &call.options_scroll,
+                    meeting_options_body(&edit_options, dialog),
+                )),
         )
         .child(
             h_flex()

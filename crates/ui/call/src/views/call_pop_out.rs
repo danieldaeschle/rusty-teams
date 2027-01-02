@@ -48,6 +48,9 @@ impl SharePopOutView {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        // The button that resets the zoom goes when it is pressed, and the shortcuts need the view.
+        cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx))
+            .detach();
         SharePopOutView {
             app,
             focus,

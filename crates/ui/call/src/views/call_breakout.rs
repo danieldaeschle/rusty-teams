@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use app_call_model::breakout_board::{BreakoutBoard, assignable, random_groups};
+use app_ui_kit::key_stops::with_stops_in_view;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_heading, read_text};
 use calling::breakout_rooms::MOST_ROOMS;
 use calling::{BreakoutRoom, MeetingTarget, RoomPerson, RoomSettings, RoomsRequest};
@@ -89,6 +90,7 @@ pub struct BreakoutPanel {
     with_managers: bool,
     text: Entity<InputState>,
     scroll: ScrollHandle,
+    settings_scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -239,6 +241,7 @@ impl BreakoutPanel {
             with_managers: false,
             text,
             scroll: ScrollHandle::new(),
+            settings_scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -1002,7 +1005,11 @@ impl BreakoutPanel {
             .min_h_0()
             .overflow_y_scrollbar()
             .track_scroll(&self.scroll)
-            .child(list);
+            .child(with_stops_in_view(
+                "call-breakout-stops",
+                &self.scroll,
+                list,
+            ));
         Some(
             v_flex()
                 .size_full()
@@ -1291,7 +1298,12 @@ impl Render for BreakoutPanel {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scrollbar()
-                .child(self.settings_page(&settings, cx))
+                .track_scroll(&self.settings_scroll)
+                .child(with_stops_in_view(
+                    "call-breakout-settings-stops",
+                    &self.settings_scroll,
+                    self.settings_page(&settings, cx),
+                ))
                 .into_any_element(),
             Page::Rename(_) => self.text_page(tr("calls.breakout.rename"), tr("common.save"), cx),
             Page::Announce => self.text_page(tr("calls.breakout.announce"), tr("common.send"), cx),

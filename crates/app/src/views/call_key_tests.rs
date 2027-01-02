@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
+use app_call::views::call_layouts::HIDDEN_LIST_TAG;
 use app_call::views::call_organizer::LOBBY_MUTE_TAG;
 use app_call_model::demo::demo_options;
 use app_call_model::fullscreen::{CHROME_IDLE, FullscreenState};
@@ -10,15 +11,17 @@ use calling::{CallCommand, CallUpdate, RosterEntry};
 use gpui_kit::base::GlobalState;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{
-    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, point, px,
+    AccessibleAction, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext,
+    VisualTestContext, point, px,
 };
 
 use super::call_speech_tests::{CallWindow, open_side_panels, organized_meeting};
 use super::calls_page_key_tests::{focused_name, press_key, press_mouse, tab_to_name};
-use super::chat_list_speech_tests::{node, nodes, offers};
+use super::chat_list_speech_tests::{node, nodes, offers, press};
+use super::shortcuts::ZoomShareIn;
 use crate::call::{ActiveCall, OptionsDialog, ZoomStep};
 use crate::i18n::locale_test_lock;
-use crate::layout_guard::frames::{gallery_call, sharing_call};
+use crate::layout_guard::frames::{collect, gallery_call, sharing_call};
 
 const CALL_MIC_TAG: &str = "shell/islands/main/call-header/controls/mic";
 
@@ -143,6 +146,13 @@ fn tab_shows_the_toolbar_of_a_full_screen_and_keeps_it(cx: &mut TestAppContext) 
     node(&mut window.visual, "Button", "Mic");
     assert_eq!(focused_name(&mut window.visual), "Mic");
 
+    window.change(|call| call.fullscreen.as_mut().unwrap().active_at = Instant::now());
+    window.visual.deactivate_window();
+    window.visual.update(|window, _| window.activate_window());
+    collect(&mut window.visual, None);
+    wait_until_idle(&mut window);
+    node(&mut window.visual, "Button", "Mic");
+
     let on_stage = point(px(800.), px(700.));
     window
         .visual
@@ -197,8 +207,7 @@ fn the_end_of_push_to_talk_presses_no_button(cx: &mut TestAppContext) {
         window.visual.simulate_event(KeyUpEvent { keystroke });
         assert_eq!(focused_name(&mut window.visual), name);
         let sent = window.commands();
-        let only_talked = (sent.iter()).all(|sent| matches!(sent, CallCommand::Mute(_)));
-        assert!(only_talked, "{name}: {sent:?}");
+        assert!(sent.is_empty(), "{name}: {sent:?}");
     }
 }
 
@@ -409,4 +418,86 @@ fn a_question_is_there_when_the_window_opens(cx: &mut TestAppContext) {
     });
     let mut window = CallWindow::open(cx, call, 1700.);
     assert_tab_stays_on(&mut window, &["OK"]);
+}
+
+/// Goes round with Tab, and the buttons of the people have to be in the visible part of the area.
+fn assert_stops_in_view(window: &mut CallWindow, area: &'static str, stops: usize) {
+    let mut inside = BTreeSet::new();
+    for _ in 0..90 {
+        window.visual.simulate_keystrokes("tab");
+        window.visual.run_until_parked();
+        let area = window.visual.debug_bounds(area).unwrap();
+        let stop = window.visual.update(|window, _| window.focused_bounds());
+        let name = focused_name(&mut window.visual);
+        let Some(stop) = stop.filter(|_| name.contains("Person")) else {
+            continue;
+        };
+        let is_seen = stop.top() >= area.top() && stop.bottom() <= area.bottom();
+        assert!(is_seen, "{name}: {stop:?} in {area:?}");
+        inside.insert(name);
+    }
+    assert!(inside.len() >= stops, "{inside:?}");
+}
+
+fn with_people(mut call: ActiveCall, people: usize) -> ActiveCall {
+    let person = |index| RosterEntry {
+        mri: format!("8:orgid:guard-{index}"),
+        display_name: format!("Person {index}"),
+        ..Default::default()
+    };
+    let roster = (0..people).map(person).collect();
+    call.model.apply(CallUpdate::Roster(roster));
+    call
+}
+
+#[gpui_kit::test]
+fn the_list_of_hidden_people_scrolls_with_the_keyboard(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, with_people(sharing_call(), 70), 1700.);
+    let button = node(&mut window.visual, "Button", "Show more people");
+    let name = button["label"].as_str().unwrap();
+    press(&mut window.visual, name, AccessibleAction::Click);
+    assert_stops_in_view(&mut window, HIDDEN_LIST_TAG, 15);
+}
+
+#[gpui_kit::test]
+fn the_people_of_a_call_scroll_with_the_keyboard(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut window = CallWindow::open(cx, with_people(gallery_call(), 40), 1700.);
+    window.change(|call| call.people_open = true);
+    assert_stops_in_view(&mut window, "shell/islands/main/call-people", 25);
+}
+
+/// The button that resets the zoom goes with the press.
+#[gpui_kit::test]
+fn the_shortcuts_work_after_the_zoom_of_a_popped_out_share_is_reset(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let mut call = CallWindow::open(cx, sharing_call(), 1700.);
+    let app = call.app.clone();
+    let windows = |call: &mut CallWindow| call.visual.update(|_, cx| cx.windows());
+    let before = windows(&mut call);
+    call.change(|call| call.share_stage.popped = true);
+    call.visual.run_until_parked();
+    let mut after = windows(&mut call).into_iter();
+    let pop_out = after.find(|window| !before.contains(window)).unwrap();
+    let mut visual = VisualTestContext::from_window(pop_out, &call.visual);
+    visual.update(|window, _| {
+        window.activate_window();
+        window.activate_a11y_for_test();
+    });
+    collect(&mut visual, None);
+    visual.dispatch_action(ZoomShareIn);
+    visual.simulate_keystrokes("tab");
+    let name = focused_name(&mut visual);
+    assert!(name.starts_with("Reset zoom"), "{name}");
+    press_key(&mut visual, "enter");
+
+    let is_zoomed = |visual: &VisualTestContext| {
+        app.read_with(visual, |state, _| {
+            state.call.as_ref().unwrap().share_stage.view.is_zoomed()
+        })
+    };
+    assert!(!is_zoomed(&visual));
+    visual.dispatch_action(ZoomShareIn);
+    assert!(is_zoomed(&visual));
 }

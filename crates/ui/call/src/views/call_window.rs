@@ -143,12 +143,10 @@ impl CallWindowView {
         let on_control = focused
             .as_ref()
             .is_some_and(|focused| *focused != self.focus);
-        self.went_to_control = on_control
-            && (moved || self.went_to_control)
-            && window.last_input_was_keyboard()
-            && window.is_window_active();
+        self.went_to_control =
+            on_control && (moved || self.went_to_control) && window.last_input_was_keyboard();
         self.last_focused = focused;
-        let has_keyboard = self.went_to_control;
+        let has_keyboard = self.went_to_control && window.is_window_active();
         self.app.update(cx, |state, cx| {
             state.set_call_chrome_has_keyboard(has_keyboard, cx)
         });

@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use app_ui_kit::key_stops::StopScroll;
 use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::render::elements::emoji_text;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_text};
@@ -40,6 +41,7 @@ pub const OWN_ON_TOP_TAG: &str = "shell/islands/main/call-stage/own-on-top";
 pub const CONTENT_ASIDE_TAG: &str = "shell/islands/main/call-stage/content-aside";
 const CHIP_TOP: f32 = 12.;
 const TILE_RADIUS: f32 = 12.;
+pub const HIDDEN_LIST_TAG: &str = "shell/islands/main/call-stage/hidden-people";
 const HIDDEN_LIST_WIDTH: f32 = 260.;
 const HIDDEN_LIST_HEIGHT: f32 = 320.;
 const HIDDEN_AVATAR: f32 = 28.;
@@ -324,51 +326,56 @@ fn overflow_tile(
                 .rounded(px(TILE_RADIUS))
                 .child(face),
         )
-        .content(move |_, _, cx| {
+        .content(move |_, window, cx| {
             let popover = cx.entity().downgrade();
-            let list = v_flex()
+            let scroll =
+                window.use_keyed_state("call-hidden-scroll", cx, |_, _| StopScroll::default());
+            let scroll = scroll.read(cx).clone();
+            let rows = v_flex().gap(px(2.)).children(people.iter().map(|tile| {
+                let (mri, name) = (&tile.mri, &tile.name);
+                let app_for_click = app.clone();
+                let popover = popover.clone();
+                let pinned_mri = mri.clone();
+                h_flex()
+                    .id(SharedString::from(format!("call-hidden-{mri}")))
+                    .button_named(joined([
+                        spoken_name(name, tile.renamed),
+                        tr("calls.organizer.pin_for_me"),
+                    ]))
+                    .flex_none()
+                    .w_full()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .gap(px(10.))
+                    .items_center()
+                    .rounded(px(8.))
+                    .tab_stop_with_ring_inside()
+                    .cursor_pointer()
+                    .hover(|row| row.bg(theme::row_hover()))
+                    .child(person_avatar(
+                        &app.read(cx).directory,
+                        tile.user_id.as_deref(),
+                        name,
+                        HIDDEN_AVATAR,
+                    ))
+                    .child(div().min_w_0().truncate().child(name.clone()))
+                    .children(tile.renamed.then(|| edited_mark(theme::text_muted())))
+                    .on_press(move |_, window, cx| {
+                        app_for_click
+                            .update(cx, |state, cx| state.toggle_call_pin(&pinned_mri, cx));
+                        popover
+                            .update(cx, |state, cx| state.dismiss(window, cx))
+                            .ok();
+                    })
+            }));
+            div()
                 .id("call-hidden-list")
+                .debug_selector(|| HIDDEN_LIST_TAG.into())
+                .w(px(HIDDEN_LIST_WIDTH))
                 .max_h(px(HIDDEN_LIST_HEIGHT))
                 .overflow_y_scroll()
-                .gap(px(2.))
-                .children(people.iter().map(|tile| {
-                    let (mri, name) = (&tile.mri, &tile.name);
-                    let app_for_click = app.clone();
-                    let popover = popover.clone();
-                    let pinned_mri = mri.clone();
-                    h_flex()
-                        .id(SharedString::from(format!("call-hidden-{mri}")))
-                        .button_named(joined([
-                            spoken_name(name, tile.renamed),
-                            tr("calls.organizer.pin_for_me"),
-                        ]))
-                        .flex_none()
-                        .w_full()
-                        .px(px(8.))
-                        .py(px(6.))
-                        .gap(px(10.))
-                        .items_center()
-                        .rounded(px(8.))
-                        .tab_stop_with_ring_inside()
-                        .cursor_pointer()
-                        .hover(|row| row.bg(theme::row_hover()))
-                        .child(person_avatar(
-                            &app.read(cx).directory,
-                            tile.user_id.as_deref(),
-                            name,
-                            HIDDEN_AVATAR,
-                        ))
-                        .child(div().min_w_0().truncate().child(name.clone()))
-                        .children(tile.renamed.then(|| edited_mark(theme::text_muted())))
-                        .on_press(move |_, window, cx| {
-                            app_for_click
-                                .update(cx, |state, cx| state.toggle_call_pin(&pinned_mri, cx));
-                            popover
-                                .update(cx, |state, cx| state.dismiss(window, cx))
-                                .ok();
-                        })
-                }));
-            v_flex().w(px(HIDDEN_LIST_WIDTH)).child(list)
+                .track_scroll(&scroll.handle)
+                .child(scroll.content(rows))
         })
         .into_any_element()
 }
