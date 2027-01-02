@@ -458,10 +458,8 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Err(error) => Err(error),
         },
         ("call", "get") => commands.call(AppRequest::Get).await,
-        ("call", "leave") => match parse(&body) {
-            Ok(asked) => commands.leave_call(asked).await,
-            Err(error) => Err(error),
-        },
+        ("call", "leave") => commands.call(AppRequest::Leave).await,
+        ("call", "end") => commands.end_meeting().await,
         ("call", "decline") => commands.call(AppRequest::Decline).await,
         ("call", "join") => match parse(&body) {
             Ok(asked) => commands.join_call(asked).await,
@@ -796,12 +794,6 @@ fn call_reaction(asked: &str) -> Option<&'static str> {
         "surprised" | "😮" => "surprised",
         _ => return None,
     })
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct LeaveCallAsked {
-    #[serde(default)]
-    for_everyone: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3323,10 +3315,7 @@ impl Commands {
         self.propose(asked.conversation, change)
     }
 
-    async fn leave_call(&self, asked: LeaveCallAsked) -> Answer {
-        if !asked.for_everyone {
-            return self.call(AppRequest::Leave).await;
-        }
+    async fn end_meeting(&self) -> Answer {
         self.may_use_calls()?;
         let now = self.ask_app(AppRequest::CallSwitches).await?;
         if now.is_null() {

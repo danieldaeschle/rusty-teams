@@ -590,14 +590,7 @@ pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> 
             review,
         } => {
             if for_everyone {
-                return write::run(
-                    &client,
-                    ["call", "leave"],
-                    &json!({"for_everyone": true}),
-                    &review,
-                    printer,
-                )
-                .await;
+                return write::run(&client, ["call", "end"], &json!({}), &review, printer).await;
             }
             ("leave", json!({}))
         }

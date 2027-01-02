@@ -4080,8 +4080,8 @@ async fn call_leave_for_everyone_waits_on_card_and_expires_when_stale() {
     assert!(harness.hub.pending_changes().is_empty());
     assert_eq!(*done.lock().unwrap(), [mcp::AppRequest::Leave]);
 
-    // Leave for everyone waits on a review card.
-    let (status, answer) = command(&harness, "call/leave", json!({"for_everyone": true})).await;
+    // Leave for everyone waits on a review card via call/end.
+    let (status, answer) = command(&harness, "call/end", json!({})).await;
     assert_eq!((status, &answer["state"]), (200, &json!("pending")));
     let pending = harness.hub.pending_changes();
     assert_eq!(
