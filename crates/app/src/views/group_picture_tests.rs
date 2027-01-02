@@ -6,6 +6,7 @@ use app_conversation::views::group_picture::{
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::Value;
 
+use super::calls_page_key_tests::press_key;
 use super::chat_list_speech_tests::nodes;
 use super::dialog_speech_tests::{chat, focused, show};
 use crate::demo::RELEASE_CHAT;
@@ -87,7 +88,8 @@ fn a_picture_of_teams_is_chosen_with_the_mouse_and_the_keyboard(cx: &mut TestApp
     assert!(last.bottom() <= save.top(), "{last:?} {save:?}");
     assert!(save.bottom() <= px(480.), "{save:?}");
 
-    press(&mut visual, "space");
+    press_key(&mut visual, "space");
+    collect(&mut visual, None);
     assert_eq!(chosen(&mut visual), ["Celebration"]);
 }
 
