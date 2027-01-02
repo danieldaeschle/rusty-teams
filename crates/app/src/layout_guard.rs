@@ -2464,6 +2464,8 @@ pub(crate) mod frames {
         collect(&mut visual, Some(CHAT_HEADER_TITLE_TAG));
         let mut asked_for = Vec::new();
         for _ in 0..FRAMES {
+            // An animation that is about to end goes by the real clock.
+            std::thread::sleep(SETTLE_STEP);
             asked_for.push(visual.update(|window, cx| window.simulate_next_frame(cx)));
             visual.run_until_parked();
         }
@@ -10597,6 +10599,8 @@ pub(crate) mod frames {
 
     /// Draws until the start screen is gone, then presses `keys`.
     fn calendar_keys(visual: &mut VisualTestContext, keys: &str) {
+        // The start screen takes the clicks that come after the keys.
+        collect(visual, None);
         for _ in 0..3 {
             visual.executor().advance_clock(Duration::from_secs(2));
             visual.run_until_parked();
