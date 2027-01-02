@@ -91,12 +91,29 @@ pub struct ActionChanges {
     pub tooltip: Option<String>,
 }
 
+pub struct CardChanges {
+    /// A bot can send another card in its place. What was changed is not for that one.
+    card: AdaptiveCard,
+    texts: HashMap<String, Vec<Span>>,
+    actions: HashMap<String, ActionChanges>,
+}
+
+impl CardChanges {
+    pub fn text(&self, element_id: &str) -> Option<&[Span]> {
+        self.texts.get(element_id).map(Vec::as_slice)
+    }
+
+    pub fn action(&self, action_id: &str) -> Option<&ActionChanges> {
+        self.actions.get(action_id)
+    }
+}
+
 #[derive(Default)]
 pub struct CardState {
     phases: HashMap<String, ActionPhase>,
     visibility: HashMap<String, bool>,
-    element_texts: HashMap<String, Vec<Span>>,
-    action_changes: HashMap<String, ActionChanges>,
+    /// What its commands changed, for each card.
+    changes: HashMap<String, CardChanges>,
     open_cards: HashMap<String, usize>,
     slots: HashMap<String, usize>,
     notes: HashMap<String, String>,
@@ -146,10 +163,7 @@ impl CardState {
     pub fn clear_card(&mut self, card_key: &str) {
         self.phases.retain(|key, _| !key.starts_with(card_key));
         self.visibility.retain(|key, _| !key.starts_with(card_key));
-        self.element_texts
-            .retain(|key, _| !key.starts_with(card_key));
-        self.action_changes
-            .retain(|key, _| !key.starts_with(card_key));
+        self.changes.retain(|key, _| !key.starts_with(card_key));
         self.open_cards.retain(|key, _| !key.starts_with(card_key));
         self.slots.retain(|key, _| !key.starts_with(card_key));
         self.notes.remove(card_key);
@@ -161,24 +175,37 @@ impl CardState {
             .retain(|key, _| !key.starts_with(card_key));
     }
 
-    pub fn element_text(&self, key: &str) -> Option<&[Span]> {
-        self.element_texts.get(key).map(Vec::as_slice)
+    pub fn changes(&self, card_key: &str, card: &AdaptiveCard) -> Option<&CardChanges> {
+        self.changes
+            .get(card_key)
+            .filter(|changes| changes.card == *card)
     }
 
-    pub fn action_changes(&self, key: &str) -> Option<&ActionChanges> {
-        self.action_changes.get(key)
-    }
-
-    pub fn apply_property_changes(&mut self, card_key: &str, changes: Vec<CardPropertyChange>) {
-        let key = |id| format!("{card_key}/{id}");
-        let mut of_action = |id| self.action_changes.entry(key(id)).or_default();
+    pub fn change_card(
+        &mut self,
+        card_key: &str,
+        card: &AdaptiveCard,
+        changes: Vec<CardPropertyChange>,
+    ) {
+        if self.changes(card_key, card).is_none() {
+            let unchanged = CardChanges {
+                card: card.clone(),
+                texts: HashMap::new(),
+                actions: HashMap::new(),
+            };
+            self.changes.insert(card_key.to_owned(), unchanged);
+        }
+        let Some(changed) = self.changes.get_mut(card_key) else {
+            return;
+        };
+        let mut of_action = |id| changed.actions.entry(id).or_default();
         for change in changes {
             match change {
                 CardPropertyChange::ElementText { id, spans } => {
-                    self.element_texts.insert(key(id), spans);
+                    changed.texts.insert(id, spans);
                 }
                 CardPropertyChange::Visible { id, visible } => {
-                    self.visibility.insert(key(id), visible);
+                    self.visibility.insert(format!("{card_key}/{id}"), visible);
                 }
                 CardPropertyChange::ActionEnabled { id, enabled } => {
                     of_action(id).enabled = Some(enabled);

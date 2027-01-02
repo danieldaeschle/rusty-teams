@@ -5,6 +5,8 @@ use serde_json::{Map, Value};
 use crate::spans::Span;
 
 const MAX_EXPR_DEPTH: usize = 64;
+/// Operators in one command.
+const MAX_STEPS: usize = 200;
 /// Bytes for all values of a run together.
 const BUDGET: usize = 4 * 1024 * 1024;
 const VALUE_SIZE: usize = 32;
@@ -108,6 +110,7 @@ fn eval_command(input: &str, env: &mut ExecEnv<'_>) -> Result<Value, String> {
         tokens: &tokens,
         pos: 0,
         depth: 0,
+        steps: 0,
     };
     let stmt = parser.parse_statement()?;
     if parser.pos < parser.tokens.len() {
@@ -344,6 +347,7 @@ struct Parser<'a> {
     tokens: &'a [Token],
     pos: usize,
     depth: usize,
+    steps: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -374,6 +378,15 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// Each operator makes the tree deeper, also over the limit of the brackets around it.
+    fn count_step(&mut self) -> Result<(), String> {
+        self.steps += 1;
+        if self.steps > MAX_STEPS {
+            return Err("too many operators".into());
+        }
+        Ok(())
+    }
+
     fn parse_statement(&mut self) -> Result<Statement, String> {
         if let Some(Token::Ident(name)) = self.peek().cloned()
             && self.tokens.get(self.pos + 1) == Some(&Token::Bind)
@@ -394,12 +407,8 @@ impl<'a> Parser<'a> {
 
     fn parse_or(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_and()?;
-        let mut chain = 0usize;
         while self.eat(&Token::Or) {
-            chain += 1;
-            if self.depth + chain > MAX_EXPR_DEPTH {
-                return Err("expression nesting limit exceeded".into());
-            }
+            self.count_step()?;
             let rhs = self.parse_and()?;
             expr = Expr::Binary(BinOp::Or, Box::new(expr), Box::new(rhs));
         }
@@ -408,12 +417,8 @@ impl<'a> Parser<'a> {
 
     fn parse_and(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_eq()?;
-        let mut chain = 0usize;
         while self.eat(&Token::And) {
-            chain += 1;
-            if self.depth + chain > MAX_EXPR_DEPTH {
-                return Err("expression nesting limit exceeded".into());
-            }
+            self.count_step()?;
             let rhs = self.parse_eq()?;
             expr = Expr::Binary(BinOp::And, Box::new(expr), Box::new(rhs));
         }
@@ -422,17 +427,13 @@ impl<'a> Parser<'a> {
 
     fn parse_eq(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_cmp()?;
-        let mut chain = 0usize;
         loop {
             let op = match self.peek() {
                 Some(Token::Eq) => BinOp::Eq,
                 Some(Token::Ne) => BinOp::Ne,
                 _ => break,
             };
-            chain += 1;
-            if self.depth + chain > MAX_EXPR_DEPTH {
-                return Err("expression nesting limit exceeded".into());
-            }
+            self.count_step()?;
             self.pos += 1;
             let rhs = self.parse_cmp()?;
             expr = Expr::Binary(op, Box::new(expr), Box::new(rhs));
@@ -442,7 +443,6 @@ impl<'a> Parser<'a> {
 
     fn parse_cmp(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_add()?;
-        let mut chain = 0usize;
         loop {
             let op = match self.peek() {
                 Some(Token::Lt) => BinOp::Lt,
@@ -452,10 +452,7 @@ impl<'a> Parser<'a> {
                 Some(Token::In) => BinOp::In,
                 _ => break,
             };
-            chain += 1;
-            if self.depth + chain > MAX_EXPR_DEPTH {
-                return Err("expression nesting limit exceeded".into());
-            }
+            self.count_step()?;
             self.pos += 1;
             let rhs = self.parse_add()?;
             expr = Expr::Binary(op, Box::new(expr), Box::new(rhs));
@@ -465,17 +462,13 @@ impl<'a> Parser<'a> {
 
     fn parse_add(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_mul()?;
-        let mut chain = 0usize;
         loop {
             let op = match self.peek() {
                 Some(Token::Plus) => BinOp::Add,
                 Some(Token::Minus) => BinOp::Sub,
                 _ => break,
             };
-            chain += 1;
-            if self.depth + chain > MAX_EXPR_DEPTH {
-                return Err("expression nesting limit exceeded".into());
-            }
+            self.count_step()?;
             self.pos += 1;
             let rhs = self.parse_mul()?;
             expr = Expr::Binary(op, Box::new(expr), Box::new(rhs));
@@ -485,17 +478,13 @@ impl<'a> Parser<'a> {
 
     fn parse_mul(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_unary()?;
-        let mut chain = 0usize;
         loop {
             let op = match self.peek() {
                 Some(Token::Star) => BinOp::Mul,
                 Some(Token::Slash) => BinOp::Div,
                 _ => break,
             };
-            chain += 1;
-            if self.depth + chain > MAX_EXPR_DEPTH {
-                return Err("expression nesting limit exceeded".into());
-            }
+            self.count_step()?;
             self.pos += 1;
             let rhs = self.parse_unary()?;
             expr = Expr::Binary(op, Box::new(expr), Box::new(rhs));
@@ -516,32 +505,22 @@ impl<'a> Parser<'a> {
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_primary()?;
-        let mut chain = 0usize;
         loop {
             if self.eat(&Token::Dot) {
-                chain += 1;
-                if self.depth + chain > MAX_EXPR_DEPTH {
-                    return Err("expression nesting limit exceeded".into());
-                }
+                self.count_step()?;
                 let Some(Token::Ident(name)) = self.next() else {
                     return Err("expected property name after '.'".into());
                 };
                 expr = Expr::Member(Box::new(expr), name);
             } else if self.eat(&Token::LBracket) {
-                chain += 1;
-                if self.depth + chain > MAX_EXPR_DEPTH {
-                    return Err("expression nesting limit exceeded".into());
-                }
+                self.count_step()?;
                 let index = self.parse_expr()?;
                 if !self.eat(&Token::RBracket) {
                     return Err("expected ']'".into());
                 }
                 expr = Expr::Index(Box::new(expr), Box::new(index));
             } else if self.eat(&Token::LParen) {
-                chain += 1;
-                if self.depth + chain > MAX_EXPR_DEPTH {
-                    return Err("expression nesting limit exceeded".into());
-                }
+                self.count_step()?;
                 let Expr::Ident(name) = expr else {
                     return Err("function call target must be an identifier".into());
                 };
@@ -1211,7 +1190,15 @@ mod tests {
         assert!(eval_expression("1 % 2", &ctx).is_err());
         assert!(eval_expression("!true", &ctx).is_err());
         assert!(eval_expression("x = 1", &ctx).is_err());
-        let deep = std::iter::repeat_n("1", 80).collect::<Vec<_>>().join(" + ");
+        let deep = std::iter::repeat_n("1", 250)
+            .collect::<Vec<_>>()
+            .join(" + ");
         assert!(eval_expression(&deep, &ctx).is_err());
+        let wide = (0..40).fold("1".to_owned(), |inner, _| {
+            format!("({inner} + 1 + 1 + 1 + 1 + 1 + 1)")
+        });
+        assert!(eval_expression(&wide, &ctx).is_err());
+        let usual = vec!["1"; 100].join(" + ");
+        assert_eq!(eval_expression(&usual, &ctx).unwrap(), json!(100));
     }
 }

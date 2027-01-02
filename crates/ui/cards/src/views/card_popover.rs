@@ -76,6 +76,8 @@ pub(super) fn popover_button(
                 source_name: source_name.clone(),
                 lines: Rc::default(),
                 controls: Rc::default(),
+                // Teams does not look into popovers.
+                changes: None,
             };
             let (items, told) = with_key_stops(is_key_stop, || {
                 context.told_by(|| items_view(&card.items, &id, &context, false))

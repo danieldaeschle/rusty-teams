@@ -668,8 +668,7 @@ impl AppState {
         };
 
         let changes = card.run_commands(action, &cmd_ctx);
-        self.cards
-            .apply_property_changes(&scope.card_key(), changes);
+        self.cards.change_card(&scope.card_key(), card, changes);
         self.announce_cards(scope, cx);
     }
 
@@ -776,7 +775,7 @@ mod tests {
 
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
     use store::Store;
-    use teams_core::{CardActionOutcome, Span, TaskDialog, TaskDialogKind};
+    use teams_core::{AdaptiveCard, CardActionOutcome, Span, TaskDialog, TaskDialogKind};
 
     use super::{CardAnswer, DialogPurpose, allowed_fallback};
     use crate::app_state::{AppState, Mode};
@@ -1212,16 +1211,23 @@ mod tests {
                         .card_override("19:chat@thread.v2", "m1")
                         .is_none()
                 );
-                let greeting = state.cards.element_text(&format!("{card_key}/greeting"));
-                assert_eq!(greeting, Some(&[Span::Text("Hello Ada".into())][..]));
+                let shown = AdaptiveCard::parse(&card.to_string()).unwrap();
+                let changes = state.cards.changes(&card_key, &shown).unwrap();
+                assert_eq!(
+                    changes.text("greeting"),
+                    Some(&[Span::Text("Hello Ada".into())][..])
+                );
                 assert!(!state.cards.is_visible(&format!("{card_key}/form"), true));
-                let submit = state.cards.action_changes(&format!("{card_key}/submit"));
+                let submit = changes.action("submit");
                 let changed = ActionChanges {
                     enabled: Some(false),
                     title: Some("Updated".into()),
                     tooltip: Some("Tip".into()),
                 };
                 assert_eq!(submit, Some(&changed));
+                let edited = card.to_string().replace("Hi", "Good morning");
+                let edited = AdaptiveCard::parse(&edited).unwrap();
+                assert!(state.cards.changes(&card_key, &edited).is_none());
             });
         });
     }

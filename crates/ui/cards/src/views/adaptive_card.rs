@@ -35,7 +35,7 @@ use super::card_widgets::{
 use super::image_menu::{ImageShare, with_card_image_menu};
 use super::widgets::symbol;
 use crate::app_state::{AppHandle, AppState};
-use crate::card_state::{ActionPhase, CardScope, CardState, Surface};
+use crate::card_state::{ActionPhase, CardChanges, CardScope, CardState, Surface};
 use crate::notice::truncated;
 use crate::render::{has_links, layout_card_blocks, render_blocks};
 use crate::theme;
@@ -94,6 +94,7 @@ pub(super) struct CardContext<'a> {
     pub(super) lines: Rc<RefCell<Vec<String>>>,
     /// The elements built so far that have something to press or to fill in.
     pub(super) controls: Rc<Cell<usize>>,
+    pub(super) changes: Option<&'a CardChanges>,
 }
 
 /// What was drawn, for a screen reader.
@@ -127,6 +128,7 @@ impl<'a> CardContext<'a> {
                 .card_source_name(&scope.conversation_id, card),
             lines: Rc::default(),
             controls: Rc::default(),
+            changes: app.cards.changes(&scope.card_key(), card),
         }
     }
 
@@ -146,6 +148,7 @@ impl<'a> CardContext<'a> {
             source_name: self.source_name.clone(),
             lines: Rc::clone(&self.lines),
             controls: Rc::clone(&self.controls),
+            changes: self.changes,
         }
     }
 
@@ -159,16 +162,13 @@ impl<'a> CardContext<'a> {
     }
 
     fn element_text(&self, id: Option<&String>) -> Option<&[Span]> {
-        let id = id?;
-        self.state.element_text(&format!("{}/{id}", self.root_key))
+        self.changes?.text(id?)
     }
 
     /// The action as the commands of the card have left it.
     fn shown<'b>(&self, action: &'b CardAction) -> Cow<'b, CardAction> {
-        let changes = (action.id.as_ref()).and_then(|id| {
-            self.state
-                .action_changes(&format!("{}/{id}", self.root_key))
-        });
+        let id = action.id.as_deref();
+        let changes = (self.changes.zip(id)).and_then(|(changes, id)| changes.action(id));
         let Some(changes) = changes else {
             return Cow::Borrowed(action);
         };
