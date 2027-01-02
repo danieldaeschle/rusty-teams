@@ -17,6 +17,9 @@ use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::collect;
 use crate::settings_section::SettingsSection;
 
+/// The chat behind the settings is part of the tree, with the names of its runs.
+const WITHOUT_RUNS: &str = "demo-chat-atlas";
+
 fn click(visual: &mut VisualTestContext, name: &str) {
     press(visual, name, AccessibleAction::Click);
 }
@@ -59,7 +62,7 @@ fn news(visual: &mut VisualTestContext) -> Vec<(String, Value)> {
 
 /// The settings page with one agent of each kind, two actions and a session folder.
 fn agents_page(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
-    let (mut visual, app) = opened(cx, Selection::Chat(RELEASE_CHAT.into()), 1280.);
+    let (mut visual, app) = opened(cx, Selection::Chat(WITHOUT_RUNS.into()), 1280.);
     update_settings(&mut visual, |settings| {
         settings.agents = vec![AgentProfile::claude_host(), AgentProfile::ollama()];
         settings.session_folders = vec!["~/.claude-work".into()];

@@ -108,7 +108,7 @@ impl AppState {
         }
     }
 
-    fn loop_arrived(&mut self, url: &str, html: &str, cx: &mut Context<Self>) {
+    pub fn loop_arrived(&mut self, url: &str, html: &str, cx: &mut Context<Self>) {
         if self.directory.loops.arrived(url, html, Instant::now()) {
             cx.emit(AppEvent::Images(vec![url.to_owned()]));
             self.changed(cx);

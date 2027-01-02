@@ -5,7 +5,7 @@ use crate::views::image_memory::bounded;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use app_ui_kit::key_stops::{key_stops_wanted, passed_by_tab};
+use app_ui_kit::key_stops::{key_stops_wanted, passed_by_tab, with_key_stops};
 use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use gpui_kit::assets::IconName;
@@ -43,6 +43,7 @@ const IMAGE_RADIUS: f32 = 10.;
 const FILE_CARD_WIDTH: f32 = 300.;
 /// Tables and lists need more room than a file name.
 const LOOP_CARD_WIDTH: f32 = 480.;
+const LOOP_PADDING: f32 = 10.;
 const LOOP_MAX_HEIGHT: f32 = 480.;
 pub const LOOP_BODY_TAG: &str = "loop-body";
 const FILE_CARD_TAG: &str = "file-card";
@@ -420,19 +421,42 @@ fn play_badge() -> Div {
 struct LoopBody {
     id: String,
     blocks: Rc<Vec<Block>>,
+    /// Asked while the message is built, as this is drawn after it.
+    has_key_stops: bool,
 }
 
 impl RenderOnce for LoopBody {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let is_cut = window.use_keyed_state(format!("{}-cut", self.id), cx, |_, _| false);
+        // The keyboard must not go to a link that is cut off.
+        let has_key_stops = self.has_key_stops && !is_cut.read(cx);
+        let text = with_key_stops(has_key_stops, || {
+            render_blocks_in_full(&self.blocks, &self.id, cx)
+        });
         div()
             .debug_selector(|| LOOP_BODY_TAG.into())
             .w_full()
             .max_h(px(LOOP_MAX_HEIGHT))
             .overflow_hidden()
             .px(px(12.))
-            .pb(px(10.))
-            .child(render_blocks_in_full(&self.blocks, &self.id, cx))
+            .pb(px(LOOP_PADDING))
+            .child(div().relative().child(text).child(measure_cut(is_cut)))
     }
+}
+
+fn measure_cut(is_cut: Entity<bool>) -> impl IntoElement {
+    let measure = move |bounds: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
+        let cuts = bounds.size.height > px(LOOP_MAX_HEIGHT - LOOP_PADDING);
+        if *is_cut.read(cx) != cuts {
+            cx.defer(move |cx| {
+                is_cut.update(cx, |is_cut, cx| {
+                    *is_cut = cuts;
+                    cx.notify();
+                })
+            });
+        }
+    };
+    canvas(measure, |_, _, _, _| {}).absolute().inset_0()
 }
 
 fn file_view(
@@ -481,6 +505,7 @@ fn file_view(
         .map(|blocks| LoopBody {
             id: format!("{id}-loop"),
             blocks,
+            has_key_stops: key_stops_wanted(),
         });
     let row = h_flex()
         .w_full()

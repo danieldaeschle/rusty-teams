@@ -18,7 +18,7 @@ use super::message_key_tests::{MESSAGES, POSTS, RELEASE, message, messages_of, p
 use super::shell::AppShell;
 use crate::app_state::{AppState, Selection};
 use crate::backend::BackendEvent;
-use crate::demo::STAGING_IMAGE_KEY;
+use crate::demo::{LOOP_HTML, LOOP_URL, STAGING_IMAGE_KEY};
 use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::{collect, mount};
 use crate::views::composer::COMPOSER_INPUT_TAG;
@@ -31,7 +31,7 @@ const VOICE_SLIDER: &str = "Position in the voice message";
 const MEETING: &str = "demo-chat-meeting-standup";
 
 /// What the Tab key goes through in the message, until it is at the first one again.
-fn controls(visual: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn controls(visual: &mut VisualTestContext) -> Vec<String> {
     let mut names = vec![focused_name(visual)];
     loop {
         press(visual, "tab");
@@ -73,7 +73,7 @@ fn go_down_to(visual: &mut VisualTestContext, words: &str) {
 }
 
 /// Goes up to the message with these words, and into it.
-fn enter(visual: &mut VisualTestContext, words: &str) -> String {
+pub(super) fn enter(visual: &mut VisualTestContext, words: &str) -> String {
     for _ in 0..40 {
         let name = message(visual);
         if name.contains(words) {
@@ -93,7 +93,7 @@ fn draw_from_the_cache(visual: &mut VisualTestContext) {
     });
 }
 
-fn go_to_control(visual: &mut VisualTestContext, name: &str) {
+pub(super) fn go_to_control(visual: &mut VisualTestContext, name: &str) {
     for _ in 0..30 {
         if focused_name(visual).starts_with(name) {
             return;
@@ -115,7 +115,7 @@ fn enter_controls(visual: &mut VisualTestContext, words: &str, expected: &[&str]
 }
 
 /// The main window takes the keyboard when the control with it goes. A chat's own window doesn't.
-fn take_lost_keyboard_as_the_main_window(visual: &mut VisualTestContext) {
+pub(super) fn take_lost_keyboard_as_the_main_window(visual: &mut VisualTestContext) {
     visual.update(|window, cx| {
         let root = window.root::<Root>().flatten().expect("a mounted window");
         let shell = root.read(cx).view().clone().downcast::<AppShell>().unwrap();
@@ -155,7 +155,7 @@ fn hold_enter(visual: &mut VisualTestContext) {
     visual.simulate_event(KeyUpEvent { keystroke });
 }
 
-fn release_chat(cx: &mut TestAppContext, height: f32) -> VisualTestContext {
+pub(super) fn release_chat(cx: &mut TestAppContext, height: f32) -> VisualTestContext {
     messages_of(cx, Selection::Chat(RELEASE.into()), height).0
 }
 
@@ -163,8 +163,16 @@ fn release_chat(cx: &mut TestAppContext, height: f32) -> VisualTestContext {
 fn enter_goes_into_a_message_and_escape_comes_back(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let mut visual = release_chat(cx, 700.);
+    // Windows has one button more, "Open session".
+    let run = [
+        "Replying to Jonas Ortega",
+        "Build this, Failed",
+        "Log",
+        "Retry",
+    ];
+    enter_controls(&mut visual, "Got it", &run);
+    press(&mut visual, "escape");
     let messages = [
-        ("Got it", vec!["Replying to Jonas Ortega"]),
         ("Bonjour", vec!["Translate", "Never translate French"]),
         ("Party", vec!["Party"]),
         (
@@ -1140,4 +1148,29 @@ fn a_card_picture_that_can_be_pressed_opens_its_menu(cx: &mut TestAppContext) {
         assert!(menu(&mut visual).is_empty());
         assert!(focused_name(&mut visual).starts_with("Floor plan"));
     }
+}
+
+/// The text of a Loop component is drawn after the message it lies in.
+#[gpui_kit::test]
+fn the_tab_key_reaches_the_links_of_a_loop_component_that_is_not_cut_off(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = messages_of(cx, Selection::Chat(MEETING.into()), 700.);
+    enter(&mut visual, "Loop component");
+    go_to_control(&mut visual, "Priya Nair");
+    press(&mut visual, "escape");
+
+    let long = LOOP_HTML.replace("</body>", &"<p>One more line</p>".repeat(40));
+    change(&mut visual, &app, |state, cx| {
+        state.loop_arrived(LOOP_URL, &long, cx)
+    });
+    enter(&mut visual, "Loop component");
+    let found = controls(&mut visual);
+    assert!(
+        found.iter().any(|name| name.starts_with("Loop component")),
+        "{found:?}"
+    );
+    assert!(
+        !found.iter().any(|name| name.starts_with("Priya Nair")),
+        "{found:?}"
+    );
 }
