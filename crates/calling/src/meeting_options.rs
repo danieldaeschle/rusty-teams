@@ -291,6 +291,12 @@ impl OptionWrite {
     }
 }
 
+fn parse_bool(value: &Value) -> Option<bool> {
+    value
+        .as_bool()
+        .or_else(|| value.as_str().map(|text| text.eq_ignore_ascii_case("true")))
+}
+
 impl MeetingOptions {
     pub fn from_response(body: &Value) -> Option<MeetingOptions> {
         let options = body["options"].as_array()?;
@@ -301,11 +307,6 @@ impl MeetingOptions {
                 .map(|option| &option["currentValue"])
         };
         let text = |name: &str| current(name).and_then(Value::as_str).map(str::to_owned);
-        let parse_bool = |value: &Value| {
-            value
-                .as_bool()
-                .or_else(|| value.as_str().map(|text| text.eq_ignore_ascii_case("true")))
-        };
         let flag = |name: &str| current(name).and_then(parse_bool);
         let offered = |name: &&str| {
             options.iter().any(|option| {
@@ -549,6 +550,24 @@ pub fn write_url(target: &MeetingTarget) -> String {
     )
 }
 
+pub fn facilitator_url(user_id: &str, thread_id: &str) -> String {
+    format!(
+        "{LIVE_HOST}/api/mt/{CHATSVC_REGION}/beta/meetings/v1/facilitator/options/{}/{}/0?monarch=true",
+        encoded(user_id),
+        encoded(thread_id)
+    )
+}
+
+pub fn facilitator_body(enabled: bool) -> Value {
+    json!({
+        "options": [{
+            "name": FACILITATOR,
+            "type": BOOLEAN,
+            "currentValue": enabled,
+        }]
+    })
+}
+
 fn with_headers(mut request: Request, caller: &str) -> Request {
     request.headers.extend([
         ("X-Ms-Migration".to_owned(), "True".to_owned()),
@@ -617,12 +636,12 @@ pub fn write_failed(body: &Value) -> bool {
         })
 }
 
-pub async fn write(session: &Session, target: &MeetingTarget, change: &OptionWrite) -> Result<()> {
+async fn post(session: &Session, raw_url: String, body: Value, name: &str) -> Result<Value> {
     let url = chatsvc::endpoints::resolve(session)
         .await
-        .rewrite_url(&write_url(target));
+        .rewrite_url(&raw_url);
     let mut request = with_headers(
-        Request::with_body(Method::Post, url, change.body()),
+        Request::with_body(Method::Post, url, body),
         "meeting-options-dialog",
     );
     request
@@ -630,12 +649,37 @@ pub async fn write(session: &Session, target: &MeetingTarget, change: &OptionWri
         .push(("x-ms-test-user".to_owned(), "False".to_owned()));
     let response = session.send(request, &scope()).await?;
     if write_failed(&response.body) {
-        return Err(Error::Signaling(format!(
-            "the service refused {}",
-            change.name
-        )));
+        return Err(Error::Signaling(format!("the service refused {name}")));
     }
+    Ok(response.body)
+}
+
+pub async fn write(session: &Session, target: &MeetingTarget, change: &OptionWrite) -> Result<()> {
+    post(session, write_url(target), change.body(), change.name).await?;
     Ok(())
+}
+
+pub async fn set_facilitator(
+    session: &Session,
+    target: &MeetingTarget,
+    enabled: bool,
+) -> Result<bool> {
+    let body = post(
+        session,
+        facilitator_url(&target.organizer_id, &target.thread_id),
+        facilitator_body(enabled),
+        FACILITATOR,
+    )
+    .await?;
+    let current = body["options"]
+        .as_array()
+        .and_then(|options| {
+            options
+                .iter()
+                .find(|option| option["name"].as_str() == Some(FACILITATOR))
+        })
+        .and_then(|option| parse_bool(&option["currentValue"]));
+    Ok(current.unwrap_or(enabled))
 }
 
 #[cfg(test)]
@@ -1003,5 +1047,26 @@ mod tests {
         assert_eq!(licensed.changes(&edited), pick_writes);
         // No-op when unchanged.
         assert!(edited.changes(&edited.clone()).is_empty());
+    }
+
+    #[test]
+    fn facilitator_in_call_url_and_body_match_teams() {
+        let target = target();
+        assert_eq!(
+            facilitator_url(&target.organizer_id, &target.thread_id),
+            "https://teams.cloud.microsoft/api/mt/emea/beta/meetings/v1/facilitator/options/00000000-0000-0000-0000-000000000002/19%3Ameeting_abc%40thread.v2/0?monarch=true"
+        );
+        let on = facilitator_body(true);
+        let off = facilitator_body(false);
+        assert_eq!(on.to_string().len(), 83);
+        assert_eq!(off.to_string().len(), 84);
+        assert_eq!(
+            on,
+            json!({"options": [{"name": "IsGroupCopilotEnabled", "type": "Boolean", "currentValue": true}]})
+        );
+        assert_eq!(
+            off,
+            json!({"options": [{"name": "IsGroupCopilotEnabled", "type": "Boolean", "currentValue": false}]})
+        );
     }
 }

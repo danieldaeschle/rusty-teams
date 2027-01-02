@@ -6,6 +6,41 @@ use tokio::sync::Mutex;
 use super::own_board::OnStage;
 use super::setup::{DriveState, DriveStep};
 use super::*;
+use crate::RecordingKind;
+
+async fn start_recording_bot(
+    s: &mut DriveState,
+    kind: RecordingKind,
+    title: String,
+    language: String,
+    control: &CallControl,
+    timeline: &Timeline,
+) {
+    s.recording_plan = RecordingPlan {
+        title,
+        kind,
+        language,
+        ..RecordingPlan::default()
+    };
+    s.recording_flow.start_anew();
+    s.recording_deadline = Some(Instant::now() + RECORDING_START_LIMIT);
+    control.send(CallUpdate::RecordingPending(true));
+    on_heap(|| {
+        run_bot_steps(
+            BotJob::Recording,
+            &mut s.recording_flow,
+            &s.roster,
+            &s.remote,
+            &s.links,
+            s.meeting_chat.as_deref(),
+            &s.recording_plan,
+            &mut s.bot_pending,
+            control,
+            timeline,
+        )
+    })
+    .await;
+}
 
 pub(super) fn tell_mixer_share(s: &mut DriveState, timeline: &Timeline) {
     let replace_existing = s.share_takeover.should_replace(
@@ -1655,6 +1690,45 @@ pub(super) async fn on_command(
             }
             control.send(CallUpdate::MeetingOptionsSaved(update));
         }
+        Some(CallCommand::SetFacilitator {
+            enabled,
+            title,
+            language,
+        }) => {
+            let outcome = match &s.meeting_target {
+                Some(target) => {
+                    on_heap(|| meeting_options::set_facilitator(&inner.session, target, enabled))
+                        .await
+                        .map_err(|error| error.to_string())
+                }
+                None => Err("This meeting has no Facilitator option".to_owned()),
+            };
+            match outcome {
+                Ok(state) => {
+                    control.send(CallUpdate::Facilitator(state));
+                    if state
+                        && !s.is_echo
+                        && !s.recording_flow.wanted()
+                        && !s.recording_status.transcribing()
+                        && let Some(language) = language
+                    {
+                        start_recording_bot(
+                            s,
+                            RecordingKind::TranscriptOnly,
+                            title,
+                            language,
+                            control,
+                            timeline,
+                        )
+                        .await;
+                    }
+                }
+                Err(error) => {
+                    timeline.record("facilitator toggle failed", error);
+                    control.send(CallUpdate::Notice(FACILITATOR_FAILED_NOTICE.into()));
+                }
+            }
+        }
         Some(CallCommand::ChooseTogetherScene(url)) => {
             let message = select_scene_message(&url, s.together_messages + 1);
             let sent = tell_together_bot(s, &message);
@@ -1759,30 +1833,7 @@ pub(super) async fn on_command(
             language,
         }) => {
             if !s.is_echo {
-                s.recording_plan = RecordingPlan {
-                    title,
-                    kind,
-                    language,
-                    ..RecordingPlan::default()
-                };
-                s.recording_flow.start_anew();
-                s.recording_deadline = Some(Instant::now() + RECORDING_START_LIMIT);
-                control.send(CallUpdate::RecordingPending(true));
-                on_heap(|| {
-                    run_bot_steps(
-                        BotJob::Recording,
-                        &mut s.recording_flow,
-                        &s.roster,
-                        &s.remote,
-                        &s.links,
-                        s.meeting_chat.as_deref(),
-                        &s.recording_plan,
-                        &mut s.bot_pending,
-                        control,
-                        timeline,
-                    )
-                })
-                .await;
+                start_recording_bot(s, kind, title, language, control, timeline).await;
             }
         }
         Some(CallCommand::StopRecording { scope }) => {

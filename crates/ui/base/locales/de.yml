@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: Hervorhebung konnte nicht beendet werden
     manage_rooms_failed: "Die Gruppenräume konnten nicht übernommen werden"
     meeting_timer_failed: "Besprechungs-Timer konnte nicht aktualisiert werden"
+    facilitator_failed: "Facilitator konnte nicht geändert werden"
     listen_to_failed: "Dolmetschersprache konnte nicht gewechselt werden"
     no_chat: "Noch kein Chat mit dieser Person"
     bad_meeting_id: "Geben Sie die Besprechungs-ID aus der Einladung ein."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "Wer hat Zugriff auf die Aufzeichnung oder das Transkript?"
     saving: "Wird gespeichert..."
     title: "Besprechungsoptionen"
+  facilitator:
+    turn_on: "Facilitator aktivieren"
+    turn_off: "Facilitator deaktivieren"
+    start_title: "Transkription starten, um Facilitator zu verwenden"
+    start_detail: "Die Transkription ist erforderlich, um Hilfe von Facilitator in dieser Besprechung zu erhalten."
+    dismiss: "Schliessen"
+    language_title: "Welche Sprache sprechen alle?"
+    confirm: "Bestätigen"
   timer:
     minutes: "Minuten"
     seconds: "Sekunden"

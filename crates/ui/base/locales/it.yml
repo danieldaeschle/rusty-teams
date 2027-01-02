@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: Impossibile interrompere la messa in evidenza
     manage_rooms_failed: "Impossibile assumere la gestione delle stanze"
     meeting_timer_failed: "Impossibile aggiornare il timer della riunione"
+    facilitator_failed: "Impossibile modificare Facilitator"
     listen_to_failed: "Non è stato possibile cambiare la lingua di interpretazione"
     no_chat: Ancora nessuna chat con questa persona
     bad_meeting_id: "Immetti l'ID riunione indicato nell'invito."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "Chi ha accesso alla registrazione o alla trascrizione"
     saving: Salvataggio in corso...
     title: "Opzioni riunione"
+  facilitator:
+    turn_on: "Attiva Facilitator"
+    turn_off: "Disattiva Facilitator"
+    start_title: "Avvia la trascrizione per usare Facilitator"
+    start_detail: "È necessaria la trascrizione per ottenere assistenza da Facilitator in questa riunione."
+    dismiss: "Chiudi"
+    language_title: "Quale lingua parlano tutti?"
+    confirm: "Conferma"
   timer:
     minutes: "Minuti"
     seconds: "Secondi"

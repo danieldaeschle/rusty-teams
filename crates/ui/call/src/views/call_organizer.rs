@@ -757,6 +757,7 @@ fn meeting_items(
         );
     }
     popup = record_items(popup, window, cx, app, model);
+    popup = facilitator_item(popup, app, model, cx);
     if model.can_open_whiteboard() && !app.read(cx).can_share_board() {
         popup = popup.item(
             PopupMenuItem::new(tr("calls.organizer.whiteboard"))
@@ -803,6 +804,46 @@ fn meeting_items(
         }),
     );
     transcript_and_settings_items(popup, app, model)
+}
+
+fn facilitator_item(
+    popup: PopupMenu,
+    app: &Entity<AppState>,
+    model: &CallModel,
+    cx: &App,
+) -> PopupMenu {
+    if !app.read(cx).copilot_available() || !model.can_toggle_facilitator() {
+        return popup;
+    }
+    let Some(on) = model.facilitator else {
+        return popup;
+    };
+    let transcribing = model.transcribing;
+    let can_start = on
+        || transcribing
+        || model.action_allowed(crate::call::RecordAction::Start(
+            calling::RecordingKind::TranscriptOnly,
+        ));
+    let app = app.clone();
+    let label = if on {
+        tr("calls.facilitator.turn_off")
+    } else {
+        tr("calls.facilitator.turn_on")
+    };
+    popup.item(
+        PopupMenuItem::new(label)
+            .icon(IconName::Bot)
+            .disabled(!can_start)
+            .on_click(move |_, window, cx| {
+                if on {
+                    app.update(cx, |state, cx| state.set_call_facilitator(false, None, cx));
+                } else if transcribing {
+                    app.update(cx, |state, cx| state.set_call_facilitator(true, None, cx));
+                } else {
+                    super::spoken_language::open_facilitator_start_dialog(&app, window, cx);
+                }
+            }),
+    )
 }
 
 pub fn camera_menu_button(

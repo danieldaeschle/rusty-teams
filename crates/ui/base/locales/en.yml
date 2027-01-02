@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: Could not stop the spotlight
     manage_rooms_failed: "Could not take over the breakout rooms"
     meeting_timer_failed: "Could not update the meeting timer"
+    facilitator_failed: "Facilitator could not be changed"
     listen_to_failed: "Couldn't switch interpretation language"
     no_chat: "No chat with this person yet"
     bad_meeting_id: "Enter the meeting ID from the invitation."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "Who has access to the recording or transcript"
     saving: "Saving..."
     title: "Meeting options"
+  facilitator:
+    turn_on: "Turn on Facilitator"
+    turn_off: "Turn off Facilitator"
+    start_title: "Start transcription to use Facilitator"
+    start_detail: "Transcription is required to get help from Facilitator in this meeting."
+    dismiss: "Dismiss"
+    language_title: "What language is everyone speaking?"
+    confirm: "Confirm"
   timer:
     minutes: "Minutes"
     seconds: "Seconds"

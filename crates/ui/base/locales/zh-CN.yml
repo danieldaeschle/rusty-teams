@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: 无法停止聚焦
     manage_rooms_failed: "无法接管分组讨论室"
     meeting_timer_failed: "无法更新会议计时器"
+    facilitator_failed: "无法更改 Facilitator"
     listen_to_failed: "无法切换解释语言"
     no_chat: "尚未与此人聊天"
     bad_meeting_id: "请输入邀请中的会议 ID。"
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "谁有权访问录制或脚本"
     saving: "正在保存…"
     title: "会议选项"
+  facilitator:
+    turn_on: "启用 Facilitator"
+    turn_off: "禁用 Facilitator"
+    start_title: "启动听录以使用 Facilitator"
+    start_detail: "在本次会议中，需要听录才能从 Facilitator 获取帮助。"
+    dismiss: "关闭"
+    language_title: "大家说哪种语言?"
+    confirm: "确认"
   timer:
     minutes: "分钟"
     seconds: "秒"

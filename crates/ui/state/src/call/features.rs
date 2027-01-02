@@ -199,13 +199,7 @@ impl AppState {
             .unwrap_or(calling::SPOKEN_LANGUAGES[0].0)
     }
 
-    /// Starts a recording or transcription in the language picked for it.
-    pub fn start_call_recording(
-        &mut self,
-        kind: RecordingKind,
-        language: &str,
-        cx: &mut Context<Self>,
-    ) {
+    fn apply_recording_language(&mut self, language: &str, cx: &mut Context<Self>) {
         let Some(call) = self.call.as_mut() else {
             return;
         };
@@ -216,7 +210,77 @@ impl AppState {
             call.model.caption_language = Some(language.to_owned());
             self.keep_spoken_language(language);
         }
+    }
+
+    /// Starts a recording or transcription in the language picked for it.
+    pub fn start_call_recording(
+        &mut self,
+        kind: RecordingKind,
+        language: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.call.is_none() {
+            return;
+        }
+        self.apply_recording_language(language, cx);
         self.run_call_record_action(RecordAction::Start(kind), cx);
+    }
+
+    /// Loads meeting options once for Copilot-licensed organizers so the in-call Facilitator item
+    /// knows whether the tenant offers it and whether it is already on.
+    pub fn ensure_call_facilitator_loaded(&mut self, _cx: &mut Context<Self>) {
+        if !self.copilot_available() {
+            return;
+        }
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        if call.facilitator_checked
+            || call.model.facilitator.is_some()
+            || call.model.kind != crate::call::CallKind::Meeting
+            || !call.model.is_live()
+            || call.model.lobby
+            || !call.model.organizes_meeting()
+            || call.meeting_target.is_none()
+        {
+            return;
+        }
+        call.facilitator_checked = true;
+        self.send_call_command(CallCommand::LoadMeetingOptions);
+    }
+
+    pub fn set_call_facilitator(
+        &mut self,
+        enabled: bool,
+        language: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.copilot_available() {
+            return;
+        }
+        let Some((title, needs_transcript_check)) = self.call.as_ref().and_then(|call| {
+            (call.model.can_toggle_facilitator() && call.meeting_target.is_some())
+                .then(|| (call.model.title.clone(), enabled && language.is_some()))
+        }) else {
+            return;
+        };
+        if needs_transcript_check
+            && !self.call.as_ref().is_some_and(|call| {
+                call.model
+                    .action_allowed(RecordAction::Start(RecordingKind::TranscriptOnly))
+            })
+        {
+            return;
+        }
+        if enabled && let Some(language) = language {
+            self.apply_recording_language(language, cx);
+        }
+        self.send_call_command(CallCommand::SetFacilitator {
+            enabled,
+            title,
+            language: language.map(str::to_owned),
+        });
+        cx.notify();
     }
 
     fn send_ready_caption_language(&mut self) {

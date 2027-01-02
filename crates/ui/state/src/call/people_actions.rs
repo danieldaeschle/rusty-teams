@@ -572,4 +572,142 @@ mod tests {
         });
         assert!(ringing);
     }
+
+    #[gpui_kit::test]
+    fn facilitator_loads_once_and_respects_licence_and_rights(cx: &mut TestAppContext) {
+        let (app, mut control) = app_with_meeting(cx, true);
+        while control.try_recv_command().is_some() {}
+        let target = calling::MeetingTarget {
+            thread_id: "19:meeting_abc@thread.v2".into(),
+            message_id: None,
+            tenant_id: "tenant".into(),
+            organizer_id: "org".into(),
+            meeting_data: None,
+        };
+        let options = |enabled: bool| {
+            calling::MeetingOptions::from_response(&serde_json::json!({"options": [
+                {"name": "AutoAdmittedUsers", "type": "List", "currentValue": "EveryoneInCompany"},
+                {"name": "PresenterOption", "type": "List", "currentValue": "Everyone"},
+                {"name": "AttendeeRestrictions", "type": "BitMask", "currentValue": "UnRestricted"},
+                {"name": "AllowMeetingChat", "type": "List", "currentValue": "Enabled"},
+                {"name": "IsGroupCopilotEnabled", "type": "Boolean", "currentValue": enabled, "isDisabled": false},
+            ]}))
+            .unwrap()
+        };
+
+        // Without meeting_target or Copilot licence, nothing is sent.
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.copilot_licence = Some(false);
+                state.ensure_call_facilitator_loaded(cx);
+                state.call.as_mut().unwrap().meeting_target = Some(target);
+                state.ensure_call_facilitator_loaded(cx);
+            })
+        });
+        assert!(control.try_recv_command().is_none());
+
+        // With Copilot licence, LoadMeetingOptions is sent once.
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.copilot_licence = Some(true);
+                state.ensure_call_facilitator_loaded(cx);
+                state.ensure_call_facilitator_loaded(cx);
+            })
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::LoadMeetingOptions)
+        );
+        assert!(control.try_recv_command().is_none());
+
+        // Without facilitator offered, toggling does nothing.
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_call_facilitator(true, Some("it-IT"), cx);
+            })
+        });
+        assert!(control.try_recv_command().is_none());
+
+        // MeetingOptions populates call.model.facilitator via apply_call_update.
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(7, CallUpdate::MeetingOptions(Ok(options(false))), cx);
+            })
+        });
+        assert_eq!(
+            cx.update(|cx| app.read(cx).call.as_ref().unwrap().model.facilitator),
+            Some(false)
+        );
+
+        // Turning on with a language sends SetFacilitator and keeps the language.
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_call_facilitator(true, Some("it-IT"), cx);
+            })
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetFacilitator {
+                enabled: true,
+                title: "Standup".into(),
+                language: Some("it-IT".into()),
+            })
+        );
+        assert_eq!(
+            cx.update(|cx| {
+                app.read(cx)
+                    .call
+                    .as_ref()
+                    .unwrap()
+                    .model
+                    .caption_language
+                    .clone()
+            }),
+            Some("it-IT".into())
+        );
+
+        // CallUpdate::Facilitator and MeetingOptionsSaved update call.model.facilitator.
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(7, CallUpdate::Facilitator(true), cx);
+            })
+        });
+        assert_eq!(
+            cx.update(|cx| app.read(cx).call.as_ref().unwrap().model.facilitator),
+            Some(true)
+        );
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.apply_call_update(7, CallUpdate::MeetingOptionsSaved(Ok(options(false))), cx);
+            })
+        });
+        assert_eq!(
+            cx.update(|cx| app.read(cx).call.as_ref().unwrap().model.facilitator),
+            Some(false)
+        );
+
+        // Turning off sends SetFacilitator without a language.
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.set_call_facilitator(false, None, cx);
+            })
+        });
+        assert_eq!(
+            control.try_recv_command(),
+            Some(CallCommand::SetFacilitator {
+                enabled: false,
+                title: "Standup".into(),
+                language: None,
+            })
+        );
+
+        // In the lobby, toggling is blocked.
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.call.as_mut().unwrap().model.lobby = true;
+                state.set_call_facilitator(false, None, cx);
+            })
+        });
+        assert!(control.try_recv_command().is_none());
+    }
 }

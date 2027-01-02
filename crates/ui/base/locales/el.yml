@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: Δεν ήταν δυνατή η διακοπή ανάδειξης
     manage_rooms_failed: "Δεν ήταν δυνατή η ανάληψη της διαχείρισης των αιθουσών"
     meeting_timer_failed: "Δεν ήταν δυνατή η ενημέρωση του χρονομέτρου σύσκεψης"
+    facilitator_failed: "Δεν ήταν δυνατή η αλλαγή του Facilitator"
     listen_to_failed: "Δεν ήταν δυνατή η εναλλαγή της γλώσσας διερμηνείας"
     no_chat: "Δεν υπάρχει ακόμη συνομιλία με αυτό το άτομο"
     bad_meeting_id: "Εισαγάγετε το αναγνωριστικό σύσκεψης από την πρόσκληση."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "Ποιος έχει πρόσβαση στην εγγραφή ή στη μεταγραφή"
     saving: "Αποθήκευση σε εξέλιξη…"
     title: "Επιλογές σύσκεψης"
+  facilitator:
+    turn_on: "Ενεργοποίηση Facilitator"
+    turn_off: "Απενεργοποίηση Facilitator"
+    start_title: "Έναρξη απομαγνητοφώνησης για χρήση Facilitator"
+    start_detail: "Απαιτείται απομαγνητοφώνηση για τη λήψη βοήθειας από το Facilitator στην παρούσα σύσκεψη."
+    dismiss: "Παράβλεψη"
+    language_title: "Ποια γλώσσα μιλούν όλοι;"
+    confirm: "Επιβεβαίωση"
   timer:
     minutes: "Λεπτά"
     seconds: "Δευτερόλεπτα"

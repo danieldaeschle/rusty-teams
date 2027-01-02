@@ -66,6 +66,7 @@ pub const STOP_SPOTLIGHT_FAILED_NOTICE: &str = "calls.notice.stop_spotlight_fail
 pub const MANAGE_ROOMS_FAILED_NOTICE: &str = "calls.notice.manage_rooms_failed";
 pub const LISTEN_TO_FAILED_NOTICE: &str = "calls.notice.listen_to_failed";
 pub const MEETING_TIMER_FAILED_NOTICE: &str = "calls.notice.meeting_timer_failed";
+pub const FACILITATOR_FAILED_NOTICE: &str = "calls.notice.facilitator_failed";
 
 pub const CAPTIONS_NO_CHAT_NOTICE: &str = "calls.notice.captions_no_chat";
 pub const MIC_DEFAULT_FALLBACK_NOTICE: &str = "calls.notice.mic_default_fallback";

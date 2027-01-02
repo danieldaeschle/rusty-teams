@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: Não foi possível parar o destaque
     manage_rooms_failed: "Não foi possível assumir as salas"
     meeting_timer_failed: "Não foi possível atualizar o temporizador da reunião"
+    facilitator_failed: "Não foi possível alterar o Facilitator"
     listen_to_failed: "Não foi possível alterar o idioma de interpretação"
     no_chat: "Ainda não há chat com esta pessoa"
     bad_meeting_id: "Insira o ID da reunião que está no convite."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "Quem tem acesso à gravação ou transcrição"
     saving: "Salvando..."
     title: "Opções de reunião"
+  facilitator:
+    turn_on: "Ativar Facilitator"
+    turn_off: "Desativar Facilitator"
+    start_title: "Iniciar transcrição para usar Facilitator"
+    start_detail: "A transcrição é obrigatória para obter ajuda de Facilitator nesta reunião."
+    dismiss: "Dispensar"
+    language_title: "Que idioma todos estão falando?"
+    confirm: "Confirmar"
   timer:
     minutes: "Minutos"
     seconds: "Segundos"

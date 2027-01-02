@@ -1009,6 +1009,16 @@ async fn speak_until_hangup(
                 }
                 Some(CallCommand::LoadMeetingOptions) => control.send(CallUpdate::MeetingOptions(Ok(demo_options()))),
                 Some(CallCommand::SaveMeetingOptions(_)) => control.send(CallUpdate::MeetingOptionsSaved(Ok(demo_options()))),
+                Some(CallCommand::SetFacilitator { enabled, language, .. }) => {
+                    if enabled
+                        && let Some(language) = language
+                    {
+                        control.send(CallUpdate::SpokenLanguage(language));
+                        transcribing_on = true;
+                        control.send(CallUpdate::Transcribing(true));
+                    }
+                    control.send(CallUpdate::Facilitator(enabled));
+                }
                 Some(CallCommand::ChooseTogetherScene(url)) => {
                     let scene = super::together::SCENES.iter().find(|scene| scene.url() == url);
                     if let Some(scene) = scene {

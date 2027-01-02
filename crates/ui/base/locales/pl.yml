@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: Nie udało się zakończyć wyróżnienia
     manage_rooms_failed: "Nie można przejąć zarządzania pokojami"
     meeting_timer_failed: "Nie udało się zaktualizować timera spotkania"
+    facilitator_failed: "Nie udało się zmienić ustawienia Facilitator"
     listen_to_failed: "Nie można przełączyć języka interpretacji"
     no_chat: "Nie masz jeszcze czatu z tą osobą"
     bad_meeting_id: "Wpisz identyfikator spotkania z zaproszenia."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "Kto ma dostęp do nagrania lub transkrypcji"
     saving: "Zapisywanie..."
     title: "Opcje spotkania"
+  facilitator:
+    turn_on: "Włącz funkcję Facilitator"
+    turn_off: "Wyłącz funkcję Facilitator"
+    start_title: "Rozpocznij transkrypcję, aby używać Facilitator"
+    start_detail: "Transkrypcja jest wymagana, aby uzyskać pomoc od Facilitator na tym spotkaniu."
+    dismiss: "Zamknij"
+    language_title: "W jakim języku wszyscy mówią?"
+    confirm: "Potwierdź"
   timer:
     minutes: "Minuty"
     seconds: "Sekundy"

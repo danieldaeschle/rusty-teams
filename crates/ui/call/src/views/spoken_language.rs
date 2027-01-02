@@ -142,3 +142,80 @@ pub fn open_start_dialog(
             .footer(DialogFooter::new().child(cancel).child(start))
     });
 }
+
+/// Step 1 of turning on Facilitator when transcription is not running yet.
+pub fn open_facilitator_start_dialog(app: &Entity<AppState>, window: &mut Window, cx: &mut App) {
+    let app = app.clone();
+    window.open_dialog(cx, move |dialog: Dialog, _, _| {
+        let app = app.clone();
+        let detail = tr("calls.facilitator.start_detail");
+        let dismiss = Button::new("facilitator-start-dismiss")
+            .label(tr("calls.facilitator.dismiss"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let app_for_ok = app.clone();
+        let start = Button::new("facilitator-start-confirm")
+            .label(tr("calls.record.start"))
+            .primary()
+            .on_click(move |_, window, cx| {
+                let app = app.clone();
+                window.close_dialog(cx);
+                open_facilitator_language_dialog(&app, window, cx);
+            });
+        dialog
+            .title(tr("calls.facilitator.start_title"))
+            .accessibility_description(detail.clone())
+            .w(px(DIALOG_WIDTH))
+            .on_ok(move |_, window, cx| {
+                window.close_dialog(cx);
+                open_facilitator_language_dialog(&app_for_ok, window, cx);
+                false
+            })
+            .child(
+                read_text("facilitator-start-detail", detail)
+                    .text_size(theme::text_small())
+                    .text_color(theme::text_muted()),
+            )
+            .footer(DialogFooter::new().child(dismiss).child(start))
+    });
+}
+
+/// Step 2 of turning on Facilitator: pick the spoken language for transcription.
+pub fn open_facilitator_language_dialog(app: &Entity<AppState>, window: &mut Window, cx: &mut App) {
+    let select = language_select(Some(app.read(cx).call_spoken_language()), window, cx);
+    let app = app.clone();
+    window.open_dialog(cx, move |dialog: Dialog, _, _| {
+        let (app, picked) = (app.clone(), select.clone());
+        let confirm_picked = std::rc::Rc::new(move |cx: &mut App| {
+            if let Some(tag) = picked.read(cx).selected_value().copied() {
+                app.update(cx, |state, cx| {
+                    state.set_call_facilitator(true, Some(tag), cx)
+                });
+            }
+        });
+        let on_enter = confirm_picked.clone();
+        let cancel = Button::new("facilitator-language-cancel")
+            .label(tr("common.cancel"))
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let confirm = Button::new("facilitator-language-confirm")
+            .label(tr("calls.facilitator.confirm"))
+            .primary()
+            .on_click(move |_, window, cx| {
+                confirm_picked(cx);
+                window.close_dialog(cx);
+            });
+        dialog
+            .title(tr("calls.facilitator.language_title"))
+            .w(px(DIALOG_WIDTH))
+            .on_ok(move |_, _, cx| {
+                on_enter(cx);
+                true
+            })
+            .child(
+                v_flex()
+                    .id("facilitator-language")
+                    .gap(px(12.))
+                    .child(language_section(&select)),
+            )
+            .footer(DialogFooter::new().child(cancel).child(confirm))
+    });
+}

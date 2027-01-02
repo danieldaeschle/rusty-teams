@@ -135,6 +135,11 @@ pub enum CallCommand {
     ManageBreakoutRooms,
     LoadMeetingOptions,
     SaveMeetingOptions(Vec<OptionWrite>),
+    SetFacilitator {
+        enabled: bool,
+        title: String,
+        language: Option<String>,
+    },
     SetCaptions(bool),
     SetBackground(BackgroundChoice),
     SetIncomingVideo(bool),
@@ -292,6 +297,7 @@ pub enum CallUpdate {
     Capability(MeetingCapability),
     MeetingOptions(std::result::Result<MeetingOptions, String>),
     MeetingOptionsSaved(std::result::Result<MeetingOptions, String>),
+    Facilitator(bool),
     Organizer {
         action: String,
         outcome: std::result::Result<u16, String>,

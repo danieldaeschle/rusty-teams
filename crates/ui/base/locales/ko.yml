@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: "스포트라이트를 중지하지 못했습니다"
     manage_rooms_failed: "소규모 회의실 관리를 넘겨받을 수 없습니다"
     meeting_timer_failed: "모임 타이머를 업데이트할 수 없습니다"
+    facilitator_failed: "Facilitator를 변경할 수 없습니다"
     listen_to_failed: "번역 언어를 전환할 수 없습니다"
     no_chat: "아직 이 사용자와의 채팅이 없습니다"
     bad_meeting_id: "초대장에 있는 모임 ID를 입력하세요."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "녹음/녹화 또는 대본에 액세스 권한이 있는 사용자"
     saving: "저장 중..."
     title: "모임 옵션"
+  facilitator:
+    turn_on: "Facilitator 켜기"
+    turn_off: "Facilitator 끄기"
+    start_title: "Facilitator을(를) 사용하기 위한 대화 내용 기록 시작"
+    start_detail: "이 모임에서 Facilitator의 도움을 받으려면 대화 내용을 기록해야 합니다."
+    dismiss: "닫기"
+    language_title: "모든 사람이 말하는 언어는 무엇인가요?"
+    confirm: "확인"
   timer:
     minutes: "분"
     seconds: "초"

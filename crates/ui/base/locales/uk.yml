@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: Не вдалося зняти виділення
     manage_rooms_failed: "Не вдалося взяти керування кімнатами"
     meeting_timer_failed: "Не вдалося оновити таймер наради"
+    facilitator_failed: "Не вдалося змінити Facilitator"
     listen_to_failed: "Не вдалося змінити мову усного перекладу"
     no_chat: "Чату з цією людиною ще немає"
     bad_meeting_id: "Введіть ідентифікатор наради із запрошення."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "Хто має доступ до запису або транскрипту"
     saving: "Збереження..."
     title: "Параметри наради"
+  facilitator:
+    turn_on: "Увімкнути Facilitator"
+    turn_off: "Вимкнути Facilitator"
+    start_title: "Почніть транскрибування, щоб використовувати Facilitator"
+    start_detail: "Щоб отримати допомогу від програми Facilitator на цій нараді, потрібно почати транскрибування."
+    dismiss: "Закрити"
+    language_title: "Якою мовою говорять усі?"
+    confirm: "Підтвердити"
   timer:
     minutes: "Хвилини"
     seconds: "Секунди"

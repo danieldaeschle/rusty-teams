@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: تعذّر إيقاف الإبراز
     manage_rooms_failed: "تعذّر تولي إدارة الغرف الفرعية"
     meeting_timer_failed: "تعذّر تحديث مؤقت الاجتماع"
+    facilitator_failed: "تعذر تغيير Facilitator"
     listen_to_failed: "تعذر تبديل لغة الترجمة الشفهية"
     no_chat: "لا توجد محادثة مع هذا الشخص بعد"
     bad_meeting_id: "أدخل معرّف الاجتماع من الدعوة."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "من لديه حق الوصول إلى التسجيل أو النص"
     saving: "جارٍ الحفظ..."
     title: "خيارات الاجتماع"
+  facilitator:
+    turn_on: "تشغيل Facilitator"
+    turn_off: "إيقاف تشغيل Facilitator"
+    start_title: "بدء كتابة الحديث لاستخدام Facilitator"
+    start_detail: "كتابة الحديث مطلوبة للحصول على مساعدة من Facilitator في هذا الاجتماع."
+    dismiss: "تجاهل"
+    language_title: "ما اللغة التي يتحدث بها الجميع؟"
+    confirm: "تأكيد"
   timer:
     minutes: "الدقائق"
     seconds: "الثواني"

@@ -94,6 +94,7 @@ pub struct ActiveCall {
     pub explicit_join_url: Option<String>,
     pub meeting_info: MeetingInfo,
     pub options_dialog: Option<OptionsDialog>,
+    pub facilitator_checked: bool,
     pub options_scroll: gpui_kit::ScrollHandle,
     pub meeting_target: Option<MeetingTarget>,
     /// Selected on the pre-join screen, invited once connected.
@@ -219,6 +220,7 @@ impl ActiveCall {
             explicit_join_url: None,
             meeting_info: MeetingInfo::default(),
             options_dialog: None,
+            facilitator_checked: false,
             options_scroll: gpui_kit::ScrollHandle::new(),
             meeting_target: None,
             pending_room: None,
@@ -462,6 +464,7 @@ pub struct CallModel {
     pub recording: bool,
     pub recording_audio_only: bool,
     pub transcribing: bool,
+    pub facilitator: Option<bool>,
     pub record_pending: bool,
     pub recording_policy: RecordingPolicy,
     pub meeting_tenant: Option<String>,
@@ -565,6 +568,7 @@ impl CallModel {
             recording: false,
             recording_audio_only: false,
             transcribing: false,
+            facilitator: None,
             record_pending: false,
             recording_policy: RecordingPolicy::default(),
             meeting_tenant: None,
@@ -833,12 +837,17 @@ impl CallModel {
             CallUpdate::OpenBreakoutRooms(threads) => self.breakout_board.set_open(threads),
             CallUpdate::BreakoutRoom { main } => self.main_meeting = Some(main),
             CallUpdate::Sample(sample) => self.last_sample = Some(sample),
+            CallUpdate::MeetingOptions(Ok(options))
+            | CallUpdate::MeetingOptionsSaved(Ok(options)) => {
+                self.facilitator = options.facilitator;
+            }
+            CallUpdate::Facilitator(on) => self.facilitator = Some(on),
             CallUpdate::BlurTiming(_)
             | CallUpdate::HeldForSwitch
             | CallUpdate::Diagnostics(_)
             | CallUpdate::Organizer { .. }
-            | CallUpdate::MeetingOptions(_)
-            | CallUpdate::MeetingOptionsSaved(_)
+            | CallUpdate::MeetingOptions(Err(_))
+            | CallUpdate::MeetingOptionsSaved(Err(_))
             | CallUpdate::WhiteboardUrl(_)
             | CallUpdate::TogetherScene(_)
             | CallUpdate::TogetherSeats(_)
@@ -1103,6 +1112,14 @@ impl CallModel {
     pub fn can_edit_meeting_timer(&self) -> bool {
         self.can_use_meeting_timer()
             && (self.can_manage() || self.own_role == Some(MeetingRole::Presenter))
+    }
+
+    pub fn can_toggle_facilitator(&self) -> bool {
+        self.kind == CallKind::Meeting
+            && self.is_live()
+            && !self.lobby
+            && self.organizes_meeting()
+            && self.facilitator.is_some()
     }
 
     pub fn is_pinned(&self, mri: &str) -> bool {
@@ -3943,5 +3960,67 @@ mod tests {
         }));
         assert!(!direct.can_use_meeting_timer());
         assert!(!direct.can_edit_meeting_timer());
+    }
+
+    #[test]
+    fn facilitator_follows_options_and_requires_live_organizer_meeting() {
+        let options = |value: Option<bool>| {
+            let mut list = vec![
+                serde_json::json!({"name": "AutoAdmittedUsers", "type": "List", "currentValue": "EveryoneInCompany"}),
+                serde_json::json!({"name": "PresenterOption", "type": "List", "currentValue": "Everyone"}),
+                serde_json::json!({"name": "AttendeeRestrictions", "type": "BitMask", "currentValue": "UnRestricted"}),
+                serde_json::json!({"name": "AllowMeetingChat", "type": "List", "currentValue": "Enabled"}),
+            ];
+            if let Some(enabled) = value {
+                list.push(serde_json::json!({
+                    "name": "IsGroupCopilotEnabled",
+                    "type": "Boolean",
+                    "currentValue": enabled,
+                    "isDisabled": false,
+                }));
+            }
+            calling::MeetingOptions::from_response(&serde_json::json!({"options": list})).unwrap()
+        };
+
+        let mut model = CallModel::meeting("Standup", true);
+        assert_eq!(model.facilitator, None);
+        assert!(!model.can_toggle_facilitator());
+
+        model.apply(CallUpdate::MeetingOptions(Ok(options(Some(false)))));
+        assert_eq!(model.facilitator, Some(false));
+        assert!(!model.can_toggle_facilitator()); // not connected yet
+
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(model.can_toggle_facilitator());
+
+        // Failed refresh keeps the known value.
+        model.apply(CallUpdate::MeetingOptions(Err("timeout".into())));
+        assert_eq!(model.facilitator, Some(false));
+
+        model.apply(CallUpdate::Facilitator(true));
+        assert_eq!(model.facilitator, Some(true));
+
+        model.apply(CallUpdate::MeetingOptionsSaved(Ok(options(Some(false)))));
+        assert_eq!(model.facilitator, Some(false));
+
+        model.lobby = true;
+        assert!(!model.can_toggle_facilitator());
+        model.lobby = false;
+
+        let mut attendee = CallModel::meeting("Standup", false);
+        attendee.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        attendee.apply(CallUpdate::MeetingOptions(Ok(options(Some(false)))));
+        assert!(!attendee.can_toggle_facilitator());
+
+        let mut direct = CallModel::people("Ana", &[("8:orgid:ana".into(), "Ana".into())]);
+        direct.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        direct.apply(CallUpdate::MeetingOptions(Ok(options(Some(false)))));
+        assert!(!direct.can_toggle_facilitator());
     }
 }

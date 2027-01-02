@@ -854,6 +854,19 @@
           }
         ]
       }
+    },
+    "toggle Facilitator in call": {
+      "source": "live Teams web capture (teams.cloud.microsoft, 2026-12-29), More -> Turn on / Turn off Facilitator (content-length 83 / 84)",
+      "method": "POST",
+      "body": {
+        "options": [
+          {
+            "name": "IsGroupCopilotEnabled",
+            "type": "Boolean",
+            "currentValue": "<boolean>"
+          }
+        ]
+      }
     }
   }
 }
