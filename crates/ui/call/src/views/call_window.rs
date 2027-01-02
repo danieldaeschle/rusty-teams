@@ -631,7 +631,7 @@ impl Render for CallWindowView {
 
 #[cfg(test)]
 mod key_tests {
-    use gpui_kit::{Action, AppContext as _, TestAppContext, VisualTestContext};
+    use gpui_kit::{Action, AppContext as _, TestAppContext, VisualTestContext, WindowOptions};
 
     use super::{
         AcceptAudioCall, AcceptCall, AppState, CallWindowView, DeclineCall, ToggleBackgroundBlur,
@@ -653,8 +653,13 @@ mod key_tests {
             )
         });
         let shown = app.clone();
-        let (_, visual) =
-            cx.add_window_view(move |window, cx| CallWindowView::new(shown, window, cx));
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| CallWindowView::new(shown, window, cx))
+            })
+            .unwrap()
+        });
+        let visual = &mut VisualTestContext::from_window(window, cx);
         let (handle, mut control) = calling::call_channel();
         app.update(visual, |state, cx| {
             state.start_test_call(cx);

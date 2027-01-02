@@ -127,6 +127,8 @@ mod search_speech_tests;
 #[cfg(test)]
 mod settings_speech_tests;
 #[cfg(test)]
+mod share_panel_key_tests;
+#[cfg(test)]
 mod shared_key_tests;
 #[cfg(test)]
 mod shared_speech_tests;
