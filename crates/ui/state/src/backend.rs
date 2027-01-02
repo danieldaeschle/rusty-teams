@@ -711,9 +711,26 @@ async fn supervise(
         return;
     }
     let home = Home::connect(account, transport, &events).await;
-    let hints = home.transport.tenant_hints().await;
-    let primary_guest =
-        select_consumer_guest_tenant(guest_tenant.as_deref(), &hints, &home.account);
+    let primary_guest = if let Some(tenant) = guest_tenant
+        .as_deref()
+        .map(str::trim)
+        .filter(|tenant| !tenant.is_empty())
+        .map(str::to_ascii_lowercase)
+    {
+        Some(tenant)
+    } else {
+        let hints = home.transport.tenant_hints().await;
+        if let Some(tenant) = select_consumer_guest_tenant(None, &hints, &home.account) {
+            if home.refusal.handled.set(()).is_ok() {
+                events.record(format!(
+                    "orgs: consumer home account found guest tenant {tenant}; relaunching in guest tenant"
+                ));
+                let _ = events.send(BackendEvent::SwitchToGuest { tenant });
+            }
+            return;
+        }
+        None
+    };
     if let Some(ref tenant) = primary_guest {
         home.refusal
             .guest_active

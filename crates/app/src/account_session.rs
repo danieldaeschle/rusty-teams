@@ -202,13 +202,10 @@ impl AccountSession {
                 .unwrap_or_default()
         };
         // The email prompt compares the typed email with the account of the home org's cache.
-        let primary_guest = arguments.tenant.clone().or_else(|| {
-            orgs.list
-                .iter()
-                .all(|org| org.guest)
-                .then(|| orgs.active_guest().map(|org| org.id.clone()))
-                .flatten()
-        });
+        let primary_guest = arguments
+            .tenant
+            .clone()
+            .or_else(|| orgs.consumer_guest().map(|org| org.id.clone()));
         let start_org = if primary_guest.is_some() {
             None
         } else {
@@ -278,11 +275,10 @@ impl AccountSession {
             return;
         }
         let (ui_events, receiver) = mpsc::unbounded_channel();
-        let primary_guest = self
-            .orgs
-            .active_guest()
-            .filter(|_| self.orgs.list.iter().all(|org| org.guest))
-            .map(|org| org.id.clone());
+        let primary_guest = arguments
+            .tenant
+            .clone()
+            .or_else(|| self.orgs.consumer_guest().map(|org| org.id.clone()));
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if !arguments.external_browser() && !browser::signs_in_inside_the_app() {
             let stale_guest_logins = match &self.start_org {
@@ -321,7 +317,7 @@ impl AccountSession {
             },
             self.context,
             self.personal_account.clone(),
-            arguments.tenant.clone().or(primary_guest),
+            primary_guest,
             self.on_exit.presence.clone(),
             self.diagnostics.clone(),
         );

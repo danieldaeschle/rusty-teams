@@ -37,6 +37,10 @@ pub struct Orgs {
     /// notifications.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<String>,
+    /// True when the signed-in account's home tenant is the Microsoft consumer tenant, so the
+    /// work session must run in a guest tenant instead of the home tenant.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub consumer_home: bool,
 }
 
 impl Orgs {
@@ -65,6 +69,17 @@ impl Orgs {
         self.list
             .iter()
             .find(|org| org.guest && org.id == active && is_tenant_id(&org.id))
+    }
+
+    /// The guest tenant to run the primary work session in when `consumer_home` is set, even if
+    /// `list` also contains `guest: false` entries from a member tenant or earlier work account.
+    pub fn consumer_guest(&self) -> Option<&Org> {
+        self.consumer_home
+            .then(|| {
+                self.active_guest()
+                    .or_else(|| self.list.iter().find(|org| org.guest && is_tenant_id(&org.id)))
+            })
+            .flatten()
     }
 
     /// The org this list marks active: the open guest org, else the home org.
@@ -154,6 +169,7 @@ mod tests {
             active: None,
             list: vec![org("aaaa-01", false), org("bbbb-02", true)],
             off: Vec::new(),
+            ..Orgs::default()
         };
         let (home, guest) = (orgs.list[0].clone(), orgs.list[1].clone());
         orgs.set_on(&guest.id, false);
@@ -196,5 +212,23 @@ mod tests {
         orgs.activate(&org("bbbb-02", true));
         assert_eq!(orgs.current(), Some(&org("bbbb-02", true)));
         assert_eq!(Orgs::default().current(), None);
+    }
+
+    #[test]
+    fn consumer_guest_ignores_non_guest_entries_when_consumer_home_is_set() {
+        let mut orgs = Orgs {
+            active: Some("bbbb-02".into()),
+            list: vec![org("aaaa-01", false), org("bbbb-02", true)],
+            consumer_home: true,
+            ..Orgs::default()
+        };
+        assert_eq!(orgs.consumer_guest(), Some(&org("bbbb-02", true)));
+        assert_eq!(orgs.database_file(), "cache-bbbb-02.sqlite3");
+
+        orgs.active = None;
+        assert_eq!(orgs.consumer_guest(), Some(&org("bbbb-02", true)));
+
+        orgs.consumer_home = false;
+        assert_eq!(orgs.consumer_guest(), None);
     }
 }

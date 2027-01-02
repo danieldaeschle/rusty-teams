@@ -4483,6 +4483,7 @@ impl AppState {
                             member: false,
                         });
                     }
+                    orgs.consumer_home = true;
                     orgs.active = Some(tenant);
                     if let Err(error) = orgs.save(&path) {
                         self.diagnostics.record(format!(
