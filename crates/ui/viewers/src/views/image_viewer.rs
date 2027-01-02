@@ -21,7 +21,7 @@ mod picture_file;
 use self::picture_file::OpenFile;
 pub use self::picture_file::{PERSONAL_PICTURE_FOLDER, PICTURE_FOLDER, remove_opened_pictures};
 use super::avatar::person_avatar;
-use super::image_menu::{ImageMenuActions, fill_image_menu, tell};
+use super::image_menu::{ImageMenuActions, fill_image_menu};
 use super::shortcuts::{ZoomIn, ZoomOut, ZoomReset};
 use super::widgets::symbol;
 use super::window_drag::moves_window;
@@ -775,6 +775,7 @@ impl ImageViewer {
         }
         // The viewer may be closed while the save dialog is still open.
         let folder = self.file.as_ref().and_then(OpenFile::folder);
+        let app = self.app.clone();
         cx.spawn(async move |this, cx| {
             let name_source = source.clone();
             let name = cx
@@ -795,7 +796,9 @@ impl ImageViewer {
                 .await;
             drop(folder);
             if written.is_err() && this.upgrade().is_none() {
-                cx.update(|cx| tell(tr("image_viewer.save_failed"), cx));
+                app.update(cx, |state, cx| {
+                    state.raise_notice(tr("image_viewer.save_failed"), None, cx)
+                });
                 return;
             }
             this.update(cx, |this, cx| match written {
@@ -1717,11 +1720,7 @@ mod tests {
         fn a_failed_save_is_told_even_if_the_viewer_is_closed(cx: &mut TestAppContext) {
             let opened = open_file(cx, "staging.png", None);
             cx.run_until_parked();
-            let app = cx.update(|cx| {
-                let app = opened.viewer.read(cx).app.clone();
-                cx.set_global(crate::app_state::AppHandle(app.clone()));
-                app
-            });
+            let app = cx.update(|cx| opened.viewer.read(cx).app.clone());
             opened.viewer.update(cx, |viewer, cx| viewer.save_as(cx));
             cx.run_until_parked();
             drop(opened.viewer);

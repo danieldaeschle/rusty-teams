@@ -12,13 +12,13 @@ use super::image_viewer::{suggested_name, write_image};
 use super::widgets::menu_icon;
 use crate::app_state::AppHandle;
 use crate::downloads;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::image_clipboard::ClipboardImage;
 
 pub type ImageShare = Rc<dyn Fn(&mut App)>;
 
 /// A notice in the main window, for a picture that has no viewer to tell it.
-pub(super) fn tell(text: String, cx: &mut App) {
+fn raise_notice(text: String, cx: &mut App) {
     if let Some(app) = cx.try_global::<AppHandle>().map(|handle| handle.0.clone()) {
         app.update(cx, |state, cx| state.raise_notice(text, None, cx));
     }
@@ -42,7 +42,7 @@ pub fn copy_image_file(path: PathBuf, cx: &mut App) {
             Some(image) => image.write(cx),
             None => {
                 cx.write_to_clipboard(ClipboardItem::new_string(fallback));
-                tell(tr("image_viewer.path_copied"), cx);
+                raise_notice(tr("image_viewer.path_copied"), cx);
             }
         });
     })
@@ -62,7 +62,7 @@ fn download_image(
         let written = cx.background_spawn(async move { write(&target) }).await;
         if let Err(error) = written {
             log::warn!("image download failed: {error}");
-            cx.update(|cx| tell(tr("image_viewer.save_failed"), cx));
+            cx.update(|cx| raise_notice(tr("image_viewer.save_failed"), cx));
         }
     })
     .detach();
@@ -182,7 +182,11 @@ fn copy_card_image(image: Arc<RenderImage>, cx: &mut App) {
             .await;
         match result {
             Ok(image) => cx.update(|cx| image.write(cx)),
-            Err(error) => log::warn!("card image copy failed: {error}"),
+            Err(error) => {
+                let detail = error.to_string();
+                let text = tr_with("notice.generic_detail", &[("detail", &detail)]);
+                cx.update(|cx| raise_notice(text, cx));
+            }
         }
     })
     .detach();
