@@ -943,6 +943,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_card_answers_only_the_ring_it_names(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
         let store = Arc::new(store::Store::open_in_memory().unwrap());
         let app = cx.new(|_| AppState::new(store, Mode::default()));
         app.update(cx, |state, cx| {
