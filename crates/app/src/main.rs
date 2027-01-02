@@ -137,10 +137,13 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
             }
             "--personal" => arguments.personal = true,
             app_base::start_flags::TENANT_FLAG => {
-                arguments.tenant = input
-                    .next()
-                    .map(|value| value.trim().to_ascii_lowercase())
-                    .filter(|value| !value.is_empty())
+                arguments.tenant = Some(
+                    input
+                        .next()
+                        .map(|value| value.trim().to_ascii_lowercase())
+                        .filter(|value| app_base::orgs::is_tenant_id(value))
+                        .ok_or("--tenant requires a tenant ID, not a domain")?,
+                );
             }
             store::account::ACCOUNT_FLAG => {
                 arguments.account = Some(input.next().unwrap_or_default())
@@ -838,6 +841,15 @@ mod tests {
             parse(&["--account"]).expect("parsed").account.as_deref(),
             Some("")
         );
+    }
+
+    #[test]
+    fn a_tenant_is_given_by_its_id() {
+        let id = "0f9e35db-544f-4f60-bdcc-5ea416e6dc70";
+        let arguments = parse(&["--tenant", &id.to_uppercase()]).expect("parsed");
+        assert_eq!(arguments.tenant.as_deref(), Some(id));
+        assert!(parse(&["--tenant", "contoso.onmicrosoft.com"]).is_err());
+        assert!(parse(&["--tenant"]).is_err());
     }
 
     #[test]
