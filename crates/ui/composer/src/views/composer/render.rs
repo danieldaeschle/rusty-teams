@@ -1,3 +1,4 @@
+use super::menu_keys::MenuKey;
 use super::*;
 use app_ui_kit::spoken::{SpokenControl as _, joined, read_news};
 
@@ -917,9 +918,7 @@ impl Render for Composer {
                 if this.side_input_focused(window, cx) {
                     return;
                 }
-                if let Some(menu) = this.table_menu.as_mut() {
-                    menu.step(-1);
-                    cx.notify();
+                if this.step_in_menu(MenuKey::Up, window, cx) {
                     cx.stop_propagation();
                 } else if this.cell_has_focus(window, cx) {
                     if this.table_key(TableKey::Up, window, cx) {
@@ -957,9 +956,7 @@ impl Render for Composer {
                 if this.side_input_focused(window, cx) {
                     return;
                 }
-                if let Some(menu) = this.table_menu.as_mut() {
-                    menu.step(1);
-                    cx.notify();
+                if this.step_in_menu(MenuKey::Down, window, cx) {
                     cx.stop_propagation();
                 } else if this.cell_has_focus(window, cx) {
                     if this.table_key(TableKey::Down, window, cx) {
@@ -979,17 +976,28 @@ impl Render for Composer {
                 }
             }))
             .capture_action(cx.listener(|this, _: &MoveRight, window, cx| {
+                if !this.side_input_focused(window, cx)
+                    && this.step_in_menu(MenuKey::Right, window, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 this.step_out_of_quote(false, window, cx);
             }))
             .capture_action(cx.listener(|this, _: &MoveLeft, window, cx| {
+                if !this.side_input_focused(window, cx)
+                    && this.step_in_menu(MenuKey::Left, window, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 this.step_out_of_quote(true, window, cx);
             }))
             .capture_action(cx.listener(|this, action: &Enter, window, cx| {
                 if this.side_input_focused(window, cx) {
                     return;
                 }
-                if this.table_menu.is_some() {
-                    this.accept_table_menu(None, window, cx);
+                if this.accept_menu(window, cx) {
                     cx.stop_propagation();
                 } else if this.cell_has_focus(window, cx) {
                 } else if this.link_editor.is_some() {

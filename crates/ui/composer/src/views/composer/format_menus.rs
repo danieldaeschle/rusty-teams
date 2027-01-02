@@ -8,13 +8,14 @@ use teams_core::{Draft, FormatState, LineKind, MarkKind, SizeStep, TypingStyle};
 
 use super::Composer;
 use super::FormatButton;
+use super::menu_keys::row_spoken;
 use super::table::CellFormat;
 use crate::i18n::tr;
 use crate::theme::{self, ElevatedSurface as _};
 
 const SWATCH: f32 = 24.;
 const SWATCH_GAP: f32 = 6.;
-const SWATCH_COLUMNS: usize = 4;
+pub(super) const SWATCH_COLUMNS: usize = 4;
 const POPUP_PADDING: f32 = 8.;
 const MENU_WIDTH: f32 = 180.;
 const FONT_SIZE_MENU_WIDTH: f32 = 120.;
@@ -144,10 +145,30 @@ pub(super) fn paragraph_label(level: Option<u8>) -> String {
 }
 
 impl FormatPopup {
-    fn palette(self) -> &'static [Swatch] {
+    pub(super) fn palette(self) -> &'static [Swatch] {
         match self {
             FormatPopup::FontColor => &FONT_COLORS,
             _ => &HIGHLIGHT_COLORS,
+        }
+    }
+
+    fn button(self) -> FormatButton {
+        match self {
+            FormatPopup::Highlight => FormatButton::Highlight,
+            FormatPopup::FontColor => FormatButton::FontColor,
+            FormatPopup::ParagraphStyle => FormatButton::ParagraphStyle,
+            FormatPopup::FontSize => FormatButton::FontSize,
+        }
+    }
+
+    fn row_label(self, row: usize) -> String {
+        match self {
+            FormatPopup::ParagraphStyle => tr(PARAGRAPH_STYLES[row].1),
+            FormatPopup::FontSize => tr(FONT_SIZES[row].2),
+            FormatPopup::Highlight | FormatPopup::FontColor => self
+                .palette()
+                .get(row)
+                .map_or_else(|| self.clear_label(), |swatch| tr(swatch.name)),
         }
     }
 
@@ -187,6 +208,7 @@ impl Composer {
         self.table_menu = None;
         let open = [self.format_popup, self.menus_at_press.format_popup].contains(&Some(popup));
         self.format_popup = (!open).then_some(popup);
+        self.format_menu_row = None;
         if self.format_bar_open() {
             self.toolbar_dismissed = Some(self.selection(cx));
         }
@@ -206,7 +228,12 @@ impl Composer {
         self.format_overflow = false;
     }
 
-    fn apply_font_size(&mut self, size: Option<SizeStep>, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn apply_font_size(
+        &mut self,
+        size: Option<SizeStep>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_format_popups();
         self.set_size(size, window, cx);
     }
@@ -260,7 +287,7 @@ impl Composer {
         cx.notify();
     }
 
-    fn apply_color(
+    pub(super) fn apply_color(
         &mut self,
         popup: FormatPopup,
         color: Option<u32>,
@@ -357,7 +384,7 @@ impl Composer {
         self.toggle_lines(LineKind::Code(None), window, cx);
     }
 
-    fn current_color(
+    pub(super) fn current_color(
         &self,
         popup: FormatPopup,
         cell: Option<&CellFormat>,
@@ -392,14 +419,22 @@ impl Composer {
         if self.format_popup != Some(popup) {
             return None;
         }
+        let row = self.format_menu_row(popup, cell, cx);
         let content = match popup {
-            FormatPopup::ParagraphStyle => self.render_paragraph_menu(cx),
-            FormatPopup::FontSize => self.render_font_size_menu(cell, cx),
-            _ => self.render_color_picker(popup, cell, cx),
+            FormatPopup::ParagraphStyle => self.render_paragraph_menu(row, cx),
+            FormatPopup::FontSize => self.render_font_size_menu(row, cell, cx),
+            _ => self.render_color_picker(popup, row, cell, cx),
+        };
+        let role = match popup {
+            FormatPopup::ParagraphStyle | FormatPopup::FontSize => Role::Menu,
+            FormatPopup::Highlight | FormatPopup::FontColor => Role::Group,
         };
         Some(
             content
                 .id(ElementId::Name(format!("format-popup-{popup:?}").into()))
+                .role(role)
+                .aria_label(popup.button().menu_label())
+                .child(row_spoken(row, popup.row_label(row)))
                 .rounded(px(10.))
                 .flyout_surface()
                 .occlude()
@@ -414,6 +449,7 @@ impl Composer {
     fn render_color_picker(
         &self,
         popup: FormatPopup,
+        highlighted: usize,
         cell: Option<&CellFormat>,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -425,6 +461,9 @@ impl Composer {
                     let color = swatch.color;
                     let name = swatch.name;
                     let selected = current == Some(color);
+                    let has_keys = self.format_menu_row.is_some()
+                        && popup.palette().get(highlighted).map(|swatch| swatch.color)
+                            == Some(color);
                     swallow_mouse_down(
                         div()
                             .id(ElementId::Name(
@@ -437,7 +476,9 @@ impl Composer {
                             .bg(rgb(color))
                             .cursor_pointer()
                             .border_2()
-                            .border_color(if selected {
+                            .border_color(if has_keys {
+                                theme::accent()
+                            } else if selected {
                                 theme::text()
                             } else {
                                 transparent_black()
@@ -462,6 +503,9 @@ impl Composer {
                 .text_size(theme::text_small())
                 .text_color(theme::text())
                 .cursor_pointer()
+                .when(highlighted == popup.palette().len(), |row| {
+                    row.bg(theme::popup_hover())
+                })
                 .hover(|row| row.bg(theme::popup_hover())),
         )
         .on_click(cx.listener(move |this, _, window, cx| this.apply_color(popup, None, window, cx)))
@@ -473,20 +517,29 @@ impl Composer {
             .child(clear)
     }
 
-    fn render_font_size_menu(&self, cell: Option<&CellFormat>, cx: &mut Context<Self>) -> Div {
-        let selection = self.selection(cx);
-        let rows = FONT_SIZES.iter().map(|(size, button, label)| {
+    pub(super) fn size_state(
+        &self,
+        size: FormatButton,
+        cell: Option<&CellFormat>,
+        cx: &App,
+    ) -> FormatState {
+        match cell {
+            Some(cell) => {
+                self.format_state_in(&cell.draft, cell.pending.as_ref(), size, &cell.selection)
+            }
+            None => self.format_state(size, &self.selection(cx)),
+        }
+    }
+
+    fn render_font_size_menu(
+        &self,
+        highlighted: usize,
+        cell: Option<&CellFormat>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let rows = (FONT_SIZES.iter().enumerate()).map(|(index, (size, button, label))| {
             let size = *size;
-            let state = match cell {
-                Some(cell) => self.format_state_in(
-                    &cell.draft,
-                    cell.pending.as_ref(),
-                    *button,
-                    &cell.selection,
-                ),
-                None => self.format_state(*button, &selection),
-            };
-            let chosen = state == FormatState::On;
+            let chosen = self.size_state(*button, cell, cx) == FormatState::On;
             let current = size.is_some() && chosen;
             swallow_mouse_down(
                 div()
@@ -500,6 +553,7 @@ impl Composer {
                     .text_size(theme::text_label())
                     .text_color(theme::text())
                     .when(current, |row| row.font_weight(FontWeight::BOLD))
+                    .when(index == highlighted, |row| row.bg(theme::popup_hover()))
                     .cursor_pointer()
                     .hover(|row| row.bg(theme::popup_hover())),
             )
@@ -514,12 +568,10 @@ impl Composer {
             .children(rows)
     }
 
-    fn render_paragraph_menu(&self, cx: &mut Context<Self>) -> Div {
+    fn render_paragraph_menu(&self, highlighted: usize, cx: &mut Context<Self>) -> Div {
         let current = self.draft.heading_at(self.selection(cx).start);
-        let rows = PARAGRAPH_STYLES
-            .iter()
-            .zip(STYLE_SIZES)
-            .map(|((level, label), size)| {
+        let rows = PARAGRAPH_STYLES.iter().zip(STYLE_SIZES).enumerate().map(
+            |(index, ((level, label), size))| {
                 let level = *level;
                 swallow_mouse_down(
                     div()
@@ -534,14 +586,15 @@ impl Composer {
                         .text_color(theme::text())
                         .when(level.is_some(), |row| row.font_weight(FontWeight::BOLD))
                         .cursor_pointer()
-                        .when(level == current, |row| row.bg(theme::popup_hover()))
+                        .when(index == highlighted, |row| row.bg(theme::popup_hover()))
                         .hover(|row| row.bg(theme::popup_hover())),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.set_paragraph_style(level, window, cx)
                 }))
                 .child(crate::i18n::tr(label))
-            });
+            },
+        );
         v_flex()
             .min_w(px(MENU_WIDTH))
             .p(px(MENU_PADDING))

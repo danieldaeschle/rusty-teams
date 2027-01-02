@@ -4974,6 +4974,109 @@ two https://c.d"
         assert!(typist.draft().lines()[0].is_table());
     }
 
+    /// What is said at once in the menu that is open, and the names of the menus and groups.
+    fn spoken_menu(typist: &mut Typist<'_>) -> (String, Vec<String>) {
+        let mut tree = serde_json::Value::Null;
+        typist.act(|window, cx| {
+            window.render_frame(cx);
+            tree = serde_json::from_str(&window.debug_a11y_tree_json().unwrap()).unwrap();
+        });
+        let nodes = tree["nodes"].as_object().expect("nodes");
+        let aria: Vec<_> = nodes.values().map(|node| &node["aria"]).collect();
+        let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
+        let live: Vec<_> = (aria.iter())
+            .filter(|aria| aria["live"] == "Polite")
+            .map(|aria| text(&aria["value"]))
+            .collect();
+        assert!(live.len() <= 1, "{live:?}");
+        let menus: Vec<_> = (aria.iter())
+            .filter(|aria| aria["role"] == "Menu" || aria["role"] == "Group")
+            .map(|aria| text(&aria["label"]))
+            .collect();
+        (live.concat(), menus)
+    }
+
+    #[gpui_kit::test]
+    fn the_arrow_keys_and_enter_work_in_the_menus_of_the_format_bar(cx: &mut TestAppContext) {
+        use super::super::FormatButton;
+        use teams_core::SizeStep;
+
+        let _english = crate::i18n::locale_test_lock();
+        let mut typist = typist(cx);
+        typist.act(|window, _| window.activate_a11y_for_test());
+        let composer = typist.composer.clone();
+        let open = |typist: &mut Typist<'_>, button| {
+            typist.act(|window, cx| {
+                composer.update(cx, |composer, cx| composer.press_format(button, window, cx))
+            })
+        };
+        typist.press("ctrl-shift-x");
+        typist.type_text("a");
+
+        open(&mut typist, FormatButton::ParagraphStyle);
+        let (said, menus) = spoken_menu(&mut typist);
+        assert_eq!(said, "Paragraph");
+        let name = FormatButton::ParagraphStyle.menu_label();
+        assert!(menus.contains(&name), "{name}: {menus:?}");
+        typist.press("down down");
+        assert_eq!(spoken_menu(&mut typist).0, "Heading 2");
+        typist.press("enter");
+        assert_eq!(typist.draft().heading_at(0), Some(2));
+        assert_eq!(spoken_menu(&mut typist).0, "");
+
+        // Opened again, it starts at what the text has now.
+        open(&mut typist, FormatButton::ParagraphStyle);
+        assert_eq!(spoken_menu(&mut typist).0, "Heading 2");
+        typist.press("up up enter");
+        assert_eq!(typist.draft().heading_at(0), None);
+
+        typist.press("shift-left");
+        open(&mut typist, FormatButton::FontSize);
+        assert_eq!(spoken_menu(&mut typist).0, "Medium");
+        typist.press("down enter");
+        open(&mut typist, FormatButton::FontColor);
+        assert_eq!(spoken_menu(&mut typist).0, "Automatic");
+        typist.press("right right enter");
+        let style = typist.draft().style_at(1);
+        assert!(
+            style.contains(&teams_core::MarkKind::Size(SizeStep::Small)),
+            "{style:?}"
+        );
+        assert!(
+            style.contains(&teams_core::MarkKind::Color(0xCD5937)),
+            "{style:?}"
+        );
+        assert_eq!(typist.value(), "a");
+
+        typist.press("right");
+        open(&mut typist, FormatButton::Table);
+        typist.press("up down right right");
+        let (said, _) = spoken_menu(&mut typist);
+        assert!(said.contains('2') && said.contains('3'), "{said}");
+        typist.press("enter");
+        let draft = typist.draft();
+        let table = (0..3).find_map(|line| draft.table(line)).expect("table");
+        assert_eq!((table.row_count(), table.column_count()), (2, 3));
+    }
+
+    /// Its toolbar went away with the selection.
+    #[gpui_kit::test]
+    fn a_format_menu_that_is_not_drawn_leaves_the_keys_to_the_text(cx: &mut TestAppContext) {
+        use super::super::format_menus::FormatPopup;
+
+        let mut typist = typist(cx);
+        let composer = typist.composer.clone();
+        typist.type_text("ab");
+        typist.act(|_, cx| {
+            composer.update(cx, |composer, _| {
+                composer.format_popup = Some(FormatPopup::FontColor)
+            })
+        });
+        typist.press("left");
+        typist.type_text("x");
+        assert_eq!(typist.value(), "axb");
+    }
+
     #[gpui_kit::test]
     fn ctrl_alt_plus_and_minus_open_the_teams_row_and_column_menus(cx: &mut TestAppContext) {
         use super::super::table::TableLineMenu;
