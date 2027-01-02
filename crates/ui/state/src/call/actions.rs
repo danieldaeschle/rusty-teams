@@ -3481,7 +3481,7 @@ mod tests {
             };
             let both = super::super::summary::QuietChange {
                 camera_off: true,
-                ..mute
+                ..mute.clone()
             };
             assert!(state.quiet_call(both, cx).unwrap().muted);
             assert_eq!(

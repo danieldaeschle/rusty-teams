@@ -802,6 +802,9 @@ struct SetCallAsked {
     hand: Option<bool>,
     captions: Option<bool>,
     hold: Option<bool>,
+    record: Option<crate::hub::RecordMode>,
+    locked: Option<bool>,
+    background: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3316,16 +3319,37 @@ impl Commands {
 
     /// What others notice waits on a card, the rest is done at once.
     async fn set_call(&self, asked: SetCallAsked) -> Answer {
+        use crate::hub::{BackgroundTarget, RecordMode};
+
         self.may_use_calls()?;
-        let others = [asked.mic, asked.camera, asked.hand, asked.captions];
-        if asked.hold.is_none() && others.iter().all(Option::is_none) {
+        let has_other = asked.mic.is_some()
+            || asked.camera.is_some()
+            || asked.hand.is_some()
+            || asked.captions.is_some()
+            || asked.record.is_some()
+            || asked.locked.is_some()
+            || asked.background.is_some();
+        if asked.hold.is_none() && !has_other {
             return Err(Failure::argument("nothing to change"));
         }
-        if asked.hold.is_some() && others.iter().any(Option::is_some) {
+        if asked.hold.is_some() && has_other {
             return Err(Failure::argument(
                 "hold the call or go on with it in a command of its own",
             ));
         }
+        let background = match asked.background.as_deref() {
+            None => None,
+            Some("none") => Some(BackgroundTarget::None),
+            Some("blur") => Some(BackgroundTarget::Blur),
+            Some(path) => {
+                if !std::path::Path::new(path).is_file() {
+                    return Err(Failure::argument(format!(
+                        "background image not found: {path}"
+                    )));
+                }
+                Some(BackgroundTarget::Path(path.to_owned()))
+            }
+        };
         let now = self.ask_app(AppRequest::CallSwitches).await?;
         if now.is_null() {
             return Err(Failure::not_found("there is no call"));
@@ -3351,14 +3375,97 @@ impl Commands {
             Some(false) => (now["hold"]["on"] == true).then_some(false),
             None => None,
         };
+        let record = match asked.record {
+            None => None,
+            Some(RecordMode::Off) => {
+                let recording = now["record"]["recording"] == true;
+                let transcribing = now["record"]["transcribing"] == true;
+                if !recording && !transcribing {
+                    None
+                } else {
+                    let allowed = if recording {
+                        now["record"]["can_stop"] == true
+                    } else {
+                        now["record"]["can_stop_transcription"] == true
+                    };
+                    if !allowed {
+                        return Err(Failure::argument(
+                            "recording cannot be stopped in this call now",
+                        ));
+                    }
+                    Some(RecordMode::Off)
+                }
+            }
+            Some(RecordMode::Video) => {
+                if now["record"]["recording"] == true && now["record"]["audio_only"] != true {
+                    None
+                } else if now["record"]["can_start_video"] == true {
+                    Some(RecordMode::Video)
+                } else {
+                    return Err(Failure::argument(
+                        "video recording cannot be started in this call now",
+                    ));
+                }
+            }
+            Some(RecordMode::Audio) => {
+                if now["record"]["recording"] == true && now["record"]["audio_only"] == true {
+                    None
+                } else if now["record"]["can_start_audio"] == true {
+                    Some(RecordMode::Audio)
+                } else {
+                    return Err(Failure::argument(
+                        "audio recording cannot be started in this call now",
+                    ));
+                }
+            }
+            Some(RecordMode::Transcript) => {
+                if now["record"]["transcribing"] == true {
+                    None
+                } else if now["record"]["can_start_transcript"] == true {
+                    Some(RecordMode::Transcript)
+                } else {
+                    return Err(Failure::argument(
+                        "transcription cannot be started in this call now",
+                    ));
+                }
+            }
+        };
+        let locked = match asked.locked {
+            None => None,
+            Some(wanted) => {
+                if now["locked"]["on"] == wanted {
+                    None
+                } else if now["locked"]["can_change"] == true {
+                    Some(wanted)
+                } else {
+                    return Err(Failure::argument(
+                        "the meeting lock cannot be changed in this call now",
+                    ));
+                }
+            }
+        };
+        let camera_visible = asked.camera != Some(false) && (now["camera"]["on"] == true || camera);
+        let (quiet_background, review_background) = if camera_visible {
+            (None, background)
+        } else {
+            (background, None)
+        };
         let quiet = AppRequest::QuietCall {
             mute: asked.mic == Some(false),
             camera_off: asked.camera == Some(false),
             lower_hand: asked.hand == Some(false),
             captions: asked.captions,
+            background: quiet_background,
         };
         let call = self.call(quiet).await?;
-        if !(mic || camera || hand || hold.is_some()) {
+        if !(mic
+            || camera
+            || hand
+            || hold.is_some()
+            || record.is_some()
+            || locked.is_some()
+            || review_background.is_some())
+        {
             return Ok(call);
         }
         let (call_id, call_title) = call_snapshot_meta(&now)?;
@@ -3371,6 +3478,9 @@ impl Commands {
                 camera,
                 hand,
                 hold,
+                record,
+                locked,
+                background: review_background,
             },
         )
     }

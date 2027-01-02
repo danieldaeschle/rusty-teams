@@ -4,13 +4,15 @@ use app_base::ui_locale::tr;
 use calling::camera::CameraDevice;
 use calling::devices::DeviceLists;
 use calling::{
-    CallCommand, CallState, DeviceChoice, HoldState, MeetingRole, MuteCommand, Reaction, ShareKind,
-    ShareSource,
+    CallCommand, CallState, DeviceChoice, HoldState, MeetingRole, MuteCommand, Reaction,
+    RecordingKind, ShareKind, ShareSource, StopScope,
 };
 use gpui_kit::Context;
 
+use super::background::BackgroundPick;
 use super::features::TransferCandidate;
 use super::model::TileState;
+use super::recording_menu::RecordAction;
 use crate::app_state::AppState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +103,24 @@ pub struct CallSwitch {
     pub can_turn_on: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RecordSwitches {
+    pub recording: bool,
+    pub audio_only: bool,
+    pub transcribing: bool,
+    pub can_start_video: bool,
+    pub can_start_audio: bool,
+    pub can_start_transcript: bool,
+    pub can_stop: bool,
+    pub can_stop_transcription: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LockSwitch {
+    pub on: bool,
+    pub can_change: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallSwitches {
     pub call_id: u64,
@@ -111,24 +131,30 @@ pub struct CallSwitches {
     pub captions: CallSwitch,
     /// On when the user holds the call, not when the other side does.
     pub hold: CallSwitch,
+    pub record: RecordSwitches,
+    pub locked: LockSwitch,
 }
 
 /// What a card turns on. `hold` is false to go on with a held call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TurnOn {
     pub mic: bool,
     pub camera: bool,
     pub hand: bool,
     pub hold: Option<bool>,
+    pub record: Option<RecordAction>,
+    pub locked: Option<bool>,
+    pub background: Option<BackgroundPick>,
 }
 
 /// What nobody else notices, or what makes the user less visible.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct QuietChange {
     pub mute: bool,
     pub camera_off: bool,
     pub lower_hand: bool,
     pub captions: Option<bool>,
+    pub background: Option<BackgroundPick>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -409,6 +435,23 @@ impl AppState {
                 on: model.hold == HoldState::Local,
                 can_turn_on: talking && model.can_hold(),
             },
+            record: RecordSwitches {
+                recording: model.recording,
+                audio_only: model.recording_audio_only,
+                transcribing: model.transcribing,
+                can_start_video: model.action_allowed(RecordAction::Start(RecordingKind::Video)),
+                can_start_audio: model
+                    .action_allowed(RecordAction::Start(RecordingKind::AudioOnly)),
+                can_start_transcript: model
+                    .action_allowed(RecordAction::Start(RecordingKind::TranscriptOnly)),
+                can_stop: model.action_allowed(RecordAction::Stop(StopScope::Both)),
+                can_stop_transcription: model
+                    .action_allowed(RecordAction::Stop(StopScope::TranscriptionOnly)),
+            },
+            locked: LockSwitch {
+                on: model.capability.locked,
+                can_change: model.organizes_meeting() && model.is_live() && !model.lobby,
+            },
         })
     }
 
@@ -434,6 +477,30 @@ impl AppState {
         if asked.hold == Some(false) && now.hold.on && self.call_switch_in_flight() {
             return false;
         }
+        if let Some(action) = asked.record {
+            let allowed = match action {
+                RecordAction::Start(RecordingKind::Video) => now.record.can_start_video,
+                RecordAction::Start(RecordingKind::AudioOnly) => now.record.can_start_audio,
+                RecordAction::Start(RecordingKind::TranscriptOnly) => {
+                    now.record.can_start_transcript
+                }
+                RecordAction::Stop(StopScope::TranscriptionOnly) => {
+                    now.record.can_stop_transcription
+                }
+                RecordAction::Stop(_) => now.record.can_stop,
+            };
+            if !allowed {
+                return false;
+            }
+        }
+        if asked.locked.is_some() && !now.locked.can_change {
+            return false;
+        }
+        if let Some(BackgroundPick::Custom(path)) = &asked.background
+            && !path.is_file()
+        {
+            return false;
+        }
         if asked.mic && !now.mic.on {
             self.send_call_command(CallCommand::Mute(MuteCommand::Unmute));
         }
@@ -445,6 +512,27 @@ impl AppState {
         }
         if asked.hold.is_some_and(|hold| hold != now.hold.on) {
             self.toggle_call_hold(cx);
+        }
+        if let Some(action) = asked.record {
+            let already = match action {
+                RecordAction::Start(RecordingKind::Video) => {
+                    now.record.recording && !now.record.audio_only
+                }
+                RecordAction::Start(RecordingKind::AudioOnly) => {
+                    now.record.recording && now.record.audio_only
+                }
+                RecordAction::Start(RecordingKind::TranscriptOnly) => now.record.transcribing,
+                RecordAction::Stop(_) => !now.record.recording && !now.record.transcribing,
+            };
+            if !already {
+                self.run_call_record_action(action, cx);
+            }
+        }
+        if let Some(locked) = asked.locked.filter(|locked| *locked != now.locked.on) {
+            self.set_call_lock(locked, cx);
+        }
+        if let Some(background) = asked.background {
+            self.set_call_background(background, cx);
         }
         cx.notify();
         true
@@ -579,6 +667,9 @@ impl AppState {
             self.toggle_call_captions(cx);
             summary.captions = captions;
         }
+        if let Some(background) = asked.background {
+            self.set_call_background(background, cx);
+        }
         cx.notify();
         Some(summary)
     }
@@ -602,7 +693,7 @@ mod tests {
         let store = Arc::new(store::Store::open_in_memory().unwrap());
         let app = cx.new(|_| AppState::new(store, Mode::default()));
         let (handle, mut control) = call_channel();
-        let mut model = CallModel::meeting("Standup", true);
+        let mut model = CallModel::meeting("Standup", false);
         model.apply(CallUpdate::SharePicker(SharePicker::List));
         model.apply(CallUpdate::State(CallState::Connected {
             since: std::time::Instant::now(),
@@ -661,7 +752,7 @@ mod tests {
         let store = Arc::new(store::Store::open_in_memory().unwrap());
         let app = cx.new(|_| AppState::new(store, Mode::default()));
         let (handle, _control) = call_channel();
-        let mut model = CallModel::meeting("Standup", true);
+        let mut model = CallModel::meeting("Standup", false);
         model.apply(CallUpdate::SharePicker(SharePicker::Portal));
         model.apply(CallUpdate::State(CallState::Connected {
             since: std::time::Instant::now(),
@@ -722,7 +813,7 @@ mod tests {
         let app = cx.new(|_| AppState::new(store, Mode::default()));
         let (handle, mut control) = call_channel();
         let since = std::time::Instant::now();
-        let mut model = CallModel::meeting("Standup", true);
+        let mut model = CallModel::meeting("Standup", false);
         model.apply(CallUpdate::State(CallState::Connected { since }));
         model.apply(CallUpdate::Muted(true));
         app.update(cx, |state, cx| {
@@ -733,7 +824,10 @@ mod tests {
                 hand: true,
                 ..TurnOn::default()
             };
-            assert!(!state.turn_on_in_call(9, mic_and_hand, cx), "another call");
+            assert!(
+                !state.turn_on_in_call(9, mic_and_hand.clone(), cx),
+                "another call"
+            );
             // A meeting cannot be held, and there is no camera.
             for asked in [
                 TurnOn {
@@ -742,7 +836,7 @@ mod tests {
                 },
                 TurnOn {
                     camera: true,
-                    ..mic_and_hand
+                    ..mic_and_hand.clone()
                 },
             ] {
                 assert!(!state.turn_on_in_call(10, asked, cx));
@@ -769,7 +863,7 @@ mod tests {
                 lower_hand: true,
                 ..QuietChange::default()
             };
-            assert!(!state.quiet_call(lower, cx).unwrap().hand_raised);
+            assert!(!state.quiet_call(lower.clone(), cx).unwrap().hand_raised);
             assert_eq!(control.try_recv_command(), Some(CallCommand::LowerOwnHand));
             state.quiet_call(lower, cx);
             assert!(control.try_recv_command().is_none(), "it is down already");
@@ -782,7 +876,7 @@ mod tests {
         let app = cx.new(|_| AppState::new(store, Mode::default()));
         let (handle, mut control) = call_channel();
         let since = std::time::Instant::now();
-        let mut model = CallModel::meeting("Standup", true);
+        let mut model = CallModel::meeting("Standup", false);
         model.apply(CallUpdate::State(CallState::Connected { since }));
         model.apply(CallUpdate::Muted(true));
         app.update(cx, |state, cx| {
@@ -811,7 +905,7 @@ mod tests {
             };
             let model = &mut state.call.as_mut().unwrap().model;
             model.apply(CallUpdate::ConsentRequired(true));
-            assert!(!state.turn_on_in_call(10, mic, cx), "consent first");
+            assert!(!state.turn_on_in_call(10, mic.clone(), cx), "consent first");
             let model = &mut state.call.as_mut().unwrap().model;
             model.apply(CallUpdate::ConsentRequired(false));
             assert!(state.turn_on_in_call(10, mic, cx));
@@ -886,6 +980,57 @@ mod tests {
             let devices = state.devices_snapshot(audio, vec![camera]);
             let camera = devices.iter().find(|device| device.id == "cam").unwrap();
             assert!(camera.selected, "saved under its earlier key");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn turn_on_in_call_validates_record_locked_and_background(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let since = std::time::Instant::now();
+        let mut model = CallModel::meeting("Standup", false);
+        model.apply(CallUpdate::State(CallState::Connected { since }));
+        model.apply(CallUpdate::Capability(calling::MeetingCapability {
+            allow_cloud_recording: Some(true),
+            allow_transcription: Some(true),
+            recorder_option: calling::RecorderOption::OrganizersAndPresenters,
+            ..Default::default()
+        }));
+        app.update(cx, |state, cx| {
+            let (commands, video) = (handle.commands, handle.video);
+            state.call = Some(ActiveCall::new(10, model, commands, None, video));
+
+            // Non-organizer cannot lock the meeting; card becomes stale.
+            let lock = TurnOn {
+                locked: Some(true),
+                ..TurnOn::default()
+            };
+            assert!(!state.turn_on_in_call(10, lock.clone(), cx));
+            assert!(control.try_recv_command().is_none());
+
+            // Organizer can lock, start recording, and change background.
+            state.call.as_mut().unwrap().model.organizer = true;
+            assert!(state.turn_on_in_call(10, lock, cx));
+            assert_eq!(control.try_recv_command(), Some(CallCommand::SetLock(true)));
+
+            let rec = TurnOn {
+                record: Some(RecordAction::Start(RecordingKind::Video)),
+                background: Some(BackgroundPick::Blur),
+                ..TurnOn::default()
+            };
+            assert!(state.turn_on_in_call(10, rec, cx));
+            assert!(matches!(
+                control.try_recv_command(),
+                Some(CallCommand::StartRecording {
+                    kind: RecordingKind::Video,
+                    ..
+                })
+            ));
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::SetBackground(calling::BackgroundChoice::Blur))
+            );
         });
     }
 }

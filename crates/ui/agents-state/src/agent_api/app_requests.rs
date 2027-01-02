@@ -309,12 +309,14 @@ pub(super) fn answer(request: AppRequest, store: &Arc<Store>, cx: &mut App) -> A
                 camera_off,
                 lower_hand,
                 captions,
+                background,
             } => {
                 let asked = QuietChange {
                     mute,
                     camera_off,
                     lower_hand,
                     captions,
+                    background: background.map(super::changes::background_pick),
                 };
                 state.quiet_call(asked, cx)
             }
@@ -435,6 +437,20 @@ fn switches_json(switches: CallSwitches) -> Value {
         "hand": shown(switches.hand),
         "captions": shown(switches.captions),
         "hold": shown(switches.hold),
+        "record": {
+            "recording": switches.record.recording,
+            "audio_only": switches.record.audio_only,
+            "transcribing": switches.record.transcribing,
+            "can_start_video": switches.record.can_start_video,
+            "can_start_audio": switches.record.can_start_audio,
+            "can_start_transcript": switches.record.can_start_transcript,
+            "can_stop": switches.record.can_stop,
+            "can_stop_transcription": switches.record.can_stop_transcription,
+        },
+        "locked": {
+            "on": switches.locked.on,
+            "can_change": switches.locked.can_change,
+        },
     })
 }
 
