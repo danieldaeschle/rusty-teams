@@ -46,25 +46,37 @@ pub fn passed_by_tab<E: InteractiveElement>(control: E, does_nothing: bool) -> E
 
 /// Where the controls of a message or panel were drawn. A menu that opens over it lies elsewhere.
 #[derive(Clone, Default)]
-pub struct StopArea(Rc<Cell<Bounds<Pixels>>>);
+pub struct StopArea {
+    place: Rc<Cell<Bounds<Pixels>>>,
+    /// The stop with the keyboard when the area was last drawn. A frame that takes the area from a
+    /// cached view doesn't draw it, and the window knows no stop then.
+    drawn_stop: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
 
 impl StopArea {
     /// Where the control with the keyboard is, if it is one of this area.
     pub fn stop_with_keyboard(&self, window: &Window) -> Option<Bounds<Pixels>> {
-        let (area, stop) = (self.0.get(), window.focused_bounds()?);
+        let (area, stop) = (self.place.get(), window.focused_bounds()?);
         let is_inside = area.contains(&stop.origin) && area.contains(&stop.bottom_right());
         is_inside.then_some(stop)
+    }
+
+    /// The same for a key, which can come after a frame that didn't draw the area.
+    pub fn drawn_stop(&self) -> Option<Bounds<Pixels>> {
+        self.drawn_stop.get()
     }
 
     /// The ring of that control, for the last child of the area. It is no border of the control,
     /// so that nothing moves and a picture doesn't cover it.
     pub fn ring(self) -> impl IntoElement {
-        let place = self.0.clone();
+        let place = self.place.clone();
         canvas(
             move |bounds, _, _| place.set(bounds.dilate(px(1.))),
             move |_, _, window, _| {
+                let stop = self.stop_with_keyboard(window);
+                self.drawn_stop.set(stop);
                 if window.last_input_was_keyboard()
-                    && let Some(stop) = self.stop_with_keyboard(window)
+                    && let Some(stop) = stop
                 {
                     let place = stop.dilate(px(RING_WIDTH));
                     let ring = outline(place, theme::text(), BorderStyle::Solid)

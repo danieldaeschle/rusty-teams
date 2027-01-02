@@ -6,6 +6,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
+use app_ui_kit::list_cursor::TabStop as _;
+
 use super::image_viewer::{suggested_name, write_image};
 use super::widgets::menu_icon;
 use crate::downloads;
@@ -102,6 +104,7 @@ pub fn with_image_menu(
 fn image_context_menu(frame: Stateful<Div>, actions: ImageMenuActions) -> impl IntoElement {
     frame
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .menu_key_as_right_click()
         .context_menu(move |popup, _, _| fill_image_menu(popup, &actions))
 }
 

@@ -70,8 +70,8 @@ impl MessageMarks {
         let (view, key) = (self.view.clone(), SharedString::from(message.key.clone()));
         MessageKeys {
             has_keys: self.marks.is_on(&message.key),
+            inside: self.inside_keys(&message.key, open_menu.clone()),
             ring: self.ring(&message.key, open_menu),
-            inside: self.inside_keys(&message.key),
             go_to: Rc::new(move |cx| {
                 view.update(cx, |this, _| this.message_cursor.list.go_to(key.clone()))
                     .ok();
@@ -79,9 +79,24 @@ impl MessageMarks {
         }
     }
 
-    fn inside_keys(&self, key: &str) -> Option<InsideKeys> {
+    fn inside_keys(&self, key: &str, open_menu: Option<OpenMessageContext>) -> Option<InsideKeys> {
         let (message, keys) = self.inside.as_ref()?;
-        (message == key).then(|| keys.clone())
+        let view = self.view.clone();
+        // The key also comes here from a menu that a link or a file opened.
+        let open_menu = open_menu.map(|open_menu| -> OpenMessageContext {
+            Rc::new(move |place, window, cx| {
+                let has_control = view.read_with(cx, |this, cx| {
+                    this.message_cursor.inside.has_control(window, cx)
+                });
+                if has_control.is_ok_and(|has_control| has_control) {
+                    open_menu(place, window, cx);
+                }
+            })
+        });
+        (message == key).then(|| InsideKeys {
+            open_menu,
+            ..keys.clone()
+        })
     }
 
     fn ring(&self, key: &str, open_menu: Option<OpenMessageContext>) -> Option<AnyElement> {
@@ -205,11 +220,19 @@ impl ConversationView {
         self.message_cursor.list.stay_in_place();
     }
 
-    fn is_in_menu_of_chosen_message(&self, window: &Window, cx: &App) -> bool {
-        let chosen = self.message_cursor.list.chosen_row();
-        chosen
+    pub(super) fn is_in_menu_of(
+        &self,
+        message: Option<&SharedString>,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        message
             .and_then(|message| self.context_menu_for(message))
             .is_some_and(|menu| menu.has_keyboard(window, cx))
+    }
+
+    fn is_in_menu_of_chosen_message(&self, window: &Window, cx: &App) -> bool {
+        self.is_in_menu_of(self.message_cursor.list.chosen_row(), window, cx)
             && self.shows_chosen_message(&self.messages(), cx)
     }
 

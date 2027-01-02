@@ -3,7 +3,9 @@ use crate::views::image_memory::{bounded, cached_image};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl, joined, open_words};
 use gpui_kit::component::tooltip::{PopupTriggerTooltip as _, Tooltip};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -932,7 +934,9 @@ fn selectable_image(image: &CardImage, id: &str, context: &CardContext) -> AnyEl
         || image_view(image, id, context),
         image.select_action.as_ref(),
         id,
-        SelectFit::Picture,
+        SelectFit::Picture {
+            has_menu: loaded_picture(image, context.cx).is_some(),
+        },
         context,
     )
 }
@@ -948,7 +952,7 @@ enum SelectFit {
     Content,
     /// Its content's size, kept to the width of its column: a picture narrows with its column,
     /// and without the cap one asking for the full width card's width spills out of a narrower column.
-    Picture,
+    Picture { has_menu: bool },
 }
 
 fn select_fit<E: Styled>(wrapper: E, fit: SelectFit) -> E {
@@ -956,7 +960,7 @@ fn select_fit<E: Styled>(wrapper: E, fit: SelectFit) -> E {
         SelectFit::Fill => wrapper.w_full(),
         SelectFit::Area => wrapper.size_full(),
         SelectFit::Content => wrapper.self_start().flex_none(),
-        SelectFit::Picture => wrapper.self_start().flex_none().max_w(relative(1.)),
+        SelectFit::Picture { .. } => wrapper.self_start().flex_none().max_w(relative(1.)),
     }
 }
 
@@ -1033,6 +1037,10 @@ fn select_fitted(
         .relative()
         .cursor_pointer()
         .map(|wrapper| select_fit(wrapper, fit))
+        .when(
+            matches!(fit, SelectFit::Picture { has_menu: true }),
+            |wrapper| wrapper.menu_key_as_right_click(),
+        )
         .area_named(action, &told)
         .on_press(move |_, _, cx| {
             cx.stop_propagation();
@@ -1047,6 +1055,13 @@ fn select_fitted(
                 .group_hover(group, |tint| tint.bg(white().opacity(SELECT_TINT))),
         )
         .into_any_element()
+}
+
+/// The pixels of a card picture, once they are there. Its menu needs them.
+fn loaded_picture(image: &CardImage, cx: &App) -> Option<Arc<RenderImage>> {
+    let state = cx.global::<AppHandle>().0.read(cx);
+    let entry = state.directory.image(&image.url)?;
+    cached_image(&ImageSource::from(entry.path.clone()), cx)
 }
 
 fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
@@ -1114,7 +1129,7 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
     };
     let fit = PictureFit::new(width, height, natural);
     let alt_text = image.alt_text.clone();
-    let pixels = cached_image(&source, context.cx);
+    let pixels = loaded_picture(image, context.cx);
     let picture = img(bounded(source))
         .rounded(radius)
         .with_loading(move || image_placeholder(radius))
@@ -1762,7 +1777,7 @@ mod picture_layout_tests {
             let picture = img(source).debug_selector(|| PICTURE.into());
             let fit = PictureFit::new(696., None, Some((1392, 32)));
             div().w(px(self.width)).flex().flex_col().child(
-                select_fit(div(), SelectFit::Picture).child(
+                select_fit(div(), SelectFit::Picture { has_menu: false }).child(
                     image_frame(fit.width(), None, fit.unknown_size(), false)
                         .debug_selector(|| FRAME.into())
                         .child(fit.apply(picture)),

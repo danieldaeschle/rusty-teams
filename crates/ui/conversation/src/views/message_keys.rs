@@ -3,9 +3,12 @@
 use std::rc::Rc;
 
 use app_ui_kit::key_stops::{StopArea, with_key_stops};
+use app_ui_kit::list_cursor::opens_a_menu;
 use gpui_kit::base::actions::Confirm;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use super::message_row::OpenMessageContext;
 
 pub const MESSAGE_RING_TAG: &str = "conversation/message-with-keys";
 
@@ -27,6 +30,8 @@ pub struct InsideKeys {
     /// Has the keyboard after a click.
     pub page: FocusHandle,
     pub leave: Leave,
+    /// The menu of the message, for a control without a menu of its own.
+    pub open_menu: Option<OpenMessageContext>,
 }
 
 impl MessageKeys {
@@ -212,7 +217,12 @@ fn part_with_keys(inside: Option<InsideKeys>, part: Part, content: impl IntoElem
     let Some(inside) = inside else {
         return holder.into_any_element();
     };
-    let InsideKeys { parts, page, leave } = inside;
+    let InsideKeys {
+        parts,
+        page,
+        leave,
+        open_menu,
+    } = inside;
     let (focus, area) = parts.0[part as usize].clone();
     let holder = on_tab(holder, move |towards, window, cx| {
         parts.go_on(towards, window, cx)
@@ -220,7 +230,7 @@ fn part_with_keys(inside: Option<InsideKeys>, part: Part, content: impl IntoElem
     holder
         .relative()
         .track_focus(&focus)
-        .child(area.ring())
+        .child(area.clone().ring())
         // The Enter that came in here opens no menu while it is held.
         .capture_action(|_: &Confirm, window, cx| {
             if window.key_is_held() {
@@ -237,6 +247,13 @@ fn part_with_keys(inside: Option<InsideKeys>, part: Part, content: impl IntoElem
             if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
                 cx.stop_propagation();
                 leave(window, cx);
+            }
+            if opens_a_menu(&event.keystroke)
+                && !window.key_is_held()
+                && let (Some(open_menu), Some(control)) = (&open_menu, area.drawn_stop())
+            {
+                cx.stop_propagation();
+                open_menu(control.center(), window, cx);
             }
         })
         .into_any_element()

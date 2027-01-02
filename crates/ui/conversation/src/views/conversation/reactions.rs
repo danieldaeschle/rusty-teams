@@ -91,6 +91,13 @@ impl ConversationView {
             cx.notify();
         }
     }
+    /// The mouse can have opened the list of another message meanwhile, which stays open.
+    pub(super) fn close_reaction_details_of(&mut self, message: &str, cx: &mut Context<Self>) {
+        let is_open = |details: &ReactionDetails| details.message_key == message;
+        if self.reaction_details.as_ref().is_some_and(is_open) {
+            self.close_reaction_details(cx);
+        }
+    }
     pub(super) fn reaction_controls(&self, key: &str, view: WeakEntity<Self>) -> ReactionControls {
         let open = {
             let (view, key) = (view.clone(), key.to_owned());

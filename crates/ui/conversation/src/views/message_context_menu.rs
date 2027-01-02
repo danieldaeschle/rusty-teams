@@ -65,7 +65,7 @@ impl MenuKeys {
             towards.enter(&self.bar, window, cx);
             return;
         }
-        if self.area.stop_with_keyboard(window).is_none() {
+        if self.area.drawn_stop().is_none() {
             // The emoji picker is open and has keys of its own.
             cx.propagate();
             return;
