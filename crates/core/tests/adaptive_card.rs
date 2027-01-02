@@ -851,149 +851,114 @@ fn proxied_and_ams_card_images_need_the_account() {
 }
 
 #[test]
-fn run_commands_updates_data_and_rerenders_bindings_and_when() {
+fn received_cards_keep_literal_dollar_brace_text_and_when_untouched() {
     let raw = json!({
         "type": "AdaptiveCard",
-        "data": { "count": 1, "done": false },
         "body": [
-            { "type": "TextBlock", "text": "Count: ${count}" },
-            { "type": "TextBlock", "text": "Finished!", "$when": "${done}" }
-        ],
-        "actions": [{
-            "type": "Action.RunCommands",
-            "title": "Increment",
-            "commands": [
-                "count = count + 1",
-                "done = equals(count, 2)"
-            ],
-            "onFailure": ["error = 'failed'"]
-        }]
+            { "type": "TextBlock", "text": "Use ${HOME}/bin" },
+            { "type": "TextBlock", "text": "Always shown", "$when": "false" }
+        ]
     })
     .to_string();
 
     let card = AdaptiveCard::parse(&raw).unwrap();
-    assert_eq!(card.items.len(), 1);
+    assert_eq!(card.items.len(), 2);
     let CardElement::Text(tb) = &card.items[0].element else {
         panic!("expected text block");
     };
-    assert_eq!(tb.spans, vec![Span::Text("Count: 1".to_owned())]);
-
-    let CardActionKind::RunCommands(run) = &card.actions[0].kind else {
-        panic!("expected RunCommands action");
-    };
-
-    let updated = card.run_commands(run).unwrap();
-    assert_eq!(updated.data["count"], json!(2));
-    assert_eq!(updated.data["done"], json!(true));
-    assert_eq!(updated.items.len(), 2);
-    let CardElement::Text(tb0) = &updated.items[0].element else {
-        panic!("expected text block 0");
-    };
-    let CardElement::Text(tb1) = &updated.items[1].element else {
-        panic!("expected text block 1");
-    };
-    assert_eq!(tb0.spans, vec![Span::Text("Count: 2".to_owned())]);
-    assert_eq!(tb1.spans, vec![Span::Text("Finished!".to_owned())]);
+    assert_eq!(tb.spans, vec![Span::Text("Use ${HOME}/bin".to_owned())]);
 }
 
 #[test]
-fn run_commands_runs_on_failure_when_a_command_fails() {
+fn run_commands_resolves_set_property_for_elements_and_actions_only() {
     let raw = json!({
         "type": "AdaptiveCard",
-        "data": { "status": "initial", "step": 0 },
         "body": [
-            { "type": "TextBlock", "text": "Status: ${status} (${step})" }
+            { "type": "TextBlock", "id": "greeting", "text": "Hi" },
+            { "type": "Container", "id": "form", "items": [
+                { "type": "Input.Text", "id": "name" }
+            ]}
         ],
-        "actions": [{
-            "type": "Action.RunCommands",
-            "title": "Fail mid-way",
-            "commands": [
-                "step = 1",
-                "throw('boom')",
-                "step = 2"
-            ],
-            "onFailure": "status = 'rolled-back'"
-        }]
+        "actions": [
+            {
+                "type": "Action.RunCommands",
+                "id": "run",
+                "title": "Run",
+                "commands": [
+                    "inputs := getInputs()",
+                    "setProperty('greeting:text', 'Hello ' + $var.inputs.name)",
+                    "setProperty('form:isVisible', false)",
+                    "setProperty('submit:isVisible', true)",
+                    "setProperty('submit:isEnabled', false)",
+                    "setProperty('submit:title', 'Sent')",
+                    "setProperty('submit:tooltip', 'Done')",
+                    "setProperty('greeting:isEnabled', false)",
+                    "setProperty('form:text', 'ignored')",
+                    "setProperty('missing:text', 'ignored')"
+                ],
+                "onFailure": "setProperty('greeting:text', 'Failed')"
+            },
+            { "type": "Action.Submit", "id": "submit", "title": "Submit", "data": {} }
+        ]
     })
     .to_string();
 
     let card = AdaptiveCard::parse(&raw).unwrap();
     let CardActionKind::RunCommands(run) = &card.actions[0].kind else {
-        panic!("expected RunCommands action");
+        panic!("expected RunCommands");
     };
-
-    let updated = card.run_commands(run).unwrap();
-    assert_eq!(updated.data["step"], json!(1));
-    assert_eq!(updated.data["status"], json!("rolled-back"));
-    let CardElement::Text(tb) = &updated.items[0].element else {
-        panic!("expected text block");
+    let ctx = teams_core::CommandContext {
+        inputs: json!({"name": "Ada"}),
+        root: json!({"contextId": "19:abc", "contextType": "chat", "appId": "app-1"}),
     };
+    let changes = card.run_commands_at_path(&[], run, &ctx).unwrap();
     assert_eq!(
-        tb.spans,
-        vec![Span::Text("Status: rolled-back (1)".to_owned())]
+        changes,
+        vec![
+            teams_core::CardPropertyChange::ElementText {
+                id: "greeting".into(),
+                text: "Hello Ada".into(),
+            },
+            teams_core::CardPropertyChange::ElementVisible {
+                id: "form".into(),
+                visible: false,
+            },
+            teams_core::CardPropertyChange::ActionVisible {
+                id: "submit".into(),
+                visible: true,
+            },
+            teams_core::CardPropertyChange::ActionEnabled {
+                id: "submit".into(),
+                enabled: false,
+            },
+            teams_core::CardPropertyChange::ActionTitle {
+                id: "submit".into(),
+                title: "Sent".into(),
+            },
+            teams_core::CardPropertyChange::ActionTooltip {
+                id: "submit".into(),
+                tooltip: "Done".into(),
+            },
+        ]
     );
 }
 
 #[test]
-fn show_card_preserves_own_data_and_runs_nested_commands() {
+fn run_commands_targets_nested_show_card_by_path() {
     let raw = json!({
         "type": "AdaptiveCard",
-        "body": [{ "type": "TextBlock", "text": "Parent" }],
-        "actions": [{
-            "type": "Action.ShowCard",
-            "title": "Open",
-            "card": {
-                "type": "AdaptiveCard",
-                "data": { "count": 1 },
-                "body": [{ "type": "TextBlock", "text": "Count: ${count}" }],
-                "actions": [{
-                    "type": "Action.RunCommands",
-                    "title": "Increment",
-                    "commands": ["count = count + 1"]
-                }]
-            }
-        }]
-    })
-    .to_string();
-
-    let card = AdaptiveCard::parse(&raw).unwrap();
-    let child = card.actions[0].opened_card().expect("nested ShowCard");
-    assert_eq!(child.data["count"], json!(1));
-    let CardElement::Text(tb) = &child.items[0].element else {
-        panic!("expected text block in child");
-    };
-    assert_eq!(tb.spans, vec![Span::Text("Count: 1".to_owned())]);
-
-    let CardActionKind::RunCommands(run) = &child.actions[0].kind else {
-        panic!("expected RunCommands action in child");
-    };
-    let updated = card.run_commands_at_path(&[0], run).unwrap();
-    let updated_child = updated.actions[0].opened_card().expect("updated ShowCard");
-    assert_eq!(updated_child.data["count"], json!(2));
-    let CardElement::Text(tb) = &updated_child.items[0].element else {
-        panic!("expected updated text block in child");
-    };
-    assert_eq!(tb.spans, vec![Span::Text("Count: 2".to_owned())]);
-}
-
-#[test]
-fn two_show_cards_target_exact_path_and_preserve_child_data_on_parent_update() {
-    let raw = json!({
-        "type": "AdaptiveCard",
-        "data": { "label": "A" },
-        "body": [{ "type": "TextBlock", "text": "Root: ${label}" }],
+        "body": [{ "type": "TextBlock", "id": "parent", "text": "Parent" }],
         "actions": [
             {
                 "type": "Action.ShowCard",
                 "title": "First",
                 "card": {
                     "type": "AdaptiveCard",
-                    "data": { "count": 1 },
-                    "body": [{ "type": "TextBlock", "text": "First: ${count}" }],
+                    "body": [{ "type": "TextBlock", "id": "msg", "text": "One" }],
                     "actions": [{
                         "type": "Action.RunCommands",
-                        "title": "Inc",
-                        "commands": ["count = count + 1"]
+                        "title": "Update",
+                        "commands": ["setProperty('msg:text', 'Updated')"]
                     }]
                 }
             },
@@ -1002,19 +967,13 @@ fn two_show_cards_target_exact_path_and_preserve_child_data_on_parent_update() {
                 "title": "Second",
                 "card": {
                     "type": "AdaptiveCard",
-                    "data": { "count": 1 },
-                    "body": [{ "type": "TextBlock", "text": "Second: ${count}" }],
+                    "body": [{ "type": "TextBlock", "id": "msg2", "text": "Two" }],
                     "actions": [{
                         "type": "Action.RunCommands",
-                        "title": "Inc",
-                        "commands": ["count = count + 1"]
+                        "title": "Update",
+                        "commands": ["setProperty('msg2:text', 'Updated Two')"]
                     }]
                 }
-            },
-            {
-                "type": "Action.RunCommands",
-                "title": "Rename Root",
-                "commands": ["label = 'B'"]
             }
         ]
     })
@@ -1022,55 +981,17 @@ fn two_show_cards_target_exact_path_and_preserve_child_data_on_parent_update() {
 
     let card = AdaptiveCard::parse(&raw).unwrap();
     let second = card.actions[1].opened_card().unwrap();
-    let CardActionKind::RunCommands(child_run) = &second.actions[0].kind else {
+    let CardActionKind::RunCommands(run) = &second.actions[0].kind else {
         panic!("expected RunCommands");
     };
-    let after_child = card.run_commands_at_path(&[1], child_run).unwrap();
+    let changes = card
+        .run_commands_at_path(&[1], run, &teams_core::CommandContext::default())
+        .unwrap();
     assert_eq!(
-        after_child.actions[0].opened_card().unwrap().data["count"],
-        json!(1)
-    );
-    assert_eq!(
-        after_child.actions[1].opened_card().unwrap().data["count"],
-        json!(2)
-    );
-
-    let CardActionKind::RunCommands(root_run) = &after_child.actions[2].kind else {
-        panic!("expected root RunCommands");
-    };
-    let after_root = after_child.run_commands_at_path(&[], root_run).unwrap();
-    assert_eq!(after_root.data["label"], json!("B"));
-    assert_eq!(
-        after_root.actions[0].opened_card().unwrap().data["count"],
-        json!(1)
-    );
-    assert_eq!(
-        after_root.actions[1].opened_card().unwrap().data["count"],
-        json!(2)
-    );
-}
-
-#[test]
-fn show_card_without_own_data_inherits_parent_data() {
-    let raw = json!({
-        "type": "AdaptiveCard",
-        "data": { "count": 5 },
-        "body": [{ "type": "TextBlock", "text": "Parent" }],
-        "actions": [{
-            "type": "Action.ShowCard",
-            "title": "Open",
-            "card": {
-                "type": "AdaptiveCard",
-                "body": [{ "type": "TextBlock", "text": "Count: ${count}" }]
-            }
+        changes,
+        vec![teams_core::CardPropertyChange::ElementText {
+            id: "msg2".into(),
+            text: "Updated Two".into(),
         }]
-    })
-    .to_string();
-
-    let card = AdaptiveCard::parse(&raw).unwrap();
-    let child = card.actions[0].opened_card().unwrap();
-    let CardElement::Text(tb) = &child.items[0].element else {
-        panic!("expected TextBlock");
-    };
-    assert_eq!(tb.spans, vec![Span::Text("Count: 5".to_owned())]);
+    );
 }

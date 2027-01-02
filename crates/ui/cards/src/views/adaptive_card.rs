@@ -197,6 +197,38 @@ impl<'a> CardContext<'a> {
         }
     }
 
+    pub(super) fn element_text(&self, id: Option<&String>) -> Option<&str> {
+        let id = id?;
+        self.state.element_text(&format!("{}/{id}", self.root_key))
+    }
+
+    pub(super) fn action_enabled(&self, id: Option<&String>, initial: bool) -> bool {
+        match id {
+            Some(id) => self
+                .state
+                .is_action_enabled(&format!("{}/{id}", self.root_key), initial),
+            None => initial,
+        }
+    }
+
+    pub(super) fn action_title<'b>(&'b self, id: Option<&String>, initial: &'b str) -> &'b str {
+        id.and_then(|id| self.state.action_title(&format!("{}/{id}", self.root_key)))
+            .unwrap_or(initial)
+    }
+
+    pub(super) fn action_tooltip(
+        &self,
+        id: Option<&String>,
+        initial: Option<&str>,
+    ) -> Option<String> {
+        id.and_then(|id| {
+            self.state
+                .action_tooltip(&format!("{}/{id}", self.root_key))
+        })
+        .map(str::to_owned)
+        .or_else(|| initial.map(str::to_owned))
+    }
+
     /// Adds what is drawn to the text of the card.
     pub(super) fn tell(&self, add: impl FnOnce(&mut Vec<String>)) {
         add(&mut self.lines.borrow_mut());
@@ -492,7 +524,13 @@ pub(super) fn items_view(
                         .border_t_1()
                         .border_color(theme::border())
                 })
-                .child(element_view(&item.element, &item_id, context, bleed)),
+                .child(element_view(
+                    &item.element,
+                    item.id.as_ref(),
+                    &item_id,
+                    context,
+                    bleed,
+                )),
         );
     }
     column
@@ -539,6 +577,7 @@ fn has_controls(element: &CardElement) -> bool {
 
 pub(super) fn element_view(
     element: &CardElement,
+    element_id: Option<&String>,
     id: &str,
     context: &CardContext,
     bleed: Option<BleedEdges>,
@@ -554,7 +593,7 @@ pub(super) fn element_view(
         context.count_control();
     }
     match element {
-        CardElement::Text(text) => text_view(text, id, context),
+        CardElement::Text(text) => text_view(text, element_id, id, context),
         CardElement::Image(image) => aligned_image(image, id, context),
         CardElement::ImageSet(images) => {
             h_flex()
@@ -734,7 +773,12 @@ pub(super) fn card_color(color: TextColor, subtle: bool) -> Hsla {
     }
 }
 
-fn text_view(text: &CardText, id: &str, context: &CardContext) -> AnyElement {
+fn text_view(
+    text: &CardText,
+    element_id: Option<&String>,
+    id: &str,
+    context: &CardContext,
+) -> AnyElement {
     div()
         .w_full()
         .min_w(px(0.))
@@ -762,7 +806,13 @@ fn text_view(text: &CardText, id: &str, context: &CardContext) -> AnyElement {
             (true, Some(lines)) => element.text_ellipsis().line_clamp(lines),
             (true, None) => element,
         })
-        .child(card_words(&text.spans, id, context))
+        .child(match context.element_text(element_id) {
+            Some(override_text) => {
+                let spans = vec![Span::Text(override_text.to_owned())];
+                card_words(&spans, id, context)
+            }
+            None => card_words(&text.spans, id, context),
+        })
         .into_any_element()
 }
 
@@ -1426,8 +1476,9 @@ fn action_or_popover(
     context: &CardContext,
 ) -> AnyElement {
     let button = action_button(action, index, actions_id, context);
+    let enabled = context.action_enabled(action.id.as_ref(), action.enabled);
     match &action.kind {
-        CardActionKind::Popover { card, max_width } if action.enabled => popover_button(
+        CardActionKind::Popover { card, max_width } if enabled => popover_button(
             &format!("{actions_id}-{index}"),
             CardButton {
                 button,
@@ -1450,7 +1501,8 @@ fn action_button(
     let button_id = format!("{actions_id}-{index}");
     let phase = context.state.phase(&button_id).cloned();
     let open = context.state.open_card(actions_id) == Some(index);
-    let label = action_label(action, &phase, open, context.cx);
+    let title = context.action_title(action.id.as_ref(), &action.title);
+    let label = action_label(action, title, &phase, open, context.cx);
     let source = context.source_name.clone();
     let name = action_name(action, "");
     let state = Some(action_state(action, &phase, open)).filter(|state| *state != name);
@@ -1466,7 +1518,8 @@ fn action_button(
     let button = action_frame(&button_id, border)
         .child(label)
         .button_named(spoken);
-    if !action.is_clickable() {
+    let is_enabled = context.action_enabled(action.id.as_ref(), action.enabled);
+    if !is_enabled || !action.is_clickable() {
         let hint = refusal(action);
         return button
             .text_color(theme::text_muted())
@@ -1480,7 +1533,8 @@ fn action_button(
     if phase == Some(ActionPhase::Busy) {
         return enabled.opacity(ACTION_BUSY_OPACITY).on_press_nothing();
     }
-    let hint = failure_reason(&phase).or_else(|| action.tooltip.clone());
+    let hint = failure_reason(&phase)
+        .or_else(|| context.action_tooltip(action.id.as_ref(), action.tooltip.as_deref()));
     let enabled = enabled
         .cursor_pointer()
         .hover(|button| button.bg(theme::row_hover()))
@@ -1632,20 +1686,21 @@ fn failure_reason(phase: &Option<ActionPhase>) -> Option<String> {
 
 fn action_label(
     action: &CardAction,
+    title: &str,
     phase: &Option<ActionPhase>,
     open: bool,
     cx: &App,
 ) -> AnyElement {
     match phase {
-        Some(ActionPhase::Busy) => format!("{}...", action.title).into_any_element(),
+        Some(ActionPhase::Busy) => format!("{title}...").into_any_element(),
         Some(ActionPhase::Done) => h_flex()
             .gap(px(ACTION_ICON_GAP))
             .items_center()
             .child(symbol("done", ACTION_CHECK_SIZE, theme::green()))
-            .child(action.title.clone())
+            .child(title.to_owned())
             .into_any_element(),
-        _ if open => titled(action, format!("{} ^", action.title), cx),
-        _ => titled(action, action.title.clone(), cx),
+        _ if open => titled(action, format!("{title} ^"), cx),
+        _ => titled(action, title.to_owned(), cx),
     }
 }
 

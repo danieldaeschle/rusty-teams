@@ -592,82 +592,65 @@ impl AppState {
         action: &teams_core::RunCommandsAction,
         cx: &mut Context<Self>,
     ) {
-        if scope.surface == Surface::Dialog {
-            let Some(dialog) = self.task_dialog.as_mut() else {
+        let dialog_card;
+        let stored_cards;
+        let card = if scope.surface == Surface::Dialog {
+            let Some(dialog) = self.task_dialog.as_ref() else {
                 return;
             };
-            match dialog.card.run_commands_at_path(card_path, action) {
-                Ok(updated) => {
-                    let previous = std::mem::replace(&mut dialog.card, updated.clone());
-                    self.reconcile_changed_inputs(scope, &previous, &updated);
-                    self.announce_cards(scope, cx);
-                }
-                Err(reason) => {
-                    self.fail_card_action(scope, action_key, reason, cx);
-                }
-            }
-            return;
-        }
-        let Some(record) = self
-            .store
-            .messages_by_id(
-                &scope.conversation_id,
-                std::slice::from_ref(&scope.message_id),
-            )
-            .ok()
-            .and_then(|mut records| records.remove(&scope.message_id))
-        else {
-            return;
-        };
-        let mut cards = self
-            .cards
-            .card_override(&scope.conversation_id, &scope.message_id)
-            .filter(|over| over.basis == record.attachments_json)
-            .map(|over| over.cards.clone())
-            .unwrap_or_else(|| adaptive_cards(&record));
-        let Some(slot) = cards.get_mut(scope.card_index) else {
-            return;
-        };
-        match slot.run_commands_at_path(card_path, action) {
-            Ok(updated) => {
-                let previous = std::mem::replace(slot, updated.clone());
-                self.reconcile_changed_inputs(scope, &previous, &updated);
-                self.cards.set_override(
+            dialog_card = dialog.card.clone();
+            &dialog_card
+        } else {
+            let Some(record) = self
+                .store
+                .messages_by_id(
                     &scope.conversation_id,
-                    &scope.message_id,
-                    CardOverride {
-                        basis: record.attachments_json,
-                        cards,
-                    },
-                );
+                    std::slice::from_ref(&scope.message_id),
+                )
+                .ok()
+                .and_then(|mut records| records.remove(&scope.message_id))
+            else {
+                return;
+            };
+            stored_cards = self
+                .cards
+                .card_override(&scope.conversation_id, &scope.message_id)
+                .filter(|over| over.basis == record.attachments_json)
+                .map(|over| over.cards.clone())
+                .unwrap_or_else(|| adaptive_cards(&record));
+            let Some(slot) = stored_cards.get(scope.card_index) else {
+                return;
+            };
+            slot
+        };
+
+        let mut inputs = serde_json::Map::new();
+        for input in card.all_inputs() {
+            let value = self.cards.input_text(&scope.input_key(&input.id), cx);
+            inputs.insert(input.id, serde_json::Value::String(value));
+        }
+        let context_type = if self.is_channel(&scope.conversation_id) {
+            "channel"
+        } else {
+            "chat"
+        };
+        let cmd_ctx = teams_core::CommandContext {
+            inputs: serde_json::Value::Object(inputs),
+            root: serde_json::json!({
+                "contextId": scope.conversation_id,
+                "contextType": context_type,
+                "appId": card.teams_app_id.as_deref().unwrap_or(""),
+            }),
+        };
+
+        match card.run_commands_at_path(card_path, action, &cmd_ctx) {
+            Ok(changes) => {
+                self.cards
+                    .apply_property_changes(&scope.card_key(), changes);
                 self.announce_cards(scope, cx);
             }
             Err(reason) => {
                 self.fail_card_action(scope, action_key, reason, cx);
-            }
-        }
-    }
-
-    fn reconcile_changed_inputs(
-        &mut self,
-        scope: &CardScope,
-        before: &AdaptiveCard,
-        after: &AdaptiveCard,
-    ) {
-        let previous: std::collections::HashMap<String, String> = before
-            .all_inputs()
-            .into_iter()
-            .map(|input| (input.id.clone(), input.initial_value()))
-            .collect();
-        for input in after.all_inputs() {
-            let key = scope.input_key(&input.id);
-            let next_value = input.initial_value();
-            let changed = match previous.get(&input.id) {
-                Some(prev) => prev != &next_value,
-                None => self.cards.has_input(&key) && self.cards.input_value(&key) != next_value,
-            };
-            if changed {
-                self.cards.forget_input(&key);
             }
         }
     }
@@ -1031,133 +1014,31 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn run_card_commands_updates_card_override_in_place(cx: &mut TestAppContext) {
+    fn run_card_commands_applies_property_changes_in_card_state(cx: &mut TestAppContext) {
         let card = serde_json::json!({
             "type": "AdaptiveCard",
-            "data": { "count": 1 },
-            "body": [{ "type": "TextBlock", "text": "Count: ${count}" }],
-            "actions": [{
-                "type": "Action.RunCommands",
-                "title": "Increment",
-                "commands": ["count = count + 1"]
-            }]
-        });
-        let attachments_json = serde_json::json!([{
-            "content_type": "application/vnd.microsoft.card.adaptive",
-            "name": null,
-            "url": null,
-            "text": null,
-            "content": card.to_string(),
-        }])
-        .to_string();
-
-        let store = Arc::new(Store::open_in_memory().unwrap());
-        store
-            .upsert_messages(&[store::MessageRecord {
-                conversation_id: "19:chat@thread.v2".into(),
-                message_id: "m1".into(),
-                attachments_json,
-                ..Default::default()
-            }])
-            .unwrap();
-
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
-        let scope = CardScope::message("19:chat@thread.v2", "m1", 0);
-        let action = teams_core::RunCommandsAction {
-            commands: vec!["count = count + 1".into()],
-            on_failure: Vec::new(),
-        };
-
-        cx.update(|cx| {
-            app.update(cx, |state, cx| {
-                state.run_card_commands(&scope, "act-1", &[], &action, cx);
-                let over = state
-                    .cards
-                    .card_override("19:chat@thread.v2", "m1")
-                    .expect("card override");
-                assert_eq!(over.cards[0].data["count"], serde_json::json!(2));
-                let teams_core::CardElement::Text(tb) = &over.cards[0].items[0].element else {
-                    panic!("expected Text");
-                };
-                assert_eq!(
-                    tb.spans,
-                    vec![teams_core::Span::Text("Count: 2".to_owned())]
-                );
-            });
-        });
-    }
-
-    #[gpui_kit::test]
-    fn run_card_commands_forgets_changed_input_binding_and_keeps_unrelated_inputs(
-        cx: &mut TestAppContext,
-    ) {
-        let card = serde_json::json!({
-            "type": "AdaptiveCard",
-            "data": { "name": "old" },
             "body": [
-                { "type": "Input.Text", "id": "bound", "value": "${name}" },
-                { "type": "Input.Text", "id": "free", "value": "initial" }
+                { "type": "TextBlock", "id": "greeting", "text": "Hi" },
+                { "type": "Input.Text", "id": "name" },
+                { "type": "Container", "id": "form", "items": [
+                    { "type": "TextBlock", "text": "Inner" }
+                ]}
             ],
-            "actions": [{
-                "type": "Action.RunCommands",
-                "title": "Update",
-                "commands": ["name = 'new'"]
-            }]
-        });
-        let attachments_json = serde_json::json!([{
-            "content_type": "application/vnd.microsoft.card.adaptive",
-            "name": null,
-            "url": null,
-            "text": null,
-            "content": card.to_string(),
-        }])
-        .to_string();
-
-        let store = Arc::new(Store::open_in_memory().unwrap());
-        store
-            .upsert_messages(&[store::MessageRecord {
-                conversation_id: "19:chat@thread.v2".into(),
-                message_id: "m1".into(),
-                attachments_json,
-                ..Default::default()
-            }])
-            .unwrap();
-
-        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
-        let scope = CardScope::message("19:chat@thread.v2", "m1", 0);
-        let action = teams_core::RunCommandsAction {
-            commands: vec!["name = 'new'".into()],
-            on_failure: Vec::new(),
-        };
-
-        cx.update(|cx| {
-            app.update(cx, |state, cx| {
-                state
-                    .cards
-                    .seed_input(scope.input_key("bound"), "old".into(), None);
-                state
-                    .cards
-                    .seed_input(scope.input_key("free"), "typed by user".into(), None);
-
-                state.run_card_commands(&scope, "act-1", &[], &action, cx);
-
-                assert!(!state.cards.has_input(&scope.input_key("bound")));
-                assert_eq!(
-                    state.cards.input_value(&scope.input_key("free")),
-                    "typed by user"
-                );
-            });
-        });
-    }
-
-    #[gpui_kit::test]
-    fn run_card_commands_forgets_reshown_input_with_changed_binding(cx: &mut TestAppContext) {
-        let card = serde_json::json!({
-            "type": "AdaptiveCard",
-            "data": { "show": true, "name": "old" },
-            "body": [
-                { "type": "TextBlock", "text": "Header" },
-                { "type": "Input.Text", "id": "field", "value": "${name}", "$when": "${show}" }
+            "actions": [
+                {
+                    "type": "Action.RunCommands",
+                    "id": "run",
+                    "title": "Run",
+                    "commands": [
+                        "inputs := getInputs()",
+                        "setProperty('greeting:text', 'Hello ' + $var.inputs.name)",
+                        "setProperty('form:isVisible', false)",
+                        "setProperty('submit:isEnabled', false)",
+                        "setProperty('submit:title', 'Updated')",
+                        "setProperty('submit:tooltip', 'Tip')"
+                    ]
+                },
+                { "type": "Action.Submit", "id": "submit", "title": "Submit", "data": {} }
             ]
         });
         let attachments_json = serde_json::json!([{
@@ -1181,25 +1062,49 @@ mod tests {
 
         let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
         let scope = CardScope::message("19:chat@thread.v2", "m1", 0);
-        let hide = teams_core::RunCommandsAction {
-            commands: vec!["show = false".into(), "name = 'new'".into()],
-            on_failure: Vec::new(),
-        };
-        let reshow = teams_core::RunCommandsAction {
-            commands: vec!["show = true".into()],
-            on_failure: Vec::new(),
+        let card_key = scope.card_key();
+        let action = teams_core::RunCommandsAction {
+            commands: vec![
+                "inputs := getInputs()".into(),
+                "setProperty('greeting:text', 'Hello ' + $var.inputs.name)".into(),
+                "setProperty('form:isVisible', false)".into(),
+                "setProperty('submit:isEnabled', false)".into(),
+                "setProperty('submit:title', 'Updated')".into(),
+                "setProperty('submit:tooltip', 'Tip')".into(),
+            ],
+            on_failure: None,
         };
 
         cx.update(|cx| {
             app.update(cx, |state, cx| {
                 state
                     .cards
-                    .seed_input(scope.input_key("field"), "old".into(), None);
-
-                state.run_card_commands(&scope, "act-hide", &[], &hide, cx);
-                state.run_card_commands(&scope, "act-show", &[], &reshow, cx);
-
-                assert!(!state.cards.has_input(&scope.input_key("field")));
+                    .seed_input(scope.input_key("name"), "Ada".into(), None);
+                state.run_card_commands(&scope, "act-1", &[], &action, cx);
+                assert!(
+                    state
+                        .cards
+                        .card_override("19:chat@thread.v2", "m1")
+                        .is_none()
+                );
+                assert_eq!(
+                    state.cards.element_text(&format!("{card_key}/greeting")),
+                    Some("Hello Ada")
+                );
+                assert!(!state.cards.is_visible(&format!("{card_key}/form"), true));
+                assert!(
+                    !state
+                        .cards
+                        .is_action_enabled(&format!("{card_key}/submit"), true)
+                );
+                assert_eq!(
+                    state.cards.action_title(&format!("{card_key}/submit")),
+                    Some("Updated")
+                );
+                assert_eq!(
+                    state.cards.action_tooltip(&format!("{card_key}/submit")),
+                    Some("Tip")
+                );
             });
         });
     }

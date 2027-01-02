@@ -87,6 +87,10 @@ impl CardScope {
 pub struct CardState {
     phases: HashMap<String, ActionPhase>,
     visibility: HashMap<String, bool>,
+    element_texts: HashMap<String, String>,
+    action_enabled: HashMap<String, bool>,
+    action_titles: HashMap<String, String>,
+    action_tooltips: HashMap<String, String>,
     open_cards: HashMap<String, usize>,
     slots: HashMap<String, usize>,
     notes: HashMap<String, String>,
@@ -136,6 +140,14 @@ impl CardState {
     pub fn clear_card(&mut self, card_key: &str) {
         self.phases.retain(|key, _| !key.starts_with(card_key));
         self.visibility.retain(|key, _| !key.starts_with(card_key));
+        self.element_texts
+            .retain(|key, _| !key.starts_with(card_key));
+        self.action_enabled
+            .retain(|key, _| !key.starts_with(card_key));
+        self.action_titles
+            .retain(|key, _| !key.starts_with(card_key));
+        self.action_tooltips
+            .retain(|key, _| !key.starts_with(card_key));
         self.open_cards.retain(|key, _| !key.starts_with(card_key));
         self.slots.retain(|key, _| !key.starts_with(card_key));
         self.notes.remove(card_key);
@@ -145,6 +157,52 @@ impl CardState {
             .retain(|key, _| !key.starts_with(card_key));
         self.input_fields
             .retain(|key, _| !key.starts_with(card_key));
+    }
+
+    pub fn element_text(&self, key: &str) -> Option<&str> {
+        self.element_texts.get(key).map(String::as_str)
+    }
+
+    pub fn is_action_enabled(&self, key: &str, initial: bool) -> bool {
+        self.action_enabled.get(key).copied().unwrap_or(initial)
+    }
+
+    pub fn action_title(&self, key: &str) -> Option<&str> {
+        self.action_titles.get(key).map(String::as_str)
+    }
+
+    pub fn action_tooltip(&self, key: &str) -> Option<&str> {
+        self.action_tooltips.get(key).map(String::as_str)
+    }
+
+    pub fn apply_property_changes(
+        &mut self,
+        card_key: &str,
+        changes: Vec<teams_core::CardPropertyChange>,
+    ) {
+        use teams_core::CardPropertyChange;
+        for change in changes {
+            match change {
+                CardPropertyChange::ElementText { id, text } => {
+                    self.element_texts.insert(format!("{card_key}/{id}"), text);
+                }
+                CardPropertyChange::ElementVisible { id, visible }
+                | CardPropertyChange::ActionVisible { id, visible } => {
+                    self.visibility.insert(format!("{card_key}/{id}"), visible);
+                }
+                CardPropertyChange::ActionEnabled { id, enabled } => {
+                    self.action_enabled
+                        .insert(format!("{card_key}/{id}"), enabled);
+                }
+                CardPropertyChange::ActionTitle { id, title } => {
+                    self.action_titles.insert(format!("{card_key}/{id}"), title);
+                }
+                CardPropertyChange::ActionTooltip { id, tooltip } => {
+                    self.action_tooltips
+                        .insert(format!("{card_key}/{id}"), tooltip);
+                }
+            }
+        }
     }
 
     pub fn has_input(&self, input_key: &str) -> bool {
