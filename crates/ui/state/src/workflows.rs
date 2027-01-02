@@ -48,6 +48,8 @@ impl AppState {
     pub fn can_set_up_workflows(&self, conversation_id: &str) -> bool {
         if self.mode.read_only
             || self.directory.personal_account
+            || self.personal_session.is_some()
+            || self.mode.context == crate::account_context::TeamsContext::Personal
             || self.orgs.active_guest().is_some()
         {
             return false;

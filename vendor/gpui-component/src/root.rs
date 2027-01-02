@@ -36,6 +36,7 @@ pub(crate) struct WindowState {
     overlay_selection_scope: Option<TextSelectionScopeId>,
     /// Redraws the title bar when the desktop moves its window buttons.
     _button_layout: gpui::Subscription,
+    _focus_lost: gpui::Subscription,
     /// A content-sized window already grew by its client-side frame.
     grown_for_frame: std::cell::Cell<bool>,
 }
@@ -90,6 +91,7 @@ impl WindowState {
             pending_focus_restore: None,
             overlay_selection_scope: None,
             _button_layout: window.observe_button_layout_changed(|window, _| window.refresh()),
+            _focus_lost: cx.on_focus_lost(window, Self::keep_keyboard_in_dialog),
             grown_for_frame: std::cell::Cell::new(false),
         }
     }
@@ -273,6 +275,18 @@ impl WindowState {
         // selection so it cannot linger (or be copied) under the modal.
         gpui_base::TextSelection::clear(window, cx);
         cx.notify();
+    }
+
+    /// A control that goes away in a dialog leaves the keyboard to the dialog, or Escape and Tab
+    /// would reach the page behind it. It waits for what else takes the lost keyboard.
+    fn keep_keyboard_in_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.defer_in(window, |this, window, cx| {
+            if let Some(dialog) = this.active_dialogs.last()
+                && !dialog.focus_handle.contains_focused(window, cx)
+            {
+                window.focus(&dialog.focus_handle, cx);
+            }
+        });
     }
 
     fn close_dialog_internal(&mut self) -> Option<FocusHandle> {

@@ -1,7 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use app_ui_kit::spoken::{SpokenControl as _, announcement, joined, read_heading, read_text};
+use app_ui_kit::spoken::{
+    SpokenControl as _, announcement, joined, read_heading, read_news, read_text,
+};
 use app_ui_kit::suggestions::{SuggestionList, Suggestions as _};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Align, POPUP_PRIORITY, Placement, Positioner};
@@ -49,41 +51,45 @@ const EMPTY_ICON_SIZE: f32 = 72.;
 const EMAIL_INVITE_PREFIX: &str = "email:";
 const BOT_PREFIX: &str = "28:";
 
-/// The people of the organization that `query` finds. Nobody when the search fails.
-pub fn find_people(app: &Entity<AppState>, query: &str, cx: &App) -> Task<Vec<Pick>> {
+/// The search did not work, so it says nothing about who exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchFailed;
+
+pub type FoundPeople = Result<Vec<Pick>, SearchFailed>;
+
+/// The people of the organization that `query` finds.
+pub fn find_people(app: &Entity<AppState>, query: &str, cx: &App) -> Task<FoundPeople> {
     let state = app.read(cx);
     if state.mode.demo {
-        return Task::ready(
-            crate::demo::mention_candidates("", query, None)
-                .into_iter()
-                .filter_map(pick_from_candidate)
-                .collect(),
-        );
+        return Task::ready(Ok(crate::demo::mention_candidates("", query, None)
+            .into_iter()
+            .filter_map(pick_from_candidate)
+            .collect()));
     }
     let query = query.to_owned();
     let Some(engine) = state.engine.clone() else {
         let Some(session) = state.personal_session.clone() else {
-            return Task::ready(Vec::new());
+            return Task::ready(Err(SearchFailed));
         };
         let receiver = runtime::spawn(async move {
             let people = chatsvc::personal::search_people(&session, &query).await;
-            (people.unwrap_or_default().into_iter())
-                .map(pick_from_personal)
-                .collect()
+            let people = people.map_err(|_| SearchFailed)?;
+            Ok(people.into_iter().map(pick_from_personal).collect())
         });
-        return cx.background_spawn(async move { receiver.await.unwrap_or_default() });
+        return cx.background_spawn(async move { receiver.await.unwrap_or(Err(SearchFailed)) });
     };
     let receiver = runtime::spawn(async move {
-        let users = engine.search_people(&query).await.unwrap_or_default();
-        users
+        let users = (engine.search_people(&query).await).map_err(|_| SearchFailed)?;
+        let people = users
             .into_iter()
             .filter_map(|user| {
                 let organization = engine.known_organization(&user.id);
                 pick_from_user(user, organization)
             })
-            .collect()
+            .collect();
+        Ok(people)
     });
-    cx.background_spawn(async move { receiver.await.unwrap_or_default() })
+    cx.background_spawn(async move { receiver.await.unwrap_or(Err(SearchFailed)) })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +110,20 @@ pub fn chip_selector(index: usize) -> String {
 /// Debug selector of the button that removes a picked person.
 pub fn chip_remove_selector(index: usize) -> String {
     format!("{}/remove", chip_selector(index))
+}
+
+/// A line in place of, or below, the people that were found.
+fn note(text: String, color: Hsla) -> impl IntoElement {
+    read_news("new-chat-note", text)
+        .debug_selector(|| "people-note".into())
+        .px(px(6.))
+        .py(px(8.))
+        .text_size(theme::text_small())
+        .text_color(color)
+}
+
+pub(super) fn search_failed_note() -> impl IntoElement {
+    note(tr("new_chat.search_failed"), theme::red_soft())
 }
 
 /// A suggestion list under `field`, as wide as it, on top of the dialog. It moves above the
@@ -1385,14 +1405,6 @@ impl NewChatDraft {
                     this.add(chosen.clone(), window, cx);
                 }))
         });
-        let note = |text: String, color: Hsla| {
-            read_text("new-chat-note", text)
-                .aria_live_polite()
-                .px(px(6.))
-                .py(px(8.))
-                .text_size(theme::text_small())
-                .text_color(color)
-        };
         let panel = v_flex()
             .id("new-chat-popup")
             .debug_selector(|| PEOPLE_POPUP_TAG.into())
@@ -1423,7 +1435,7 @@ impl NewChatDraft {
                     .children(rows),
             )
             .when(self.search_failed, |popup| {
-                popup.child(note(tr("new_chat.search_failed"), theme::red_soft()))
+                popup.child(search_failed_note())
             })
             .when(self.searching && results_empty, |popup| {
                 popup.child(note(tr("new_chat.searching"), theme::text_muted()))

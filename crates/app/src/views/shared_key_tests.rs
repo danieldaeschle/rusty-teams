@@ -174,7 +174,7 @@ fn the_file_has_the_keyboard_again_after_it_was_renamed(cx: &mut TestAppContext)
         visual.simulate_keystrokes("home down");
         menu_of_key(&mut visual, "menu");
         pick(&mut visual, "Rename");
-        visual.simulate_keystrokes("ctrl-a");
+        visual.simulate_keystrokes("secondary-a");
         visual.simulate_input("Plans");
         visual.simulate_keystrokes(key);
         visual.run_until_parked();

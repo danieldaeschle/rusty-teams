@@ -48,4 +48,4 @@ pub use presence::{
     presences, remember_mri,
 };
 pub use protocol::{PersonalError, PersonalOperation, PersonalProtocol, Result};
-pub use read_horizon::set_read_horizon;
+pub use read_horizon::{set_read_bookmark, set_read_horizon};

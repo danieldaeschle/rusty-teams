@@ -21,7 +21,7 @@ use gpui_kit::*;
 use super::avatar::person_avatar;
 use super::contact_categories::{category_icon, open_contact_categories};
 use super::contact_dialog::{confirm_delete_contact, open_contact_form, shown_name};
-use super::new_chat::{Pick, find_people};
+use super::new_chat::{FoundPeople, Pick, SearchFailed, find_people};
 use super::widgets::{icon, menu_icon};
 use crate::active_locale::{ActiveLocale, localized_input};
 use crate::app_state::{AppEvent, AppState};
@@ -565,16 +565,20 @@ struct Person {
 }
 
 /// The Teams account behind the contact, or behind one of its addresses.
-fn person_behind(app: &Entity<AppState>, contact: &Contact, cx: &App) -> Task<Option<Person>> {
+fn person_behind(
+    app: &Entity<AppState>,
+    contact: &Contact,
+    cx: &App,
+) -> Task<Result<Option<Person>, SearchFailed>> {
     let state = app.read(cx);
     if !contact.user_id.is_empty() {
-        return Task::ready(Some(Person {
+        return Task::ready(Ok(Some(Person {
             user_id: contact.user_id.clone(),
             name: shown_name(contact),
-        }));
+        })));
     }
     let demo = state.mode.demo;
-    let searches: Vec<(String, Task<Vec<Pick>>)> = contact
+    let searches: Vec<(String, Task<FoundPeople>)> = contact
         .emails
         .iter()
         .map(|email| {
@@ -584,14 +588,21 @@ fn person_behind(app: &Entity<AppState>, contact: &Contact, cx: &App) -> Task<Op
         })
         .collect();
     cx.background_spawn(async move {
+        let mut nobody = Ok(None);
         for (email, found) in searches {
-            let mut people = found.await.into_iter();
+            let mut people = match found.await {
+                Ok(people) => people.into_iter(),
+                Err(failed) => {
+                    nobody = Err(failed);
+                    continue;
+                }
+            };
             if let Some(person) = people.find(|person| has_address(person, &email)) {
                 let (user_id, name) = (person.user_id, person.name);
-                return Some(Person { user_id, name });
+                return Ok(Some(Person { user_id, name }));
             }
         }
-        None
+        nobody
     })
 }
 
@@ -601,12 +612,13 @@ fn reach(app: &Entity<AppState>, contact: &Contact, way: Reach, cx: &mut App) {
     cx.spawn(async move |cx| {
         let person = person.await;
         app.update(cx, |state, cx| match (person, way) {
-            (Some(person), Reach::Chat) => state.open_chat_with(&person.user_id, cx),
-            (Some(person), Reach::Call) => state.call_person(&person.user_id, false, cx),
-            (Some(person), Reach::SpeedDial) => {
+            (Ok(Some(person)), Reach::Chat) => state.open_chat_with(&person.user_id, cx),
+            (Ok(Some(person)), Reach::Call) => state.call_person(&person.user_id, false, cx),
+            (Ok(Some(person)), Reach::SpeedDial) => {
                 state.add_to_speed_dial(&person.user_id, &person.name, cx)
             }
-            (None, _) => state.raise_notice(tr("contacts.no_match"), None, cx),
+            (Ok(None), _) => state.raise_notice(tr("contacts.no_match"), None, cx),
+            (Err(SearchFailed), _) => state.raise_notice(tr("new_chat.search_failed"), None, cx),
         })
         .ok();
     })
@@ -743,10 +755,13 @@ fn open_contact(
             cx.update(|window, cx| match person {
                 // A second click was faster, or the page is left.
                 _ if window.has_active_dialog(cx) || !app.read(cx).contacts.open => {}
-                Some(person) => app.update(cx, |state, cx| {
+                Ok(Some(person)) => app.update(cx, |state, cx| {
                     state.open_profile_card(&person.user_id, position, cx)
                 }),
-                None => open_contact_form(&app, Some(contact.clone()), contact, window, cx),
+                // The contact is there without the directory too.
+                Ok(None) | Err(SearchFailed) => {
+                    open_contact_form(&app, Some(contact.clone()), contact, window, cx)
+                }
             })
             .ok();
         })
@@ -945,8 +960,32 @@ fn contact_row(
 
 #[cfg(test)]
 mod tests {
-    use super::has_address;
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, TestAppContext};
+
+    use super::{Contact, SearchFailed, has_address, person_behind};
+    use crate::app_state::{AppState, failing_test_engine};
     use crate::views::new_chat::Pick;
+
+    #[gpui_kit::test]
+    async fn a_failed_search_does_not_say_that_the_contact_has_no_account(cx: &mut TestAppContext) {
+        // The engine answers from a thread of its own.
+        cx.executor().allow_parking();
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store.clone(), Default::default()));
+        let contact = Contact {
+            emails: vec!["ada@example.com".into()],
+            ..Default::default()
+        };
+        let signed_out = cx.update(|cx| person_behind(&app, &contact, cx)).await;
+        assert_eq!(signed_out.err(), Some(SearchFailed));
+        app.update(cx, |state, _| {
+            state.engine = Some(failing_test_engine(store));
+        });
+        let failed = cx.update(|cx| person_behind(&app, &contact, cx)).await;
+        assert_eq!(failed.err(), Some(SearchFailed));
+    }
 
     #[test]
     fn a_contact_is_the_person_with_the_same_address_only() {

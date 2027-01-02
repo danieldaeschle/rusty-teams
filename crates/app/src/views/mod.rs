@@ -56,6 +56,8 @@ mod dialog_speech_tests;
 #[cfg(test)]
 mod downloads_speech_tests;
 #[cfg(test)]
+mod file_picker_key_tests;
+#[cfg(test)]
 mod find_speech_tests;
 #[cfg(test)]
 mod form_speech_tests;
@@ -124,6 +126,8 @@ pub mod shell;
 pub mod shortcuts_dialog;
 #[cfg(test)]
 mod shortcuts_tests;
+#[cfg(test)]
+mod slider_key_tests;
 pub mod splash;
 #[cfg(test)]
 mod status_mention_tests;

@@ -267,6 +267,7 @@ struct SyncCache {
     profile_cache: Arc<Mutex<ProfileNameCache>>,
     full_conversations_synced: bool,
     last_folders_sync: Option<Instant>,
+    last_marked_unread: HashMap<String, bool>,
     activity_sync: Arc<Mutex<ActivitySyncState>>,
 }
 
@@ -775,6 +776,17 @@ async fn sync_once(
         .collect();
     if store_changed_chats(store, &changed_chats) || folders_changed || removed_hidden > 0 {
         let _ = events.send(BackendEvent::Core(CoreEvent::SidebarChanged));
+    }
+    for chat in &chats {
+        let previous = cache
+            .last_marked_unread
+            .insert(chat.id.clone(), chat.marked_unread);
+        if previous != Some(chat.marked_unread) && (chat.marked_unread || previous == Some(true)) {
+            let _ = events.send(BackendEvent::Core(CoreEvent::ChatUnreadMarkChanged {
+                chat_id: chat.id.clone(),
+                marked_unread: chat.marked_unread,
+            }));
+        }
     }
 
     let FetchedMessages { read, changed } =
@@ -1333,11 +1345,7 @@ fn chat_record_from_conversation(
             })
             .collect()
     };
-    let mut graph = graph_chat(&normalized, named(members), named(bots))?;
-    if let Some(viewpoint) = &mut graph.viewpoint {
-        // Reading a chat of a personal account sends no bookmark, so a mark would never go.
-        viewpoint.bookmark = None;
-    }
+    let graph = graph_chat(&normalized, named(members), named(bots))?;
     let mut record = chat_record(&graph, my_user_id);
     record.read_from_server = false;
     if thread_properties.is_none() && record.picture_url.is_none() {
@@ -1634,7 +1642,13 @@ fn merge_chats(
                         existing.without_last_message = false;
                     }
                 }
-                if incoming.last_read_at > existing.last_read_at {
+                if incoming.marked_unread && incoming.last_message_at >= existing.last_message_at {
+                    // Only chatsvc carries `consumptionHorizonBookmark`; CSA updates omit it.
+                    existing.marked_unread = true;
+                    existing.mark_changed_at = incoming.mark_changed_at;
+                    existing.unread = true;
+                    existing.last_read_at = incoming.last_read_at;
+                } else if incoming.last_read_at > existing.last_read_at {
                     existing.last_read_at = incoming.last_read_at;
                     if existing
                         .last_message_at
@@ -2761,6 +2775,10 @@ impl StoredChats {
 /// read marker that already covers the last message keeps the chat read; a newer message
 /// moves `last_message_at` past the marker, so the chat goes unread again.
 fn keep_local_read(stored: Option<&store::ChatRecord>, chat: &mut store::ChatRecord) {
+    // An explicit server bookmark ("Mark as unread") overrides the local read fallback.
+    if chat.marked_unread {
+        return;
+    }
     let Some(local_read) = stored.and_then(|stored| stored.last_read_at) else {
         return;
     };
@@ -3536,7 +3554,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mark_as_unread_that_a_read_here_cannot_remove_is_left_out() {
+    fn a_mark_as_unread_from_the_server_is_kept() {
         let conversation = json!({
             "id": "19:marked@thread.v2",
             "properties": {
@@ -3557,8 +3575,37 @@ mod tests {
         let record =
             chat_record_from_conversation(&conversation, None, Vec::new(), &hints, "me", None)
                 .unwrap();
-        assert!(!record.marked_unread);
-        assert!(!record.unread);
+        assert!(record.marked_unread);
+        assert!(record.unread);
+
+        let store = Store::open_in_memory().unwrap();
+        let last_message_at = record.last_message_at.unwrap();
+        let mut read = record.clone();
+        read.unread = false;
+        read.marked_unread = false;
+        store.upsert_chats(&[read]).unwrap();
+        store
+            .mark_chat_read(&record.id, last_message_at + chrono::Duration::seconds(5))
+            .unwrap();
+        let stored_read = store.chat(&record.id).unwrap().unwrap();
+        let mut kept = record.clone();
+        keep_local_read(Some(&stored_read), &mut kept);
+        assert!(kept.marked_unread);
+        assert!(kept.unread);
+
+        let csa = ChatRecord {
+            id: record.id.clone(),
+            last_message_at: record.last_message_at,
+            last_read_at: Some(last_message_at),
+            unread: false,
+            marked_unread: false,
+            ..ChatRecord::default()
+        };
+        let merged = merge_chats(vec![csa], vec![record.clone()]);
+        assert_eq!(merged.len(), 1);
+        assert!(merged[0].marked_unread);
+        assert!(merged[0].unread);
+        assert_eq!(merged[0].last_read_at, record.last_read_at);
     }
 
     #[test]

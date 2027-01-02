@@ -362,7 +362,9 @@ pub struct AppState {
     personal_sync_wake: Option<Arc<tokio::sync::Notify>>,
     pub(crate) personal_presence: crate::own_status::PersonalPresence,
     /// Receipts awaiting the personal transport; retried on the next open or session reconnect.
-    pending_receipts: Arc<Mutex<HashMap<String, String>>>,
+    pub(crate) pending_receipts: Arc<Mutex<HashMap<String, String>>>,
+    /// Per-chat lock so personal read and mark-unread writes cannot interleave on the server.
+    pub(crate) personal_mark_turns: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     pub(crate) work_read_marks: crate::read_receipt::WorkReadMarks,
     pub(crate) account_settings_failed: bool,
     pub sidebar: Sidebar,
@@ -449,6 +451,8 @@ pub struct AppState {
     pub pending_link: Option<crate::call::remote_command::PendingLink>,
     pub cards: CardState,
     pub task_dialog: Option<TaskDialogState>,
+    /// Tells a dialog from the one before it: both can come from the same message.
+    pub(crate) task_dialogs_opened: u64,
     /// An open URL dialog drawn in the main window (Windows, with WebView2).
     pub url_dialog: Option<crate::task_dialog::UrlDialogFrame>,
     /// The window whose shell draws `url_dialog`; its page is placed there.
@@ -1032,6 +1036,7 @@ impl AppState {
             personal_sync_wake: None,
             personal_presence: Default::default(),
             pending_receipts: Arc::new(Mutex::new(HashMap::new())),
+            personal_mark_turns: Arc::new(Mutex::new(HashMap::new())),
             work_read_marks: Default::default(),
             account_settings_failed: false,
             sidebar,
@@ -1090,6 +1095,7 @@ impl AppState {
             pending_link: None,
             cards: CardState::default(),
             task_dialog: None,
+            task_dialogs_opened: 0,
             url_dialog: None,
             url_dialog_window: None,
             bot_apps: HashMap::new(),
@@ -3398,18 +3404,22 @@ impl AppState {
             let Some(session) = session else {
                 return true;
             };
+            let turns = self.personal_mark_turns.clone();
             drop(crate::runtime::spawn(async move {
                 if session.is_revoked() {
                     return;
                 }
-                match chatsvc::personal::read_horizon::set_read_horizon(
+                match send_personal_read(
                     &session,
+                    &turns,
+                    &pending,
                     &conversation_id,
                     &horizon,
+                    now,
                 )
                 .await
                 {
-                    Ok(()) => forget_pending_receipt(&pending, &conversation_id, &horizon),
+                    Ok(()) => {}
                     Err(error) => {
                         // The badge already cleared locally; the receipt stays pending and is
                         // retried on the next open or when the personal session reconnects.
@@ -3526,18 +3536,22 @@ impl AppState {
             let log = self.diagnostics.clone();
             let session = session.clone();
             let pending = self.pending_receipts.clone();
+            let turns = self.personal_mark_turns.clone();
             drop(crate::runtime::spawn(async move {
                 if session.is_revoked() {
                     return;
                 }
-                match chatsvc::personal::read_horizon::set_read_horizon(
+                match send_personal_read(
                     &session,
+                    &turns,
+                    &pending,
                     &conversation_id,
                     &horizon,
+                    chrono::Utc::now(),
                 )
                 .await
                 {
-                    Ok(()) => forget_pending_receipt(&pending, &conversation_id, &horizon),
+                    Ok(()) => {}
                     Err(error) => {
                         log.record(format!("personal read horizon retry: {error}"));
                     }
@@ -4674,6 +4688,59 @@ fn remember_personal_cache_owner(account: &store::account::Account, owner: &str)
     if let Ok(store) = Store::open(&path) {
         crate::personal_sync::remember_cache_account_if_missing(&store, owner);
     }
+}
+
+/// Reading a personal chat and marking it as unread wait for each other, so the last one stays.
+pub(crate) async fn personal_turn_to_mark(
+    turns: &Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    chat_id: &str,
+) -> tokio::sync::OwnedMutexGuard<()> {
+    let turn = {
+        let mut turns = turns.lock().unwrap_or_else(|error| error.into_inner());
+        turns.entry(chat_id.to_owned()).or_default().clone()
+    };
+    turn.lock_owned().await
+}
+
+fn is_pending_receipt(
+    pending: &Mutex<HashMap<String, String>>,
+    conversation_id: &str,
+    horizon: &str,
+) -> bool {
+    pending
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(conversation_id)
+        .is_some_and(|current| current == horizon)
+}
+
+/// Sends both the consumer read horizon and the bookmark clear (verified live on `48:notes`,
+/// 2027-01-02) so a chat marked unread stays cleared on the server. Re-checks `pending` under the
+/// per-chat lock so a mark-as-unread made while PUT #1 was in flight is never cleared by PUT #2.
+async fn send_personal_read(
+    session: &session::Session,
+    turns: &Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    pending: &Mutex<HashMap<String, String>>,
+    conversation_id: &str,
+    horizon: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> chatsvc::Result<()> {
+    let _turn = personal_turn_to_mark(turns, conversation_id).await;
+    if !is_pending_receipt(pending, conversation_id, horizon) {
+        return Ok(());
+    }
+    chatsvc::personal::read_horizon::set_read_horizon(session, conversation_id, horizon).await?;
+    if !is_pending_receipt(pending, conversation_id, horizon) {
+        return Ok(());
+    }
+    chatsvc::personal::read_horizon::set_read_bookmark(
+        session,
+        conversation_id,
+        &chatsvc::read_horizon::cleared_bookmark(now),
+    )
+    .await?;
+    forget_pending_receipt(pending, conversation_id, horizon);
+    Ok(())
 }
 
 /// Drops a pending receipt only when this success still matches the horizon that was sent.

@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
-use app_ui_kit::spoken::{read_news, read_text};
+use app_ui_kit::key_stops::{RING_ROOM, StopScroll};
+use app_ui_kit::list_cursor::{ListCursor, ListKey, ListMarks};
+use app_ui_kit::spoken::{SpokenControl as _, read_news, read_text};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -25,6 +27,7 @@ const DIALOG_WIDTH: f32 = 460.;
 const LIST_HEIGHT: f32 = 240.;
 /// Three lines and a bit, so it shows that there is more.
 const CHANNELS_HEIGHT: f32 = 110.;
+const TRANSFER_CURSOR_TAG: &str = "shared/transfer/cursor";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TransferKind {
@@ -69,6 +72,11 @@ struct TransferPicker {
     error: Option<String>,
     load_seq: u64,
     scroll: ScrollHandle,
+    focus: FocusHandle,
+    cursor: ListCursor,
+    /// The folder in the list, or the channel that it waits for.
+    listed: String,
+    channels_scroll: StopScroll,
 }
 
 impl TransferPicker {
@@ -100,6 +108,10 @@ impl TransferPicker {
     fn load_current(&mut self, cx: &mut Context<Self>) {
         self.load_seq += 1;
         let seq = self.load_seq;
+        self.cursor.reset();
+        let place = self.path.crumbs().last();
+        self.listed = place.map_or_else(String::new, |crumb| crumb.name.clone());
+        self.scroll.set_offset(Point::default());
         let folder = self.path.current().clone();
         let state = self.app.read(cx);
         if state.mode.demo {
@@ -174,6 +186,7 @@ impl TransferPicker {
             }
             return;
         }
+        self.listed = label.clone();
         let Some(engine) = state.engine.clone() else {
             self.error = Some(tr("conversation.notice.not_connected"));
             cx.notify();
@@ -217,96 +230,188 @@ impl TransferPicker {
     }
 }
 
-impl Render for TransferPicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let crumbs = self.path.crumbs().to_vec();
-        let crumb_bar = h_flex()
+impl TransferPicker {
+    fn folder_rows(&self) -> Vec<(SharedString, usize)> {
+        let folders = self.folders.iter().enumerate();
+        folders
+            .map(|(index, folder)| (folder.id.clone().into(), index))
+            .collect()
+    }
+
+    fn enter_folder(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(folder) = self.folders.get(index).cloned() else {
+            return;
+        };
+        if !self.excluded_folder_ids.contains(&folder.id) {
+            self.path.enter(&folder);
+            self.load_current(cx);
+        }
+    }
+
+    fn on_folder_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.folder_rows();
+        let Some(key) = self.cursor.key(event, &rows, window) else {
+            return;
+        };
+        cx.stop_propagation();
+        cx.notify();
+        if let ListKey::Press(pressed) = key
+            && let Some((_, index)) = rows.iter().find(|(row, _)| *row == pressed)
+        {
+            self.enter_folder(*index, cx);
+        }
+    }
+
+    /// What was pressed can go. After a key the keyboard goes on in the folders that come now.
+    fn focus_folders(&self, press: &ClickEvent, window: &mut Window, cx: &mut App) {
+        if press.is_keyboard() || window.is_a11y_active() {
+            self.cursor.focus(window, cx);
+        } else if !self.cursor.has_focus(window) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    fn crumb_bar(&self, cx: &Context<Self>) -> Div {
+        let crumbs = self.path.crumbs();
+        let last = crumbs.len() - 1;
+        let buttons = crumbs.iter().enumerate().map(|(index, crumb)| {
+            let button = Button::new(("transfer-crumb", index))
+                .ghost()
+                .compact()
+                .label(crumb.name.clone())
+                .disabled(index == last)
+                .on_click(cx.listener(move |this, press, window, cx| {
+                    this.focus_folders(press, window, cx);
+                    this.path.go_to(index);
+                    this.load_current(cx);
+                }));
+            let slash = (index > 0).then(|| {
+                div()
+                    .text_size(theme::text_small())
+                    .text_color(theme::text_muted())
+                    .child("/")
+            });
+            h_flex()
+                .items_center()
+                .gap(px(2.))
+                .children(slash)
+                .child(button)
+        });
+        h_flex()
             .w_full()
             .flex_wrap()
             .gap(px(2.))
             .items_center()
-            .children(crumbs.iter().enumerate().map(|(index, crumb)| {
-                let is_last = index + 1 == crumbs.len();
-                let item = Button::new(("transfer-crumb", index))
-                    .ghost()
-                    .compact()
-                    .label(crumb.name.clone())
-                    .disabled(is_last)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.path.go_to(index);
-                        this.load_current(cx);
-                    }));
-                if index == 0 {
-                    item.into_any_element()
-                } else {
-                    h_flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_size(theme::text_small())
-                                .text_color(theme::text_muted())
-                                .child("/"),
-                        )
-                        .child(item)
-                        .into_any_element()
-                }
-            }));
+            .children(buttons)
+    }
 
-        let list_body = if self.loading {
+    /// What the list says instead of folders.
+    fn folders_note(&self) -> Option<Stateful<Div>> {
+        let note = if self.loading {
             read_text("transfer-loading", tr("calendar.view.loading"))
-                .p(px(12.))
-                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .into_any_element()
         } else if let Some(error) = &self.error {
-            read_news("transfer-problem", error.clone())
-                .p(px(12.))
-                .text_size(theme::text_small())
-                .text_color(theme::red_soft())
-                .into_any_element()
+            read_news("transfer-problem", error.clone()).text_color(theme::red_soft())
         } else if self.folders.is_empty() {
             read_news("transfer-empty", tr("shared_tab.transfer_empty"))
-                .p(px(12.))
-                .text_size(theme::text_small())
                 .text_color(theme::text_muted())
-                .into_any_element()
         } else {
-            v_flex()
+            return None;
+        };
+        Some(note.p(px(12.)).text_size(theme::text_small()))
+    }
+
+    fn folder_row(
+        &self,
+        index: usize,
+        folder: &DriveEntry,
+        marks: &ListMarks,
+        cx: &Context<Self>,
+    ) -> Div {
+        let excluded = self.excluded_folder_ids.contains(&folder.id);
+        let row = h_flex()
+            .id(("transfer-folder", index))
+            .button_named(folder.name.clone())
+            .when(marks.is_on(&folder.id), |row| row.aria_active_descendant())
+            .w_full()
+            .gap(px(8.))
+            .px(px(8.))
+            .py(px(6.))
+            .rounded(px(6.))
+            .text_size(theme::text_label())
+            .child(symbol("folder", 18., theme::text_muted()))
+            .child(div().min_w_0().truncate().child(folder.name.clone()))
+            .map(|row| match excluded {
+                true => row.opacity(0.5).on_press_nothing(),
+                false => row
+                    .cursor_pointer()
+                    .hover(|row| row.bg(theme::popup_hover()))
+                    .on_press(cx.listener(move |this, press, window, cx| {
+                        this.focus_folders(press, window, cx);
+                        this.enter_folder(index, cx);
+                    })),
+            });
+        marks.mark(&folder.id, row.into_any_element())
+    }
+
+    fn folder_marks(&mut self, rows: &[(SharedString, usize)], window: &Window) -> ListMarks {
+        let has_to_scroll = self.cursor.follow_row(rows, window).is_some();
+        let marks = self.cursor.marks(rows, window);
+        match has_to_scroll {
+            true => marks.reveal_in(&self.scroll),
+            false => marks,
+        }
+    }
+
+    fn folder_list(&mut self, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
+        let rows = self.folder_rows();
+        let marks = self.folder_marks(&rows, window);
+        let name = self.listed.clone();
+        // Also while they load, so that Tab doesn't go past them.
+        let has_rows = self.loading || !rows.is_empty();
+        let folders = self.folders.iter().enumerate();
+        let content = match self.folders_note() {
+            Some(note) => note.into_any_element(),
+            None => v_flex()
                 .w_full()
                 .gap(px(2.))
-                .children(self.folders.iter().enumerate().map(|(idx, entry)| {
-                    let excluded = self.excluded_folder_ids.contains(&entry.id);
-                    let entry = entry.clone();
-                    let name = entry.name.clone();
-                    h_flex()
-                        .id(("transfer-folder", idx))
-                        .role(Role::Button)
-                        .aria_label(name.clone())
-                        .w_full()
-                        .gap(px(8.))
-                        .px(px(8.))
-                        .py(px(6.))
-                        .rounded(px(6.))
-                        .text_size(theme::text_label())
-                        .child(symbol("folder", 18., theme::text_muted()))
-                        .child(div().min_w_0().truncate().child(name))
-                        .when(excluded, |row| row.opacity(0.5))
-                        .when(!excluded, |row| {
-                            row.cursor_pointer()
-                                .tab_index(0)
-                                .hover(|row| row.bg(theme::popup_hover()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.path.enter(&entry);
-                                    this.load_current(cx);
-                                }))
-                        })
-                }))
-                .into_any_element()
+                .children(folders.map(|(index, folder)| self.folder_row(index, folder, &marks, cx)))
+                .into_any_element(),
         };
+        marks
+            .hold(div(), ("transfer-folders", name), has_rows)
+            // Enter opens the folder, and doesn't confirm the dialog.
+            .key_context("Button")
+            .on_key_down(cx.listener(Self::on_folder_key))
+            .w_full()
+            .child(content)
+    }
 
-        let channels_bar = (!self.other_channels.is_empty()).then(|| {
-            let channels = self.other_channels.clone();
+    fn channel_list(&self, cx: &Context<Self>) -> Option<Div> {
+        if self.other_channels.is_empty() {
+            return None;
+        }
+        let channels = self.other_channels.iter().enumerate();
+        let buttons = channels.map(|(index, (id, label))| {
+            let (id, name) = (id.clone(), label.clone());
+            Button::new(("transfer-channel", index))
+                .debug_selector(move || format!("shared/transfer/channel-{index}"))
+                .ghost()
+                .compact()
+                .label(label.clone())
+                .on_click(cx.listener(move |this, press, window, cx| {
+                    this.focus_folders(press, window, cx);
+                    this.open_channel(id.clone(), name.clone(), cx);
+                }))
+        });
+        let buttons = h_flex()
+            .w_full()
+            .flex_wrap()
+            .gap(px(4.))
+            .p(px(RING_ROOM))
+            .children(buttons);
+        let title = tr("shared_tab.other_channels");
+        Some(
             v_flex()
                 .w_full()
                 .gap(px(4.))
@@ -315,38 +420,40 @@ impl Render for TransferPicker {
                     div()
                         .text_size(theme::text_small())
                         .text_color(theme::text_muted())
-                        .child(tr("shared_tab.other_channels")),
+                        .child(title.clone()),
                 )
                 .child(
-                    h_flex()
+                    div()
                         .id("transfer-channels")
+                        .debug_selector(|| "shared/transfer/channels".into())
+                        .group_named(title)
                         .w_full()
                         .max_h(px(CHANNELS_HEIGHT))
                         .overflow_y_scroll()
-                        .flex_wrap()
-                        .gap(px(4.))
-                        .children(channels.into_iter().enumerate().map(|(idx, (id, label))| {
-                            Button::new(("transfer-channel", idx))
-                                .ghost()
-                                .compact()
-                                .label(label.clone())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.open_channel(id.clone(), label.clone(), cx);
-                                }))
-                        })),
-                )
-        });
+                        .track_scroll(&self.channels_scroll.handle)
+                        .child(self.channels_scroll.content(buttons)),
+                ),
+        )
+    }
 
-        let cross_library_note = self.cross_library_move_blocked().then(|| {
+    fn blocked_note(&self) -> Option<Stateful<Div>> {
+        self.cross_library_move_blocked().then(|| {
             read_news("transfer-blocked", tr("shared_tab.move_same_library"))
                 .text_size(theme::text_small())
                 .text_color(theme::red_soft())
-        });
+        })
+    }
+}
 
+impl Render for TransferPicker {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let folders = self.folder_list(window, cx);
         v_flex()
+            .id("transfer-picker")
+            .track_focus(&self.focus)
             .w_full()
             .gap(px(8.))
-            .child(crumb_bar)
+            .child(self.crumb_bar(cx))
             .child(
                 div()
                     .w_full()
@@ -356,10 +463,10 @@ impl Render for TransferPicker {
                     .overflow_y_scrollbar()
                     .track_scroll(&self.scroll)
                     .p(px(4.))
-                    .child(list_body),
+                    .child(folders),
             )
-            .children(cross_library_note)
-            .children(channels_bar)
+            .children(self.blocked_note())
+            .children(self.channel_list(cx))
     }
 }
 
@@ -416,6 +523,10 @@ pub(super) fn open_transfer_picker(
             error: None,
             load_seq: 0,
             scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            cursor: ListCursor::new(TRANSFER_CURSOR_TAG, cx),
+            listed: String::new(),
+            channels_scroll: StopScroll::default(),
         };
         picker.load_current(cx);
         picker
