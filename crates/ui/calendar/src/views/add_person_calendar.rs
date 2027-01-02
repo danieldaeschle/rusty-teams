@@ -74,6 +74,7 @@ impl AddPersonForm {
             .calendar
             .update(cx, |state, cx| state.add_people_calendars(people, cx));
         cx.notify();
+        let dialog_id = window.top_dialog(cx);
         cx.spawn_in(window, async move |this, cx| {
             let outcome = added
                 .await
@@ -82,7 +83,7 @@ impl AddPersonForm {
                 form.set_saving(false, cx);
                 cx.notify();
                 match outcome {
-                    Ok(()) => window.close_dialog(cx),
+                    Ok(()) => window.close_dialog_id(dialog_id, cx),
                     Err(message) => form.error = Some(message),
                 }
             })

@@ -11,7 +11,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, Icon, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{DialogId, Disableable as _, Icon, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use state::tab_apps::TabApp;
@@ -243,7 +243,9 @@ pub fn open_setup(
                 .debug_selector(|| TAB_APP_SAVE.into())
                 .label(tr("common.save"))
                 .disabled(!can_save)
-                .on_click(move |_, _, cx| setup_of_button.update(cx, |this, cx| this.save(cx)))
+                .on_click(move |_, window, cx| {
+                    setup_of_button.update(cx, |this, cx| this.save(window, cx))
+                })
         };
         dialog
             .title(title.clone())
@@ -263,6 +265,8 @@ struct AppSetup {
     found: TabApp,
     place: TabPlace,
     adding: Option<Task<()>>,
+    /// The dialog to close once the page has saved.
+    dialog_id: Option<DialogId>,
     /// `None` until the chat has the app.
     page: Option<(Entity<WebBoard>, Subscription)>,
     valid: bool,
@@ -288,6 +292,7 @@ impl AppSetup {
             found,
             place,
             adding: None,
+            dialog_id: None,
             page: None,
             valid: false,
             saving: false,
@@ -340,12 +345,13 @@ impl AppSetup {
         self.valid && !self.saving && !self.failed
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((page, _)) = &self.page else {
             return;
         };
         page.read(cx).save_tab();
         self.saving = true;
+        self.dialog_id = window.top_dialog(cx);
         self.problem = None;
         cx.notify();
     }
@@ -371,7 +377,7 @@ impl AppSetup {
                     TabPlace::Chat => state.add_app_tab(chat_id, found, setup, cx),
                     TabPlace::Meeting => state.add_meeting_app_tab(chat_id, found, setup, cx),
                 });
-                window.close_dialog(cx);
+                window.close_dialog_id(self.dialog_id, cx);
             }
             WebBoardEvent::Setup(SetupMessage::NotSaved) => {
                 self.saving = false;

@@ -1,4 +1,4 @@
-use crate::root::WindowState;
+use crate::root::{DialogId, WindowState};
 use crate::{
     Placement,
     dialog::{AlertDialog, Dialog},
@@ -58,6 +58,13 @@ pub trait WindowExt: Sized {
 
     /// Closes the last active Dialog.
     fn close_dialog(&mut self, cx: &mut App);
+
+    /// The last active Dialog, to close it later with [`WindowExt::close_dialog_id`].
+    fn top_dialog(&mut self, cx: &mut App) -> Option<DialogId>;
+
+    /// Closes one Dialog, also below others. For an answer that arrives later, when another
+    /// Dialog can be on top.
+    fn close_dialog_id(&mut self, id: Option<DialogId>, cx: &mut App);
 
     /// Closes all active Dialogs.
     fn close_all_dialogs(&mut self, cx: &mut App);
@@ -149,6 +156,19 @@ impl WindowExt for Window {
     fn close_dialog(&mut self, cx: &mut App) {
         WindowState::update(self, cx, |root, window, cx| {
             root.close_dialog(window, cx);
+        })
+    }
+
+    #[inline]
+    fn top_dialog(&mut self, cx: &mut App) -> Option<DialogId> {
+        WindowState::read(self, cx).top_dialog()
+    }
+
+    #[inline]
+    fn close_dialog_id(&mut self, id: Option<DialogId>, cx: &mut App) {
+        let Some(id) = id else { return };
+        WindowState::update(self, cx, |root, window, cx| {
+            root.close_dialog_id(id, window, cx);
         })
     }
 

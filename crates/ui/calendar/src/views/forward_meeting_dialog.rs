@@ -87,6 +87,7 @@ impl ForwardForm {
             state.forward_event(&event, series, people, comment)
         });
         cx.notify();
+        let dialog_id = window.top_dialog(cx);
         cx.spawn_in(window, async move |this, cx| {
             let outcome = forwarded
                 .await
@@ -95,7 +96,7 @@ impl ForwardForm {
                 form.sending = false;
                 cx.notify();
                 match outcome {
-                    Ok(()) => window.close_dialog(cx),
+                    Ok(()) => window.close_dialog_id(dialog_id, cx),
                     Err(message) => form.error = Some(message),
                 }
             })
@@ -225,7 +226,7 @@ mod tests {
             visual.run_until_parked();
             visual.simulate_keystrokes("escape");
             if sending {
-                visual.simulate_click(point(px(5.), px(5.)), Modifiers::default());
+                visual.simulate_click(point(px(5.), px(200.)), Modifiers::default());
             }
             visual.run_until_parked();
             assert_eq!(visual.debug_bounds("forward-meeting").is_some(), sending);

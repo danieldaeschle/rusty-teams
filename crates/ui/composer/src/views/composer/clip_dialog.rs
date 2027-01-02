@@ -453,6 +453,7 @@ impl ClipDialog {
         self.step = Step::Uploading(review);
         let (app, conversation_id) = (self.app.clone(), self.conversation_id.clone());
         let uploaded = app.update(cx, |state, cx| state.upload_clip(conversation_id, clip, cx));
+        let dialog_id = window.top_dialog(cx);
         cx.spawn_in(window, async move |this, cx| {
             let uploaded = uploaded
                 .await
@@ -474,7 +475,7 @@ impl ClipDialog {
                     }
                 });
                 match added {
-                    Ok(()) => window.close_dialog(cx),
+                    Ok(()) => window.close_dialog_id(dialog_id, cx),
                     Err(error) => {
                         let step = std::mem::replace(&mut dialog.step, Step::Ready);
                         if let Step::Uploading(review) = step {

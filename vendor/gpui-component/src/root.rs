@@ -51,6 +51,10 @@ pub(crate) struct ActiveSheet {
     builder: Rc<dyn Fn(Sheet, &mut Window, &mut App) -> Sheet + 'static>,
 }
 
+/// Names one open dialog, also when others open above it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DialogId(TextSelectionScopeId);
+
 #[derive(Clone)]
 pub(crate) struct ActiveDialog {
     focus_handle: FocusHandle,
@@ -302,6 +306,37 @@ impl WindowState {
             window.focus(&handle, cx);
         }
         gpui_base::TextSelection::clear(window, cx);
+        cx.notify();
+    }
+
+    pub fn top_dialog(&self) -> Option<DialogId> {
+        self.active_dialogs
+            .last()
+            .map(|dialog| DialogId(dialog.selection_scope))
+    }
+
+    /// Closes this dialog and leaves the ones above it open. Does nothing when it is closed already.
+    pub fn close_dialog_id(
+        &mut self,
+        id: DialogId,
+        window: &mut Window,
+        cx: &mut Context<'_, WindowState>,
+    ) {
+        if self.top_dialog() == Some(id) {
+            return self.close_dialog(window, cx);
+        }
+        let Some(ix) = self
+            .active_dialogs
+            .iter()
+            .position(|dialog| dialog.selection_scope == id.0)
+        else {
+            return;
+        };
+        let closed = self.active_dialogs.remove(ix);
+        // The dialog above took the focus from the closed one: it gives it back to what was before.
+        if let Some(above) = self.active_dialogs.get_mut(ix) {
+            above.previous_focused_handle = closed.previous_focused_handle;
+        }
         cx.notify();
     }
 

@@ -472,14 +472,14 @@ impl RecordedNameForm {
         window.focus(&self.focus, cx);
         let deleted = recording.is_none();
         let save = (self.app).update(cx, |state, cx| state.save_my_recorded_name(recording, cx));
+        let dialog_id = window.top_dialog(cx);
         self._saving = Some(cx.spawn_in(window, async move |form, cx| {
             let saved = save.await;
             form.update_in(cx, |form, window, cx| {
                 form.saving = false;
                 match saved {
                     true if deleted => form.step = Step::Start,
-                    // With the question over it, when that is open.
-                    true => window.close_all_dialogs(cx),
+                    true => window.close_dialog_id(dialog_id, cx),
                     false => {}
                 }
                 cx.notify();

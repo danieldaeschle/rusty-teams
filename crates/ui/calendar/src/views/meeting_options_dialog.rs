@@ -26,6 +26,7 @@ impl MeetingOptionsForm {
     fn request(&mut self, changes: Vec<OptionWrite>, window: &mut Window, cx: &mut Context<Self>) {
         let saving = !changes.is_empty();
         let answer = (self.state.read(cx)).event_meeting_options(self.target.clone(), changes);
+        let dialog_id = window.top_dialog(cx);
         cx.spawn_in(window, async move |this, cx| {
             let outcome = answer
                 .await
@@ -36,7 +37,7 @@ impl MeetingOptionsForm {
                     form.dialog
                         .loaded(outcome.map(|options| state.with_option_names(options)));
                 } else if form.dialog.saved(outcome) {
-                    window.close_dialog(cx);
+                    window.close_dialog_id(dialog_id, cx);
                 }
                 cx.notify();
             })
