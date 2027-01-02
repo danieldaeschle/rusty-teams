@@ -318,16 +318,25 @@ fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
     options
 }
 
-/// Shows every file dialog that does not open, whatever part of the app asked for it.
+/// Raises a notice for every file dialog that does not open, whichever part of the app asked for it.
+/// Only on Linux: macOS reports no failure, and Windows also reports one when the window behind the
+/// dialog closes.
 fn tell_file_dialog_failures(cx: &App) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
     let cx = cx.to_async();
     zoom::on_file_dialog_failure(move |reason| {
+        log::warn!("file dialog not opened: {reason}");
         cx.update(|cx| {
             let app = cx.try_global::<app_state::AppHandle>();
             let Some(app) = app.map(|handle| handle.0.clone()) else {
                 return;
             };
-            let text = i18n::tr_with("notice.generic_detail", &[("detail", &reason)]);
+            let text = i18n::tr_with(
+                "notice.generic_detail",
+                &[("detail", &notice::short_error(&reason))],
+            );
             app.update(cx, |state, cx| state.raise_notice(text, None, cx));
         });
     });

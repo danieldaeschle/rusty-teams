@@ -63,7 +63,8 @@ pub fn set_factor(factor: f32) {
         .detach();
 }
 
-/// Wraps the platform for the app's zoom. `app_id` is given to every window the app opens, so on
+/// Wraps the platform for the app's zoom, and to hear of file dialogs that do not open
+/// ([`on_file_dialog_failure`]). `app_id` is given to every window the app opens, so on
 /// Linux the desktop shows each one with the app's icon and groups it with the app: the call
 /// window and the pop-outs too, not only the main window (#345).
 pub fn wrap(inner: Rc<dyn Platform>, initial_factor: f32, app_id: String) -> Rc<dyn Platform> {
@@ -93,6 +94,9 @@ fn tell_failure<T: 'static>(
     failed: FileDialogFailed,
     executor: &ForegroundExecutor,
 ) -> oneshot::Receiver<Result<T>> {
+    if failed.borrow().is_none() {
+        return answer;
+    }
     let (sender, receiver) = oneshot::channel();
     executor
         .spawn(async move {
