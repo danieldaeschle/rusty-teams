@@ -32,7 +32,7 @@ const TENANT_HINTS_TEMPLATE: &str = r#"(async () => {
   const readTokenCache = __TOKEN_CACHE__;
   let activeHome = null;
   const homes = new Set();
-  const realms = [];
+  const entries = [];
   const consumer = "9188040d-6c67-4c5b-b112-36a304b66dad";
   const isTenantId = (value) => typeof value === 'string' && /^[0-9a-f-]+$/i.test(value);
   for (const [key, entry] of await readTokenCache(new Map())) {
@@ -40,14 +40,19 @@ const TENANT_HINTS_TEMPLATE: &str = r#"(async () => {
     if (typeof entry.homeAccountId === 'string' && entry.homeAccountId.includes('.')) {
       homes.add(entry.homeAccountId);
     }
+    entries.push(entry);
+  }
+  const homeId = activeHome || (homes.size === 1 ? Array.from(homes)[0] : null);
+  const rawHomeTenant = homeId && homeId.includes('.') ? homeId.split('.')[1].toLowerCase() : null;
+  const homeTenant = isTenantId(rawHomeTenant) ? rawHomeTenant : null;
+  const realms = [];
+  for (const entry of entries) {
+    if (!homeId || entry.homeAccountId !== homeId) continue;
     if (isTenantId(entry.realm)) {
       const realm = entry.realm.toLowerCase();
       if (!realms.includes(realm)) realms.push(realm);
     }
   }
-  const homeId = activeHome || (homes.size === 1 ? Array.from(homes)[0] : null);
-  const rawHomeTenant = homeId && homeId.includes('.') ? homeId.split('.')[1].toLowerCase() : null;
-  const homeTenant = isTenantId(rawHomeTenant) ? rawHomeTenant : null;
   const guestTenants = realms.filter((realm) => realm !== consumer && realm !== homeTenant);
   return {homeTenant, guestTenants};
 })()"#;

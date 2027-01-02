@@ -357,7 +357,27 @@ fn core_error_state(error: &teams_core::Error, renewal: &RenewalWait) -> Connect
 /// follow it into the personal path as before.
 async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
     if refusal.guest_active.load(std::sync::atomic::Ordering::SeqCst) {
-        std::future::pending::<()>().await;
+        return;
+    }
+    let hints = refusal.transport.tenant_hints().await;
+    if let Some(tenant) = select_consumer_guest_tenant(None, &hints, &refusal.account) {
+        if let Some(path) = app_base::orgs::Orgs::path(&refusal.account) {
+            let mut orgs = app_base::orgs::Orgs::load(&path);
+            if !orgs.list.iter().any(|org| org.id == tenant) {
+                orgs.list.push(app_base::orgs::Org {
+                    id: tenant.clone(),
+                    name: tenant.clone(),
+                    guest: true,
+                    member: false,
+                });
+            }
+            orgs.active = Some(tenant.clone());
+            let _ = orgs.save(&path);
+        }
+        events.record(format!(
+            "orgs: discovered guest tenant {tenant} after consumer refusal; keeping work path"
+        ));
+        return;
     }
     let account = &refusal.account;
     if refusal.handled.get().is_none() {
@@ -3513,12 +3533,7 @@ mod tests {
             handled: Arc::default(),
             guest_active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         };
-        let task = tokio::spawn(async move {
-            refuse_consumer_token(&refusal, &sender).await;
-        });
-        tokio::time::advance(Duration::from_secs(10)).await;
-        tokio::task::yield_now().await;
+        refuse_consumer_token(&refusal, &sender).await;
         assert!(receiver.try_recv().is_err());
-        task.abort();
     }
 }

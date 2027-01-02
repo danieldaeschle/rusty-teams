@@ -202,8 +202,24 @@ impl AccountSession {
                 .unwrap_or_default()
         };
         // The email prompt compares the typed email with the account of the home org's cache.
-        let start_org = orgs.active_guest().cloned().filter(|_| !needs_email_prompt);
-        orgs.active = None;
+        let start_org = if arguments.tenant.is_some() {
+            None
+        } else {
+            orgs.active_guest().cloned().filter(|_| !needs_email_prompt)
+        };
+        if let Some(tenant_id) = arguments.tenant.as_deref() {
+            if !orgs.list.iter().any(|org| org.id == tenant_id) {
+                orgs.list.push(app_base::orgs::Org {
+                    id: tenant_id.to_owned(),
+                    name: tenant_id.to_owned(),
+                    guest: true,
+                    member: false,
+                });
+            }
+            orgs.active = Some(tenant_id.to_owned());
+        } else {
+            orgs.active = None;
+        }
         let store = if arguments.demo {
             let store = Store::open_in_memory().expect("in-memory store");
             if arguments.demo_personal {
@@ -216,6 +232,7 @@ impl AccountSession {
             let path = arguments.database.clone().unwrap_or_else(|| {
                 let file = match context {
                     TeamsContext::Personal => account_context.database_file_name(),
+                    TeamsContext::Work if arguments.tenant.is_some() => orgs.database_file(),
                     TeamsContext::Work => app_base::orgs::HOME_DATABASE.to_owned(),
                 };
                 data_path(&account, &file)
@@ -273,6 +290,7 @@ impl AccountSession {
                 ui_events.clone(),
                 stale_guest_logins,
                 self.orgs.active_guest().is_some(),
+                arguments.tenant.clone(),
             ));
             if let Ok(mut browsers) = self.on_exit.browsers.lock() {
                 browsers.extend(self.browser.clone());
