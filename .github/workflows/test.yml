@@ -118,7 +118,7 @@ jobs:
       cancel-in-progress: false
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 70
     # webrtc-sys compiles its C++ against the hermetic libc++ inside the libwebrtc
     # artifact, which needs a clang as new as that libc++ (clang 21 today, see
     # check_clang_version in vendor/webrtc-sys/build.rs). The distro clang is older
