@@ -101,24 +101,27 @@ impl SharePeopleForm {
         self.sending = true;
         self.problems.clear();
         window.refresh();
+        let dialog_id = window.top_dialog(cx);
         cx.spawn_in(window, async move |this, cx| {
             let answer = sent.await;
             this.update_in(cx, |form, window, cx| {
-                form.finish(answer, &picks, window, cx);
+                if form.finish(answer, &picks, window, cx) {
+                    window.close_dialog_id(dialog_id, cx);
+                }
             })
             .ok();
         })
         .detach();
     }
 
-    /// The people it did not work for stay in the field.
+    /// The people it did not work for stay in the field. Answers whether nobody is left.
     fn finish(
         &mut self,
         answer: Option<Vec<ShareRefusal>>,
         picks: &[Pick],
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         self.sending = false;
         let refused = answer.unwrap_or_else(|| {
             let refuse = |pick: &Pick| ShareRefusal {
@@ -127,7 +130,8 @@ impl SharePeopleForm {
             };
             picks.iter().map(refuse).collect()
         });
-        if refused.is_empty() {
+        let done = refused.is_empty();
+        if done {
             let names: Vec<&str> = picks.iter().map(|pick| pick.name.as_str()).collect();
             let notice = match (self.kind, &names[..]) {
                 (SharePeople::TeamOwners, _) => tr("channel_share.invited"),
@@ -143,7 +147,6 @@ impl SharePeopleForm {
                 }
             };
             (self.app).update(cx, |state, cx| state.raise_notice(notice, None, cx));
-            window.close_dialog(cx);
         } else {
             let channel = self.app.read(cx).channel_name(&self.channel_id);
             self.problems = refusal_lines(self.kind, &channel.unwrap_or_default(), &refused, picks);
@@ -152,6 +155,7 @@ impl SharePeopleForm {
         }
         window.refresh();
         cx.notify();
+        done
     }
 }
 
@@ -302,6 +306,7 @@ impl ShareTeamForm {
         };
         self.sending = true;
         window.refresh();
+        let dialog_id = window.top_dialog(cx);
         cx.spawn_in(window, async move |this, cx| {
             let done = sent.await;
             this.update_in(cx, |form, window, cx| {
@@ -314,7 +319,7 @@ impl ShareTeamForm {
                         false => tr_with("channel_share.team_added", &[("team", &team.name)]),
                     };
                     (form.app).update(cx, |state, cx| state.raise_notice(notice, None, cx));
-                    window.close_dialog(cx);
+                    window.close_dialog_id(dialog_id, cx);
                 }
                 window.refresh();
                 cx.notify();

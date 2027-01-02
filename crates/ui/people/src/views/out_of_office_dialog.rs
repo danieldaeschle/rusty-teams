@@ -397,6 +397,7 @@ impl OutOfOfficeForm {
             state.save_out_of_office_checked(settings, expected, cx)
         });
         cx.notify();
+        let dialog_id = window.top_dialog(cx);
         cx.spawn_in(window, async move |this, cx| {
             let outcome = saved.await.unwrap_or_else(|_| {
                 Err(SaveOutOfOfficeError::Failed(tr(
@@ -404,10 +405,9 @@ impl OutOfOfficeForm {
                 )))
             });
             this.update_in(cx, |form, window, cx| {
-                // Also when it worked: another dialog may be on top, and closes instead.
                 form.saving = false;
                 match outcome {
-                    Ok(()) => window.close_dialog(cx),
+                    Ok(()) => window.close_dialog_id(dialog_id, cx),
                     Err(SaveOutOfOfficeError::Conflict(latest)) => {
                         form.apply_loaded(&latest, window, cx);
                         form.dirty = false;

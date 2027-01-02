@@ -221,12 +221,13 @@ impl ContactForm {
         }
         let before = self.saved.clone();
         let save = (self.app).update(cx, |state, cx| state.save_contact(before, contact, cx));
+        let dialog_id = window.top_dialog(cx);
         self.saving = Some(cx.spawn_in(window, async move |form, cx| {
             let saved = save.await;
             form.update_in(cx, |form, window, cx| {
                 form.saving = None;
                 if saved {
-                    window.close_dialog(cx);
+                    window.close_dialog_id(dialog_id, cx);
                 }
                 cx.notify();
             })
@@ -378,13 +379,57 @@ mod tests {
     use std::sync::Arc;
 
     use chatsvc::contact_book::Contact;
+    use gpui_kit::component::WindowExt as _;
     use gpui_kit::{
-        AppContext as _, Modifiers, Task, TestAppContext, VisualTestContext, WindowOptions, point,
-        px,
+        AppContext as _, InteractiveElement as _, Modifiers, ParentElement as _, Task,
+        TestAppContext, VisualTestContext, WindowOptions, div, point, px,
     };
 
     use super::{ContactForm, Field, filled, is_email, open_form};
-    use crate::app_state::AppState;
+    use crate::app_state::{AppState, Mode};
+
+    #[gpui_kit::test]
+    fn a_saved_contact_closes_its_form_and_not_the_question_above_it(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let (handle, _) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| gpui_kit::Empty)
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let page = visual.update(|window, cx| {
+            let demo = Mode {
+                demo: true,
+                ..Mode::default()
+            };
+            let app = cx.new(|_| AppState::new(store, demo));
+            let page = cx.focus_handle();
+            page.focus(window, cx);
+            let start = Contact {
+                first_name: "Zoe".into(),
+                ..Contact::default()
+            };
+            let form = cx.new(|cx| ContactForm::new(app, None, start, window, cx));
+            open_form(form.clone(), "contacts.new_contact", window, cx);
+            form.update(cx, |form, cx| form.submit(window, cx));
+            window.open_dialog(cx, |dialog, _, _| {
+                dialog.child(div().debug_selector(|| "question".into()).child("Quit?"))
+            });
+            page
+        });
+        visual.run_until_parked();
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("contact-form").is_none());
+        assert!(visual.debug_bounds("question").is_some());
+        visual.update(|window, cx| {
+            window.close_dialog(cx);
+            assert!(page.is_focused(window), "the page behind has the keyboard");
+        });
+    }
 
     #[gpui_kit::test]
     fn the_form_stays_open_while_the_contact_is_saved(cx: &mut TestAppContext) {

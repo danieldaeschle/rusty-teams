@@ -86,6 +86,7 @@ impl ReportForm {
                 None => Ok(()),
             }
         });
+        let dialog_id = window.top_dialog(cx);
         cx.spawn_in(window, async move |this, cx| {
             let sent = matches!(sent.await, Ok(Ok(())));
             if sent {
@@ -100,7 +101,7 @@ impl ReportForm {
                 this.failed = !sent;
                 this.sent = sent;
                 if sent {
-                    window.close_dialog(cx);
+                    window.close_dialog_id(dialog_id, cx);
                 }
                 cx.notify();
             });

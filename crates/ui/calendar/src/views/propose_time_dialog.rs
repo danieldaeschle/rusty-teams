@@ -109,6 +109,7 @@ impl ProposeForm {
             calendar.propose_new_time(&event, reply, time, comment, cx)
         });
         cx.notify();
+        let dialog_id = window.top_dialog(cx);
         cx.spawn_in(window, async move |this, cx| {
             let outcome = proposed
                 .await
@@ -117,7 +118,7 @@ impl ProposeForm {
                 form.sending = false;
                 cx.notify();
                 match outcome {
-                    Ok(()) => window.close_dialog(cx),
+                    Ok(()) => window.close_dialog_id(dialog_id, cx),
                     Err(message) => form.error = Some(message),
                 }
             })

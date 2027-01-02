@@ -209,12 +209,13 @@ impl OrgEmojiForm {
         let adding = self
             .app
             .update(cx, |state, cx| state.add_org_emoji(name, bytes, cx));
+        let dialog_id = window.top_dialog(cx);
         cx.spawn_in(window, async move |form, cx| {
             let answer = adding.await;
             form.update_in(cx, |form, window, cx| {
                 form.adding = false;
                 match answer {
-                    Ok(()) => window.close_dialog(cx),
+                    Ok(()) => window.close_dialog_id(dialog_id, cx),
                     Err(refusal) => form.refusal = Some(refusal),
                 }
                 cx.notify();

@@ -98,6 +98,7 @@ impl CreateTeamForm {
             state.create_team(&name, &description, privacy, cx)
         });
         let state = self.state.downgrade();
+        let dialog_id = window.top_dialog(cx);
         cx.spawn_in(window, async move |form, cx| {
             let created = created.await;
             let told = form.update_in(cx, |form, window, cx| {
@@ -105,7 +106,7 @@ impl CreateTeamForm {
                 form.created = created.is_ok();
                 form.error = created.as_ref().err().cloned();
                 if let Ok(channel_id) = &created {
-                    window.close_dialog(cx);
+                    window.close_dialog_id(dialog_id, cx);
                     if let Some(channel_id) = channel_id.clone() {
                         form.state.update(cx, |state, cx| {
                             state.select(Selection::Channel(channel_id), cx)
