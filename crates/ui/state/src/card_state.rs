@@ -106,6 +106,10 @@ impl CardChanges {
     pub fn action(&self, action_id: &str) -> Option<&ActionChanges> {
         self.actions.get(action_id)
     }
+
+    fn action_mut(&mut self, action_id: String) -> &mut ActionChanges {
+        self.actions.entry(action_id).or_default()
+    }
 }
 
 #[derive(Default)]
@@ -198,7 +202,6 @@ impl CardState {
         let Some(changed) = self.changes.get_mut(card_key) else {
             return;
         };
-        let mut of_action = |id| changed.actions.entry(id).or_default();
         for change in changes {
             match change {
                 CardPropertyChange::ElementText { id, spans } => {
@@ -208,11 +211,13 @@ impl CardState {
                     self.visibility.insert(format!("{card_key}/{id}"), visible);
                 }
                 CardPropertyChange::ActionEnabled { id, enabled } => {
-                    of_action(id).enabled = Some(enabled);
+                    changed.action_mut(id).enabled = Some(enabled);
                 }
-                CardPropertyChange::ActionTitle { id, title } => of_action(id).title = Some(title),
+                CardPropertyChange::ActionTitle { id, title } => {
+                    changed.action_mut(id).title = Some(title)
+                }
                 CardPropertyChange::ActionTooltip { id, tooltip } => {
-                    of_action(id).tooltip = Some(tooltip);
+                    changed.action_mut(id).tooltip = Some(tooltip);
                 }
             }
         }
