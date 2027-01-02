@@ -15,10 +15,11 @@ use gpui_kit::{
     px, set_mirrored_on_this_thread,
 };
 
+use super::agent_cards_speech_tests::live_texts;
 use super::calendar_speech_tests::calendar_page;
 use super::call_speaker::SPEAKER_PERCENT_TAG;
 use super::calls_page_key_tests::{focused_name, press_key, tab_to_name};
-use super::chat_list_speech_tests::{change, node, nodes, offers, press, spoken_texts};
+use super::chat_list_speech_tests::{change, node, nodes, offers, press};
 use super::composer::plus_menu::{COMPOSER_PLUS_TAG, PlusAction};
 use super::message_inside_tests::take_lost_keyboard_as_the_main_window;
 use super::message_speech_tests::opened;
@@ -312,7 +313,7 @@ fn the_volume_of_a_call_is_set_in_its_menu(cx: &mut TestAppContext) {
     }
     collect(&mut visual, None);
     assert!(visual.debug_bounds(SPEAKER_PERCENT_TAG).is_some());
-    assert!(spoken_texts(&mut visual).contains(&"95 %".to_owned()));
+    assert!(live_texts(&mut visual).any(|words| words == "95 %"));
     visual.executor().advance_clock(Duration::from_secs(2));
     assert_eq!(value(&mut visual, "Speaker"), 95.);
     assert!(visual.debug_bounds(SPEAKER_PERCENT_TAG).is_none());
