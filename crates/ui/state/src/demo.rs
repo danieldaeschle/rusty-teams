@@ -2110,6 +2110,8 @@ fn forwarded_clip_attachments(message_id: &str, sender_id: &str) -> String {
     .to_string()
 }
 
+pub const LOOP_URL: &str =
+    "https://contoso-my.sharepoint.com/:fl:/g/personal/priya_contoso_com/Actions.loop";
 /// The Loop component of the standup, as Graph exports one.
 pub const LOOP_HTML: &str = r#"<html><body>
 <h1>Actions from the standup</h1>
