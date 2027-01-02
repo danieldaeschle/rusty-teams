@@ -16,7 +16,7 @@ use mcp::{
 };
 use state::call::features::TransferCandidate;
 use state::call::model::{CallKind, TileState};
-use state::call::summary::TurnOn;
+use state::call::summary::{RingAnswer, TurnOn};
 use state::out_of_office::{OutOfOfficeSettings, summary_label};
 use state::own_status::{choice_label, end_of_day, until_label};
 use store::Store;
@@ -71,6 +71,8 @@ pub fn action_label(change: &ReviewedChange) -> String {
                 _ => "common.save",
             },
         },
+        ReviewedChange::CallAccept { video: true, .. } => "shortcuts.label.accept_video_call",
+        ReviewedChange::CallAccept { video: false, .. } => "shortcuts.label.accept_audio_call",
         ReviewedChange::CallTransfer { .. } => "calls.chrome.transfer",
         ReviewedChange::CallReact { .. } => "calls.chrome.reactions",
         ReviewedChange::CallSet { .. } => match turned_on(change)[..] {
@@ -408,6 +410,9 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
         ReviewedChange::CallParticipants {
             call_title, action, ..
         } => Some(call_participants_detail(call_title, action)),
+        ReviewedChange::CallAccept { call_title, .. } => {
+            (!call_title.is_empty()).then(|| call_title.clone())
+        }
         ReviewedChange::CallTransfer {
             call_title, target, ..
         } => {
@@ -546,13 +551,21 @@ pub fn accept(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
     let (Some(api), Some(app)) = (of(store, cx), app_of(store, cx)) else {
         return;
     };
-    // Says so itself when the app is read-only.
-    let Some(engine) = app.update(cx, |state, cx| state.chat_action_engine(cx)) else {
-        return;
-    };
     let (hub, source) = {
         let api = api.read(cx);
         (api.hub.clone(), api.source.clone())
+    };
+    let waiting = hub.pending_changes();
+    let in_call = (waiting.iter())
+        .any(|waiting| waiting.id == proposal_id && waiting.change.is_about_a_call());
+    let engine = app.update(cx, |state, cx| {
+        // Says so itself when the app is read-only.
+        let engine = state.chat_action_engine(cx);
+        // A personal account has calls, but no engine for its chats.
+        engine.or_else(|| (in_call && !state.mode.read_only).then_some(None))
+    });
+    let Some(engine) = engine else {
+        return;
     };
     let Some(proposal) = hub.take_change(proposal_id) else {
         return;
@@ -647,6 +660,27 @@ pub fn accept(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
                 ChangeOutcome::Stale,
                 Some("the call or participants changed".to_owned()),
             )
+        };
+        hub.resolve_change(&id, outcome, feedback);
+        return;
+    }
+    if let ReviewedChange::CallAccept { ring_id, video, .. } = change {
+        let answer = app.update(cx, |state, cx| {
+            state.accept_ringing_call_by_id(ring_id, video, cx)
+        });
+        let (outcome, feedback) = match answer {
+            RingAnswer::Answered => (ChangeOutcome::Done, None),
+            RingAnswer::Gone => {
+                super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
+                (
+                    ChangeOutcome::Stale,
+                    Some("the call no longer rings".to_owned()),
+                )
+            }
+            RingAnswer::CannotNow => (
+                ChangeOutcome::Failed,
+                Some("the running call cannot make room for this call now".to_owned()),
+            ),
         };
         hub.resolve_change(&id, outcome, feedback);
         return;

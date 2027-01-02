@@ -233,11 +233,12 @@ teams call set --mic off --camera off
 teams call set --captions on --hand on
 teams call leave
 teams call decline
+teams call accept
 teams call join "https://teams.microsoft.com/meet/123?p=abc"
 teams call start "19:abc@thread.v2"
 ```
 
-Turn on **Calls** in Settings first. `list`, `get`, `leave` and `decline` run at once, because they only make you less visible. `call leave --for-everyone` ends the meeting for all participants (organizers only) and waits on a card in the app. `join` opens the screen before the meeting in the app, by its link or its chat, and you join there. `start` waits on a card in the chat and then calls with your microphone off, with `--video` your camera is on. `call get` answers with exit code 4 when there is no call.
+Turn on **Calls** in Settings first. `list`, `get`, `leave` and `decline` run at once, because they only make you less visible. `call leave --for-everyone` ends the meeting for all participants (organizers only) and waits on a card in the app. `join` opens the screen before the meeting in the app, by its link or its chat, and you join there. `start` waits on a card in the chat and then calls with your microphone off, with `--video` your camera is on. `accept` answers the call that rings and waits on a card above the chat list, because the caller notices it; with `--video` your camera is on. The card is `stale` when the call no longer rings. `call get` answers with exit code 4 when there is no call.
 
 `call set` turns these on or off for you: `--mic`, `--camera`, `--hand` (your raised hand), `--captions`, `--hold`, `--record` (`off`, `audio`, `video` or `transcript`), `--locked`, and `--background` (`none`, `blur` or a `PATH` to an image). What others notice waits on a card above the chat list: the microphone or the camera on, your hand up, holding a call or going on with it, starting or stopping recording, locking or unlocking the meeting, and changing the background while your camera is on. The rest runs at once, and captions are shown to you only. When one command asks for both, the card has only what others notice. `--hold` works in a call of two and in a command of its own. What the call cannot do now is an error before anything changes, and a card is `stale` when the call has ended or cannot do it any more.
 

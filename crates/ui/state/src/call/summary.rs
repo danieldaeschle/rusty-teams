@@ -4,8 +4,8 @@ use app_base::ui_locale::tr;
 use calling::camera::CameraDevice;
 use calling::devices::DeviceLists;
 use calling::{
-    CallCommand, CallState, DeviceChoice, HoldState, MeetingRole, MuteCommand, Reaction,
-    RecordingKind, ShareKind, ShareSource, StopScope,
+    AcceptMode, CallCommand, CallState, DeviceChoice, HoldState, MeetingRole, MuteCommand,
+    Reaction, RecordingKind, ShareKind, ShareSource, StopScope,
 };
 use gpui_kit::Context;
 
@@ -87,6 +87,23 @@ pub struct CallTransferSnapshot {
     pub title: String,
     pub can_transfer: bool,
     pub candidates: Vec<TransferCandidate>,
+}
+
+/// How answering a ring from a card went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RingAnswer {
+    /// Answered, or queued behind holding the running call.
+    Answered,
+    /// It no longer rings.
+    Gone,
+    /// It still rings, but cannot be answered now.
+    CannotNow,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RingingSnapshot {
+    pub ring_id: u64,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -643,6 +660,61 @@ impl AppState {
         })
     }
 
+    /// The call that rings first, as a card names it.
+    pub fn ringing_snapshot(&self) -> Option<RingingSnapshot> {
+        let ring_id = self.rings.first_ringing_id()?;
+        let title = self.ringing_summary()?.title;
+        Some(RingingSnapshot { ring_id, title })
+    }
+
+    pub fn ringing_call_id(&self) -> Option<u64> {
+        self.rings.first_ringing_id()
+    }
+
+    /// Answers that ring, and only that one. When the running call cannot make room
+    /// for it, the ring keeps ringing.
+    pub fn accept_ringing_call_by_id(
+        &mut self,
+        ring_id: u64,
+        video: bool,
+        cx: &mut Context<Self>,
+    ) -> RingAnswer {
+        let ringing = (self.rings.get(ring_id)).is_some_and(|entry| entry.state.is_ringing());
+        if !ringing {
+            return RingAnswer::Gone;
+        }
+        // A second card for a ring whose answer is already queued: that answer stands,
+        // and asking again would only refuse it. Another switch blocks this one.
+        match &self.meeting_switch {
+            Some(super::meeting_switch::MeetingSwitch::Incoming(pending))
+                if pending.ring_id == ring_id =>
+            {
+                return RingAnswer::Answered;
+            }
+            Some(_) => return RingAnswer::CannotNow,
+            None => {}
+        }
+        let mode = if video {
+            AcceptMode::Video
+        } else {
+            AcceptMode::Audio
+        };
+        self.accept_ring(ring_id, mode, cx);
+        // Answered at once, or queued behind holding the running call. Anything else
+        // (no room, calls unavailable, another switch) leaves the ring ringing; a switch
+        // for something else must not count as this answer.
+        let queued = matches!(
+            &self.meeting_switch,
+            Some(super::meeting_switch::MeetingSwitch::Incoming(pending))
+                if pending.ring_id == ring_id
+        );
+        if self.rings.get(ring_id).is_none() || queued {
+            RingAnswer::Answered
+        } else {
+            RingAnswer::CannotNow
+        }
+    }
+
     /// Calls the chat with the microphone and the camera off, unless `video` asks for the
     /// camera. False when no call started; a notice says why.
     pub fn call_chat_quietly(
@@ -979,6 +1051,44 @@ mod tests {
             model.apply(CallUpdate::Hold(HoldState::Remote));
             assert!(!state.turn_on_in_call(10, hold(true), cx));
             assert!(control.try_recv_command().is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_card_answers_only_the_ring_it_names(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            assert!(state.ringing_snapshot().is_none());
+            assert_eq!(
+                state.accept_ringing_call_by_id(5, false, cx),
+                RingAnswer::Gone
+            );
+            let ring = calling::IncomingRing {
+                ring_id: 5,
+                ..crate::call::demo::demo_ring()
+            };
+            state.push_ring(ring, true, cx);
+            let snapshot = state.ringing_snapshot().unwrap();
+            assert_eq!(snapshot.ring_id, 5);
+            assert!(!snapshot.title.is_empty());
+            assert_eq!(
+                state.accept_ringing_call_by_id(6, false, cx),
+                RingAnswer::Gone,
+                "another ring"
+            );
+            assert!(state.rings.get(5).is_some(), "still ringing");
+            assert_eq!(
+                state.accept_ringing_call_by_id(5, false, cx),
+                RingAnswer::Answered
+            );
+            assert!(state.rings.get(5).is_none());
+            assert_eq!(
+                state.accept_ringing_call_by_id(5, false, cx),
+                RingAnswer::Gone,
+                "answered already"
+            );
         });
     }
 

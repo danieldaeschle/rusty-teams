@@ -403,7 +403,7 @@ pub fn watch(app: &Entity<AppState>, cx: &mut App) {
     session_ready(app, cx);
     cx.subscribe(app, |app, event: &AppEvent, cx| match event {
         AppEvent::EngineReady | AppEvent::PersonalSessionChanged => session_ready(&app, cx),
-        AppEvent::Call => expire_call_changes(&app, cx),
+        AppEvent::Call | AppEvent::Ring => expire_call_changes(&app, cx),
         AppEvent::Status => {
             live_changed(&app, cx);
             note_sync(&app, cx);
@@ -534,8 +534,11 @@ fn expire_call_changes(app: &Entity<AppState>, cx: &mut App) {
     let Some(api) = home_api(app, cx) else {
         return;
     };
-    let active_call_id = app.read(cx).active_call_id();
-    api.read(cx).hub.expire_stale_call_changes(active_call_id);
+    let state = app.read(cx);
+    let (active_call_id, ringing_id) = (state.active_call_id(), state.ringing_call_id());
+    api.read(cx)
+        .hub
+        .expire_stale_call_changes(active_call_id, ringing_id);
 }
 
 /// Only after a sync the app knows what was written while it was closed or had no connection.
@@ -1934,6 +1937,38 @@ mod tests {
             });
             assert_eq!(outcome, Some(expected), "{id}");
         }
+    }
+
+    /// A personal account has calls, but no engine for its chats.
+    #[gpui_kit::test]
+    async fn a_call_card_works_without_the_engine_of_the_chats(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        start_demo(store.clone(), cx);
+        let (_app, hub) = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+            watch(&app, cx);
+            (app, first(cx).unwrap().read(cx).hub.clone())
+        });
+        hub.set_policy(mcp::AgentPolicy {
+            enabled: true,
+            calls: true,
+            ..hub.saved_policy()
+        });
+        let accept = mcp::ReviewedChange::CallAccept {
+            ring_id: 5,
+            call_title: "Ada".to_owned(),
+            video: false,
+        };
+        let proposal = hub.propose_change(String::new(), accept, None).unwrap();
+        let since = hub.last_seq();
+        cx.update(|cx| super::changes::accept(&store, &proposal.id, cx));
+        let (events, _) = hub.wait_events(Some(since), Duration::ZERO).await;
+        let answered = events.iter().any(|event| {
+            let stale = mcp::ChangeOutcome::Stale;
+            matches!(&event.kind, mcp::EventKind::ChangeResolved { outcome, .. } if *outcome == stale)
+        });
+        assert!(answered, "nothing rings here");
     }
 
     fn propose_file(cx: &mut TestAppContext) -> Proposal {

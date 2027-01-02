@@ -1702,6 +1702,8 @@ mod tests {
         assert!(!parses("teams call set"));
         assert!(parses("teams call leave"));
         assert!(parses("teams call start 19:x --video --timeout 1m"));
+        assert!(parses("teams call accept"));
+        assert!(parses("teams call accept --video --no-wait"));
         assert!(!parses("teams call join"));
         assert!(parses("teams meeting respond ID no --comment later"));
         assert!(!parses("teams meeting respond ID perhaps"));

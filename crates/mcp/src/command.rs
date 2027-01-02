@@ -465,6 +465,10 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
         ("call", "leave") => commands.call(AppRequest::Leave).await,
         ("call", "end") => commands.end_meeting().await,
         ("call", "decline") => commands.call(AppRequest::Decline).await,
+        ("call", "accept") => match parse(&body) {
+            Ok(asked) => commands.accept_call(asked).await,
+            Err(error) => Err(error),
+        },
         ("call", "join") => match parse(&body) {
             Ok(asked) => commands.join_call(asked).await,
             Err(error) => Err(error),
@@ -745,6 +749,12 @@ struct StartShareAsked {
     source: String,
     #[serde(default)]
     sound: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct AcceptCallAsked {
+    #[serde(default)]
+    video: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3629,6 +3639,41 @@ impl Commands {
                 background: review_background,
             },
         )
+    }
+
+    /// Answering is what the caller notices, so it waits on a card like `call start`.
+    async fn accept_call(&self, asked: AcceptCallAsked) -> Answer {
+        self.may_use_calls()?;
+        if self.hub.is_headless() {
+            return Err(Failure::new("no_window", crate::hub::NO_WINDOW));
+        }
+        let snapshot = self.ask_app(AppRequest::RingingCall).await?;
+        if snapshot.is_null() {
+            return Err(Failure::not_found("no call is ringing"));
+        }
+        let ring_id = snapshot["ring_id"]
+            .as_u64()
+            .ok_or_else(|| Failure::internal("missing ring_id in snapshot"))?;
+        let call_title = snapshot["title"].as_str().unwrap_or_default().to_owned();
+        let answer = self.propose(
+            String::new(),
+            ReviewedChange::CallAccept {
+                ring_id,
+                call_title,
+                video: asked.video,
+            },
+        )?;
+        // The ring may have ended between the snapshot and the card, before any event
+        // could expire it. Ask again so the wait does not hang on a dead ring. Only
+        // this card: the answer may be older than another command's card. A failed
+        // recheck leaves the card to the ring events, and the caller still gets it.
+        if let Ok(now) = self.ask_app(AppRequest::RingingCall).await
+            && let Some(proposal_id) = answer["proposal_id"].as_str()
+        {
+            self.hub
+                .expire_ring_change(proposal_id, now["ring_id"].as_u64());
+        }
+        Ok(answer)
     }
 
     async fn transfer_call(&self, asked: TransferCallAsked) -> Answer {

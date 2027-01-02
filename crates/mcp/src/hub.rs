@@ -402,6 +402,8 @@ pub enum AppRequest {
     },
     /// Refuses the call that rings.
     Decline,
+    /// The call that rings, with its `ring_id`, or null.
+    RingingCall,
     /// Opens the screen before a meeting, by its link or its chat.
     Join(String),
     /// Tells the user when somebody is available, or keeps them on speed dial. Both are kept only
@@ -631,6 +633,12 @@ pub enum ReviewedChange {
         locked: Option<bool>,
         background: Option<BackgroundTarget>,
     },
+    /// Answers the call that rings; outdated if it no longer rings.
+    CallAccept {
+        ring_id: u64,
+        call_title: String,
+        video: bool,
+    },
     /// Sends a reaction in the active call; outdated if the call ends or changes.
     CallReact {
         call_id: u64,
@@ -695,6 +703,20 @@ pub enum CallParticipantAction {
 }
 
 impl ReviewedChange {
+    pub fn is_about_a_call(&self) -> bool {
+        matches!(
+            self,
+            Self::Call { .. }
+                | Self::CallShare { .. }
+                | Self::CallParticipants { .. }
+                | Self::CallTransfer { .. }
+                | Self::CallSet { .. }
+                | Self::CallAccept { .. }
+                | Self::CallReact { .. }
+                | Self::CallEnd { .. }
+        )
+    }
+
     /// It waits above the chat list, not in a chat.
     pub fn is_personal(&self) -> bool {
         !matches!(
@@ -3096,9 +3118,25 @@ impl AgentHub {
         self.wake.notify_waiters();
     }
 
-    /// Marks any pending card about a call whose `call_id` no longer matches `active_call_id`
-    /// as stale so they cannot act on another call.
-    pub fn expire_stale_call_changes(&self, active_call_id: Option<u64>) {
+    /// Marks any pending card about a call whose `call_id` no longer matches `active_call_id`,
+    /// or about a ring whose `ring_id` no longer matches `ringing_id`, as stale so they
+    /// cannot act on another call.
+    pub fn expire_stale_call_changes(&self, active_call_id: Option<u64>, ringing_id: Option<u64>) {
+        self.expire_call_changes(Some(active_call_id), ringing_id, None);
+    }
+
+    /// Only this card, when its ring no longer rings. A snapshot taken for one
+    /// command must not expire another command's card for a newer ring.
+    pub fn expire_ring_change(&self, proposal_id: &str, ringing_id: Option<u64>) {
+        self.expire_call_changes(None, ringing_id, Some(proposal_id));
+    }
+
+    fn expire_call_changes(
+        &self,
+        active_call_id: Option<Option<u64>>,
+        ringing_id: Option<u64>,
+        only_proposal: Option<&str>,
+    ) {
         let mut expired = Vec::new();
         {
             let mut state = self.lock();
@@ -3112,8 +3150,14 @@ impl AgentHub {
                         | ReviewedChange::CallReact { call_id, .. }
                         | ReviewedChange::CallSet { call_id, .. }
                         | ReviewedChange::CallEnd { call_id, .. }
-                        if Some(*call_id) != active_call_id
+                        if active_call_id.is_some_and(|active| Some(*call_id) != active)
+                ) || matches!(
+                    &state.pending_changes[i].change,
+                    ReviewedChange::CallAccept { ring_id, .. } if Some(*ring_id) != ringing_id
                 );
+                let stale = stale
+                    && only_proposal
+                        .is_none_or(|proposal_id| state.pending_changes[i].id == proposal_id);
                 if stale {
                     expired.push(state.pending_changes.remove(i).id);
                 } else {

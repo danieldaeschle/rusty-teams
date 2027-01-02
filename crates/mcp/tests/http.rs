@@ -4078,7 +4078,7 @@ async fn a_card_asks_for_what_others_notice_in_a_call() {
         ..policy
     });
     assert!(!harness.hub.policy().can_change(&pending[0].change, ""));
-    harness.hub.expire_stale_call_changes(Some(8));
+    harness.hub.expire_stale_call_changes(Some(8), None);
     assert!(harness.hub.pending_changes().is_empty());
 }
 
@@ -4172,7 +4172,7 @@ async fn call_set_handles_record_locked_and_background() {
         }
     );
 
-    harness.hub.expire_stale_call_changes(None);
+    harness.hub.expire_stale_call_changes(None, None);
     assert!(harness.hub.pending_changes().is_empty());
 }
 
@@ -4275,8 +4275,95 @@ async fn call_leave_for_everyone_waits_on_card_and_expires_when_stale() {
     });
     assert!(!harness.hub.policy().can_change(&pending[0].change, ""));
 
-    harness.hub.expire_stale_call_changes(Some(8));
+    harness.hub.expire_stale_call_changes(Some(8), None);
     assert!(harness.hub.pending_changes().is_empty());
+}
+
+#[tokio::test]
+async fn accepting_a_ringing_call_waits_on_a_card() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        review: false,
+        ..policy.clone()
+    });
+    // The app plays a ringing call, then none.
+    let ringing = Arc::new(std::sync::Mutex::new(Some(json!({
+        "ring_id": 5,
+        "title": "Ada Example",
+    }))));
+    let (hub, now) = (harness.hub.clone(), ringing.clone());
+    let mut ui = std::mem::replace(
+        &mut *harness.ui.lock().unwrap(),
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    tokio::spawn(async move {
+        while let Some(event) = ui.recv().await {
+            let UiEvent::AppAsked { id, request } = event else {
+                continue;
+            };
+            let answer = match request {
+                mcp::AppRequest::RingingCall => now.lock().unwrap().clone().unwrap_or(Value::Null),
+                _ => json!({}),
+            };
+            hub.app_answered(id, Ok(answer));
+        }
+    });
+
+    // Also with the review off: the caller notices the answer.
+    let (status, answer) = command(&harness, "call/accept", json!({"video": true})).await;
+    assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+    let pending = harness.hub.pending_changes();
+    let accept = mcp::ReviewedChange::CallAccept {
+        ring_id: 5,
+        call_title: "Ada Example".to_owned(),
+        video: true,
+    };
+    assert_eq!(pending[0].change, accept);
+    assert!(pending[0].change.is_personal());
+    assert!(harness.hub.policy().can_change(&accept, ""));
+    harness.hub.set_policy(AgentPolicy {
+        calls: false,
+        ..policy.clone()
+    });
+    assert!(!harness.hub.policy().can_change(&accept, ""));
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        ..policy
+    });
+
+    // A newer ring's card survives this card's recheck against its own snapshot.
+    let newer = harness
+        .hub
+        .propose_change(
+            String::new(),
+            mcp::ReviewedChange::CallAccept {
+                ring_id: 6,
+                call_title: "Ben Example".to_owned(),
+                video: false,
+            },
+            None,
+        )
+        .unwrap();
+    // An older snapshot (ring 5 still ringing) must not expire the newer
+    // ring's card: ring-wide expiry would remove it, this card's does not.
+    harness.hub.expire_ring_change(&pending[0].id, Some(5));
+    let left = harness.hub.pending_changes();
+    assert_eq!(left.len(), 2);
+    assert!(left.iter().any(|change| change.id == newer.id));
+    // Once ring 5 stops, only its own card goes.
+    harness.hub.expire_ring_change(&pending[0].id, Some(6));
+    let left = harness.hub.pending_changes();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, newer.id);
+
+    // The ring is gone: the card is stale and a new accept finds nothing.
+    harness.hub.expire_stale_call_changes(None, None);
+    assert!(harness.hub.pending_changes().is_empty());
+    *ringing.lock().unwrap() = None;
+    let (status, _) = command(&harness, "call/accept", json!({})).await;
+    assert_eq!(status, 404);
 }
 
 #[tokio::test]
@@ -4305,7 +4392,7 @@ async fn outdated_call_participant_card_resolves_as_stale() {
         )
         .unwrap();
     // Another call is active (42 != 41): card must become stale without acting.
-    harness.hub.expire_stale_call_changes(Some(42));
+    harness.hub.expire_stale_call_changes(Some(42), None);
     assert!(harness.hub.pending_changes().is_empty());
     let (_, waited) = command(
         &harness,
@@ -4334,7 +4421,7 @@ async fn outdated_share_card_resolves_as_stale() {
             None,
         )
         .unwrap();
-    harness.hub.expire_stale_call_changes(Some(11));
+    harness.hub.expire_stale_call_changes(Some(11), None);
     assert!(harness.hub.pending_changes().is_empty());
     let (_, waited) = command(
         &harness,
@@ -4375,7 +4462,7 @@ async fn outdated_transfer_and_react_cards_resolve_as_stale() {
             None,
         )
         .unwrap();
-    harness.hub.expire_stale_call_changes(Some(22));
+    harness.hub.expire_stale_call_changes(Some(22), None);
     assert!(harness.hub.pending_changes().is_empty());
     for proposal in [transfer, react] {
         let (_, waited) = command(

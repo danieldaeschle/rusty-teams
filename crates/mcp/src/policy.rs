@@ -215,6 +215,7 @@ impl AgentPolicy {
             | ReviewedChange::CallParticipants { .. }
             | ReviewedChange::CallTransfer { .. }
             | ReviewedChange::CallSet { .. }
+            | ReviewedChange::CallAccept { .. }
             | ReviewedChange::CallReact { .. }
             | ReviewedChange::CallEnd { .. } => self.enabled && self.calls,
             ReviewedChange::AddFiles { channel_id, .. } => {

@@ -1100,6 +1100,7 @@ impl TeamsSource for AppSource {
                 | ReviewedChange::CallParticipants { .. }
                 | ReviewedChange::CallTransfer { .. }
                 | ReviewedChange::CallSet { .. }
+                | ReviewedChange::CallAccept { .. }
                 | ReviewedChange::CallReact { .. }
                 | ReviewedChange::CallEnd { .. }
                 | ReviewedChange::SetStatus(_)

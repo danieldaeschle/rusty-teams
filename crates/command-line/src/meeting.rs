@@ -174,6 +174,14 @@ pub enum CallVerb {
     },
     /// Refuses the call that rings.
     Decline,
+    /// Answers the call that rings. You confirm it in the app.
+    Accept {
+        /// Also with your camera.
+        #[arg(long)]
+        video: bool,
+        #[command(flatten)]
+        review: Review,
+    },
     /// Opens the screen before a meeting in the app, where you join.
     Join {
         /// The link of a meeting, or a meeting chat.
@@ -628,6 +636,10 @@ pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> 
             ("leave", json!({}))
         }
         CallVerb::Decline => ("decline", json!({})),
+        CallVerb::Accept { video, review } => {
+            let asked = json!({"video": video});
+            return write::run(&client, ["call", "accept"], &asked, &review, printer).await;
+        }
         CallVerb::Join { target } => ("join", json!({"target": target})),
         CallVerb::Start {
             conversation,

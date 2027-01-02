@@ -200,6 +200,13 @@ pub(super) fn answer(request: AppRequest, store: &Arc<Store>, cx: &mut App) -> A
             return serde_json::to_value(snapshot.map(transfer_json))
                 .map_err(|error| error.to_string());
         }
+        AppRequest::RingingCall => {
+            let snapshot = app.read(cx).ringing_snapshot();
+            return Ok(snapshot.map_or(
+                Value::Null,
+                |ringing| json!({"ring_id": ringing.ring_id, "title": ringing.title}),
+            ));
+        }
         AppRequest::CallReactState => {
             let snapshot = app.read(cx).call_react_snapshot();
             return serde_json::to_value(snapshot.map(react_json))
@@ -237,6 +244,7 @@ pub(super) fn answer(request: AppRequest, store: &Arc<Store>, cx: &mut App) -> A
             AppRequest::ShareSources { .. }
             | AppRequest::CallParticipants
             | AppRequest::CallTransferCandidates
+            | AppRequest::RingingCall
             | AppRequest::CallReactState
             | AppRequest::CallSwitches
             | AppRequest::Devices => None,
