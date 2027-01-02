@@ -136,15 +136,25 @@ pub fn resolve(id: Option<&str>, glyph: &str) -> Option<ResolvedEmoticon> {
 
 /// Size of the still images drawn over emoji in message text; reactions use the same files.
 const STILL_SIZE: &str = "50";
+/// The largest that Teams has.
+const LARGE_STILL_SIZE: &str = "100";
 
 /// The still Teams image of an emoji glyph, as Teams draws an emoji inside message text.
 /// `None` for anything that is not an emoji Teams has an image for.
 pub fn still_image_url(glyph: &str) -> Option<String> {
+    still_image_of_size(glyph, STILL_SIZE)
+}
+
+pub fn large_image_url(glyph: &str) -> Option<String> {
+    still_image_of_size(glyph, LARGE_STILL_SIZE)
+}
+
+fn still_image_of_size(glyph: &str, size: &str) -> Option<String> {
     let first = glyph.chars().next()?;
     if first.is_ascii() || !first_characters().contains(&first) || !shows_as_emoji(glyph) {
         return None;
     }
-    Some(send_tag(glyph)?.image_url.replace("{size}", STILL_SIZE))
+    Some(send_tag(glyph)?.image_url.replace("{size}", size))
 }
 
 /// The first code point of every catalog glyph: a cheap check that skips ordinary letters.

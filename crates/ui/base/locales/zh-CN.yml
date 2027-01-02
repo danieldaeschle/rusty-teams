@@ -2387,6 +2387,7 @@ group_picture:
   too_large: 请选择小于 4 MB 的图片。
   unreadable: "无法使用此图片。请另选一张。"
   in_flight: 正在更改群聊图片。请稍后重试。
+  select_emoji: "为组配置文件图片选择表情符号"
   presets:
     beetle: "瓢虫"
     unicorn: "独角兽"

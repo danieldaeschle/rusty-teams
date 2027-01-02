@@ -1,7 +1,8 @@
 //! The pictures that Teams offers in the dialog of a group picture.
 
 use app_conversation::views::group_picture::{
-    GROUP_PICTURE_DIALOG, GROUP_PICTURE_SAVE, PictureOf, open_group_picture_dialog,
+    GROUP_PICTURE_BACK, GROUP_PICTURE_DIALOG, GROUP_PICTURE_EMOJI_BUTTON, GROUP_PICTURE_REMOVE,
+    GROUP_PICTURE_SAVE, PictureOf, open_group_picture_dialog,
 };
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::Value;
@@ -103,4 +104,46 @@ fn a_team_has_no_pictures_of_teams(cx: &mut TestAppContext) {
     });
     assert!(visual.debug_bounds(GROUP_PICTURE_DIALOG).is_some());
     assert!(nodes(&mut visual, "RadioButton", "").is_empty());
+}
+
+#[gpui_kit::test]
+fn an_emoji_becomes_the_picture(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    cx.executor().allow_parking();
+    let (mut visual, app) = chat(cx);
+    show(&mut visual, &app, |app, window, cx| {
+        let chat = PictureOf::Chat(RELEASE_CHAT.into());
+        open_group_picture_dialog(app.clone(), chat, window, cx)
+    });
+    let click = |visual: &mut VisualTestContext, tag: &'static str| {
+        let button = visual.debug_bounds(tag).expect(tag);
+        visual.simulate_click(button.center(), Modifiers::default());
+        visual.run_until_parked();
+        collect(visual, None);
+    };
+    click(&mut visual, GROUP_PICTURE_EMOJI_BUTTON);
+    assert!(visual.debug_bounds(GROUP_PICTURE_REMOVE).is_none());
+    assert!(chosen(&mut visual).is_empty());
+    let first = focused(&mut visual)["label"].clone();
+    press(&mut visual, "down");
+    press(&mut visual, "right");
+    let second = focused(&mut visual)["label"].clone();
+    assert_ne!(first, second);
+    press_key(&mut visual, "space");
+    collect(&mut visual, None);
+    assert_eq!(chosen(&mut visual), [second]);
+
+    press(&mut visual, "end");
+    assert_eq!(focused(&mut visual)["role"], "RadioButton", "it is drawn");
+    press(&mut visual, "home");
+    assert_eq!(focused(&mut visual)["label"], first);
+
+    click(&mut visual, GROUP_PICTURE_BACK);
+    assert_eq!(nodes(&mut visual, "RadioButton", "").len(), 35);
+    assert!(chosen(&mut visual).is_empty());
+    assert_eq!(focused(&mut visual)["role"], "RadioButton");
+    assert!(
+        visual.debug_bounds(GROUP_PICTURE_REMOVE).is_none(),
+        "Save is next"
+    );
 }

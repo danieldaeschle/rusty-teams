@@ -2387,6 +2387,7 @@ group_picture:
   too_large: Vyberte obrázok menší ako 4 MB.
   unreadable: "Tento obrázok nemožno použiť. Vyberte iný."
   in_flight: Obrázok skupiny sa ešte mení. Skúste to znova o chvíľu.
+  select_emoji: "Vybrať emoji pre profilový obrázok skupiny"
   presets:
     beetle: "Chrobák"
     unicorn: "Jednorožec"

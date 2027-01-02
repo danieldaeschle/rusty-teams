@@ -2088,6 +2088,7 @@ group_picture:
   too_large: 4 MB 未満の画像を選んでください。
   unreadable: "この画像は使用できません。別の画像を選んでください。"
   in_flight: グループの画像をまだ変更中です。しばらくしてからもう一度お試しください。
+  select_emoji: "グループ プロファイルの画像の絵文字を選択する"
   presets:
     beetle: "虫"
     unicorn: "ユニコーン"

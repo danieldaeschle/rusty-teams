@@ -2387,6 +2387,7 @@ group_picture:
   too_large: "Scegli un'immagine più piccola di 4 MB."
   unreadable: "Non è possibile usare questa immagine. Scegline un'altra."
   in_flight: "L'immagine del gruppo è ancora in fase di modifica. Riprova tra poco."
+  select_emoji: "Seleziona l'emoji per l'immagine del profilo del gruppo"
   presets:
     beetle: "Scarabeo"
     unicorn: "Unicorno"

@@ -3,34 +3,28 @@
 
 use std::sync::Arc;
 
-use app_ui_kit::list_cursor::RING_WIDTH;
 use app_ui_kit::scroll_edge::{EdgeTags, edge_lines};
-use app_ui_kit::spoken::SpokenControl as _;
 use chatsvc::teams_cdn::GROUP_PICTURE_PRESET_BASE_URL;
-use futures_util::AsyncReadExt as _;
 use futures_util::future::join_all;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::http_client::HttpClient;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use teams_core::{GROUP_PICTURE_BACKDROP, MAX_GROUP_PICTURE_BYTES};
+use teams_core::GROUP_PICTURE_BACKDROP;
 
 use super::super::avatar::photo_avatar;
-use super::{BUTTON_TOOLTIP, GroupPictureForm};
+use super::grid::{TILE_SIZE, TileState, choice, download, step, tile};
+use super::{BUTTON_TOOLTIP, DIALOG_PADDING, GroupPictureForm};
 use crate::avatar_image::AvatarPhoto;
 use crate::i18n::tr;
 use crate::theme;
 
 pub const GROUP_PICTURE_PRESET: &str = "shell/islands/main/group-picture-preset";
-pub(super) const COLUMNS: usize = 7;
-const TILE_SIZE: f32 = 48.;
-const TILE_GAP: f32 = 8.;
+const COLUMNS: usize = 7;
+const COLUMN_GAP: f32 = 16.;
+const ROW_GAP: f32 = 8.;
+/// Without scrolling.
+pub(super) const GRID_HEIGHT: f32 = 5. * TILE_SIZE + 4. * ROW_GAP;
 const PICTURE_SIZE: f32 = 40.;
-const DIALOG_PADDING: f32 = 16.;
-/// What the dialog and its margins need beside the pictures.
-const ROOM_FOR_THE_REST: f32 = 360.;
-const LOWEST_GRID: f32 = 80.;
 const EDGES: EdgeTags = EdgeTags {
     start: "group-picture-presets/line-top",
     end: "group-picture-presets/line-bottom",
@@ -103,18 +97,6 @@ pub(super) enum Presets {
     Ready(Vec<Preset>),
 }
 
-async fn download(client: Arc<dyn HttpClient>, file: &str) -> Option<Vec<u8>> {
-    let url = format!("{GROUP_PICTURE_PRESET_BASE_URL}/{file}.png");
-    let mut response = client.get(&url, ().into(), true).await.ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let mut body = Vec::new();
-    let mut limited = response.body_mut().take(MAX_GROUP_PICTURE_BYTES as u64 + 1);
-    limited.read_to_end(&mut body).await.ok()?;
-    (body.len() <= MAX_GROUP_PICTURE_BYTES).then_some(body)
-}
-
 impl GroupPictureForm {
     pub(super) fn load_presets(&mut self, cx: &mut Context<Self>) {
         if self.app.read(cx).mode.demo {
@@ -127,9 +109,12 @@ impl GroupPictureForm {
         }
         self.presets = Presets::Loading;
         let client = cx.http_client();
-        let loading = cx.background_spawn(join_all(
-            PRESETS.map(|(file, _)| download(client.clone(), file)),
-        ));
+        let loading = cx.background_spawn(join_all(PRESETS.map(|(file, _)| {
+            download(
+                client.clone(),
+                format!("{GROUP_PICTURE_PRESET_BASE_URL}/{file}.png"),
+            )
+        })));
         cx.spawn(async move |this, cx| {
             let pictures = loading.await;
             this.update(cx, |this, cx| {
@@ -143,11 +128,7 @@ impl GroupPictureForm {
         .detach();
     }
 
-    pub(super) fn preset_grid(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(super) fn preset_grid(&self, room: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tiles: Vec<AnyElement> = match &self.presets {
             Presets::None => return None,
             Presets::Ready(ready) if ready.is_empty() => return None,
@@ -167,18 +148,18 @@ impl GroupPictureForm {
                     .collect()
             }
         };
-        let room = f32::from(window.viewport_size().height) - ROOM_FOR_THE_REST;
         let grid = h_flex()
             .id("group-picture-presets")
             .role(Role::RadioGroup)
             .aria_label(tr(BUTTON_TOOLTIP))
-            .max_h(px(room.max(LOWEST_GRID)))
+            .max_h(px(room))
             .overflow_y_scroll()
             .track_scroll(&self.preset_scroll)
             .px(px(DIALOG_PADDING))
             .justify_center()
             .flex_wrap()
-            .gap(px(TILE_GAP))
+            .gap_x(px(COLUMN_GAP))
+            .gap_y(px(ROW_GAP))
             .on_key_down(cx.listener(|form, event: &KeyDownEvent, window, cx| {
                 form.go_to_preset(event, window, cx)
             }))
@@ -193,6 +174,15 @@ impl GroupPictureForm {
         Some(area.into_any_element())
     }
 
+    /// Where the Tab key goes.
+    pub(super) fn preset_stop(&self) -> Option<&FocusHandle> {
+        let Presets::Ready(ready) = &self.presets else {
+            return None;
+        };
+        let stop = ready.get(self.chosen_preset.unwrap_or_default())?;
+        Some(&stop.focus)
+    }
+
     fn preset_tile(
         &self,
         index: usize,
@@ -200,31 +190,22 @@ impl GroupPictureForm {
         is_stop: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let chosen = self.chosen_preset == Some(index);
-        let name = tr(&format!("group_picture.presets.{}", preset.name));
+        let state = TileState {
+            name: tr(&format!("group_picture.presets.{}", preset.name)),
+            chosen: self.chosen_preset == Some(index),
+            focus: preset.focus.clone(),
+            is_stop,
+        };
         let tag = format!("{GROUP_PICTURE_PRESET}/{}", preset.name);
-        tile()
-            .id(("group-picture-preset", index))
+        let act = cx.listener(move |form, _: &ClickEvent, _, cx| form.choose_preset(index, cx));
+        choice(("group-picture-preset", index).into(), state, act)
             .debug_selector(move || tag)
-            .track_focus(&preset.focus.clone().tab_index(0).tab_stop(is_stop))
-            .border(px(RING_WIDTH))
-            .focus_visible(|tile| tile.border_color(theme::text()))
-            .cursor_pointer()
-            .role(Role::RadioButton)
-            .aria_label(name)
-            .aria_toggled(chosen.into())
-            .aria_selected(chosen)
-            .map(|tile| match chosen {
-                true => tile.bg(theme::accent()),
-                false => tile.hover(|tile| tile.bg(theme::popup_hover())),
-            })
             .child(
                 div()
                     .rounded_full()
                     .bg(rgb(GROUP_PICTURE_BACKDROP))
                     .child(photo_avatar(&preset.photo, PICTURE_SIZE)),
             )
-            .on_press(cx.listener(move |form, _, _, cx| form.choose_preset(index, cx)))
             .into_any_element()
     }
 
@@ -235,31 +216,15 @@ impl GroupPictureForm {
         let Some(here) = (ready.iter()).position(|preset| preset.focus.is_focused(window)) else {
             return;
         };
-        if event.keystroke.modifiers.modified() {
+        let count = ready.len();
+        let rows = (0..count).step_by(COLUMNS);
+        let rows: Vec<_> = rows.map(|at| at..(at + COLUMNS).min(count)).collect();
+        let Some(next) = step(&rows, here, &event.keystroke) else {
             return;
-        }
-        let next = match reading_key(&event.keystroke.key) {
-            "right" => Some(here + 1),
-            "left" => here.checked_sub(1),
-            "down" => Some(here + COLUMNS),
-            "up" => here.checked_sub(COLUMNS),
-            "home" => Some(0),
-            "end" => Some(ready.len() - 1),
-            _ => return,
         };
         cx.stop_propagation();
-        if let Some((next, preset)) = next.and_then(|next| Some((next, ready.get(next)?))) {
-            window.focus(&preset.focus, cx);
-            self.preset_scroll.scroll_to_item(next);
-            cx.notify();
-        }
+        window.focus(&ready[next].focus, cx);
+        self.preset_scroll.scroll_to_item(next);
+        cx.notify();
     }
-}
-
-fn tile() -> Div {
-    h_flex()
-        .size(px(TILE_SIZE))
-        .flex_none()
-        .justify_center()
-        .rounded_full()
 }
