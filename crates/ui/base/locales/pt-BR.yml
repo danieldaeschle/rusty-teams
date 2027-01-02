@@ -4671,6 +4671,7 @@ cross_post:
   limit: "Você pode selecionar um máximo de %{count} canais."
   update: "Atualizar"
   not_scheduled: "Não é possível agendar mensagens publicadas em vários canais."
+  files_not_shared: "Não foi possível compartilhar os arquivos da sua postagem com as outras equipes. Os membros delas talvez não consigam abri-los."
   posted: "Publicado em vários canais."
   posted_in: "Postado em"
   failed_in: "Falha ao postar em"

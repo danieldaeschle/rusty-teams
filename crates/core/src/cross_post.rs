@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use store::MessageRecord;
 
 use crate::engine::SyncEngine;
+use crate::events::CoreEvent;
 use crate::remote::Remote;
 use crate::stored::{AttachmentInfo, attachments};
 use crate::{Error, Result};
@@ -165,6 +166,11 @@ impl<R: Remote> SyncEngine<R> {
             outcome = outcome.and(shared.map(|_| ()));
         }
         outcome
+    }
+
+    /// For a post that went out although [`Self::share_with_teams`] failed.
+    pub fn announce_files_not_shared(&self) {
+        let _ = self.events.send(CoreEvent::PostFilesNotShared);
     }
 
     /// The same for the files that an edit adds to a post.

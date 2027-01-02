@@ -27,6 +27,9 @@ pub enum CoreEvent {
     ReceiptsChanged {
         conversation_id: String,
     },
+    /// A post or an edit went to several channels, but the teams of the others may not be able to
+    /// open all its files.
+    PostFilesNotShared,
     PinsChanged {
         conversation_id: String,
     },

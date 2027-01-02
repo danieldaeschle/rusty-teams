@@ -4671,6 +4671,7 @@ cross_post:
   limit: "您最多可以選取 %{count} 個頻道。"
   update: "更新"
   not_scheduled: "交叉張貼的訊息無法排程。"
+  files_not_shared: "無法與其他團隊共用您貼文中的檔案。那些團隊的成員可能無法開啟這些檔案。"
   posted: "已張貼到多個頻道。"
   posted_in: "張貼於"
   failed_in: "無法張貼於"

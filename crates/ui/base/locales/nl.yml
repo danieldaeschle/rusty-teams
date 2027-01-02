@@ -1684,6 +1684,7 @@ cross_post:
   limit: "U kunt maximaal %{count} kanalen selecteren."
   update: "Bijwerken"
   not_scheduled: "Berichten plannen is niet beschikbaar voor berichten die je naar meerdere kanalen plaatst."
+  files_not_shared: "De bestanden van uw bericht konden niet met de andere teams worden gedeeld. De leden daarvan kunnen ze mogelijk niet openen."
   posted: "Gepost op meerdere kanalen."
   posted_in: "Gepost in"
   failed_in: "Kan niet posten in"

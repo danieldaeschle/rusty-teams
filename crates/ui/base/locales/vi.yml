@@ -4671,6 +4671,7 @@ cross_post:
   limit: "Bạn có thể chọn tối đa %{count} kênh."
   update: "Cập nhật"
   not_scheduled: "Không thể lên lịch tin nhắn cho các tin nhắn đăng chéo."
+  files_not_shared: "Không thể chia sẻ các tệp trong bài đăng của bạn với các nhóm khác. Thành viên ở đó có thể không mở được tệp."
   posted: "Đã đăng lên nhiều kênh."
   posted_in: "Được đăng trong"
   failed_in: "Không đăng được"

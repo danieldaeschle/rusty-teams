@@ -4671,6 +4671,7 @@ cross_post:
   limit: "Możesz wybrać maksymalnie następującą liczbę kanałów: %{count}."
   update: "Zaktualizuj"
   not_scheduled: "Planowanie wiadomości jest niedostępne dla wiadomości publikowanych w wielu kanałach."
+  files_not_shared: "Nie udało się udostępnić plików z Twojego wpisu innym zespołom. Ich członkowie mogą nie móc ich otworzyć."
   posted: "Opublikowano w wielu kanałach."
   posted_in: "Opublikowano w"
   failed_in: "Nie można opublikować w"

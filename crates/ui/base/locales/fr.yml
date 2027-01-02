@@ -4672,6 +4672,7 @@ cross_post:
   limit: "Vous pouvez sélectionner un maximum de %{count} canaux."
   update: "Mettre à jour"
   not_scheduled: "La planification des messages n'est pas disponible pour les messages publiés dans plusieurs canaux."
+  files_not_shared: "Les fichiers de votre publication n'ont pas pu être partagés avec les autres équipes. Leurs membres ne pourront peut-être pas les ouvrir."
   posted: "Publié sur plusieurs canaux."
   posted_in: "Publié dans"
   failed_in: "Échec de la publication dans"

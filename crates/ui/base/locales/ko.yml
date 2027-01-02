@@ -4671,6 +4671,7 @@ cross_post:
   limit: "최대 %{count}개의 채널을 선택할 수 있습니다."
   update: "업데이트"
   not_scheduled: "동시 게시된 메시지의 경우 메시지 예약 기능이 제공되지 않습니다."
+  files_not_shared: "게시물의 파일을 다른 팀과 공유하지 못했습니다. 해당 팀의 구성원이 파일을 열지 못할 수 있습니다."
   posted: "여러 채널에 게시"
   posted_in: "게시 위치:"
   failed_in: "다음에서 게시하지 못함"

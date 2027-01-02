@@ -1699,6 +1699,7 @@ cross_post:
   limit: "Puede seleccionar un máximo de %{count} canales."
   update: "Actualizar"
   not_scheduled: "La programación de mensajes no está disponible para mensajes publicados cruzadamente."
+  files_not_shared: "No se pudieron compartir los archivos de su publicación con los otros equipos. Es posible que sus miembros no puedan abrirlos."
   posted: "Publicado en varios canales."
   posted_in: "Publicado en"
   failed_in: "No se ha podido publicar en"
