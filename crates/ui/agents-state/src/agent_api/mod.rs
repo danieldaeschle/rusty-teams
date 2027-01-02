@@ -1945,10 +1945,10 @@ mod tests {
         cx.update(gpui_kit::init);
         let store = Arc::new(Store::open_in_memory().unwrap());
         start_demo(store.clone(), cx);
-        let hub = cx.update(|cx| {
+        let (_app, hub) = cx.update(|cx| {
             let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
             watch(&app, cx);
-            first(cx).unwrap().read(cx).hub.clone()
+            (app, first(cx).unwrap().read(cx).hub.clone())
         });
         hub.set_policy(mcp::AgentPolicy {
             enabled: true,
