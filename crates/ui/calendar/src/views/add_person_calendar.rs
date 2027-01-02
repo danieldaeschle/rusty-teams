@@ -78,12 +78,12 @@ impl AddPersonForm {
             let outcome = added
                 .await
                 .unwrap_or_else(|_| Err(tr("calendar.dialog.request_cancelled")));
-            this.update_in(cx, |form, window, cx| match outcome {
-                Ok(()) => window.close_dialog(cx),
-                Err(message) => {
-                    form.set_saving(false, cx);
-                    form.error = Some(message);
-                    cx.notify();
+            this.update_in(cx, |form, window, cx| {
+                form.set_saving(false, cx);
+                cx.notify();
+                match outcome {
+                    Ok(()) => window.close_dialog(cx),
+                    Err(message) => form.error = Some(message),
                 }
             })
             .ok();
@@ -133,17 +133,19 @@ pub fn open_add_from_directory(
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let submit_form = form.clone();
         let can_add = form.read(cx).can_add(cx);
+        let saving = form.read(cx).saving;
         let footer = DialogFooter::new()
             .child(
                 Button::new("add-person-calendar-cancel")
                     .label(tr("common.cancel"))
+                    .disabled(saving)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
                 Button::new("add-person-calendar-confirm")
                     .primary()
                     .label(tr("common.add"))
-                    .loading(form.read(cx).saving)
+                    .loading(saving)
                     .disabled(!can_add)
                     .on_click(move |_, window, cx| {
                         submit_form.update(cx, |form, cx| form.submit(window, cx));
@@ -154,6 +156,8 @@ pub fn open_add_from_directory(
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
             .on_ok(|_, _, _| false)
+            // Closing does not stop what is on its way, and a failure would be lost.
+            .on_cancel(move |_, _, _| !saving)
             .footer(footer)
     });
     window.defer(cx, move |window, cx| {

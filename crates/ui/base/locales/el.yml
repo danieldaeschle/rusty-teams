@@ -1497,8 +1497,8 @@ calls:
   facilitator:
     turn_on: "Ενεργοποίηση Facilitator"
     turn_off: "Απενεργοποίηση Facilitator"
-    start_title: "Έναρξη απομαγνητοφώνησης για χρήση του Facilitator"
-    start_detail: "Η απομαγνητοφώνηση απαιτείται για βοήθεια από το Facilitator σε αυτή τη σύσκεψη."
+    start_title: "Έναρξη απομαγνητοφώνησης για χρήση Facilitator"
+    start_detail: "Απαιτείται απομαγνητοφώνηση για τη λήψη βοήθειας από το Facilitator στην παρούσα σύσκεψη."
     dismiss: "Παράβλεψη"
     language_title: "Ποια γλώσσα μιλούν όλοι;"
     confirm: "Επιβεβαίωση"
@@ -1536,6 +1536,7 @@ calls:
     hide_for_me: "Απόκρυψη για εμένα"
     hold: "Θέση σε αναμονή"
     lobby_view: "Προβολή"
+    lobby_title: "Χώρος αναμονής"
     lobby_mute: "Σίγαση ειδοποιήσεων"
     lobby_muted: "Οι ειδοποιήσεις χώρου αναμονής είναι σε σίγαση για το υπόλοιπο της σύσκεψης."
     lobby_many: "%{count} άτομα περιμένουν στον χώρο αναμονής"

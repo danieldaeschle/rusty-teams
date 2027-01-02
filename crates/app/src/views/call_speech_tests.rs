@@ -31,14 +31,14 @@ use crate::layout_guard::frames::{
 
 const ME: &str = "8:orgid:guard-me";
 
-struct CallWindow {
-    visual: VisualTestContext,
-    app: Entity<AppState>,
+pub(super) struct CallWindow {
+    pub(super) visual: VisualTestContext,
+    pub(super) app: Entity<AppState>,
     sent: UnboundedReceiver<CallCommand>,
 }
 
 impl CallWindow {
-    fn open(cx: &mut TestAppContext, mut call: ActiveCall, width: f32) -> Self {
+    pub(super) fn open(cx: &mut TestAppContext, mut call: ActiveCall, width: f32) -> Self {
         let (commands, sent) = tokio::sync::mpsc::unbounded_channel();
         call.commands = commands;
         let (handle, app) = mount(cx);
@@ -54,7 +54,12 @@ impl CallWindow {
         CallWindow { visual, app, sent }
     }
 
-    fn change(&mut self, change_call: impl FnOnce(&mut ActiveCall)) {
+    pub(super) fn resize(&mut self, width: f32) {
+        self.visual.simulate_resize(size(px(width), px(900.)));
+        collect(&mut self.visual, None);
+    }
+
+    pub(super) fn change(&mut self, change_call: impl FnOnce(&mut ActiveCall)) {
         change(&mut self.visual, &self.app, |state, cx| {
             change_call(state.call.as_mut().unwrap());
             cx.notify();
@@ -83,7 +88,7 @@ impl CallWindow {
         });
     }
 
-    fn commands(&mut self) -> Vec<CallCommand> {
+    pub(super) fn commands(&mut self) -> Vec<CallCommand> {
         std::iter::from_fn(|| self.sent.try_recv().ok()).collect()
     }
 }
@@ -105,7 +110,7 @@ fn person(mri: &str, name: &str) -> RosterEntry {
 }
 
 /// A meeting that I organize: a hand is up, somebody is muted and somebody waits in the lobby.
-fn organized_meeting() -> ActiveCall {
+pub(super) fn organized_meeting() -> ActiveCall {
     let mut call = gallery_call();
     let me = RosterEntry {
         organizer: true,
@@ -136,7 +141,7 @@ fn organized_meeting() -> ActiveCall {
     call
 }
 
-fn open_side_panels(window: &mut CallWindow) {
+pub(super) fn open_side_panels(window: &mut CallWindow) {
     let app = window.app.clone();
     window.visual.update(|gpui_window, cx| {
         toggle_breakout_panel(&app, gpui_window, cx);
@@ -147,18 +152,33 @@ fn open_side_panels(window: &mut CallWindow) {
     collect(&mut window.visual, None);
 }
 
-#[gpui_kit::test]
-fn every_control_of_a_call_has_a_name(cx: &mut TestAppContext) {
+/// One call for each test: a second one would be looked for in the window of the first.
+fn every_control_has_a_name(cx: &mut TestAppContext, call: ActiveCall) {
     let _english = locale_test_lock();
-    for width in [1700., 760.] {
-        for call in [organized_meeting(), sharing_call(), gallery_call()] {
-            let mut window = CallWindow::open(cx, call, width);
-            open_side_panels(&mut window);
-            assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
-            window.apply(CallUpdate::ConsentRequired(true));
+    let mut window = CallWindow::open(cx, call, 1700.);
+    open_side_panels(&mut window);
+    for consent in [false, true] {
+        window.apply(CallUpdate::ConsentRequired(consent));
+        for width in [1700., 760.] {
+            window.resize(width);
             assert_eq!(mute_controls(&mut window.visual), Vec::<Value>::new());
         }
     }
+}
+
+#[gpui_kit::test]
+fn every_control_of_a_meeting_i_organize_has_a_name(cx: &mut TestAppContext) {
+    every_control_has_a_name(cx, organized_meeting());
+}
+
+#[gpui_kit::test]
+fn every_control_beside_shared_content_has_a_name(cx: &mut TestAppContext) {
+    every_control_has_a_name(cx, sharing_call());
+}
+
+#[gpui_kit::test]
+fn every_control_of_a_gallery_has_a_name(cx: &mut TestAppContext) {
+    every_control_has_a_name(cx, gallery_call());
 }
 
 #[gpui_kit::test]

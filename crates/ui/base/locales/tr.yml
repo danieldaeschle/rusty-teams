@@ -1495,10 +1495,10 @@ calls:
     saving: Kaydediliyor...
     title: Toplantı seçenekleri
   facilitator:
-    turn_on: "Facilitator'ı aç"
-    turn_off: "Facilitator'ı kapat"
-    start_title: "Facilitator'ı kullanmak için transkripsiyonu başlatın"
-    start_detail: "Bu toplantıda Facilitator'dan yardım almak için transkripsiyon gereklidir."
+    turn_on: "Facilitator özelliğini aç"
+    turn_off: "Facilitator özelliğini kapat"
+    start_title: "Facilitator kullanmak için dökümü başlatın"
+    start_detail: "Bu toplantıda Facilitator yardımı almak için döküm gereklidir."
     dismiss: "Kapat"
     language_title: "Herkes hangi dili konuşuyor?"
     confirm: "Onayla"
@@ -1536,6 +1536,7 @@ calls:
     hide_for_me: Benim için gizle
     hold: Beklet
     lobby_view: "Görüntüle"
+    lobby_title: "Lobi"
     lobby_mute: "Bildirimlerin sesini kapat"
     lobby_muted: "Toplantının geri kalanı için lobi bildirimlerinin sesi kapatıldı."
     lobby_many: Lobide %{count} kişi bekliyor

@@ -88,6 +88,9 @@ fn turned_on(change: &ReviewedChange) -> Vec<&'static str> {
         camera,
         hand,
         hold,
+        record,
+        locked,
+        background,
         ..
     } = change
     else {
@@ -101,10 +104,35 @@ fn turned_on(change: &ReviewedChange) -> Vec<&'static str> {
             true => "calls.organizer.hold",
             false => "common.resume",
         }),
+        record.map(|record| match record {
+            mcp::RecordMode::Off => "calls.model.rec_stop",
+            mcp::RecordMode::Audio => "calls.model.rec_audio_only",
+            mcp::RecordMode::Video => "calls.model.rec_start",
+            mcp::RecordMode::Transcript => "calls.model.rec_transcript_only",
+        }),
+        locked.map(|locked| match locked {
+            true => "calls.people.lock_meeting",
+            false => "calls.people.unlock_meeting",
+        }),
+        background.as_ref().map(|background| match background {
+            mcp::BackgroundTarget::None => "calls.chrome.background_none",
+            mcp::BackgroundTarget::Blur => "calls.chrome.background_standard_blur",
+            mcp::BackgroundTarget::Path(_) => "calls.prejoin.background",
+        }),
     ]
     .into_iter()
     .flatten()
     .collect()
+}
+
+pub(super) fn background_pick(target: mcp::BackgroundTarget) -> state::call::BackgroundPick {
+    match target {
+        mcp::BackgroundTarget::None => state::call::BackgroundPick::None,
+        mcp::BackgroundTarget::Blur => state::call::BackgroundPick::Blur,
+        mcp::BackgroundTarget::Path(path) => {
+            state::call::BackgroundPick::Custom(std::path::PathBuf::from(path))
+        }
+    }
 }
 
 pub fn button_label(change: &ReviewedChange) -> String {
@@ -397,10 +425,29 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
             let lines: Vec<&str> = title.into_iter().chain([reaction.as_str()]).collect();
             Some(lines.join("\n"))
         }
-        ReviewedChange::CallSet { call_title, .. } => {
+        ReviewedChange::CallSet {
+            call_title,
+            background,
+            ..
+        } => {
             let lines = [call_title.clone()].into_iter().filter(|it| !it.is_empty());
             let lines = lines.chain(turned_on(change).into_iter().map(|key| match key {
                 "calls.notice.unmute" => format!("{}: {}", tr("calls.prejoin.microphone"), tr(key)),
+                "calls.chrome.background_none" | "calls.chrome.background_standard_blur" => {
+                    format!("{}: {}", tr("calls.prejoin.background"), tr(key))
+                }
+                "calls.prejoin.background" => {
+                    let name = match background.as_ref() {
+                        Some(mcp::BackgroundTarget::Path(path)) => std::path::Path::new(path)
+                            .file_name()
+                            .and_then(|name| name.to_str()),
+                        _ => None,
+                    };
+                    match name {
+                        Some(name) => format!("{}: {name}", tr(key)),
+                        None => tr(key),
+                    }
+                }
                 _ => tr(key),
             }));
             Some(lines.collect::<Vec<_>>().join("\n"))
@@ -648,6 +695,9 @@ pub fn accept(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
         camera,
         hand,
         hold,
+        record,
+        locked,
+        background,
         ..
     } = change
     {
@@ -656,6 +706,31 @@ pub fn accept(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
             camera,
             hand,
             hold,
+            record: record.map(|mode| {
+                let is_only_transcribing = app.read(cx).call_switches().is_some_and(|switches| {
+                    !switches.record.recording && switches.record.transcribing
+                });
+                match mode {
+                    mcp::RecordMode::Off => {
+                        state::call::RecordAction::Stop(if is_only_transcribing {
+                            calling::StopScope::TranscriptionOnly
+                        } else {
+                            calling::StopScope::Both
+                        })
+                    }
+                    mcp::RecordMode::Audio => {
+                        state::call::RecordAction::Start(calling::RecordingKind::AudioOnly)
+                    }
+                    mcp::RecordMode::Video => {
+                        state::call::RecordAction::Start(calling::RecordingKind::Video)
+                    }
+                    mcp::RecordMode::Transcript => {
+                        state::call::RecordAction::Start(calling::RecordingKind::TranscriptOnly)
+                    }
+                }
+            }),
+            locked,
+            background: background.map(background_pick),
         };
         let done = app.update(cx, |state, cx| state.turn_on_in_call(call_id, asked, cx));
         let (outcome, feedback) = if done {
@@ -1416,12 +1491,32 @@ mod tests {
             camera,
             hand: false,
             hold: None,
+            record: None,
+            locked: None,
+            background: None,
         };
         assert_eq!(action_label(&set(false)), "Unmute");
         assert_eq!(action_label(&set(true)), "Save");
         assert_eq!(
             detail(&set(true)).unwrap(),
             "Standup\nMicrophone: Unmute\nCamera on"
+        );
+
+        let record_and_lock = ReviewedChange::CallSet {
+            call_id: 41,
+            call_title: "Standup".to_owned(),
+            mic: false,
+            camera: false,
+            hand: false,
+            hold: None,
+            record: Some(mcp::RecordMode::Video),
+            locked: Some(true),
+            background: Some(mcp::BackgroundTarget::Blur),
+        };
+        assert_eq!(action_label(&record_and_lock), "Save");
+        assert_eq!(
+            detail(&record_and_lock).unwrap(),
+            "Standup\nStart recording\nLock meeting\nBackground: Standard blur"
         );
 
         let end_meeting = ReviewedChange::CallEnd {

@@ -91,6 +91,7 @@ impl AppState {
             return;
         };
         call.options_dialog = Some(OptionsDialog::loading());
+        call.options_scroll = Default::default();
         self.load_sensitivity_labels(cx);
         self.send_call_command(CallCommand::LoadMeetingOptions);
         cx.notify();

@@ -146,7 +146,9 @@ fn reply_from_the_menu_goes_to_the_message_box(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn enter_and_space_open_no_menu(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
-    let (mut visual, _) = chat(cx, 800.);
+    // Enter goes into a message, and the newest one here has nothing to press.
+    let standup = Selection::Chat("demo-chat-meeting-standup".into());
+    let (mut visual, _) = messages_of(cx, standup, 800.);
     let newest = message(&mut visual);
     let place = ring(&mut visual);
     for key in ["enter", "space"] {

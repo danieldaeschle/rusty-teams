@@ -775,6 +775,7 @@ impl ImageViewer {
         }
         // The viewer may be closed while the save dialog is still open.
         let folder = self.file.as_ref().and_then(OpenFile::folder);
+        let app = self.app.clone();
         cx.spawn(async move |this, cx| {
             let name_source = source.clone();
             let name = cx
@@ -794,6 +795,12 @@ impl ImageViewer {
                 })
                 .await;
             drop(folder);
+            if written.is_err() && this.upgrade().is_none() {
+                app.update(cx, |state, cx| {
+                    state.raise_notice(tr("image_viewer.save_failed"), None, cx)
+                });
+                return;
+            }
             this.update(cx, |this, cx| match written {
                 Ok(target) => {
                     let name = target
@@ -1707,6 +1714,28 @@ mod tests {
             cx.run_until_parked();
             assert_eq!(std::fs::read(&target).unwrap(), bytes);
             assert!(!original.exists(), "the downloaded copy stayed on disk");
+        }
+
+        #[gpui_kit::test]
+        fn a_failed_save_is_told_even_if_the_viewer_is_closed(cx: &mut TestAppContext) {
+            let opened = open_file(cx, "staging.png", None);
+            cx.run_until_parked();
+            let app = cx.update(|cx| opened.viewer.read(cx).app.clone());
+            opened.viewer.update(cx, |viewer, cx| viewer.save_as(cx));
+            cx.run_until_parked();
+            drop(opened.viewer);
+            cx.update_window(opened.handle, |_, window, _| window.remove_window())
+                .unwrap();
+            cx.run_until_parked();
+
+            let folder = tempfile::tempdir().unwrap();
+            let target = folder.path().join("gone").join("saved.png");
+            cx.simulate_new_path_selection(|_| Some(target));
+            cx.run_until_parked();
+            let notice = app.read_with(cx, |state, _| {
+                state.notice.as_ref().map(|notice| notice.text.clone())
+            });
+            assert_eq!(notice, Some(tr("image_viewer.save_failed")));
         }
 
         #[gpui_kit::test]

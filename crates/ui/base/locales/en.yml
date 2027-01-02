@@ -1536,6 +1536,7 @@ calls:
     hide_for_me: "Hide for me"
     hold: "Hold"
     lobby_view: "View"
+    lobby_title: "Lobby"
     lobby_mute: "Mute notifications"
     lobby_muted: "Lobby notifications are muted for the rest of the meeting."
     lobby_many: "%{count} people are waiting in the lobby"

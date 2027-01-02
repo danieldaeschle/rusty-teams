@@ -1,3 +1,4 @@
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl as _, joined, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -105,6 +106,7 @@ impl TranscriptPanel {
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
                     .child(icon(IconName::ArrowDown, 13., theme::white()))
+                    .tab_stop_with_ring_inside()
                     .button_named(tr("calls.transcript.jump_latest"))
                     .child(tr("calls.transcript.jump_latest"))
                     .on_press(cx.listener(|this, _, _, cx| this.jump_to_latest(cx))),

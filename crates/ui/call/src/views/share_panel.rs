@@ -8,7 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
-    Disableable as _,
+    Disableable as _, FocusTrapElement as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex, v_flex,
 };
@@ -848,7 +848,6 @@ impl Render for SharePanel {
                 h_flex()
                     .id(SHARE_PANEL_TAG)
                     .debug_selector(|| SHARE_PANEL_TAG.into())
-                    .track_focus(&self.focus)
                     .on_key_down(cx.listener(Self::on_key_down))
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .occlude()
@@ -863,7 +862,8 @@ impl Render for SharePanel {
                     .role(Role::Dialog)
                     .aria_label(tr("calls.chrome.share"))
                     .child(self.sources(&shown, cx))
-                    .child(self.preview(&shown, cx)),
+                    .child(self.preview(&shown, cx))
+                    .focus_trap("call-share-keyboard", &self.focus),
             )
     }
 }

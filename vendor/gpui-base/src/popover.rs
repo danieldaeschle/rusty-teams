@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gpui::{
     Anchor, AnyElement, App, Context, DismissEvent, ElementId, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, KeyBinding, MouseButton, ParentElement as _,
-    Render, RenderOnce, Role, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Subscription, Window, div, prelude::FluentBuilder as _,
+    Render, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
+    Styled, Subscription, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::{
@@ -188,6 +188,8 @@ pub struct Popover {
     mouse_button: MouseButton,
     overlay_closable: bool,
     on_open_change: Option<OpenChangeHandler>,
+    accessibility_label: Option<SharedString>,
+    holds_menu: bool,
 }
 
 impl Popover {
@@ -206,7 +208,22 @@ impl Popover {
             mouse_button: MouseButton::Left,
             overlay_closable: true,
             on_open_change: None,
+            accessibility_label: None,
+            holds_menu: false,
         }
+    }
+
+    /// The name a screen reader says when the popover opens.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// For a popover that holds a menu, which a screen reader reads as a menu and not as a dialog.
+    #[doc(hidden)]
+    pub fn holds_menu(mut self) -> Self {
+        self.holds_menu = true;
+        self
     }
 
     pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
@@ -362,7 +379,8 @@ impl RenderOnce for Popover {
             // A popover surface is a non-modal dialog: it takes focus and is
             // dismissed with Escape, which is what this role tells assistive
             // technology to expect.
-            .role(Role::Dialog)
+            .when(!self.holds_menu, |this| this.role(Role::Dialog))
+            .when_some(self.accessibility_label, |this, label| this.aria_label(label))
             .occlude()
             .tab_group()
             .track_focus(&focus_handle)

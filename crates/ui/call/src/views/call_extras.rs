@@ -13,6 +13,7 @@ use super::call_banner::{banner_buttons, banner_text, call_banner};
 use super::call_organizer::pill;
 use super::call_view_menu::switch_item;
 use super::camera_menu::CameraMenu;
+use super::covers::Covers;
 use super::transfer_picker::{PickerMode, TransferPicker};
 use super::widgets::icon;
 use crate::app_state::AppState;
@@ -304,7 +305,11 @@ pub fn consult_banner(app: &Entity<AppState>, state: &AppState) -> Option<AnyEle
     )
 }
 
-pub fn consent_overlay(app: &Entity<AppState>, model: &CallModel) -> Option<AnyElement> {
+pub fn consent_overlay(
+    app: &Entity<AppState>,
+    model: &CallModel,
+    covers: &Covers,
+) -> Option<AnyElement> {
     if !model.consent_required {
         return None;
     }
@@ -318,6 +323,7 @@ pub fn consent_overlay(app: &Entity<AppState>, model: &CallModel) -> Option<AnyE
         .label(tr("common.ok"))
         .on_click(move |_, _, cx| app.update(cx, |state, cx| state.accept_recording_notice(cx)));
     Some(call_card(
+        covers,
         "call-consent",
         tr("calls.chrome.recording_notice"),
         title,
@@ -327,7 +333,11 @@ pub fn consent_overlay(app: &Entity<AppState>, model: &CallModel) -> Option<AnyE
 }
 
 /// Everybody else left the meeting: stay, or leave now or when nobody answers.
-pub fn alone_overlay(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyElement> {
+pub fn alone_overlay(
+    app: &Entity<AppState>,
+    call: &ActiveCall,
+    covers: &Covers,
+) -> Option<AnyElement> {
     let minutes = call
         .alone_minutes
         .filter(|_| !call.model.consent_required)?;
@@ -347,6 +357,7 @@ pub fn alone_overlay(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEle
         .danger()
         .on_click(move |_, _, cx| leave_app.update(cx, |state, cx| state.leave_call(cx)));
     Some(call_card(
+        covers,
         "call-alone",
         tr("calls.alone.title"),
         card_title(tr("calls.alone.title")),
@@ -364,12 +375,34 @@ fn card_title(text: String) -> Div {
 
 /// A question that covers the whole call until it is answered.
 fn call_card(
+    covers: &Covers,
     name: &'static str,
     question: String,
     title: Div,
     detail: String,
     buttons: Div,
 ) -> AnyElement {
+    let card = v_flex()
+        .id((name, 2usize))
+        .role(Role::Dialog)
+        .aria_label(question)
+        .aria_description(detail.clone())
+        .w(px(CARD_WIDTH))
+        .max_w(relative(1.))
+        .p(px(20.))
+        .gap(px(12.))
+        .rounded(px(10.))
+        .dialog_surface()
+        .text_color(theme::text())
+        .occlude()
+        .child(title)
+        .child(
+            div()
+                .text_size(theme::text_label())
+                .text_color(theme::text_muted())
+                .child(detail),
+        )
+        .child(h_flex().w_full().justify_end().child(buttons));
     div()
         .id(name)
         .debug_selector(move || name.into())
@@ -390,29 +423,7 @@ fn call_card(
                 .bg(black().opacity(BACKDROP_OPACITY))
                 .occlude(),
         )
-        .child(
-            v_flex()
-                .id((name, 2usize))
-                .role(Role::Dialog)
-                .aria_label(question)
-                .aria_description(detail.clone())
-                .w(px(CARD_WIDTH))
-                .max_w(relative(1.))
-                .p(px(20.))
-                .gap(px(12.))
-                .rounded(px(10.))
-                .dialog_surface()
-                .text_color(theme::text())
-                .occlude()
-                .child(title)
-                .child(
-                    div()
-                        .text_size(theme::text_label())
-                        .text_color(theme::text_muted())
-                        .child(detail),
-                )
-                .child(h_flex().w_full().justify_end().child(buttons)),
-        )
+        .child(covers.question(card))
         .into_any_element()
 }
 

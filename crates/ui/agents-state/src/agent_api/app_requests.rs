@@ -15,6 +15,7 @@ use store::Store;
 use crate::app_state::{AppEvent, AppHandle, AppState};
 
 const NOT_READY: &str = "the app is not ready yet";
+const CAMERA_CAME_ON: &str = "the camera was turned on in the meantime, so nothing was changed";
 
 /// What the program itself does for the command. Each answers with what happens now.
 #[derive(Clone, Copy)]
@@ -212,6 +213,12 @@ pub(super) fn answer(request: AppRequest, store: &Arc<Store>, cx: &mut App) -> A
             let written = app.read(cx).create_support_bundle()?;
             return Ok(json!({"path": written.directory.to_string_lossy()}));
         }
+        // Others see this change, so it has to go through the review card after all.
+        AppRequest::QuietCall {
+            background: Some(_),
+            camera_off: false,
+            ..
+        } if app.read(cx).is_own_camera_seen() => return Err(CAMERA_CAME_ON.to_owned()),
         _ => {}
     }
     let call = app
@@ -309,12 +316,14 @@ pub(super) fn answer(request: AppRequest, store: &Arc<Store>, cx: &mut App) -> A
                 camera_off,
                 lower_hand,
                 captions,
+                background,
             } => {
                 let asked = QuietChange {
                     mute,
                     camera_off,
                     lower_hand,
                     captions,
+                    background: background.map(super::changes::background_pick),
                 };
                 state.quiet_call(asked, cx)
             }
@@ -432,9 +441,25 @@ fn switches_json(switches: CallSwitches) -> Value {
         "title": switches.title,
         "mic": shown(switches.mic),
         "camera": shown(switches.camera),
+        "camera_starting": switches.camera_starting,
         "hand": shown(switches.hand),
         "captions": shown(switches.captions),
         "hold": shown(switches.hold),
+        "record": {
+            "recording": switches.record.recording,
+            "audio_only": switches.record.audio_only,
+            "transcribing": switches.record.transcribing,
+            "pending": switches.record.pending,
+            "can_start_video": switches.record.can_start_video,
+            "can_start_audio": switches.record.can_start_audio,
+            "can_start_transcript": switches.record.can_start_transcript,
+            "can_stop": switches.record.can_stop,
+            "can_stop_transcription": switches.record.can_stop_transcription,
+        },
+        "locked": {
+            "on": switches.locked.on,
+            "can_change": switches.locked.can_change,
+        },
         "can_end_meeting": switches.can_end_meeting,
     })
 }

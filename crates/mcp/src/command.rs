@@ -325,7 +325,7 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Err(error) => Err(error),
         },
         ("folder", "set") => match parse(&body) {
-            Ok(asked) => commands.rename_folder(asked).await,
+            Ok(asked) => commands.set_folder(asked).await,
             Err(error) => Err(error),
         },
         ("folder", "delete") => match parse(&body) {
@@ -336,6 +336,10 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
         ("draft", "set") => parse(&body).and_then(|asked| commands.set_draft(asked)),
         ("draft", "delete") => parse(&body).and_then(|asked| commands.delete_draft(asked)),
         ("team", "list") => parse(&body).and_then(|asked| commands.teams(asked)),
+        ("team", "set") => match parse(&body) {
+            Ok(asked) => commands.set_team(asked).await,
+            Err(error) => Err(error),
+        },
         ("member", "list") => match parse(&body) {
             Ok(asked) => commands.members(asked).await,
             Err(error) => Err(error),
@@ -604,6 +608,12 @@ struct ListChangeAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct TeamSetAsked {
+    team: String,
+    hidden: bool,
+}
+
+#[derive(Debug, Deserialize)]
 struct ActivitiesAsked {
     #[serde(default)]
     unread: bool,
@@ -639,9 +649,10 @@ struct NewFolderAsked {
 }
 
 #[derive(Debug, Deserialize)]
-struct FolderTitleAsked {
+struct FolderSetAsked {
     folder: String,
-    title: String,
+    title: Option<String>,
+    position: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -771,6 +782,18 @@ struct SetParticipantAsked {
     role: Option<CallParticipantRole>,
 }
 
+/// The kinds of file that the app's own picker takes.
+fn is_background_image(path: &str) -> bool {
+    let extension = std::path::Path::new(path).extension();
+    extension
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["jpg", "jpeg", "png"]
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+        })
+}
+
 fn call_snapshot_meta(snapshot: &Value) -> Result<(u64, String), Failure> {
     let call_id = snapshot["call_id"]
         .as_u64()
@@ -803,6 +826,9 @@ struct SetCallAsked {
     hand: Option<bool>,
     captions: Option<bool>,
     hold: Option<bool>,
+    record: Option<crate::hub::RecordMode>,
+    locked: Option<bool>,
+    background: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1556,19 +1582,66 @@ impl Commands {
         Ok(json!({"id": id, "title": title}))
     }
 
-    async fn rename_folder(&self, asked: FolderTitleAsked) -> Answer {
+    async fn set_folder(&self, asked: FolderSetAsked) -> Answer {
         self.may_organize()?;
-        let title = folder_title(&asked.title)?;
-        let folder_id = self.own_folder(&asked.folder)?.id;
-        let edit = FolderEdit::Rename {
-            folder_id,
-            title: title.clone(),
+        if asked.title.is_none() && asked.position.is_none() {
+            return Err(Failure::argument(
+                "name what changes: --title or --position",
+            ));
+        }
+        let folder = self.own_folder(&asked.folder)?;
+        // Everything is checked before anything changes, so a bad position
+        // does not leave a rename behind.
+        let title = asked.title.as_deref().map(folder_title).transpose()?;
+        let target = match asked.position {
+            Some(position) => {
+                let folders = self.store()?.folders().map_err(Failure::internal)?;
+                let target = position
+                    .checked_sub(1)
+                    .and_then(|index| folders.get(index))
+                    .ok_or_else(|| {
+                        Failure::argument(format!(
+                            "there are {} sections, so --position goes from 1 to {}",
+                            folders.len(),
+                            folders.len()
+                        ))
+                    })?;
+                Some(target.id.clone())
+            }
+            None => None,
         };
-        self.source
-            .edit_folders(edit)
-            .await
-            .map_err(Failure::from_source)?;
-        Ok(json!({"id": asked.folder, "title": title}))
+        if let Some(title) = &title {
+            let edit = FolderEdit::Rename {
+                folder_id: folder.id.clone(),
+                title: title.clone(),
+            };
+            self.source
+                .edit_folders(edit)
+                .await
+                .map_err(Failure::from_source)?;
+        }
+        if let Some(target_folder_id) = target
+            && target_folder_id != folder.id
+        {
+            let edit = FolderEdit::Move {
+                folder_id: folder.id.clone(),
+                target_folder_id,
+            };
+            self.source
+                .edit_folders(edit)
+                .await
+                .map_err(Failure::from_source)?;
+        }
+        let mut item = json!({"id": asked.folder, "title": title.unwrap_or(folder.name)});
+        if asked.position.is_some() {
+            // The target came from the stored order, which can be behind
+            // Teams, so the section can land elsewhere. The move stored
+            // the new order: report where it stands now.
+            let folders = self.store()?.folders().map_err(Failure::internal)?;
+            let index = folders.iter().position(|it| it.id == folder.id);
+            item["position"] = json!(index.map(|index| index + 1));
+        }
+        Ok(item)
     }
 
     async fn delete_folder(&self, asked: FolderAsked) -> Answer {
@@ -1944,6 +2017,35 @@ impl Commands {
             })
             .collect();
         asked.cut(items)
+    }
+
+    /// Changes only the user's own list, so there is no review.
+    async fn set_team(&self, asked: TeamSetAsked) -> Answer {
+        self.may_organize()?;
+        let policy = self.policy();
+        let known = self
+            .store()?
+            .sidebar()
+            .map_err(Failure::internal)?
+            .teams
+            .into_iter()
+            .any(|team| {
+                team.team.id == asked.team
+                    && team
+                        .channels
+                        .iter()
+                        .any(|channel| policy.can_read(ConversationKind::Channel, &channel.id))
+            });
+        if !known {
+            return Err(Failure::not_found(
+                "team not found or not allowed (allow one of its channels in Rusty Teams Settings > MCP and CLI)",
+            ));
+        }
+        self.source
+            .set_team_shown(&asked.team, !asked.hidden)
+            .await
+            .map_err(Failure::from_source)?;
+        Ok(json!({"id": asked.team, "hidden": asked.hidden}))
     }
 
     /// Of a channel only the people who wrote in it are known here.
@@ -3338,16 +3440,42 @@ impl Commands {
 
     /// What others notice waits on a card, the rest is done at once.
     async fn set_call(&self, asked: SetCallAsked) -> Answer {
+        use crate::hub::{BackgroundTarget, RecordMode};
+
         self.may_use_calls()?;
-        let others = [asked.mic, asked.camera, asked.hand, asked.captions];
-        if asked.hold.is_none() && others.iter().all(Option::is_none) {
+        let has_other = asked.mic.is_some()
+            || asked.camera.is_some()
+            || asked.hand.is_some()
+            || asked.captions.is_some()
+            || asked.record.is_some()
+            || asked.locked.is_some()
+            || asked.background.is_some();
+        if asked.hold.is_none() && !has_other {
             return Err(Failure::argument("nothing to change"));
         }
-        if asked.hold.is_some() && others.iter().any(Option::is_some) {
+        if asked.hold.is_some() && has_other {
             return Err(Failure::argument(
                 "hold the call or go on with it in a command of its own",
             ));
         }
+        let background = match asked.background.as_deref() {
+            None => None,
+            Some("none") => Some(BackgroundTarget::None),
+            Some("blur") => Some(BackgroundTarget::Blur),
+            Some(path) => {
+                if !std::path::Path::new(path).is_file() {
+                    return Err(Failure::argument(format!(
+                        "background image not found: {path}"
+                    )));
+                }
+                if !is_background_image(path) {
+                    return Err(Failure::argument(
+                        "the background must be a JPG or PNG image",
+                    ));
+                }
+                Some(BackgroundTarget::Path(path.to_owned()))
+            }
+        };
         let now = self.ask_app(AppRequest::CallSwitches).await?;
         if now.is_null() {
             return Err(Failure::not_found("there is no call"));
@@ -3373,14 +3501,117 @@ impl Commands {
             Some(false) => (now["hold"]["on"] == true).then_some(false),
             None => None,
         };
+        let record = match asked.record {
+            None => None,
+            Some(RecordMode::Off) => {
+                if now["record"]["pending"] == true {
+                    return Err(Failure::argument(
+                        "recording is starting, wait for it before stopping",
+                    ));
+                }
+                let recording = now["record"]["recording"] == true;
+                let transcribing = now["record"]["transcribing"] == true;
+                if !recording && !transcribing {
+                    None
+                } else {
+                    let allowed = if recording {
+                        now["record"]["can_stop"] == true
+                    } else {
+                        now["record"]["can_stop_transcription"] == true
+                    };
+                    if !allowed {
+                        return Err(Failure::argument(
+                            "recording cannot be stopped in this call now",
+                        ));
+                    }
+                    Some(RecordMode::Off)
+                }
+            }
+            Some(RecordMode::Video) => {
+                if now["record"]["recording"] == true {
+                    if now["record"]["audio_only"] == true {
+                        return Err(Failure::argument(
+                            "stop the active recording before switching to video",
+                        ));
+                    }
+                    None
+                } else if now["record"]["can_start_video"] == true {
+                    Some(RecordMode::Video)
+                } else {
+                    return Err(Failure::argument(
+                        "video recording cannot be started in this call now",
+                    ));
+                }
+            }
+            Some(RecordMode::Audio) => {
+                if now["record"]["recording"] == true {
+                    if now["record"]["audio_only"] != true {
+                        return Err(Failure::argument(
+                            "stop the active recording before switching to audio",
+                        ));
+                    }
+                    None
+                } else if now["record"]["can_start_audio"] == true {
+                    Some(RecordMode::Audio)
+                } else {
+                    return Err(Failure::argument(
+                        "audio recording cannot be started in this call now",
+                    ));
+                }
+            }
+            Some(RecordMode::Transcript) => {
+                if now["record"]["recording"] == true {
+                    return Err(Failure::argument(
+                        "stop the active recording before starting transcription only",
+                    ));
+                } else if now["record"]["transcribing"] == true {
+                    None
+                } else if now["record"]["can_start_transcript"] == true {
+                    Some(RecordMode::Transcript)
+                } else {
+                    return Err(Failure::argument(
+                        "transcription cannot be started in this call now",
+                    ));
+                }
+            }
+        };
+        let locked = match asked.locked {
+            None => None,
+            Some(wanted) => {
+                if now["locked"]["on"] == wanted {
+                    None
+                } else if now["locked"]["can_change"] == true {
+                    Some(wanted)
+                } else {
+                    return Err(Failure::argument(
+                        "the meeting lock cannot be changed in this call now",
+                    ));
+                }
+            }
+        };
+        let camera_visible = asked.camera != Some(false)
+            && (now["camera"]["on"] == true || now["camera_starting"] == true || camera);
+        let (quiet_background, review_background) = if camera_visible {
+            (None, background)
+        } else {
+            (background, None)
+        };
         let quiet = AppRequest::QuietCall {
             mute: asked.mic == Some(false),
             camera_off: asked.camera == Some(false),
             lower_hand: asked.hand == Some(false),
             captions: asked.captions,
+            background: quiet_background,
         };
         let call = self.call(quiet).await?;
-        if !(mic || camera || hand || hold.is_some()) {
+        if !(mic
+            || camera
+            || hand
+            || hold.is_some()
+            || record.is_some()
+            || locked.is_some()
+            || review_background.is_some())
+        {
             return Ok(call);
         }
         let (call_id, call_title) = call_snapshot_meta(&now)?;
@@ -3393,6 +3624,9 @@ impl Commands {
                 camera,
                 hand,
                 hold,
+                record,
+                locked,
+                background: review_background,
             },
         )
     }

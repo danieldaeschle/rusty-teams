@@ -5,7 +5,7 @@ use crate::views::image_memory::bounded;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use app_ui_kit::key_stops::{key_stops_wanted, passed_by_tab};
+use app_ui_kit::key_stops::{key_stops_wanted, passed_by_tab, with_key_stops};
 use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use gpui_kit::assets::IconName;
@@ -43,6 +43,7 @@ const IMAGE_RADIUS: f32 = 10.;
 const FILE_CARD_WIDTH: f32 = 300.;
 /// Tables and lists need more room than a file name.
 const LOOP_CARD_WIDTH: f32 = 480.;
+const LOOP_BLOCK_GAP: f32 = 6.;
 const LOOP_MAX_HEIGHT: f32 = 480.;
 pub const LOOP_BODY_TAG: &str = "loop-body";
 const FILE_CARD_TAG: &str = "file-card";
@@ -420,10 +421,21 @@ fn play_badge() -> Div {
 struct LoopBody {
     id: String,
     blocks: Rc<Vec<Block>>,
+    /// Asked while the message is built, as this is drawn after it.
+    has_key_stops: bool,
 }
 
 impl RenderOnce for LoopBody {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let in_view = window.use_keyed_state(format!("{}-in-view", self.id), cx, |_, _| usize::MAX);
+        let count = *in_view.read(cx);
+        let blocks = self.blocks.chunks(1).enumerate().map(|(index, block)| {
+            // The keyboard must not go to a link that is cut off.
+            with_key_stops(self.has_key_stops && index < count, || {
+                render_blocks_in_full(block, &format!("{}-{index}", self.id), cx)
+            })
+        });
+        let blocks: Vec<AnyElement> = blocks.collect();
         div()
             .debug_selector(|| LOOP_BODY_TAG.into())
             .w_full()
@@ -431,7 +443,30 @@ impl RenderOnce for LoopBody {
             .overflow_hidden()
             .px(px(12.))
             .pb(px(10.))
-            .child(render_blocks_in_full(&self.blocks, &self.id, cx))
+            .child(
+                v_flex()
+                    .gap(px(LOOP_BLOCK_GAP))
+                    .on_children_prepainted(move |places, _, cx| {
+                        count_in_view(&places, &in_view, cx)
+                    })
+                    .children(blocks),
+            )
+    }
+}
+
+/// How many blocks of a Loop component can be seen whole.
+fn count_in_view(places: &[Bounds<Pixels>], in_view: &Entity<usize>, cx: &mut App) {
+    let Some(first) = places.first() else { return };
+    let cut = first.top() + px(LOOP_MAX_HEIGHT);
+    let count = places.iter().filter(|place| place.bottom() <= cut).count();
+    if *in_view.read(cx) != count {
+        let in_view = in_view.clone();
+        cx.defer(move |cx| {
+            in_view.update(cx, |in_view, cx| {
+                *in_view = count;
+                cx.notify();
+            })
+        });
     }
 }
 
@@ -481,6 +516,7 @@ fn file_view(
         .map(|blocks| LoopBody {
             id: format!("{id}-loop"),
             blocks,
+            has_key_stops: key_stops_wanted(),
         });
     let row = h_flex()
         .w_full()

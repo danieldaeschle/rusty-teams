@@ -8,6 +8,8 @@ pub struct FullscreenState {
     pub entered: Instant,
     pub active_at: Instant,
     pub hovered: bool,
+    /// The keyboard is on a control of the window.
+    pub has_keyboard: bool,
     pub timer_running: bool,
 }
 
@@ -17,12 +19,17 @@ impl FullscreenState {
             entered: now,
             active_at: now,
             hovered: false,
+            has_keyboard: false,
             timer_running: false,
         }
     }
 
     pub fn chrome_visible(&self, now: Instant) -> bool {
-        self.hovered || now.saturating_duration_since(self.active_at) < CHROME_IDLE
+        self.is_held() || now.saturating_duration_since(self.active_at) < CHROME_IDLE
+    }
+
+    fn is_held(&self) -> bool {
+        self.hovered || self.has_keyboard
     }
 
     pub fn hint_visible(&self, now: Instant) -> bool {
@@ -30,7 +37,7 @@ impl FullscreenState {
     }
 
     pub fn next_change(&self, now: Instant) -> Option<Duration> {
-        if self.hovered {
+        if self.is_held() {
             return None;
         }
         let hide_at = self.active_at + CHROME_IDLE;
@@ -57,6 +64,15 @@ mod tests {
         let start = Instant::now();
         let mut state = FullscreenState::new(start);
         state.hovered = true;
+        assert!(state.chrome_visible(start + Duration::from_secs(60)));
+        assert_eq!(state.next_change(start), None);
+    }
+
+    #[test]
+    fn controls_stay_while_the_keyboard_is_on_one() {
+        let start = Instant::now();
+        let mut state = FullscreenState::new(start);
+        state.has_keyboard = true;
         assert!(state.chrome_visible(start + Duration::from_secs(60)));
         assert_eq!(state.next_change(start), None);
     }

@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use crate::CalendarState;
 use crate::call::week_grid::first_of_month;
+use crate::i18n::tr;
 use app_ui_kit::mini_month::{mini_month_grid, month_header};
 
 pub const DATE_PICKER_TAG: &str = "shell/islands/calendar/date-picker";
@@ -119,6 +120,7 @@ impl RenderOnce for DatePickerButton {
         });
         let closing_picker = open_picker.clone();
         Popover::new("calendar-date-picker")
+            .accessibility_label(tr("search_page.select_date"))
             .anchor(Anchor::TopLeft)
             .p(px(0.))
             .trigger(

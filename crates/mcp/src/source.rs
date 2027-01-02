@@ -440,9 +440,21 @@ pub enum ListChange {
 /// A change of the sections the user made in the own chat list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderEdit {
-    Create { title: String },
-    Rename { folder_id: String, title: String },
-    Delete { folder_id: String },
+    Create {
+        title: String,
+    },
+    Rename {
+        folder_id: String,
+        title: String,
+    },
+    /// To where the target section stands now.
+    Move {
+        folder_id: String,
+        target_folder_id: String,
+    },
+    Delete {
+        folder_id: String,
+    },
 }
 
 pub trait TeamsSource: Send + Sync + 'static {
@@ -660,6 +672,10 @@ pub trait TeamsSource: Send + Sync + 'static {
         _kind: ConversationKind,
         _change: ListChange,
     ) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("changing the chat list")) })
+    }
+
+    fn set_team_shown<'a>(&'a self, _team_id: &'a str, _shown: bool) -> SourceFuture<'a, ()> {
         Box::pin(async { Err(SourceError::Unsupported("changing the chat list")) })
     }
 

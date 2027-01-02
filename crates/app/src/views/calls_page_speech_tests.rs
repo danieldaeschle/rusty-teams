@@ -335,6 +335,7 @@ fn the_people_in_a_running_call_are_read_without_joining(cx: &mut TestAppContext
         select_chat(&mut visual, &app, RUNNING_CALL_CHAT);
         assert_every_join_can_be_pressed(&mut visual);
         click(&mut visual, "View participants");
+        node(&mut visual, "Dialog", "In this call");
         node(&mut visual, "Heading", "In this call");
         assert!(read_texts(&mut visual).contains(&"Jonas Ortega".to_owned()));
         app.read_with(&visual, |state, _| assert!(state.prejoin.is_none()));

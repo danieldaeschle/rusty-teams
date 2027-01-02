@@ -84,6 +84,7 @@ pub fn meeting_timer_line(
         true => {
             let (open_app, setup_app) = (app.clone(), app.clone());
             Popover::new("call-timer-popover")
+                .accessibility_label(tr("calls.timer.menu_item"))
                 .anchor(Anchor::TopLeft)
                 .offset(px(8.))
                 .open(setup_open)

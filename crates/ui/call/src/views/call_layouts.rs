@@ -1,5 +1,7 @@
 use std::time::Instant;
 
+use app_ui_kit::key_stops::StopScroll;
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::render::elements::emoji_text;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_text};
 use calling::VideoKey;
@@ -39,6 +41,7 @@ pub const OWN_ON_TOP_TAG: &str = "shell/islands/main/call-stage/own-on-top";
 pub const CONTENT_ASIDE_TAG: &str = "shell/islands/main/call-stage/content-aside";
 const CHIP_TOP: f32 = 12.;
 const TILE_RADIUS: f32 = 12.;
+pub const HIDDEN_LIST_TAG: &str = "shell/islands/main/call-stage/hidden-people";
 const HIDDEN_LIST_WIDTH: f32 = 260.;
 const HIDDEN_LIST_HEIGHT: f32 = 320.;
 const HIDDEN_AVATAR: f32 = 28.;
@@ -116,6 +119,7 @@ fn without_video_chip(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEl
                     .tooltip(|window, cx| {
                         Tooltip::new(tr("calls.layout.show_without_video")).build(window, cx)
                     })
+                    .tab_stop_with_ring_inside()
                     .button_named(without_video.clone())
                     .aria_description(tr("calls.layout.show_without_video"))
                     .child(icon(IconName::VideoOff, 15., theme::white()))
@@ -147,6 +151,7 @@ fn show_me_pill(app: &Entity<AppState>, model: &CallModel, bottom: f32) -> Optio
                         Tooltip::new(tr("calls.layout.show_me")).build(window, cx)
                     })
                     .child(icon(IconName::Eye, 15., theme::white()))
+                    .tab_stop_with_ring_inside()
                     .button_named(tr("calls.layout.show_me"))
                     .child(tr("common.you"))
                     .on_press(move |_, _, cx| {
@@ -309,6 +314,7 @@ fn overflow_tile(
         );
     let app = app.clone();
     Popover::new("call-hidden-popover")
+        .accessibility_label(tr("search_page.more_people"))
         .anchor(Anchor::BottomLeft)
         .offset(px(8.))
         .trigger(
@@ -321,50 +327,56 @@ fn overflow_tile(
                 .rounded(px(TILE_RADIUS))
                 .child(face),
         )
-        .content(move |_, _, cx| {
+        .content(move |_, window, cx| {
             let popover = cx.entity().downgrade();
-            let list = v_flex()
+            let scroll =
+                window.use_keyed_state("call-hidden-scroll", cx, |_, _| StopScroll::default());
+            let scroll = scroll.read(cx).clone();
+            let rows = v_flex().gap(px(2.)).children(people.iter().map(|tile| {
+                let (mri, name) = (&tile.mri, &tile.name);
+                let app_for_click = app.clone();
+                let popover = popover.clone();
+                let pinned_mri = mri.clone();
+                h_flex()
+                    .id(SharedString::from(format!("call-hidden-{mri}")))
+                    .button_named(joined([
+                        spoken_name(name, tile.renamed),
+                        tr("calls.organizer.pin_for_me"),
+                    ]))
+                    .flex_none()
+                    .w_full()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .gap(px(10.))
+                    .items_center()
+                    .rounded(px(8.))
+                    .tab_stop_with_ring_inside()
+                    .cursor_pointer()
+                    .hover(|row| row.bg(theme::row_hover()))
+                    .child(person_avatar(
+                        &app.read(cx).directory,
+                        tile.user_id.as_deref(),
+                        name,
+                        HIDDEN_AVATAR,
+                    ))
+                    .child(div().min_w_0().truncate().child(name.clone()))
+                    .children(tile.renamed.then(|| edited_mark(theme::text_muted())))
+                    .on_press(move |_, window, cx| {
+                        app_for_click
+                            .update(cx, |state, cx| state.toggle_call_pin(&pinned_mri, cx));
+                        popover
+                            .update(cx, |state, cx| state.dismiss(window, cx))
+                            .ok();
+                    })
+            }));
+            div()
                 .id("call-hidden-list")
+                .debug_selector(|| HIDDEN_LIST_TAG.into())
+                .w(px(HIDDEN_LIST_WIDTH))
                 .max_h(px(HIDDEN_LIST_HEIGHT))
                 .overflow_y_scroll()
-                .gap(px(2.))
-                .children(people.iter().map(|tile| {
-                    let (mri, name) = (&tile.mri, &tile.name);
-                    let app_for_click = app.clone();
-                    let popover = popover.clone();
-                    let pinned_mri = mri.clone();
-                    h_flex()
-                        .id(SharedString::from(format!("call-hidden-{mri}")))
-                        .button_named(joined([
-                            spoken_name(name, tile.renamed),
-                            tr("calls.organizer.pin_for_me"),
-                        ]))
-                        .flex_none()
-                        .w_full()
-                        .px(px(8.))
-                        .py(px(6.))
-                        .gap(px(10.))
-                        .items_center()
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .hover(|row| row.bg(theme::row_hover()))
-                        .child(person_avatar(
-                            &app.read(cx).directory,
-                            tile.user_id.as_deref(),
-                            name,
-                            HIDDEN_AVATAR,
-                        ))
-                        .child(div().min_w_0().truncate().child(name.clone()))
-                        .children(tile.renamed.then(|| edited_mark(theme::text_muted())))
-                        .on_press(move |_, window, cx| {
-                            app_for_click
-                                .update(cx, |state, cx| state.toggle_call_pin(&pinned_mri, cx));
-                            popover
-                                .update(cx, |state, cx| state.dismiss(window, cx))
-                                .ok();
-                        })
-                }));
-            v_flex().w(px(HIDDEN_LIST_WIDTH)).child(list)
+                .track_scroll(&scroll.handle)
+                .child(scroll.content(rows))
         })
         .into_any_element()
 }
@@ -412,6 +424,9 @@ fn pager_button(
         .items_center()
         .justify_center()
         .rounded_full()
+        .tab_stop_with_ring_inside()
+        // At the last page the button keeps the keyboard it has.
+        .tab_stop(enabled)
         .button_named(tooltip.clone())
         .aria_disabled(!enabled)
         .child(icon(glyph, PAGER_ICON, color))
@@ -698,10 +713,12 @@ fn content_aside_body(
                     .child(
                         div()
                             .id("call-content-back")
+                            .text_color(theme::accent())
                             .absolute()
                             .inset_0()
                             .occlude()
                             .cursor_pointer()
+                            .tab_stop_with_ring_inside()
                             .button_named(tr("calls.stage.shared_content"))
                             .on_press(move |_, _, cx| {
                                 app.update(cx, |state, cx| state.set_call_content_aside(false, cx))

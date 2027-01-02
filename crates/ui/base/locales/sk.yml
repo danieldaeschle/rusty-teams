@@ -1497,7 +1497,7 @@ calls:
   facilitator:
     turn_on: "Zapnúť Facilitator"
     turn_off: "Vypnúť Facilitator"
-    start_title: "Spustite prepis na používanie Facilitator"
+    start_title: "Ak chcete používať Facilitator, zapnite prepis"
     start_detail: "Na získanie pomoci od Facilitator na tejto schôdzi sa vyžaduje prepis."
     dismiss: "Zavrieť"
     language_title: "Akým jazykom všetci hovoria?"
@@ -1536,6 +1536,7 @@ calls:
     hide_for_me: "Skryť pre mňa"
     hold: "Podržať"
     lobby_view: "Zobraziť"
+    lobby_title: "Čakáreň"
     lobby_mute: "Stlmiť oznámenia"
     lobby_muted: "Oznámenia čakárne sú na zvyšok schôdze stlmené."
     lobby_many: "V čakárni čaká %{count} ľudí"

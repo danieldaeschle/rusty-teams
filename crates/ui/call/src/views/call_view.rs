@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
 use calling::{DeviceEntry, MicSettings, MicStatus, Reaction, ShareKind, VideoKey};
 use gpui_kit::assets::IconName;
@@ -49,11 +50,12 @@ use super::call_stage::{StageMode, popped_placeholder, render_stage};
 use super::call_timer::meeting_timer_line;
 use super::call_toolbar::{
     GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, dimmed_tool, group_divider, more_for,
-    on_tool_click, split_chevron, tool_face, tool_trigger, unusable_tool,
+    on_tool_click, reached_by_tab, split_chevron, tool_face, tool_trigger, unusable_tool,
 };
 use super::call_view_menu::{switch_item, view_button};
 use super::camera_menu::{CameraMenu, MENU_WIDTH};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
+use super::covers::Covers;
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::interpretation::interpretation_banner;
 use super::presenter_mode::{mode_button, mode_items};
@@ -693,7 +695,7 @@ fn toolbar_mic(app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {
         IconName::Mic
     };
     mic_action(
-        tool_face("call-mute", glyph, tr("calls.chrome.mic"), false),
+        reached_by_tab(tool_face("call-mute", glyph, tr("calls.chrome.mic"), false)),
         app,
         model,
     )
@@ -804,7 +806,12 @@ fn toolbar_camera(app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {
         IconName::VideoOff
     };
     camera_action(
-        tool_face("call-camera", glyph, tr("calls.chrome.camera"), false),
+        reached_by_tab(tool_face(
+            "call-camera",
+            glyph,
+            tr("calls.chrome.camera"),
+            false,
+        )),
         app,
         model,
     )
@@ -992,12 +999,12 @@ fn share_button(
 ) -> AnyElement {
     if model.is_presenting() {
         let app = app.clone();
-        return tool_face(
+        return reached_by_tab(tool_face(
             "call-share-stop",
             IconName::ScreenShareOff,
             tr("common.stop"),
             true,
-        )
+        ))
         .button_named(tr("calls.chrome.stop_sharing"))
         .tooltip(|window, cx| Tooltip::new(tr("calls.chrome.stop_sharing")).build(window, cx))
         .on_press(move |_, _, cx| {
@@ -1018,12 +1025,13 @@ fn share_button(
         } else {
             "calls.chrome.sharing_when_connected"
         };
+        let face = reached_by_tab(face);
         return unusable_tool(face, tr("calls.chrome.share"), tr(tooltip_key)).into_any_element();
     }
     if !model.uses_portal_picker() {
         let app = app.clone();
         return on_tool_click(
-            face.when(menu_open, |face| face.bg(theme::row_hover())),
+            reached_by_tab(face).when(menu_open, |face| face.bg(theme::row_hover())),
             tr("calls.chrome.share").into(),
             move |_, _, cx| {
                 cx.stop_propagation();
@@ -1109,6 +1117,7 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
                             .flex()
                             .items_center()
                             .rounded_full()
+                            .tab_stop_with_ring_inside()
                             .bg(theme::on_accent().opacity(0.2))
                             .cursor_pointer()
                             .hover(|button| button.opacity(0.9))
@@ -1131,6 +1140,7 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
                             .flex()
                             .items_center()
                             .rounded_full()
+                            .tab_stop_with_ring_inside()
                             .bg(theme::on_accent().opacity(0.2))
                             .cursor_pointer()
                             .hover(|button| button.opacity(0.9))
@@ -1151,6 +1161,7 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
                             .flex()
                             .items_center()
                             .rounded_full()
+                            .tab_stop_with_ring_inside()
                             .bg(theme::on_accent())
                             .text_color(theme::accent())
                             .cursor_pointer()
@@ -1199,7 +1210,7 @@ fn chat_button(app: &Entity<AppState>, open: bool, unread: u32) -> Stateful<Div>
     });
     let name = chat_words(if open { 0 } else { unread });
     let button = button.aria_toggled(Toggled::from(open));
-    on_tool_click(button, name.into(), move |_, _, cx| {
+    on_tool_click(reached_by_tab(button), name.into(), move |_, _, cx| {
         app.update(cx, |state, cx| state.toggle_call_chat(cx))
     })
 }
@@ -1217,6 +1228,7 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
     }
     let app = app.clone();
     Popover::new("call-reactions-popover")
+        .accessibility_label(tr("calls.chrome.reactions"))
         .anchor(Anchor::TopRight)
         .offset(px(6.))
         .trigger(tool_trigger(
@@ -1239,6 +1251,7 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
                         .items_center()
                         .justify_center()
                         .rounded(px(8.))
+                        .tab_stop_with_ring_inside()
                         .text_size(px(24.))
                         .cursor_pointer()
                         .hover(|cell| cell.bg(theme::border_strong()))
@@ -1268,6 +1281,7 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
                     .gap(px(8.))
                     .items_center()
                     .rounded(px(8.))
+                    .tab_stop_with_ring_inside()
                     .cursor_pointer()
                     .hover(|row| row.bg(theme::popup_hover()))
                     .child(icon(
@@ -1293,12 +1307,12 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
 
 fn pop_out_tool(app: &Entity<AppState>) -> Stateful<Div> {
     let app = app.clone();
-    tool_face(
+    reached_by_tab(tool_face(
         "call-pop-out",
         IconName::ExternalLink,
         tr("calls.stage.pop_out"),
         false,
-    )
+    ))
     .button_named(tr("calls.stage.pop_out"))
     .on_press(move |_, _, cx| app.update(cx, |state, cx| state.pop_out_stage(cx)))
 }
@@ -1312,12 +1326,12 @@ fn leave_group(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
         .rounded(px(LEAVE_RADIUS))
         .debug_selector(|| "shell/islands/main/call-header/leave".into());
     if !has_leave_menu(model) {
-        return leave.into_any_element();
+        return leave.tab_stop_with_ring_inside().into_any_element();
     }
     h_flex()
         .flex_none()
         .gap(px(1.))
-        .child(leave.rounded_r(px(0.)))
+        .child(leave.rounded_r(px(0.)).tab_stop_with_ring_inside())
         .child(leave_menu(app))
         .into_any_element()
 }
@@ -1713,15 +1727,27 @@ fn cut_where_the_room_ends(controls: Div) -> Div {
         .mx(px(-FOCUS_RING_ROOM))
 }
 
+/// What the window of the call keeps for its view.
+pub struct CallParts<'a> {
+    pub chat: Option<AnyElement>,
+    pub people_search: Option<&'a PeopleSearch>,
+    pub board: Option<AnyElement>,
+    pub covers: &'a Covers,
+}
+
 pub fn render_call_view(
     app: &Entity<AppState>,
     state: &AppState,
-    chat: Option<AnyElement>,
     fullscreen: bool,
     call_width: f32,
-    people_search: Option<&PeopleSearch>,
-    board: Option<AnyElement>,
+    parts: CallParts<'_>,
 ) -> Option<AnyElement> {
+    let CallParts {
+        chat,
+        people_search,
+        board,
+        covers,
+    } = parts;
     let call = state.call.as_ref()?;
     let model = &call.model;
     let now = Instant::now();
@@ -2040,9 +2066,9 @@ pub fn render_call_view(
         .children(state.transfer_picker.clone())
         .children(share_panel(app, call, call_width))
         .children(share_camera_page(app, call))
-        .children(options_dialog(app, call))
-        .children(consent_overlay(app, model))
-        .children(alone_overlay(app, call));
+        .children(options_dialog(app, call, covers))
+        .children(consent_overlay(app, model, covers))
+        .children(alone_overlay(app, call, covers));
     Some(call_view.into_any_element())
 }
 
@@ -2188,6 +2214,7 @@ pub fn side_panel(
                         .items_center()
                         .justify_center()
                         .rounded(px(7.))
+                        .tab_stop_with_ring_inside()
                         .cursor_pointer()
                         .hover(|button| button.bg(theme::row_hover()))
                         .button_named(close_tooltip.clone())

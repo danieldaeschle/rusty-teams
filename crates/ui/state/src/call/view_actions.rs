@@ -255,15 +255,25 @@ impl AppState {
     }
 
     pub fn set_call_chrome_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        let Some(fullscreen) = self
-            .call
-            .as_mut()
-            .and_then(|call| call.fullscreen.as_mut())
-            .filter(|fullscreen| fullscreen.hovered != hovered)
-        else {
+        self.hold_call_chrome(|fullscreen| &mut fullscreen.hovered, hovered, cx);
+    }
+
+    pub fn set_call_chrome_has_keyboard(&mut self, has_keyboard: bool, cx: &mut Context<Self>) {
+        self.hold_call_chrome(|fullscreen| &mut fullscreen.has_keyboard, has_keyboard, cx);
+    }
+
+    fn hold_call_chrome(
+        &mut self,
+        reason: impl Fn(&mut FullscreenState) -> &mut bool,
+        holds: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(fullscreen) = self.call.as_mut().and_then(|call| call.fullscreen.as_mut()) else {
             return;
         };
-        fullscreen.hovered = hovered;
+        if std::mem::replace(reason(fullscreen), holds) == holds {
+            return;
+        }
         fullscreen.active_at = Instant::now();
         self.watch_fullscreen_chrome(cx);
         cx.notify();

@@ -1497,10 +1497,10 @@ calls:
   facilitator:
     turn_on: "Ativar Facilitator"
     turn_off: "Desativar Facilitator"
-    start_title: "Iniciar transcrição para usar o Facilitator"
-    start_detail: "A transcrição é necessária para obter ajuda do Facilitator nesta reunião."
+    start_title: "Iniciar transcrição para usar Facilitator"
+    start_detail: "A transcrição é obrigatória para obter ajuda de Facilitator nesta reunião."
     dismiss: "Dispensar"
-    language_title: "Qual idioma todos estão falando?"
+    language_title: "Que idioma todos estão falando?"
     confirm: "Confirmar"
   timer:
     minutes: "Minutos"
@@ -1536,6 +1536,7 @@ calls:
     hide_for_me: "Ocultar para mim"
     hold: "Colocar em espera"
     lobby_view: "Exibir"
+    lobby_title: "Lobby"
     lobby_mute: "Silenciar notificações"
     lobby_muted: "As notificações de lobby estão com o mudo ativado para o restante da reunião."
     lobby_many: "%{count} pessoas estão aguardando no lobby"

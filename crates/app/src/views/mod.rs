@@ -6,6 +6,8 @@ pub mod add_team_members_dialog;
 #[cfg(test)]
 mod agent_cards_speech_tests;
 #[cfg(test)]
+mod agent_run_speech_tests;
+#[cfg(test)]
 mod agents_speech_tests;
 #[cfg(test)]
 mod all_teams_tests;
@@ -15,6 +17,8 @@ mod app_page_tests;
 mod button_speech_tests;
 #[cfg(test)]
 mod calendar_speech_tests;
+#[cfg(test)]
+mod call_key_tests;
 #[cfg(test)]
 mod call_speech_tests;
 #[cfg(test)]
@@ -94,6 +98,8 @@ mod message_inside_tests;
 mod message_key_tests;
 #[cfg(test)]
 mod message_speech_tests;
+#[cfg(test)]
+mod named_popover_tests;
 #[cfg(test)]
 mod notice_speech_tests;
 pub mod notice_toast;

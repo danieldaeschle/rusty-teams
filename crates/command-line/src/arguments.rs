@@ -349,11 +349,15 @@ pub enum FolderVerb {
     Create {
         title: String,
     },
-    /// Renames a section you made.
+    /// Renames a section you made, or moves it in the chat list.
+    #[command(group = clap::ArgGroup::new("change").required(true).multiple(true))]
     Set {
         folder: String,
-        #[arg(long)]
-        title: String,
+        #[arg(long, group = "change")]
+        title: Option<String>,
+        /// The place it should stand in `folder list`, counting from 1.
+        #[arg(long, group = "change", value_parser = clap::value_parser!(u32).range(1..))]
+        position: Option<u32>,
     },
     /// Deletes a section you made. Its conversations stay in the chat list.
     Delete {
@@ -382,6 +386,12 @@ pub enum TeamVerb {
     List {
         #[command(flatten)]
         extents: Extents,
+    },
+    /// Hides or shows a team in your own list. Nobody else notices.
+    Set {
+        team: String,
+        #[arg(long, value_name = "on|off")]
+        hidden: Switch,
     },
 }
 
@@ -992,7 +1002,14 @@ pub async fn folder(verb: FolderVerb, printer: &mut Printer) -> Result<(), Failu
     let (verb, asked_for) = match verb {
         FolderVerb::List { extents } => return folders(&client, &extents, printer).await,
         FolderVerb::Create { title } => ("create", json!({"title": title})),
-        FolderVerb::Set { folder, title } => ("set", json!({"folder": folder, "title": title})),
+        FolderVerb::Set {
+            folder,
+            title,
+            position,
+        } => (
+            "set",
+            json!({"folder": folder, "title": title, "position": position}),
+        ),
         FolderVerb::Delete { folder } => ("delete", json!({"folder": folder})),
     };
     let done = client.ask("folder", verb, &asked_for).await?;
@@ -1026,17 +1043,25 @@ async fn folders(client: &Client, extents: &Extents, printer: &mut Printer) -> R
 }
 
 pub async fn team(verb: TeamVerb, printer: &mut Printer) -> Result<(), Failure> {
-    let TeamVerb::List { extents } = verb;
     let client = Client::new()?;
-    list(
-        &client,
-        ["team", "list"],
-        asked([]),
-        &extents,
-        printer,
-        |item| format!("{}  {}", text_of(item, "title"), text_of(item, "id")),
-    )
-    .await
+    match verb {
+        TeamVerb::List { extents } => {
+            list(
+                &client,
+                ["team", "list"],
+                asked([]),
+                &extents,
+                printer,
+                |item| format!("{}  {}", text_of(item, "title"), text_of(item, "id")),
+            )
+            .await
+        }
+        TeamVerb::Set { team, hidden } => {
+            let asked = json!({"team": team, "hidden": hidden == Switch::On});
+            let done = client.ask("team", "set", &asked).await?;
+            printer.single(&done, fields)
+        }
+    }
 }
 
 pub async fn setting(verb: SettingVerb, printer: &mut Printer) -> Result<(), Failure> {
@@ -1773,9 +1798,18 @@ mod tests {
         ));
         assert!(parses("teams conversation set 19:x --folder none"));
         assert!(parses("teams folder set work --title Projects"));
+        assert!(parses("teams folder set work --position 2"));
+        assert!(parses(
+            "teams folder set work --title Projects --position 2"
+        ));
         assert!(!parses("teams folder set work"));
+        assert!(!parses("teams folder set work --position 0"));
         assert!(!parses("teams conversation set 19:x"));
         assert!(!parses("teams conversation set 19:x --muted yes"));
+        assert!(parses("teams team set team-1 --hidden on"));
+        assert!(parses("teams team set team-1 --hidden off"));
+        assert!(!parses("teams team set team-1"));
+        assert!(!parses("teams team set team-1 --hidden yes"));
     }
 
     #[test]

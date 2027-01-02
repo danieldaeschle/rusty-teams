@@ -773,6 +773,13 @@ impl TeamsSource for AppSource {
                     name: Some(title),
                     emoji: None,
                 },
+                FolderEdit::Move {
+                    folder_id,
+                    target_folder_id,
+                } => FolderChange::Move {
+                    folder_id,
+                    target_folder_id,
+                },
                 FolderEdit::Delete { folder_id } => FolderChange::Delete { folder_id },
             };
             self.engine()?
@@ -1205,6 +1212,20 @@ impl TeamsSource for AppSource {
                 }
             }
             .map_err(|error| SourceError::Failed(error.to_string()))
+        })
+    }
+
+    fn set_team_shown<'a>(&'a self, team_id: &'a str, shown: bool) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            self.engine()?
+                .set_team_shown(team_id, shown)
+                .await
+                .map_err(|error| match error {
+                    teams_core::Error::UnknownConversation(_) => SourceError::Argument(format!(
+                        "team {team_id} cannot be hidden or shown yet (its General channel is missing)"
+                    )),
+                    other => SourceError::Failed(other.to_string()),
+                })
         })
     }
 }

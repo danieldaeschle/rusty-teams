@@ -220,19 +220,21 @@ pub fn open_setup(
     let title = found.app.name.clone();
     let setup = cx.new(|cx| AppSetup::new(app, conversation_id, found, place, window, cx));
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
-        let (asks, can_save) = {
+        let (asks, adding, can_save) = {
             let setup = setup.read(cx);
-            (setup.found.to_add.is_some(), setup.can_save())
+            let adding = setup.adding.is_some();
+            (setup.found.to_add.is_some(), adding, setup.can_save())
         };
         let cancel = Button::new("tab-app-cancel")
             .label(tr("common.cancel"))
+            .disabled(adding)
             .on_click(|_, window, cx| window.close_dialog(cx));
         let setup_of_button = setup.clone();
         let confirm = if asks {
             Button::new(TAB_APP_ADD)
                 .debug_selector(|| TAB_APP_ADD.into())
                 .label(tr("common.add"))
-                .disabled(setup.read(cx).adding.is_some())
+                .disabled(adding)
                 .on_click(move |_, window, cx| {
                     setup_of_button.update(cx, |this, cx| this.add(window, cx))
                 })
@@ -250,6 +252,8 @@ pub fn open_setup(
             .child(setup.clone())
             .footer(DialogFooter::new().child(cancel).child(confirm.primary()))
             .on_ok(|_, _, _| false)
+            // Closing does not stop what is on its way, and a failure would be lost.
+            .on_cancel(move |_, _, _| !adding)
     });
 }
 

@@ -77,6 +77,10 @@ impl ImageViewerHost {
         cx.notify();
     }
 
+    pub fn is_open(&self) -> bool {
+        self.lightbox.is_some()
+    }
+
     /// Takes an open viewer away, so what is under it shows.
     pub fn close_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.lightbox.is_some() {

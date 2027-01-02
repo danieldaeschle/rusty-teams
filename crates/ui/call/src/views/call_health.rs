@@ -169,6 +169,7 @@ pub fn health_indicator(app: &Entity<AppState>, model: &CallModel) -> Option<Any
     let app = app.clone();
     Some(
         Popover::new("call-health-popover")
+            .accessibility_label(tr("calls.health.title"))
             .anchor(Anchor::TopLeft)
             .offset(px(8.))
             .trigger(
