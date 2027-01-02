@@ -318,6 +318,21 @@ fn main_window_options(store: &Store, cx: &App) -> WindowOptions {
     options
 }
 
+/// Shows every file dialog that does not open, whatever part of the app asked for it.
+fn tell_file_dialog_failures(cx: &App) {
+    let cx = cx.to_async();
+    zoom::on_file_dialog_failure(move |reason| {
+        cx.update(|cx| {
+            let app = cx.try_global::<app_state::AppHandle>();
+            let Some(app) = app.map(|handle| handle.0.clone()) else {
+                return;
+            };
+            let text = i18n::tr_with("notice.generic_detail", &[("detail", &reason)]);
+            app.update(cx, |state, cx| state.raise_notice(text, None, cx));
+        });
+    });
+}
+
 fn main() {
     video_player::prepare_locale();
     // Hidden helper modes that run and exit before any app setup or threads start.
@@ -631,6 +646,7 @@ fn main() {
                 &app_base::app_name(),
             );
             gpui_kit::init(cx);
+            tell_file_dialog_failures(cx);
             cx.set_global(gpui_kit::base::RichCopyWriter(|copy, cx| {
                 app_base::rich_clipboard::write(copy.text, copy.html, cx)
             }));
