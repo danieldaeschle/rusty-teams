@@ -96,16 +96,13 @@ pub trait Transport: Send + Sync {
         })
     }
 
-    /// Home tenant and any guest tenant realms already cached on the Teams page.
-    fn tenant_hints(&self) -> BoxFuture<'_, TenantHints> {
+    /// Home tenant and any guest tenant realms already cached on the Teams page. `None` when the
+    /// page did not answer.
+    fn tenant_hints(&self) -> BoxFuture<'_, Option<TenantHints>> {
         Box::pin(async move {
-            let Some((control, _)) = self.open(App::Teams, false).await.ok().flatten() else {
-                return TenantHints::default();
-            };
-            let Ok(value) = control.evaluate(&TENANT_HINTS_EXPRESSION).await else {
-                return TenantHints::default();
-            };
-            parse_tenant_hints(&value)
+            let (control, _) = self.open(App::Teams, false).await.ok()??;
+            let value = control.evaluate(&TENANT_HINTS_EXPRESSION).await.ok()?;
+            Some(parse_tenant_hints(&value))
         })
     }
 }

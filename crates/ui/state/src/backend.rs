@@ -43,6 +43,8 @@ const PERSONAL_ACCOUNT_POLL: Duration = Duration::from_millis(250);
 /// How long to wait before looking for that account again when it was not ready: a relaunched
 /// browser can take longer than one look to load Teams Free.
 const PERSONAL_ACCOUNT_RETRY: Duration = Duration::from_secs(5);
+const TENANT_HINTS_TRIES: usize = 5;
+const TENANT_HINTS_RETRY: Duration = Duration::from_secs(1);
 /// How often the chat list and the folders are read again while live updates are off or failing,
 /// and how soon a failed read is tried again.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(120);
@@ -377,7 +379,7 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
         }
         return;
     }
-    let hints = refusal.transport.tenant_hints().await;
+    let hints = answered_tenant_hints(&refusal.transport).await;
     if let Some(tenant) = select_consumer_guest_tenant(None, &hints, &refusal.account) {
         if refusal.handled.set(()).is_ok() {
             events.record(format!(
@@ -411,6 +413,18 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
     }
     follow_late_account(refusal, events).await;
     std::future::pending::<()>().await;
+}
+
+/// Asks again while the page does not answer: without the guest tenant the account would change to
+/// Teams Free.
+async fn answered_tenant_hints(transport: &Arc<dyn session::Transport>) -> session::TenantHints {
+    for _ in 0..TENANT_HINTS_TRIES {
+        if let Some(hints) = transport.tenant_hints().await {
+            return hints;
+        }
+        tokio::time::sleep(TENANT_HINTS_RETRY).await;
+    }
+    session::TenantHints::default()
 }
 
 /// Goes on looking for the personal account until one of the refused loops has found it.
@@ -728,7 +742,7 @@ async fn supervise(
     {
         Some(tenant)
     } else {
-        let hints = home.transport.tenant_hints().await;
+        let hints = home.transport.tenant_hints().await.unwrap_or_default();
         if let Some(tenant) = select_consumer_guest_tenant(None, &hints, &home.account) {
             if home.refusal.handled.set(()).is_ok() {
                 events.record(format!(
@@ -3548,6 +3562,50 @@ mod tests {
             select_consumer_guest_tenant(None, &consumer_without_guest, &account),
             None
         );
+    }
+
+    struct BusyPage(std::sync::atomic::AtomicUsize);
+
+    impl Transport for BusyPage {
+        fn check(&self) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn open(
+            &self,
+            _: session::App,
+            _: bool,
+        ) -> session::BoxFuture<'_, session::Result<Option<session::OpenedTab>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn wake(&self, _: session::App) -> session::BoxFuture<'_, session::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn diagnose(
+            &self,
+            _: &'static [session::App],
+        ) -> session::BoxFuture<'_, session::Result<session::Diagnosis>> {
+            Box::pin(async { Ok(session::Diagnosis::default()) })
+        }
+
+        fn tenant_hints(&self) -> session::BoxFuture<'_, Option<session::TenantHints>> {
+            let asked = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                (asked == 2).then(|| session::TenantHints {
+                    guest_tenants: vec!["aaaa-0001".into()],
+                    ..Default::default()
+                })
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_does_not_answer_is_asked_again_for_the_tenants() {
+        let page: Arc<dyn Transport> = Arc::new(BusyPage(Default::default()));
+        let hints = answered_tenant_hints(&page).await;
+        assert_eq!(hints.guest_tenants, ["aaaa-0001"]);
     }
 
     #[tokio::test(start_paused = true)]
