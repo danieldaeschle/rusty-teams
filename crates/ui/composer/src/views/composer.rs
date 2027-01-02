@@ -37,6 +37,7 @@ mod enter_hint;
 mod format_menus;
 pub mod link_access;
 pub mod markdown;
+mod menu_keys;
 mod menu_press;
 pub mod plus_menu;
 mod post;
@@ -383,6 +384,8 @@ pub struct Composer {
     /// The next headers are of a loaded draft, which does not say who chose the language.
     code_headers_loaded: bool,
     format_popup: Option<FormatPopup>,
+    /// The row of `format_popup` that the arrow keys went to.
+    format_menu_row: Option<usize>,
     format_overflow: bool,
     format_bar: HashSet<String>,
     post_subject: Option<Entity<InputState>>,
@@ -588,6 +591,7 @@ impl Composer {
             manual_code_headers: HashSet::new(),
             code_headers_loaded: false,
             format_popup: None,
+            format_menu_row: None,
             format_overflow: false,
             format_bar: HashSet::new(),
             post_subject: None,
