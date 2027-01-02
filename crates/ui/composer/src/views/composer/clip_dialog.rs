@@ -596,7 +596,12 @@ impl ClipDialog {
                     .overflow_hidden()
                     .children(stills),
             )
-            .child(Slider::new(&review.range).disabled(disabled))
+            .child(
+                Slider::new(&review.range)
+                    .disabled(disabled)
+                    .accessibility_start_label(tr("composer.clip.trim_start"))
+                    .accessibility_label(tr("composer.clip.trim_end")),
+            )
             .child(
                 h_flex()
                     .w_full()
