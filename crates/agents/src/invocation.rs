@@ -106,6 +106,23 @@ pub fn wsl_path(path: &str) -> String {
     }
 }
 
+/// Turns installed servers off for one run. By the name of the program, because one that the user
+/// added may not start with an option it does not know.
+fn options_without(servers: &[String], profile: &AgentProfile) -> Vec<String> {
+    let program = crate::action::program_name(&profile.command);
+    let options = |name: &String| match program.as_str() {
+        "claude" => vec![format!("--disallowedTools=mcp__{name}")],
+        "copilot" => vec![format!("--disable-mcp-server={name}")],
+        // Codex takes only a whole entry, and it may have none of this name.
+        "codex" => vec![
+            "-c".to_owned(),
+            format!("mcp_servers.{name}={{url=\"http://127.0.0.1\",enabled=false}}"),
+        ],
+        _ => Vec::new(),
+    };
+    servers.iter().flat_map(options).collect()
+}
+
 fn opencode_config_json(endpoint: &McpEndpoint) -> String {
     serde_json::json!({
         "$schema": "https://opencode.ai/config.json",
@@ -229,6 +246,7 @@ pub fn build_invocation(
         .collect::<Result<Vec<_>, _>>()?;
     let mut cleanup = Vec::new();
     let mut env = Vec::new();
+    tokens.extend(options_without(&action.servers_off, profile));
     if let Some(endpoint) = mcp
         && let Some(directory) = mcp_config_directory
     {
@@ -810,6 +828,53 @@ mod tests {
                 .any(|arg| arg == "--mcp-config")
         );
         assert!(without_directory.cleanup.is_empty());
+    }
+
+    /// Also when the account of the run has its own server off.
+    #[test]
+    fn a_run_turns_the_servers_of_other_accounts_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let action = AgentAction {
+            servers_off: vec!["teams-work".to_owned()],
+            ..AgentAction::default()
+        };
+        let own = endpoint();
+        for mcp in [Some(&own), None] {
+            let plan = |profile: AgentProfile| {
+                build_invocation(&profile, &action, "p", "sid", mcp, Some(directory.path()))
+                    .unwrap()
+            };
+            for (profile, option) in [
+                (
+                    AgentProfile::claude_host(),
+                    "--disallowedTools=mcp__teams-work",
+                ),
+                (
+                    AgentProfile::copilot_host(),
+                    "--disable-mcp-server=teams-work",
+                ),
+                (
+                    AgentProfile::codex_host(),
+                    r#"mcp_servers.teams-work={url="http://127.0.0.1",enabled=false}"#,
+                ),
+            ] {
+                let args = plan(profile).run.args;
+                assert!(args.iter().any(|arg| arg == option), "{args:?}");
+            }
+            // An agent the user added, with an option of the same name.
+            for flag in ["--mcp-config", "--additional-mcp-config", "-c"] {
+                let own_agent = AgentProfile {
+                    command: "my-agent".to_owned(),
+                    mcp_config_flag: flag.to_owned(),
+                    ..AgentProfile::default()
+                };
+                let args = plan(own_agent).run.args;
+                assert!(
+                    !args.iter().any(|arg| arg.contains("teams-work")),
+                    "{args:?}"
+                );
+            }
+        }
     }
 
     #[test]

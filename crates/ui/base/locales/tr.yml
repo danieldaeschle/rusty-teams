@@ -324,6 +324,7 @@ settings:
     sign_in_browser: Teams oturum tarayıcısı
     sign_in_browser_detail: Teams bu tarayıcının kendi profilinde çalışır ve oturum açtıktan sonra gizlenir. Otomatik, varsayılan tarayıcınız Chromium veya Firefox tabanlıysa onu kullanır. Değiştirmek uygulamayı yeniden başlatır.
     sign_in_browser_port_note: "Bu tarayıcı yerel bir hata ayıklama bağlantı noktasını açık tutar. Bu bilgisayardaki diğer programlar bu bağlantı noktasını kullanarak Teams oturumunuzu denetleyebilir. Chromium tabanlı bir tarayıcı kullanarak bunu önleyebilirsiniz."
+    sign_in_browser_no_keyring: "Anahtarlık bulunamadı, bu nedenle kayıtlı oturum yalnızca zayıf korunuyor. GNOME Keyring veya KWallet gibi bir anahtarlık onu daha iyi korur."
     sign_in_browser_automatic: Otomatik
     sign_in_browser_in_app: "Uygulamanın içinde (WebKit)"
     sign_in_browser_other: Diğer tarayıcı…
@@ -512,6 +513,7 @@ settings:
     markdown_detail: İletilerin yapısını ve görünümünü belirlemek için markdown dilini kullanın. Biçimlendirmeniz iletinizi gönderdiğinizde uygulanır. Bu açıkken biçimlendirme seçenekleri menüsü görünmez.
     density_detail: Sohbetlerinizi sıkıştırın ve daha fazla ileti görün
     enter_detail: Bu ayar ileti biçimlendirmesi etkinken uygulanmaz.
+    suggested_replies_detail: "Önerilen yanıtları sohbette göster"
     message_actions_detail: Tepkiler ve Diğer seçenekler, bir iletinin üzerine geldiğinizde değil sağ tıkladığınızda görünür.
     read_from_account: Teams hesabınızdan okunur
     read_receipts_detail: İletilerini gördüğünüzde kişilerin bunu bilmesini ve sizinkileri gördüklerinde bunu bilmenizi sağlar. Ayarın açık sohbet pencerelerinde geçerli olması için bu pencereleri kapatıp yeniden açın.
@@ -592,6 +594,7 @@ settings:
     port_detail_proxy: "Bu bilgisayar ve proxy sunucunuz bağlanabilir"
     port_in_use: "%{port} numaralı bağlantı noktası başka bir program tarafından kullanılıyor. Başka bir bağlantı noktası seçin, ardından her agent için yeniden Yükle'ye basın."
     port_invalid: 1 ile 65535 arasında bir bağlantı noktası girin. Hiçbir şey kaydedilmedi.
+    port_taken: "%{port} bağlantı noktası başka bir hesaba ait. Hiçbir şey kaydedilmedi."
     proxy_host: "Ters proxy ana bilgisayarı"
     proxy_host_detail: "İsteğe bağlı: kendi proxy sunucunuzun tam ana bilgisayar adı, yalnızca MCP için. Belirtece sahip herkes burada izin verilen her şeyi dışarıdan kullanabilir"
     proxy_host_invalid: "Joker karakter, yol veya boşluk olmadan tek bir ana bilgisayar adı girin. Hiçbir şey kaydedilmedi."
@@ -603,7 +606,7 @@ settings:
     status: "Durumumu ayarla"
     status_detail: "\"teams\" komutu durumunuzu, durum iletinizi ve çalışma yerinizi ayarlayabilir. Her değişikliği sohbet listesinin üstündeki bir kartta onaylarsınız"
     calls: "Aramalar"
-    calls_detail: "\"teams\" komutu arama listenizi ve süren aramayı okuyabilir, aramayı kapatabilir, mikrofonu ve kamerayı kapatabilir. Bunları açamaz. Bir sohbeti yalnızca siz onaylayınca arar"
+    calls_detail: "\"teams\" komutu arama listenizi ve süren aramayı okuyabilir, aramayı kapatabilir, mikrofonu ve kamerayı kapatabilir. Bunları yalnızca siz onaylayınca açar, bir sohbeti de yalnızca siz onaylayınca arar"
     runs: "Agent çalıştırmaları"
     runs_detail: "\"teams\" komutu agent'larınızı ve izin verdiğiniz sohbetlerdeki çalıştırmalarını listeleyebilir, bir çalıştırmanın yanıtını okuyabilir ve onu durdurabilir. Yeni bir çalıştırma başlatamaz"
     app_settings: "Uygulama ayarları"
@@ -624,7 +627,7 @@ settings:
     server: "Yerel erişim"
     token: Belirteç
     transcripts: Toplantı dökümleri
-    transcripts_detail: Konuşulan metin agent'ın sağlayıcısına gider
+    transcripts_detail: "Konuşulan metin agent'ın sağlayıcısına gider. Toplantı kayıtları da kaydedilebilir"
     update: Güncelle
     updating: "Güncelleştiriliyor..."
     write: İleti ve tepki yaz
@@ -645,6 +648,15 @@ rail:
   calendar: Takvim
   calls: Aramalar
   agents: "Aracılar"
+  more_apps: "Diğer uygulamalar"
+  search_apps: "Uygulama arayın"
+  no_apps: "Sonuç bulunamadı"
+  pin_app: "Sabitle"
+  unpin_app: "Sabitlemeyi kaldır"
+  get_more_apps: "Daha fazla uygulama edin"
+  recent_apps: "Son"
+  optimized_for_meetings: "Toplantılar için iyileştirildi"
+  app_not_added: "Bir sorun oluştuğundan %{app} eklenemedi."
   other_orgs: "Diğer hesaplardaki ve kuruluşlardaki etkinlikler"
   unread_chats: "Cevapsız sohbet mesajları"
   unread_channels: "Ekipler ve kanallar"
@@ -817,6 +829,7 @@ calls:
   confirm:
     end_title: "Toplantı sonlandırılsın mı?"
     end_detail: "Toplantıyı herkes için sonlandırırsınız."
+    start_title: "Toplantı herkes için başlatılsın mı?"
     mute_title: "Herkesin sesi kapatılsın mı?"
     mute_detail: "Bu, toplantıda sizin dışınızdaki herkesi sessize alır."
     lower_title: "Tüm eller indirilsin mi?"
@@ -840,6 +853,8 @@ calls:
     response_failed: Yanıtınız gönderilemedi
     delete_failed: Toplantı silinemedi
     delete_read_only: Salt okunur modda toplantılar silinemez.
+    may_not_share: "Bu toplantıda içerik paylaşma izniniz yok."
+    app_address_refused: "Uygulama URL'si geçersiz veya onaylanmadı. Bağlantıyı denetleyin ve yeniden deneyin."
     no_meeting_chat: Bu toplantı sohbeti kullanılamıyor
     invite_failed: Bu kişi eklenemedi
     merge_failed: "Aramalar birleştirilemedi. Yeniden deneyin."
@@ -888,6 +903,7 @@ calls:
     transferring: "%{detail} adlı kullanıcıya aktarılıyor..."
     whiteboards_meetings_only: "Beyaz tahta yalnızca toplantılarda kullanılabilir"
     whiteboard_open_failed: Beyaz tahta açılamadı
+    app_share_failed: "Bu uygulamadaki içerik paylaşılamadı"
     reaction_failed: Tepki gönderilemedi
     recording_not_started: Kayıt başlamadı
     recording_start_failed: Kayıt başlatılamadı
@@ -904,6 +920,8 @@ calls:
     deny_failed: Bu kişi reddedilemedi
     remove_participant_failed: Bu kişi çıkarılamadı
     mute_participant_failed: Bu kişinin sesi kapatılamadı
+    rename_failed: "Görünen ad güncelleştirilemedi"
+    start_meeting_failed: "Toplantı başlatılamıyor. Bekleyip daha sonra yeniden deneyin veya başka bir sunucudan ya da düzenleyiciden toplantıyı sizin için başlatmasını isteyin."
     muted_by_someone: "Sesiniz kapatıldı. Toplantıdaki biri sesinizi kapattı."
     speaking_while_muted: "Mikrofonunuzun sesi kapalı."
     unmute: "Sesi aç"
@@ -917,6 +935,7 @@ calls:
     room_invite_failed: "%{room} toplantıya eklenemedi"
     spotlight_failed: Bu kişi öne çıkarılamadı
     stop_spotlight_failed: Öne çıkarma durdurulamadı
+    manage_rooms_failed: "Ara odaların yönetimi devralınamadı"
     meeting_timer_failed: "Toplantı zamanlayıcısı güncellenemedi"
     listen_to_failed: "Yorum dili değiştirilemedi"
     no_chat: Bu kişiyle henüz sohbet yok
@@ -980,7 +999,15 @@ calls:
     camera_document_hint: "Belgeyi belge kameranızın veya web kameranızın karşısına yerleştirin."
     camera_whiteboard_hint: "Kameranızı algılaması için yakındaki bir beyaz tahtaya çevirin."
     camera_edges_found: "Kenarlar algılandı"
+    whiteboard: "Microsoft Whiteboard"
+    whiteboard_detail: "Birlikte beyaz tahtada çalışın."
   breakout:
+    assign_managers: "Odaları yönetmek için sunucu ata"
+    no_invited_presenters: "Davet edilenler arasında sunucu yok. Odaları yalnızca sunucular yönetebilir."
+    no_presenters: "Burada başka sunucu yok. Odaları yalnızca sunucular yönetebilir."
+    manage: "Odaları yönet"
+    in_control: "Odaları şu anda %{name} yönetiyor."
+    one_at_a_time: "Odaları aynı anda yalnızca bir kişi yönetebilir."
     action_failed: "İşlem yapılamadı."
     add: "Oda ekle"
     announce: "Duyuru yap"
@@ -1009,17 +1036,25 @@ calls:
     move_people: "Kişileri otomatik olarak odalara taşı"
     open: "Aç"
     open_all: "Odaları Aç"
+    people_failed: "Davet edilen kişileri şu anda yükleyemiyoruz"
     remove_all: "Odaları kaldır"
     remove_detail: "Bu işlem mevcut tüm odaları siler."
     remove_question: "Odalar kaldırılsın mı?"
     rename: "Yeniden adlandır"
     settings: "Oda ayarları"
     shuffle: "Karıştır"
+    started: "Bir toplantı devam ediyorsa veya tartışma odaları açıksa, odaları görüntülemek veya düzenlemek için katılmanız gerekir"
     time_limit: "Zaman sınırı ayarla"
     time_limit_detail: "Süre dolduğunda herkes ana toplantıya geri taşınır."
     title: "Tartışma odaları"
     tool: "Odalar"
     unassigned: "Atanmamış"
+  presenter_mode:
+    title: "Sunum modu"
+    content_only: "Sadece içerik"
+    standout: "Arka Plan İçeriği"
+    side_by_side: "Yan yana"
+    reporter: "Muhabir"
   chrome:
     group_too_big: "%{count} kişiden fazla kişiyle yapılan sohbetlerde arama yapılamaz"
     ring_group_question: "Gruptaki herkesi aramak istediğinizden emin misiniz?"
@@ -1053,7 +1088,6 @@ calls:
     lobby_waiting: "Lobide bekliyor..."
     include_computer_sound: "Bilgisayarın sesini dahil et"
     optimize_motion: "Videoyu yürütmek için iyileştir"
-    show_me_over_content: Beni içeriğimin üzerinde göster
     camera_on_first: Önce kameranızı açın
     noise_suppression: Gürültü engelleme
     music_mode: Müzik modu
@@ -1064,6 +1098,9 @@ calls:
     you_spoke: "Konuşmanızı tamamladığınızı fark ettik."
     keep_hand: "Kaldırılmış durumda tut"
     five_minutes_left: "Toplantınızın bitmesine 5 dakika kaldı."
+    green_room: "Hazır olduğunuzda toplantıyı başlatın."
+    start_meeting: "Toplantıyı başlat"
+    starting_meeting: "Toplantı başlatılıyor"
     spotlighted: "Öne çıkarılıyorsunuz. Videonuz toplantıdaki herkes için vurgulanır."
     no_longer_spotlighted: "Artık öne çıkarılmıyorsunuz"
     hand_position: El %{position}
@@ -1078,6 +1115,8 @@ calls:
     on_hold: Beklemede
     you_on_hold: Beklemedesiniz
     open_in_browser: Tarayıcıda aç
+    shares_app: "%{app} uygulamasından içerik paylaşacaksınız"
+    start_sharing: "Paylaşımı başlat"
     recording_notice: Bu toplantı kaydediliyor
     recording_accept_hint: Kabul edene kadar mikrofonunuz ve kameranız kapalı kalır.
     transfer: Aktar
@@ -1135,6 +1174,7 @@ calls:
     title_placeholder: Başlık ekleyin
     people: Kişiler
     date: Tarih
+    time: Saat
     start: Başlangıç
     end: Bitiş
     details: Ayrıntılar
@@ -1183,6 +1223,7 @@ calls:
     err_no_email: "%{name} için e-posta adresi bulunamadı."
     err_ics_delete: Salt okunur ICS abonelikleri etkinlik silemez
     err_ics_rsvp: Salt okunur ICS abonelikleri yanıt veremez
+    err_caldav_series: "Hiçbir şey değiştirilmedi: Bu serinin tarihleri burada güvenilir biçimde okunamıyor. Bu toplantı için başka bir takvim uygulaması kullanın."
     err_other_outlook_delete: Salt okunur Outlook takvimleri etkinlik silemez
     err_other_outlook_rsvp: Salt okunur Outlook takvimleri yanıt veremez
     err_cancelled: İstek iptal edildi.
@@ -1327,6 +1368,7 @@ calls:
     is_sharing: "%{name} paylaşıyor"
     is_sharing_whiteboard: "%{name} bir beyaz tahta paylaşıyor"
     is_sharing_document: "%{name} bir belge paylaşıyor"
+    is_sharing_content: "%{name} içerik paylaşıyor"
     ringing: Çalıyor
     calling: Aranıyor...
     left: Ayrıldı
@@ -1412,6 +1454,9 @@ calls:
     bypass_lobby: Lobiyi kimler atlayabilir
     chat: Toplantı sohbeti
     co_organizers: "Ortak düzenleyiciler"
+    green_room: "Hazırlık odasını etkinleştir"
+    green_room_needs_presenters: "Önce \"Sunucu olabilecek kişiler\" ayarını \"Yalnızca ben\" yapın veya Teams'de belirli kişileri seçin."
+    green_room_start: "Katılımcılar, bir sunucu toplantıyı başlatana kadar bekler. Toplantı sırasındaki değişiklik bir sonraki başlangıçtan itibaren geçerli olur."
     interpretation: "Dil çevirisini etkinleştir"
     interpreters: "Çevirmenler"
     interpreters_need_people: "Çevirmen atamak için öncelikle katılımcıları toplantıya ekleyin."
@@ -1496,6 +1541,16 @@ calls:
     remove_detail: Aramadan ayrılırlar ve yalnızca yeniden katılırlarsa geri gelebilirler.
     remove_from_meeting: "Toplantıdan kaldır..."
     remove_title: "%{name} toplantıdan çıkarılsın mı?"
+    rename: "Görünen adı düzenle"
+    rename_invalid: "Geçersiz karakter"
+    rename_learn_more: "Daha fazla bilgi edinin"
+    rename_label: "Görünen ad"
+    rename_new: "Yeni Ad"
+    rename_note: "Özgün adınız katılım raporu ve profil bilgilerinizin gösterildiği yerler gibi başka yerlerde de görünmeye devam eder."
+    rename_allowed: "Kişiler, görünen adlarını değiştirebilir"
+    rename_allowed_note: "Herhangi bir bilgi paylaşmadan önce herkesin kimliğini kontrol edin."
+    renamed_someone: "Birisi görünen adını değiştirdi"
+    renamed_someone_note: "Hassas bilgileri paylaşmadan önce herkesin kimliğinden emin olun."
     spotlight: Öne çıkar
     spotlight_all: Herkes için öne çıkar
     stop_spotlight: Öne çıkarmayı durdur
@@ -1510,6 +1565,7 @@ calls:
     muted: "Sesi kapalı"
     guest: "Konuk"
     unverified: "Doğrulanmamış"
+    edited: "Düzenlenen"
     admit_all: Tümünü kabul et
     allow_attendee_camera: "Katılımcıların kameraya erişimine izin ver"
     allow_attendee_mic: "Katılımcıların mikrofona erişimine izin ver"
@@ -1697,6 +1753,7 @@ calendar:
     color: "Renk"
     color_automatic: "Otomatik"
     color_custom: "Özel"
+    color_hex: "Onaltılık değer"
     color_hue: "Ton"
     color_saturation: "Doygunluk"
     color_brightness: "Parlaklık"
@@ -1925,6 +1982,10 @@ auth:
     back_to_org: "%{name} konumuna dön"
     personal_account_unsupported: "Kişisel bir Microsoft hesabıyla oturum açtınız. Uygulama bu hesabın Teams Free oturumunu arıyor. İş veya okul hesabıyla da oturum açabilirsiniz."
     live_unavailable: Canlı güncellemeler kullanılamıyor
+    browser_lost: "%{name} bağlantısı kurulamadı"
+    next_try_seconds: "%{count} sn sonra yeniden denenecek"
+    next_try_minutes: "%{count} dk sonra yeniden denenecek"
+    trying_again: "Yeniden deneniyor"
     last_synced: Son eşitleme %{time}
     sign_in_page: "Oturum açma sayfası: %{host}"
   email_prompt:
@@ -1961,6 +2022,7 @@ status:
   duration_never: Hiçbir zaman
   duration_4_hours: 4 saat
   placeholder: Durum iletiniz nedir?
+  mention_hint: "Durumunuzda birisinden bahsetmek için @ yazın"
   clear_after: "Şu sürenin sonunda durum mesajını temizle:"
   show_when_messaged: "Kişiler bana mesaj gönderdiğinde göster"
   clear_message: İletiyi temizle
@@ -2182,6 +2244,7 @@ shortcuts:
     open_help: "Yardım'ı aç"
     show_commands: "Komutları göster"
     open_conversation_in_new_window: "Konuşmayı yeni pencerede aç"
+    start_a_chat_in_a_new_window: "Yeni pencerede sohbet başlat"
     go_back: "Geri dön"
     go_forward: "İleri git"
     open_history_menu: "Geçmiş menüsünü aç"
@@ -2315,6 +2378,8 @@ video_viewer:
   replay: Yeniden oynat (Boşluk)
   mute: Sesi kapat (M)
   unmute: Sesi aç (M)
+  speed: "Oynatma hızı (Alt+Z daha yavaş, Alt+X daha hızlı)"
+  speed_now: "Oynatma hızı: %{speed}"
   failed: "Video oynatılamadı: %{detail}"
 group_picture:
   change_picture: Resmi değiştir
@@ -2323,6 +2388,43 @@ group_picture:
   too_large: 4 MB'tan küçük bir resim seçin.
   unreadable: Bu resim kullanılamıyor. Başka bir tane seçin.
   in_flight: Grup resmi hâlâ değiştiriliyor. Biraz sonra yeniden deneyin.
+  select_emoji: "Grup profili resmi için emoji seçin"
+  presets:
+    beetle: "Böcek"
+    unicorn: "Tek boynuzlu at"
+    dog_face: "Köpek suratı"
+    thinking_face: "Düşünen yüz"
+    globe: "Yerkürede Avrupa-Afrika"
+    teamwork: "Ekip çalışması"
+    nurture_growth: "Büyümeye destek"
+    fostering_innovation: "Yeniliğe teşvik"
+    holding_magic: "Sihir avucumda"
+    partnership: "Ortaklık"
+    hands_heart: "Kalp şekli oluşturan eller"
+    megaphone: "Haykıran megafon"
+    octopus: "Çok görevli ahtapot"
+    buoy: "Cankurtaran şamandıra"
+    magic_bunny: "Sihirli tavşan"
+    research: "Araştırma"
+    gone_wrong: "Aksilik"
+    camera: "Kamera"
+    calendar: "Takvim"
+    rocket: "Roket"
+    cup: "Bardak"
+    notification: "Bildirim"
+    boombox: "Müzik seti"
+    heart: "Kalp"
+    reel: "Makara"
+    balloon: "Balon"
+    web_browser: "Web tarayıcısı"
+    instrument: "Enstrüman"
+    video: "Video"
+    bonding: "Bağ kurma"
+    solidarity: "Dayanışma"
+    health: "Sağlık"
+    growth: "Büyüme"
+    rejuvenation: "Yenileşme"
+    celebration: "Kutlama"
 translation:
   translate: Çevir
   never: "Şu dili hiçbir zaman çevirme: %{language}"
@@ -2469,6 +2571,7 @@ conversation:
     refresh_failed: "Yenilenemedi: %{error}"
     schedule_failed: "Zamanlanamadı: %{error}"
     schedule_post_subject: Konusu olan bir gönderi henüz zamanlanamıyor
+    schedule_announcement: "Bir duyuru henüz zamanlanamıyor"
     scheduled_edit_lost: "Bu zamanlanmış ileti artık değiştirilemez: metniniz yazma kutusuna geri geldi"
     seen: Görüldü
     send_failed: İleti gönderilemedi.
@@ -2490,6 +2593,8 @@ conversation:
   beginning: Konuşmanın başlangıcı burası
   locked_moderated_reply: "Sadece kanal moderatörleri cevap verebilir."
   suggested_by_bot: "Önerilen yanıtlar bot tarafından oluşturuldu"
+  suggested_replies: "Önerilen yanıtlar"
+  suggested_file: "Dosya paylaş"
   locked_chat_not_member: "Sohbetin bir üyesi olmadığınızdan ileti gönderemezsiniz."
   locked_chat_during_meeting: "Sohbet yalnızca toplantı sırasında kullanılabilir"
   locked_chat_off: "Sohbet bu toplantı için devre dışı"
@@ -2556,6 +2661,8 @@ composer:
     title: "Bir video klibi kaydedin"
     name: "Video klibi"
     trim: "Klibi kırp"
+    trim_start: "Klibin başlangıcı"
+    trim_end: "Klibin sonu"
     not_added: "Video klip eklenmedi: %{detail}"
     pick: "Neyin kaydedileceğini sisteminizin penceresinde seçin."
     silent: "Mikrofondan ses gelmedi, bu nedenle klip sessiz."
@@ -2587,6 +2694,15 @@ composer:
     select_all: "Tümünü seç"
     edit_link: "Bağlantıyı düzenle"
     remove_link: "Bağlantıyı kaldır"
+  apps:
+    title: "Uygulamalar"
+    back: "Geri"
+    more: "Daha fazla göster"
+    no_results: "Sonuç bulunamadı"
+    search: "Uygulama arayın"
+    search_in_app: "Ara"
+    sign_in: "Oturum aç"
+    sign_in_needed: "%{app} uygulamasını kullanmak için oturum açmanız gerekiyor"
   attach:
     attach_failed: "%{name} eklenemedi."
     button: Dosya ekle
@@ -2699,9 +2815,15 @@ composer:
     suggestions: "Öneriler"
     tag: Etiket
     team: Ekip
+  preview_message: "İletiyi önizle"
   plus:
+    markdown: "Markdown ile biçimlendir"
+    rich_text: "Zengin metin ile biçimlendir"
     schedule_meeting: "Toplantı zamanla"
     schedule_message: İleti zamanla
+    who_can_reply: "Kim cevaplayabilir:"
+    everyone_replies: "Herkes yanıt verebilir"
+    moderators_reply: "Siz ve moderatörler yanıtlayabilirsiniz"
     title: Eylemler ve uygulamalar
   post:
     announcement: Duyuru
@@ -2751,6 +2873,7 @@ composer:
     blocked_new_chat: Yeni bir sohbette henüz kullanılamıyor
     blocked_notes: Notlarınızda kullanılamıyor
     blocked_read_only: Salt okunur mod
+    suggestion: "Çalışma saatleri %{day} günü, saat %{time}'te başladığında ileti gönderilsin mi?"
     confirm: Zamanla
     custom: Özel...
     send: Gönderimi zamanla
@@ -3161,6 +3284,8 @@ state:
     chat_open_failed: "Sohbet açılamadı: %{reason}"
     local_time: Yerel saat %{time}
     status_local_time: "%{availability} - yerel saat %{time}"
+    next_available: "Sonraki müsait zaman: %{time}"
+    work_hours: "Çalışma saatleri: %{time}"
   reactions:
     and_last: "%{names} ve %{last}"
     and_others: "%{names} ve %{count} katılımcı daha"
@@ -3248,6 +3373,10 @@ state:
     picture_changed: "%{initiator} grup profil resmini değiştirdi."
     retention_deleted: "Kuruluşunuzun saklama ilkesi nedeniyle eski mesajlar silindi."
     earlier_hidden: "Sohbete katılmadan önce gönderilen iletileri göremezsiniz."
+    name_changed: "%{name} görünen adını %{new_name} olarak değiştirdi."
+    names_changed_two: "%{name} ve 1 kişi görünen adlarını değiştirdi."
+    names_changed: "%{name} ve %{count} kişi görünen adlarını değiştirdi."
+    names_restored: "Özgün görünen adlar geri yüklendi."
     added: "%{initiator}, %{targets} adlı kişiyi sohbete ekledi."
     added_all_history: "%{initiator}, %{targets} kişisini sohbete ekledi ve tüm sohbet geçmişini paylaştı."
     added_history_day: "%{initiator}, %{targets} kişisini sohbete ekledi ve son bir günün sohbet geçmişini paylaştı."
@@ -3332,7 +3461,6 @@ attachments:
   sent_as_file: "%{size}, dosya olarak gönderildi"
   share_failed: Paylaşım başarısız oldu.
   too_large: "%{name}, %{size} MB'tan büyük."
-  personal_upload_unsupported: "Kişisel Teams Free hesapları için henüz kullanılamıyor."
   upload_failed: Karşıya yükleme başarısız oldu.
   uploading: Karşıya yükleniyor %{percent} %
 card:
@@ -3432,6 +3560,7 @@ chat_menu:
   unmute: Sesi aç
 chat_pop_out:
   close_again: "Bu penceredeki dosya, sesli mesaj, düzenleme veya yanıt henüz gönderilmedi. Atmak için pencereyi yeniden kapatın."
+  close_again_new_chat: "Bu penceredeki mesaj henüz gönderilmedi ve kaybolabilir. Yine de kapatmak için pencereyi yeniden kapatın."
   new_window: "Yeni pencerede aç"
   new_window_thread: "Konuşmayı yeni pencerede aç"
   not_sent: "Önce bu penceredeki dosyayı, sesli mesajı, düzenlemeyi veya yanıtı gönderin ya da kaldırın."
@@ -3445,6 +3574,7 @@ forward:
   action: İlet
   sent_to: "%{title} adlı kullanıcıya yönlendirildi"
   attachment: Ek
+  files_outside: "Kuruluşunuzun dışındaki kişilere dosya iletemezsiniz"
   message_placeholder: Bir ileti ekleyin (isteğe bağlı)
   not_connected: Bağlı değil
   people_placeholder: "Kişi, grup veya kanal adını yazın"
@@ -3456,17 +3586,21 @@ forward:
 chat_tabs:
   add: "Sekme ekle"
   add_website: "Web sitesi ekleme"
+  apps_failed: "Uygulamaları yükleyemedik"
   invalid_link: "Bu geçerli bir URL değil."
   link: "Web sitesi bağlantısı ekleyin"
   name: "Sekme adı"
   name_taken: "Bu ada sahip bir sekmeniz zaten var. Farklı bir ad deneyin."
+  page_failed: "Sekme yapılandırması iletişim kutusu yüklenirken bir sorun oluştu, lütfen daha sonra yeniden deneyin."
   opens_in_browser: "Bu site sekme olarak eklenecek ve bir tarayıcı penceresinde açılacaktır."
   remove: "Kaldır"
   remove_body: "%{name} sekmesi kalıcı olarak kaldırılacaktır."
   remove_question: "Bu sekmeyi kaldırmak istiyor musunuz?"
   remove_yes: "Evet, sekmeyi kaldır"
   rename: "Yeniden adlandır"
+  save_failed: "Sekmenizi kaydedemedik. Lütfen yeniden deneyin"
   title: "Web sitesi başlığı ekleyin (isteğe bağlı)"
+  website: "Web sitesi"
 group_name:
   button_tooltip: "Grup sohbetini adlandır"
   field_label: Grup adı
@@ -3509,7 +3643,20 @@ members:
   remove_title: "%{name} görüşmeden kaldırılsın mı?"
   view_and_add: "Katılımcıları görüntüleyin ve ekleyin"
   view_in_call: "Katılımcıları görüntüleme"
+message_report:
+  explanation: "Açıklama girin (isteğe bağlı)"
+  failed: "Bildiri gönderilemedi. Yeniden Deneyin."
+  inappropriate: "Uygunsuz - Taciz, şiddet, çıplaklık ve rahatsız edici içerik"
+  inappropriate_privacy: "Bu ileti, kendisinden önceki ve sonraki beş iletiyle birlikte bir iç inceleyici ile paylaşılacaktır (gönderen bilgilendirilmeyecektir). İnceleme süreci tamamen kuruluşunuz tarafından belirlenir."
+  length: "Maksimum %{current}/%{max} karakter"
+  not_a_security_risk: "Bir güvenlik sorunu değil; yanlışlıkla sorun olarak tanımlandı"
+  not_a_security_risk_privacy: "Bu iletiyle ilgili bilgiler algılama doğruluğunu artırmak için Microsoft ile paylaşılacak. Bildirdiğinizde gönderen bununla ilgili bilgilendirilmez veya iletideki uyarı kaldırılmaz."
+  security_risk: "Güvenlik riski - İstenmeyen posta, kimlik avı, kötü amaçlı içerik"
+  security_risk_privacy: "Bu iletiyle ilgili bilgiler BT yöneticinizle ve Microsoft'la paylaşılacak. Microsoft bu bilgileri algılama doğruluğunu artırmak için kullanabilir."
+  send: "Raporla"
+  sent: "Raporunuz gönderildi."
 message_menu:
+  report: "Bu iletiyi bildirin"
   read_by: "%{total} üye içinden %{count} üye tarafından okundu"
   edit_reminder: "Anımsatıcıyı düzenle"
   remind_me: "Bana hatırlat"
@@ -3525,6 +3672,7 @@ message_menu:
   reply: Yanıtla
   save: "Bu mesajı kaydet"
   translation: Çeviri
+  immersive_reader: "Tam Ekran Okuyucu"
   unpin: Sabitlemeyi kaldır
   unsave: "Bu mesajı kaydetme"
 message_row:
@@ -3578,6 +3726,7 @@ message_row:
   only_you: "Bu iletiyi yalnızca siz görebilirsiniz"
   forwarded: İletildi
   new: Yeni
+  last_read: "Son okunan"
   scheduled_change_failed: Zamanlanmış ileti değiştirilemedi.
   scheduled_failed: Zamanlanan saatte gönderilemedi.
   send_failed: Gönderilemedi.
@@ -3658,17 +3807,42 @@ org_view:
   show_more_reports: "Daha fazla rapor göster"
   view_profile: "Profili görüntüle"
 profile_card:
+  add_pronouns: "Zamir ekle"
   audio_call_with: "%{name} adlı kullanıcı ile sesli arama başlat"
+  card_updated: "Profil kartınız güncellendi"
   contact: İletişim
   copy_email: E-postayı kopyala
   direct_reports: "%{count} doğrudan bağlı"
+  edit_pronouns: "Zamirleri düzenle"
+  edit_recording: "Adın telaffuzunu düzenle"
   email: E-posta
   load_failed: Profil ayrıntıları yüklenemedi.
   manager: Yönetici
   mobile_phone: "Cep telefonu"
+  name_not_played: "Adın telaffuzu çalınamıyor"
   office: "Ofis"
   one_direct_report: 1 doğrudan bağlı
   organization: Kuruluş
+  pronouns: "Zamirler"
+  pronouns_examples: "Örnekler:"
+  pronouns_field: "Zamirlerinizi girin"
+  pronouns_hint: "Zamirler isteğe bağlıdır. Kuruluşunuzdaki herkes bunları profil kartınızda görebilir."
+  pronouns_learn_more: "Zamirler hakkında daha fazla bilgi"
+  pronouns_not_saved: "Zamirleriniz kaydedilmedi"
+  pronouns_too_long: "En fazla %{count} karakter kullanın."
+  record_name: "Adın telaffuzunu kaydet"
+  recording_again: "Yeniden kaydet"
+  recording_delete: "Kaydı sil"
+  recording_delete_text: "Adınızın telaffuzu profil kartınızdan kaldırılacak."
+  recording_failed: "Adınız kaydedilemedi: %{detail}"
+  recording_hint: "Adınızı en fazla 10 saniyede net bir şekilde söyleyin. Kuruluşunuzdaki herkes bunu profil kartınızda dinleyebilir."
+  recording_not_deleted: "Adınızın telaffuzu silinmedi"
+  recording_not_saved: "Adınızın telaffuzu kaydedilmedi"
+  recording_start: "Kaydı başlat"
+  recording_stop: "Kaydı durdur"
+  recording_unsaved: "Kaydetmeden kapatılsın mı?"
+  recording_unsaved_text: "Ses kaydınız henüz kaydedilmedi. Kaybolacak."
+  say_name: "Adın telaffuzunu çal"
   schedule_meeting: "Toplantı zamanla"
   unknown_person: Bilinmeyen kişi
   video_call_with: "%{name} adlı kullanıcı ile görüntülü arama başlat"
@@ -3975,6 +4149,42 @@ join_team:
   load_failed: "Ekipler yüklenemedi. Daha sonra yeniden deneyin."
   none_suggested: "Şu anda önerilecek genel ekip yok."
   no_match: "Eşleşme bulunamadı."
+channel_page:
+  back: "Geri"
+  open_in_browser: "Tarayıcıda aç ↗"
+  loading: "Kanal ayarları yükleniyor..."
+  load_failed: "Kanal ayarları yüklenemedi."
+  save_failed: "Kanal ayarları kaydedilemedi."
+  read_only: "Bu ayarları yalnızca ekip sahipleri ve kanal moderatörleri değiştirebilir."
+  moderation: "Kanal moderasyonu tercihlerini ayarlayın"
+  who_can_post: "Kimler yeni gönderi başlatabilir?"
+  post_all: "Herkes yeni gönderi başlatabilir"
+  general_channel: "Genel Kanal:"
+  general_anyone_post: "Herkes ileti gönderebilir"
+  general_anyone_with_warning: "Herkes paylaşım yapabilir; paylaşım yapıldığında herkese bildirim gönderileceğiyle ilgili uyarı gösterir (büyük ekipler için önerilir)"
+  general_owners_post: "Yalnızca sahipler ileti gönderebilir"
+  post_everyone: "Herkes"
+  post_no_guests: "Konuklar dışındaki herkes yeni gönderi başlatabilir"
+  post_moderators: "Yalnızca moderatörler"
+  allow_replies: "Üyelerin kanal iletilerini yanıtlamasına izin ver"
+  allow_pin_posts: "Üyelerin kanal iletilerini sabitlemesine izin ver"
+  moderators: "Moderatörler kimlerdir?"
+  moderators_title: "Moderatör ekleme veya kaldırma"
+  manage_moderators: "Yönet"
+  moderators_search: "Bir kişi adı yazın"
+  moderators_no_match: "Eşleşme bulamadık"
+  moderators_not_audited: "Moderatörün yapabilecekleri denetlenemedi."
+  remove_moderator: "%{name} adlı moderatörü kaldır"
+  moderators_team_owners: "Ekip sahipleri"
+  moderators_channel_owners: "Kanal sahipleri"
+  moderators_owner_count: "%{count} kişi"
+  error_adding_moderators: "Moderatörler eklenirken bir hata oluştu."
+  error_removing_moderators: "Moderatörler kaldırılırken bir hata oluştu."
+  error_adding_or_removing_moderators: "Moderatörler eklenirken veya kaldırılırken bir hata oluştu."
+  moderators_loading: "Moderatörler yükleniyor..."
+  allow_bots: "Robotların kanal iletileri göndermesine izin ver"
+  allow_connectors: "Bağlayıcıların kanal iletileri göndermesine izin ver"
+
 team_page:
   add_member: "Üye ekle"
   add_to_team: "Üyeleri %{team} etiketine ekle"
@@ -4208,6 +4418,7 @@ errors:
     download: "indirme başarısız oldu: %{error}"
   session:
     no_browser: "%{endpoint} üzerinde tarayıcı yok: %{reason}"
+    browser_stuck: "oturum tarayıcısına bağlanılamadı"
     no_app_tab: tarayıcıda açık Teams veya Outlook sekmesi yok
     login_required: "Microsoft 365 oturumu açmanız gerekiyor: %{error}"
     no_fresh_token: "%{scope} için yeni belirteç yok%{detail}"
@@ -4309,3 +4520,248 @@ workflows_dialog:
   all: "Tüm şablonlar"
   none: "Önerilen iş akışı yok gibi görünüyor"
   manage: "İş Akışları’nı Yönetme"
+all_teams:
+  title: "Ekipleriniz ve kanallarınız"
+  search: "Ekip arayın"
+  all: "Tümü"
+  owned: "Sahip olduğunuz ekipler"
+  channels_hidden: "Kanalları gizli ekipler"
+  channels_shown: "Kanalları gösterilen ekipler"
+  archived: "Arşivlenmiş Ekipler"
+  more_filters: "Diğer filtreler"
+  sort: "Sırala: %{sort}"
+  a_to_z: "A-Z"
+  z_to_a: "Z-A"
+  team_type: "Ekip türü"
+  membership_type: "Üyelik Türü"
+  visibility_type: "Görünürlük Türü"
+  displaying: "%{count} ekip görüntüleniyor"
+  no_results: "Sonuç bulunamadı."
+  private: "Özel"
+  public: "Herkese açık"
+  people: "%{count} kişi"
+  channels: "%{count} kanal"
+  owner: "Sahip"
+  member: "Üye"
+  guest: "Konuk"
+  archived_team: "Arşivlenmiş"
+  all_channels_hidden: "Tüm kanallar gizli"
+  invites: "Bekleyen davetler"
+  analytics: "Analiz"
+  needs_action: "İşlem gerekiyor"
+  owner_approval: "Sahibin onayı bekleniyor"
+  no_invites: "Birisi ekibinizi paylaşılan bir kanala davet ettiğinde davet burada görünür."
+  invites_failed: "Bekleyen davetleriniz alınamadı."
+  sent_by: "Gönderen"
+  expires_in: "Kalan süre"
+  add_to_team: "Ekibe ekle"
+  external: "(Dış)"
+  validating: "Doğrulanıyor..."
+  request_denied: "İstek reddedildi"
+  remove_invite: "Daveti kaldır"
+  you_declined: "Daveti reddettiniz"
+  invite_failed: "Davete yanıtınız kaydedilmedi. Daha sonra yeniden deneyin."
+  last_7_days: "Son 7 gün"
+  last_30_days: "Son 30 gün"
+  last_90_days: "Son 90 gün"
+  people_column: "Kişiler"
+  active_users: "Etkin kullanıcılar"
+  active_guests: "Etkin konuklar"
+  posts: "Gönderiler"
+  replies: "Yanıtlar"
+  whole_organization: "Kuruluş geneli"
+  activity_failed: "Analiz yüklenemedi. Daha sonra yeniden deneyin."
+  no_own_team: "Bu kanalın paylaşılabileceği bir ekibin sahibi değilsiniz."
+email_post:
+  to: "Kime: %{names}"
+  to_one_more: "Kime: %{names} ve 1 kişi daha"
+  to_more: "Kime: %{names} ve %{count} kişi daha"
+  view_original: "Orijinal e-postayı görüntüle"
+channel_email:
+  copy_link_and_email: "Bağlantıyı kopyala ve e-posta ile gönder"
+  get: "E-posta adresini al"
+  remove: "E-posta adresini kaldır"
+  advanced: "Gelişmiş ayarlar"
+  anyone: "Bu adrese herkes e-posta gönderebilir"
+  team_members: "Yalnızca bu ekibin üyeleri"
+  channel_members: "Yalnızca bu kanalın üyeleri"
+  domains: "Yalnızca şu etki alanlarından gönderilen e-postalar:"
+  domains_example: "örn. microsoft.com, gmail.com"
+  bad_domain: "Lütfen geçerli etki alanlarını girin."
+  too_many_domains: "En fazla %{count} etki alanı girebilirsiniz."
+  remove_title: "Bu kanalın e-posta adresini kaldırmak istediğinizden emin misiniz?"
+  removed: "Kanal e-posta adresi kaldırıldı"
+  copied: "Kanal e-posta adresi panoya kopyalandı"
+  not_ready: "Ekibinizi ayarlama işlemi devam ediyor."
+  try_later: "Lütfen daha sonra yeniden deneyin."
+  forbidden: "Maalesef erişiminiz yok."
+  forbidden_help: "Kanalın e-posta adresine erişmek için lütfen yöneticinize veya BT bölümüne başvurun."
+  ask_educator_title: "Kanal e-postasının ayarlanması gerekiyor"
+  ask_educator: "Bu kanalın henüz bir e-posta adresi yok. Bunu ayarlamak için lütfen eğitmeninizle iletişime geçin."
+  failed: "Bu kanalın e-posta adresini alamadık."
+  offline: "İnternet'e bağlı olduğunuzdan emin olun ve kanalın e-posta adresini almayı yeniden deneyin."
+channel_archive:
+  archive: "Kanalı arşivle"
+  restore: "Kanalı geri yükle"
+  title: "%{channel} kanalı arşivlensin mi?"
+  text: "Bu, kanaldaki tüm konuşmaları dondurur. Kanalı istediğiniz zaman geri yükleyebilirsiniz."
+  archived: "Kanal başarıyla arşivlendi"
+  restored: "Kanal başarıyla geri yüklendi"
+  archive_failed: "Bir sorun oluştuğundan kanalınız arşivlenemedi. Lütfen daha sonra yeniden deneyin"
+  restore_failed: "Bir sorun oluştuğundan kanalınızı geri yükleyemedik. Lütfen daha sonra yeniden deneyin"
+channel_share:
+  menu: "Kanalı paylaş"
+  people: "Kişiler ile"
+  team: "Ekip ile"
+  own_team: "Size ait olan bir ekiple"
+  title: "%{channel} kanalını paylaş"
+  share: "Paylaş"
+  added: "%{name} kanala eklendi."
+  several_added: "Bu kanala eklendi"
+  not_added: "%{failed} / %{total} üye %{channel} kanalına eklenemedi."
+  invite_title: "%{channel} kanalını paylaşın. Ekip sahibine davet göndererek başlayabilirsiniz."
+  owner_hint: "Bu kişi ekibi adına davetinizi kabul edecek."
+  invite: "Davet gönder"
+  invited: "Davetler gönderildi"
+  failed: "Daveti gönderemedik. Daha sonra yeniden göndermeyi deneyin."
+  other_org: "Bu kanal, bu kuruluştaki kişilerle paylaşılamıyor. Yöneticinizle iletişime geçmeyi deneyin."
+  external_policy: "Yönetici ilkesi nedeniyle kanala dış kişileri davet edemezsiniz."
+  too_many_invites: "%{name} yeni davet alamaz."
+  guest: "Kimliği doğrulanmış dış kullanıcılara ve konuklara paylaşılan kanallarda izin verilmiyor."
+  pick_team: "%{channel} kanalına erişim izni vermek istediğiniz ekibi seçin"
+  search_team: "Ekip arama"
+  no_results: "Sonuç bulunamadı."
+  team_refused: "Kanal bu ekiple paylaşılamaz"
+  team_added: "Artık %{team} ekibindeki herkesin kanala erişim izni var."
+  all_shared: "%{channel} kanalı zaten sahip olduğunuz tün ekiplerle paylaşılıyor."
+custom_emoji:
+  add: "Emoji ekle"
+  add_own: "Kendi emojinizi ekleyin"
+  add_help: "Kuruluşunuzdaki herkesin kullanabileceği kendi emojinizi ekleyin."
+  info: "Eklediğiniz Emoji kuruluşunuzdaki herkesin kullanımına açık olacak. Kimliğiniz emojinize bağlıdır ve herkes tarafından görülebilir."
+  name: "Ad"
+  name_hint: "Emojiniz için ad girin"
+  preview: "Önizleme"
+  taken: "Bu ada sahip bir emoji zaten var. Başka ad deneyin."
+  bad_name: "Adlar küçük harf olmalıdır ve özel karakter veya boşluk içeremez."
+  failed: "Bir sorun oluştu. Lütfen yeniden deneyin."
+  full: "Kuruluşunuz %{count} olan emoji sınırına ulaştı."
+  added: "%{name} eklendi"
+  sample: "Yeni emojide harika seçim."
+  sample_reply: "Teşekkürler. Beğeneceğinizi düşündüm."
+  delete: "Kuruluş için emojiyi sil"
+  delete_button: "Sil"
+  delete_check: "Silmek istediğinizden emin misiniz?"
+  deleted: "%{name} kuruluşunuz için silindi."
+  delete_failed: "Silinemiyor. Lütfen yeniden deneyin."
+  created_by: "%{person} tarafından %{date} tarihinde oluşturuldu"
+cross_post:
+  title: "Diğer kanallarda yayımla"
+  description: "Bu mesajın gönderilmesini istediğiniz kanalları seçin. Özgün gönderiye verilen yanıtlar eklenmez."
+  this_channel: "Bu kanalda yayınlayın"
+  several_channels: "Birden çok kanala gönderin"
+  select: "Çapraz gönderi kanallarını seçin"
+  channels: "Çapraz gönderi kanalları"
+  search: "Kanal veya sohbet adı yazın"
+  no_match: "Eşleşme bulunamadı"
+  select_all: "Tüm sonuçları seçme"
+  source: "%{channel} (Kaynak)"
+  limit_reached: "İzin verilen %{count} seçili kanal üst sınırına eriştiniz."
+  limit: "%{count} kanala kadar seçebilirsiniz."
+  update: "Güncelleştir"
+  not_scheduled: "Aynı anda birden fazla gruba gönderilen mesajlar için mesaj zamanlama özelliği kullanılamaz."
+  posted: "Birden çok kanala gönderildi."
+  posted_in: "Şuraya gönderildi:"
+  failed_in: "Gönderilemedi:"
+  hidden_one: "1 gizli kanal"
+  hidden: "%{count} gizli kanal"
+  selected_one: "1 kanal seçildi"
+  selected: "%{count} kanal seçildi"
+  failed_one: "1 kanalda gönderilemedi."
+  failed: "%{count} kanalda gönderilemedi."
+  retry_one: "1 kanalda gönderiyi yeniden dene"
+  retry: "%{count} kanalda gönderiyi yeniden dene"
+  cancel_one: "1 kanaldan yayını iptal et"
+  cancel: "%{count} kanaldan yayını iptal et"
+  edit_failed_one: "1 kanal düzenlenemedi."
+  edit_failed: "%{count} kanal düzenlenemedi."
+  delete_failed_one: "1 kanaldan silinemedi."
+  delete_failed: "%{count} kanaldan silinemedi."
+  delete_all_one: "1 kanaldan sil"
+  delete_all: "%{count} kanalın tümünden sil"
+  delete_title: "Bu mesaj silinsin mi?"
+  retry_change_one: "1 kanal için yeniden dene"
+  retry_change: "%{count} kanal için yeniden dene"
+  cancel_change_one: "1 kanal için iptal et"
+  cancel_change: "%{count} kanal için iptal et"
+  delete_everywhere: "Tüm kanallardan sil"
+contact_tags:
+  favorites: "Sık görüşülenler"
+  favorite: "Sık kullanılanlara ekle"
+  add_favorite: "Sık kullanılanlara ekle"
+  remove_favorite: "Sık görüşülenlerden kaldır"
+  favorite_added: "Sık görüşülenlere eklendi."
+  favorite_removed: "Sık görüşülenlerden kaldırıldı."
+  favorite_add_failed: "Sık görüşülenlere eklenemedi."
+  favorite_remove_failed: "Sık görüşülenlerden kaldırılamadı."
+  no_favorites: "Sık görüşülenlere eklediğiniz kişiler burada görünür"
+  go_to_all: "Tüm Kişiler'e Git"
+  categories: "Kategoriler"
+  categorize: "Kategorilere ayır"
+  no_categories: "Kategoriler, eklediğinizde burada görünür."
+  empty_category: "Bu kategoriyi herhangi bir kişiye eklemediniz"
+  about: "Özel kategoriler, kişilerinizi düzenlemenize yardımcı olur. Bunlar yalnızca sizin tarafınızdan görülebilir."
+  create_or_find: "Kategori oluşturma veya bulma"
+  create_new: "Yeni kategori oluştur"
+  type_name: "Bir kategori adı yazın"
+  create: "%{name} oluşturun"
+  none_found: "Kategori bulunamadı"
+  clear_one: "Kategoriyi temizle"
+  clear_all: "Kategorileri temizle"
+  category_added: "Kategoriye eklendi."
+  category_add_failed: "Kategoriye eklenemedi."
+  category_removed: "Kategoriden kaldırıldı."
+  category_remove_failed: "Kategoriden kaldırılamadı."
+  block: "Engelle"
+  unblock: "Engellemeyi kaldır"
+  blocked: "Engellendi"
+  person_blocked: "Kişi engellendi."
+  block_failed: "Kişi engellenemedi."
+  person_unblocked: "Kişinin engellemesi kaldırıldı."
+  unblock_failed: "Kişinin engellemesi kaldırılamadı."
+  color_default: "Varsayılan"
+  color_red: "Kırmızı"
+  color_red_dark: "Koyu kırmızı"
+  color_orange: "Turuncu"
+  color_orange_dark: "Koyu turuncu"
+  color_peach: "Şeftali rengi"
+  color_green_light: "Açık yeşil"
+  color_green_dark: "Koyu yeşil"
+  color_teal_light: "Açık deniz mavisi"
+  color_teal_dark: "Koyu deniz mavisi"
+  color_blue_sky: "Gök mavisi"
+  color_blue_dark: "Koyu mavi"
+  color_purple_light: "Açık mor"
+  color_purple_dark: "Koyu mor"
+  color_pink: "Pembe"
+  color_magenta_dark: "Koyu eflatun"
+  color_yellow_light: "Açık sarı"
+  color_yellow_dark: "Koyu sarı"
+  color_olive: "Zeytin"
+  color_olive_dark: "Koyu zeytin yeşili"
+  color_steel_light: "Açık çelik grisi"
+  color_steel_grey: "Çelik grisi"
+  color_grey_light: "Açık gri"
+  color_grey_dark: "Koyu gri"
+  color_black: "Siyah"
+  color_brown_medium: "Kahverengi"
+chat_apps:
+  not_removed: "Uygulama kaldırılamadı. Yeniden deneyin."
+  remove_body: "Bu, %{name} uygulamasını yalnızca %{place} üzerinden kaldırır. Uygulamayı Teams'de kullanıyor olabileceğiniz diğer yerleri etkilemez."
+  remove_question: "%{name} kaldırılsın mı?"
+  title: "Uygulamaları yönetme"
+  uninstall: "Kaldır"
+  view_details: "Ayrıntıları görüntüle"
+meet:
+  join_with_id: "Bir toplantı kimliği ile katılın"
+  title: "Toplantı yap"

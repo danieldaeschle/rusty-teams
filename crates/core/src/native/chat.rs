@@ -16,6 +16,8 @@ const PICTURE_PREFIX: &str = "URL@";
 pub struct NativeMember {
     pub user_id: String,
     pub owner: bool,
+    #[serde(default)]
+    pub guest: bool,
     pub name: Option<String>,
 }
 
@@ -83,6 +85,9 @@ pub fn roster_members(rows: &[Value]) -> Vec<NativeMember> {
                 owner: member["role"]
                     .as_str()
                     .is_some_and(|role| role.eq_ignore_ascii_case(OWNER_ROLE)),
+                guest: member["role"]
+                    .as_str()
+                    .is_some_and(|role| role.eq_ignore_ascii_case("guest")),
                 name: None,
             })
         })
@@ -98,6 +103,7 @@ pub fn roster_bots(rows: &[Value]) -> Vec<NativeMember> {
             store::is_bot_id(user_id).then(|| NativeMember {
                 user_id: user_id.to_owned(),
                 owner: false,
+                guest: false,
                 name: None,
             })
         })
@@ -110,7 +116,13 @@ pub fn graph_member(member: &NativeMember, email: Option<&str>) -> Value {
         "userId": member.user_id,
         "displayName": member.name,
         "email": email,
-        "roles": if member.owner { vec!["owner"] } else { Vec::new() },
+        "roles": if member.owner {
+            vec!["owner"]
+        } else if member.guest {
+            vec!["guest"]
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -205,6 +217,16 @@ pub fn is_team_thread(aggregator_chat: &Value) -> bool {
     )
 }
 
+/// In the order of their numbers in Teams web.
+const MEETING_TYPES: [&str; 6] = [
+    "None",
+    "Adhoc",
+    "Scheduled",
+    "Recurring",
+    "Broadcast",
+    "MeetNow",
+];
+
 pub fn graph_chat_from_aggregator(
     chat: &Value,
     members: Vec<Value>,
@@ -240,9 +262,19 @@ pub fn graph_chat_from_aggregator(
             "joinWebUrl": chat.pointer("/meetingInformation/meetingJoinUrl"),
             "tenantId": meeting_info_text(chat, "tenantId"),
             "organizerId": meeting_info_text(chat, "organizerId"),
+            "meetingType": meeting_type(&chat["meetingInformation"]["meetingType"]),
         },
     }))
     .ok()
+}
+
+fn meeting_type(value: &Value) -> Option<&str> {
+    let numbered = value
+        .as_u64()
+        .and_then(|number| MEETING_TYPES.get(usize::try_from(number).ok()?).copied());
+    numbered
+        .or_else(|| value.as_str())
+        .filter(|name| MEETING_TYPES.contains(name) && *name != "None")
 }
 
 fn meeting_info_text<'a>(chat: &'a Value, key: &str) -> Option<&'a str> {
@@ -274,6 +306,9 @@ pub fn aggregator_members(chat: &Value) -> Vec<NativeMember> {
                 owner: member["role"]
                     .as_str()
                     .is_some_and(|role| role.eq_ignore_ascii_case(OWNER_ROLE)),
+                guest: member["role"]
+                    .as_str()
+                    .is_some_and(|role| role.eq_ignore_ascii_case("guest")),
                 // Personal CSA members often omit both; sync fills names from messages.
                 name: member["friendlyName"]
                     .as_str()
@@ -539,6 +574,7 @@ mod tests {
                 &NativeMember {
                     user_id: "me".into(),
                     owner: true,
+                    guest: false,
                     name: Some("Me".into()),
                 },
                 None,
@@ -547,6 +583,7 @@ mod tests {
                 &NativeMember {
                     user_id: "ann".into(),
                     owner: false,
+                    guest: false,
                     name: Some("Ann Example".into()),
                 },
                 None,
@@ -664,6 +701,23 @@ mod tests {
         assert_eq!(info.join_web_url, None);
         assert_eq!(info.tenant_id.as_deref(), Some("tenant-1"));
         assert_eq!(info.organizer_id.as_deref(), Some("organizer-1"));
+    }
+
+    #[test]
+    fn a_meeting_says_its_type_by_name_or_number() {
+        let found = [
+            json!("Recurring"),
+            json!(2),
+            json!(0),
+            json!(9),
+            json!(null),
+        ]
+        .map(|value| meeting_type(&value).map(str::to_owned));
+        let named = |name: &str| Some(name.to_owned());
+        assert_eq!(
+            found,
+            [named("Recurring"), named("Scheduled"), None, None, None]
+        );
     }
 
     #[test]

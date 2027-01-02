@@ -148,104 +148,7 @@ pub fn build_vevent(draft: &CalDavEventDraft, stamp: DateTime<Utc>) -> String {
     lines.join("\r\n") + "\r\n"
 }
 
-/// Add EXDATE for one occurrence on the series master and bump SEQUENCE.
-/// Leaves overrides and other VEVENT blocks untouched.
-pub fn exclude_occurrence_from_ics(ics: &str, occurrence: DateTime<Utc>) -> Result<String, String> {
-    let mut out = Vec::new();
-    let mut in_event = false;
-    let mut is_master = false;
-    let mut event_lines: Vec<String> = Vec::new();
-    let mut patched = false;
-
-    for raw in ics.lines() {
-        let line = raw.trim_end_matches('\r').to_owned();
-        let upper = line.to_ascii_uppercase();
-        if upper == "BEGIN:VEVENT" {
-            in_event = true;
-            is_master = false;
-            event_lines = vec![line];
-            continue;
-        }
-        if !in_event {
-            out.push(line);
-            continue;
-        }
-        if upper == "END:VEVENT" {
-            event_lines.push(line);
-            if is_master {
-                out.extend(patch_master_exdate(event_lines, occurrence)?);
-                patched = true;
-            } else {
-                out.extend(event_lines);
-            }
-            in_event = false;
-            event_lines = Vec::new();
-            continue;
-        }
-        if upper.starts_with("RRULE") || upper.starts_with("RDATE") {
-            is_master = true;
-        }
-        event_lines.push(line);
-    }
-    if !patched {
-        return Err("CalDAV series master with RRULE/RDATE not found".into());
-    }
-    Ok(out.join("\r\n") + "\r\n")
-}
-
-fn patch_master_exdate(
-    mut lines: Vec<String>,
-    occurrence: DateTime<Utc>,
-) -> Result<Vec<String>, String> {
-    let all_day = lines.iter().any(|line| {
-        let upper = line.to_ascii_uppercase();
-        upper.starts_with("DTSTART") && upper.contains("VALUE=DATE") && !upper.contains("DATE-TIME")
-    });
-    let (exdate, value) = if all_day {
-        let value = occurrence.format("%Y%m%d").to_string();
-        (format!("EXDATE;VALUE=DATE:{value}"), value)
-    } else {
-        let value = format_utc(occurrence);
-        (format!("EXDATE:{value}"), value)
-    };
-    let mut sequence_bumped = false;
-    let mut excluded = false;
-    for line in &mut lines {
-        let upper = line.to_ascii_uppercase();
-        if upper.starts_with("SEQUENCE:") {
-            let current = line.split_once(':').map(|(_, v)| v).unwrap_or("0");
-            let next = current.trim().parse::<u32>().unwrap_or(0).saturating_add(1);
-            *line = format!("SEQUENCE:{next}");
-            sequence_bumped = true;
-        }
-        if upper.starts_with("EXDATE")
-            && line
-                .split_once(':')
-                .is_some_and(|(_, values)| values.split(',').any(|item| item == value))
-        {
-            excluded = true;
-        }
-    }
-    if !sequence_bumped {
-        let at = lines
-            .iter()
-            .position(|l| l.to_ascii_uppercase().starts_with("UID:"))
-            .map_or(1, |idx| idx + 1);
-        lines.insert(at, "SEQUENCE:1".to_owned());
-    }
-    if !excluded {
-        let Some(idx) = lines.iter().position(|l| {
-            let upper = l.to_ascii_uppercase();
-            upper.starts_with("RRULE") || upper.starts_with("RDATE")
-        }) else {
-            return Err("CalDAV series master missing RRULE/RDATE".into());
-        };
-        lines.insert(idx + 1, exdate);
-    }
-    Ok(lines)
-}
-
-fn format_utc(dt: DateTime<Utc>) -> String {
+pub(super) fn format_utc(dt: DateTime<Utc>) -> String {
     dt.format("%Y%m%dT%H%M%SZ").to_string()
 }
 
@@ -332,36 +235,6 @@ mod tests {
         assert!(ics.contains("CLASS:PRIVATE\r\n"));
         assert!(ics.contains("ATTENDEE;ROLE=OPT-PARTICIPANT:mailto:b@b.c\r\n"));
         assert!(ics.contains("TRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\n"));
-    }
-
-    #[test]
-    fn exclude_occurrence_keeps_a_zoned_exdate_and_adds_its_own_line() {
-        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nDTSTART;TZID=Europe/Berlin:20260105T100000\r\nRRULE:FREQ=WEEKLY\r\nEXDATE;TZID=Europe/Berlin:20260105T100000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let patched =
-            exclude_occurrence_from_ics(ics, Utc.with_ymd_and_hms(2026, 1, 12, 9, 0, 0).unwrap())
-                .unwrap();
-        assert!(patched.contains("EXDATE;TZID=Europe/Berlin:20260105T100000\r\n"));
-        assert!(patched.contains("EXDATE:20260112T090000Z\r\n"));
-    }
-
-    #[test]
-    fn exclude_occurrence_of_an_all_day_series_uses_a_date() {
-        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nDTSTART;VALUE=DATE:20260105\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let patched =
-            exclude_occurrence_from_ics(ics, Utc.with_ymd_and_hms(2026, 1, 12, 0, 0, 0).unwrap())
-                .unwrap();
-        assert!(patched.contains("EXDATE;VALUE=DATE:20260112\r\n"));
-    }
-
-    #[test]
-    fn exclude_occurrence_adds_exdate_and_keeps_rrule() {
-        let ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:series\r\nSEQUENCE:2\r\nDTSTART:20260105T090000Z\r\nDTEND:20260105T100000Z\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Standup\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-        let patched =
-            exclude_occurrence_from_ics(ics, Utc.with_ymd_and_hms(2026, 1, 12, 9, 0, 0).unwrap())
-                .unwrap();
-        assert!(patched.contains("RRULE:FREQ=WEEKLY"));
-        assert!(patched.contains("EXDATE:20260112T090000Z"));
-        assert!(patched.contains("SEQUENCE:3"));
     }
 
     /// What a calendar makes of the written rule, not only its text.

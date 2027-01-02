@@ -1,5 +1,6 @@
+use chatsvc::message_report::ReportReason;
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
-use chatsvc::{ConversationRef, read_horizon};
+use chatsvc::{ChatApp, ConversationRef, bot_guid, read_horizon};
 use chrono::{DateTime, Duration, Utc};
 use graph::{
     FileReference, LinkAccess, MessageExtras, MessageTarget, OutgoingMention, Recipient, ShareRole,
@@ -146,7 +147,14 @@ impl<R: Remote> SyncEngine<R> {
             }
             (Conversation::Chat, Some(root_id)) => {
                 return self
-                    .send_reply_via_chatsvc(conversation_id, root_id, &html, &mentions, extras)
+                    .send_reply_via_chatsvc(
+                        conversation_id,
+                        root_id,
+                        &html,
+                        &mentions,
+                        extras,
+                        None,
+                    )
                     .await;
             }
             // Graph has no way to send a reply to the channel as well; Teams' own service does.
@@ -158,8 +166,23 @@ impl<R: Remote> SyncEngine<R> {
                         "a picture or file in a channel reply for thread and channel",
                     ));
                 }
+                // Teams web writes the id the reply is sent with into `rclch`: send it with one
+                // of ours when the caller has none.
+                let client_message_id = (extras.client_message_id.clone())
+                    .unwrap_or_else(chatsvc::new_client_message_id);
+                let extras = MessageExtras {
+                    client_message_id: Some(client_message_id.clone()),
+                    ..extras.clone()
+                };
                 return self
-                    .send_reply_via_chatsvc(conversation_id, root_id, &html, &mentions, extras)
+                    .send_reply_via_chatsvc(
+                        conversation_id,
+                        root_id,
+                        &html,
+                        &mentions,
+                        &extras,
+                        Some(&client_message_id),
+                    )
                     .await;
             }
             (Conversation::Channel { team_id }, Some(root_id)) => {
@@ -180,6 +203,21 @@ impl<R: Remote> SyncEngine<R> {
                 ));
             }
         };
+        // Only a reply in a thread of a channel that went through Graph gets here: the other
+        // sends returned above. Only a Threads channel was seen writing these markers. Graph has
+        // no client message id to give `rclch`. The markers are
+        // written before the stored copy shows: the row of the reply that is still sending goes
+        // when this returns, and a copy that is in the store by then would show twice.
+        if let Some(root_id) = thread_root_id
+            && self
+                .store
+                .channel_is_threaded(conversation_id)
+                .unwrap_or(false)
+            && let Some(record) = message_record(conversation_id, &sent)
+        {
+            self.mark_sent_reply_read(conversation_id, root_id, &record, None, false)
+                .await;
+        }
         let record = self.cache_sent(conversation_id, &sent, &html, extras)?;
         Ok(SentMessage {
             record,
@@ -188,6 +226,8 @@ impl<R: Remote> SyncEngine<R> {
     }
 
     /// A reply in a thread of a chat, or of a channel when it goes to the channel as well.
+    /// `channel_reply_id` is the id that a reply for thread and channel was sent with: its read
+    /// markers are written before the stored copy shows (see the Graph reply).
     async fn send_reply_via_chatsvc(
         &self,
         conversation_id: &str,
@@ -195,6 +235,7 @@ impl<R: Remote> SyncEngine<R> {
         html: &str,
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
+        channel_reply_id: Option<&str>,
     ) -> Result<SentMessage> {
         let sent = self
             .send_via_chatsvc(
@@ -206,6 +247,18 @@ impl<R: Remote> SyncEngine<R> {
                 &[],
             )
             .await?;
+        if let Some(client_message_id) = channel_reply_id
+            && let Some(record) = message_record(conversation_id, &sent.message)
+        {
+            self.mark_sent_reply_read(
+                conversation_id,
+                root_id,
+                &record,
+                Some(client_message_id),
+                true,
+            )
+            .await;
+        }
         let record = self.cache_sent(conversation_id, &sent.message, &sent.html, extras)?;
         Ok(SentMessage {
             record,
@@ -391,6 +444,23 @@ impl<R: Remote> SyncEngine<R> {
         }
         let quoted: Vec<MessageRecord> =
             quoted.into_iter().filter_map(|(_, found)| found).collect();
+        // A quoted reply moves the read markers of its thread like any other reply: in a Threads
+        // channel, and for a reply that goes to the channel as well (which only a Threads channel
+        // has).
+        let marks_thread = matches!(conversation, Conversation::Channel { .. })
+            && root_id.is_some()
+            && (extras.share_in_main
+                || self
+                    .store
+                    .channel_is_threaded(conversation_id)
+                    .unwrap_or(false));
+        // Teams web writes the id the reply is sent with into `rclch`.
+        let client_message_id =
+            (extras.client_message_id.clone()).unwrap_or_else(chatsvc::new_client_message_id);
+        let extras_with_id = MessageExtras {
+            client_message_id: Some(client_message_id.clone()),
+            ..extras.clone()
+        };
         if let Some((sent, html)) = self
             .quote_reply_via_chatsvc(
                 &chatsvc_conversation,
@@ -398,10 +468,27 @@ impl<R: Remote> SyncEngine<R> {
                 &quoted,
                 &html,
                 &mentions,
-                extras,
+                if marks_thread {
+                    &extras_with_id
+                } else {
+                    extras
+                },
             )
             .await?
         {
+            if marks_thread
+                && let Some(root_id) = root_id.as_deref()
+                && let Some(record) = message_record(conversation_id, &sent)
+            {
+                self.mark_sent_reply_read(
+                    conversation_id,
+                    root_id,
+                    &record,
+                    Some(&client_message_id),
+                    extras.share_in_main,
+                )
+                .await;
+            }
             return self.cache_sent(conversation_id, &sent, &html, extras);
         }
         // Graph has no flag for the channel: a reply for both is refused, never sent for the
@@ -437,6 +524,14 @@ impl<R: Remote> SyncEngine<R> {
                 .message
             }
         };
+        // Through Graph: no client message id for `rclch`, and never for the channel.
+        if marks_thread
+            && let Some(root_id) = root_id.as_deref()
+            && let Some(record) = message_record(conversation_id, &sent)
+        {
+            self.mark_sent_reply_read(conversation_id, root_id, &record, None, false)
+                .await;
+        }
         self.cache_sent(conversation_id, &sent, &html, extras)
     }
 
@@ -497,12 +592,10 @@ impl<R: Remote> SyncEngine<R> {
         let Conversation::Channel { team_id } = &conversation else {
             return Err(Error::Unsupported("posting a root message to a chat"));
         };
-        let (html, mentions) = outgoing(&conversation, html, mentions)?;
         let sent = self
-            .remote
-            .send_channel_message(team_id, channel_id, &html, subject, &mentions, extras)
+            .send_post((team_id, channel_id), html, subject, mentions, extras, None)
             .await?;
-        self.cache_sent(channel_id, &sent, &html, extras)
+        self.cache_sent(channel_id, &sent.message, &sent.html, extras)
     }
 
     /// Upload then share; the app uses the two steps apart so a failed share does not upload again.
@@ -794,6 +887,17 @@ impl<R: Remote> SyncEngine<R> {
         Ok(Some(record))
     }
 
+    /// Call after a change that Teams has saved. It stays saved when this fails, and a later sync
+    /// brings what is missing.
+    async fn refresh_after_change(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Option<MessageRecord> {
+        let refreshed = self.refresh_message(conversation_id, message_id).await;
+        refreshed.ok().flatten()
+    }
+
     /// Loads those of the messages that are not stored here. Fails when one cannot be had.
     pub async fn load_missing_messages(
         &self,
@@ -932,6 +1036,16 @@ impl<R: Remote> SyncEngine<R> {
             "channel read mark accepted in {} ms, {ahead}",
             accepted.duration_since(started).as_millis()
         );
+        // Always, as for a chat: a root post marked unread in Teams keeps the channel unread
+        // until its bookmark is cleared, and another device can have set it since the last
+        // listing. The read itself is done, so a failure is only logged.
+        if let Err(error) = self
+            .remote
+            .set_read_bookmark(channel_id, &read_horizon::cleared_bookmark(now))
+            .await
+        {
+            log::warn!("the unread bookmark of a channel was not cleared: {error}");
+        }
         {
             // Held until the store has it: a refresh with older states must not write in between.
             let mut confirmed = self.confirmed_channel_reads.lock().unwrap();
@@ -1199,6 +1313,10 @@ impl<R: Remote> SyncEngine<R> {
         self.hide_chat(chat_id).await
     }
 
+    pub async fn block_person(&self, user_id: &str) -> Result<()> {
+        self.remote.set_person_blocked(user_id, true).await
+    }
+
     pub async fn unblock_person(&self, user_id: &str) -> Result<()> {
         self.remote.set_person_blocked(user_id, false).await
     }
@@ -1268,6 +1386,25 @@ impl<R: Remote> SyncEngine<R> {
     /// the bot then leaves the roster like a removed person.
     pub async fn remove_chat_agent(&self, chat_id: &str, bot_id: &str) -> Result<()> {
         self.remote.remove_chat_agent(chat_id, bot_id).await?;
+        self.bot_left(chat_id, bot_id)?;
+        let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.load_change_line(chat_id).await;
+        Ok(())
+    }
+
+    /// Its bots leave the roster with it.
+    pub async fn remove_app_from_chat(&self, chat_id: &str, app: &ChatApp) -> Result<()> {
+        self.remote.remove_app(chat_id, &app.app_id).await?;
+        for bot_id in &app.bot_ids {
+            let bot_id = format!("28:{}", bot_guid(bot_id));
+            self.bot_left(chat_id, &bot_id)?;
+        }
+        let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
+        self.load_change_line(chat_id).await;
+        Ok(())
+    }
+
+    fn bot_left(&self, chat_id: &str, bot_id: &str) -> Result<()> {
         self.receipts.member_changes.note(chat_id);
         self.forget_chat_app(chat_id, bot_id);
         if let Some(native) = self.remote.native_cache() {
@@ -1280,8 +1417,6 @@ impl<R: Remote> SyncEngine<R> {
                 .retain(|member| member.user_id.as_deref() != Some(bot_id));
             self.store.upsert_chats(std::slice::from_ref(&chat))?;
         }
-        let _ = self.events.send(crate::events::CoreEvent::SidebarChanged);
-        self.load_change_line(chat_id).await;
         Ok(())
     }
 
@@ -1344,7 +1479,7 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         let target = self.message_target(conversation_id, message_id)?;
         self.remote.set_reaction(&target, reaction_type).await?;
-        self.refresh_message(conversation_id, message_id).await?;
+        self.refresh_after_change(conversation_id, message_id).await;
         Ok(())
     }
 
@@ -1356,7 +1491,7 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         let target = self.message_target(conversation_id, message_id)?;
         self.remote.unset_reaction(&target, reaction_type).await?;
-        self.refresh_message(conversation_id, message_id).await?;
+        self.refresh_after_change(conversation_id, message_id).await;
         Ok(())
     }
 
@@ -1403,11 +1538,12 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         let none = MessageExtras::default();
         self.edit_post_with(conversation_id, message_id, html, mentions, subject, &none)
-            .await
+            .await?;
+        Ok(())
     }
 
     /// `added`: pictures and files that join those of the message, the pictures `html` places
-    /// itself, and a new importance.
+    /// itself, and a new importance. Returns the message as Teams has it now, if it could be read.
     pub async fn edit_post_with(
         &self,
         conversation_id: &str,
@@ -1416,31 +1552,16 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         subject: Option<&str>,
         added: &MessageExtras,
-    ) -> Result<()> {
+    ) -> Result<Option<MessageRecord>> {
         let clear_subject = self
             .write_edited_post(conversation_id, message_id, html, mentions, subject, added)
             .await?;
-        self.refresh_edited_post(conversation_id, message_id, clear_subject)
-            .await
-    }
-
-    /// Reports whether Teams saved the edit. A later sync can repair a failed cache refresh.
-    pub async fn edit_post_confirmed(
-        &self,
-        conversation_id: &str,
-        message_id: &str,
-        html: &str,
-        mentions: &[MentionInput],
-        subject: Option<&str>,
-    ) -> Result<()> {
-        let none = MessageExtras::default();
-        let clear_subject = self
-            .write_edited_post(conversation_id, message_id, html, mentions, subject, &none)
-            .await?;
-        let _ = self
-            .refresh_edited_post(conversation_id, message_id, clear_subject)
-            .await;
-        Ok(())
+        if clear_subject {
+            let _ = self
+                .store
+                .clear_message_subject(conversation_id, message_id);
+        }
+        Ok(self.refresh_after_change(conversation_id, message_id).await)
     }
 
     async fn write_edited_post(
@@ -1469,6 +1590,7 @@ impl<R: Remote> SyncEngine<R> {
         }
         let mut extras = MessageExtras {
             importance: added.importance,
+            removed_files: added.removed_files.clone(),
             ..MessageExtras::default()
         };
         let mut stored_subject = None;
@@ -1491,6 +1613,7 @@ impl<R: Remote> SyncEngine<R> {
                 }
             }
             html = format!("{}{}", preserved.quote_html, preserved.with_media(&html));
+            preserved.remove_files(&added.removed_files);
             extras.files = preserved.files;
             extras.kept = preserved.kept;
             stored_subject = record.subject;
@@ -1502,24 +1625,20 @@ impl<R: Remote> SyncEngine<R> {
         });
         extras.files.extend_from_slice(&added.files);
         let subject = edited_subject(subject, stored_subject);
-        self.remote
+        // Graph would change the post in this channel alone.
+        if mention_entries(&mentions).is_none()
+            && self.cross_post_id(conversation_id, message_id)?.is_some()
+        {
+            return Err(Error::Unsupported(
+                "editing in a team or tag mention in several channels",
+            ));
+        }
+        let failed = self
+            .remote
             .edit_message(&target, &html, &mentions, &extras, subject.as_deref())
             .await?;
+        self.keep_edit_outcome(conversation_id, message_id, failed)?;
         Ok(subject.as_deref() == Some(""))
-    }
-
-    async fn refresh_edited_post(
-        &self,
-        conversation_id: &str,
-        message_id: &str,
-        clear_subject: bool,
-    ) -> Result<()> {
-        if clear_subject {
-            self.store
-                .clear_message_subject(conversation_id, message_id)?;
-        }
-        self.refresh_message(conversation_id, message_id).await?;
-        Ok(())
     }
 
     pub async fn policy_case(
@@ -1532,7 +1651,6 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.policy_case(&target).await
     }
 
-    /// Reports whether Teams saved the decision. A later sync can repair a failed refresh.
     pub async fn decide_policy(
         &self,
         conversation_id: &str,
@@ -1542,8 +1660,21 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         let target = self.message_target(conversation_id, message_id)?;
         self.remote.decide_policy(&target, case, decision).await?;
-        let _ = self.refresh_message(conversation_id, message_id).await;
+        self.refresh_after_change(conversation_id, message_id).await;
         Ok(())
+    }
+
+    pub async fn report_message(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        reason: ReportReason,
+        explanation: &str,
+    ) -> Result<()> {
+        let target = self.message_target(conversation_id, message_id)?;
+        self.remote
+            .report_message(&target, reason, explanation)
+            .await
     }
 
     pub async fn soft_delete_message(&self, conversation_id: &str, message_id: &str) -> Result<()> {
@@ -1558,8 +1689,12 @@ impl<R: Remote> SyncEngine<R> {
         message_id: &str,
     ) -> Result<()> {
         self.write_soft_delete(conversation_id, message_id).await?;
-        let _ = self.refresh_message(conversation_id, message_id).await;
-        // Teams can still serve the message right after the delete: it is gone all the same.
+        self.refresh_after_change(conversation_id, message_id).await;
+        self.store_deleted(conversation_id, message_id)
+    }
+
+    /// Teams can still serve the message right after the delete: it is gone all the same.
+    pub(crate) fn store_deleted(&self, conversation_id: &str, message_id: &str) -> Result<()> {
         if let Some(record) = self
             .store
             .messages_by_id(conversation_id, &[message_id.to_owned()])?
@@ -1581,6 +1716,11 @@ impl<R: Remote> SyncEngine<R> {
     async fn write_soft_delete(&self, conversation_id: &str, message_id: &str) -> Result<()> {
         let target = self.message_target(conversation_id, message_id)?;
         let user_id = self.my_user_id().await?;
+        if let Some(id) = self.cross_post_id(conversation_id, message_id)? {
+            return (self.remote)
+                .delete_cross_post_in(&id, conversation_id, &user_id)
+                .await;
+        }
         self.remote.soft_delete_message(&user_id, &target).await
     }
 
@@ -1594,6 +1734,7 @@ impl<R: Remote> SyncEngine<R> {
         self.remote
             .undo_soft_delete_message(&user_id, &target)
             .await?;
+        // The stored message is empty by now, so this one has to work.
         self.refresh_message(conversation_id, message_id).await?;
         Ok(())
     }

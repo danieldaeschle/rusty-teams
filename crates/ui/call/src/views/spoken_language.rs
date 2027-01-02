@@ -62,6 +62,7 @@ pub fn language_select(
 }
 
 pub fn language_section(select: &Entity<LanguageSelect>) -> Div {
+    let title = tr("calls.record.spoken_language");
     v_flex()
         .gap(px(8.))
         .child(
@@ -69,9 +70,9 @@ pub fn language_section(select: &Entity<LanguageSelect>) -> Div {
                 .text_size(theme::text_small())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text_muted())
-                .child(tr("calls.record.spoken_language")),
+                .child(title.clone()),
         )
-        .child(Select::new(select).w_full())
+        .child(Select::new(select).accessibility_label(title).w_full())
 }
 
 /// Runs `picked` for every language the user picks while the select lives.

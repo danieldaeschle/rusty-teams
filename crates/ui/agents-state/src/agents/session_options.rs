@@ -402,6 +402,7 @@ mod tests {
                     PathBuf::from(r"\\wsl.localhost\Ubuntu\home\daniel"),
                 ),
             ],
+            incomplete: false,
         };
         let wsl = |distro: Option<&str>| Environment::Wsl {
             distro: distro.map(str::to_owned),
@@ -461,6 +462,7 @@ mod tests {
         let home = PathBuf::from("/home/x");
         let homes = Homes {
             entries: vec![(Location::Native, home.clone())],
+            incomplete: false,
         };
         let folders = [
             "~/.claude-work",
@@ -488,6 +490,7 @@ mod tests {
         );
         let none = Homes {
             entries: Vec::new(),
+            incomplete: false,
         };
         assert!(registry_dirs(&Environment::Host, &none, &folders).is_empty());
     }
@@ -534,6 +537,7 @@ mod tests {
                 },
                 home,
             )],
+            incomplete: false,
         };
         let wsl = Environment::Wsl {
             distro: Some("Ubuntu".to_owned()),

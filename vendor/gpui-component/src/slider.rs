@@ -5,9 +5,9 @@ pub use gpui_base::slider::{SliderEvent, SliderScale, SliderState, SliderValue};
 use gpui_base::{Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack, spring};
 
 use gpui::{
-    App, Axis, Background, Corners, DefiniteLength, ElementId, Entity, EntityId, Hsla,
+    App, Axis, Background, Corners, DefiniteLength, ElementId, Entity, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, RenderOnce,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _, px, relative,
 };
 
@@ -41,7 +41,15 @@ impl ThumbInteraction {
 
 impl ThumbRing {
     /// Samples the ring for the `start` or end thumb of the slider `id`.
-    fn new(id: EntityId, start: bool, color: Hsla, window: &mut Window, cx: &mut App) -> Self {
+    fn new(
+        state: &Entity<SliderState>,
+        start: bool,
+        color: Hsla,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let id = state.entity_id();
+        let has_keyboard = state.read(cx).keyboard_is_on_thumb(start, window);
         let channel = if start { "start" } else { "end" };
         let interaction = window.use_keyed_state(
             ElementId::NamedChild(Arc::new(("slider-thumb-ring", id).into()), channel.into()),
@@ -50,7 +58,7 @@ impl ThumbRing {
         );
         let progress = spring(
             (("slider-thumb-ring", id), channel),
-            if interaction.read(cx).is_active() {
+            if interaction.read(cx).is_active() || has_keyboard {
                 1.
             } else {
                 0.
@@ -63,7 +71,11 @@ impl ThumbRing {
         Self {
             interaction,
             width: THUMB_RING_WIDTH * progress,
-            color: color.alpha(THUMB_RING_OPACITY * progress),
+            color: if has_keyboard {
+                cx.theme().foreground
+            } else {
+                color.alpha(THUMB_RING_OPACITY * progress)
+            },
         }
     }
 
@@ -89,6 +101,9 @@ pub struct Slider {
     style: StyleRefinement,
     disabled: bool,
     reverse: bool,
+    tab_stop: bool,
+    label: Option<SharedString>,
+    start_label: Option<SharedString>,
 }
 
 impl Slider {
@@ -100,6 +115,9 @@ impl Slider {
             style: StyleRefinement::default(),
             disabled: false,
             reverse: false,
+            tab_stop: true,
+            label: None,
+            start_label: None,
         }
     }
 
@@ -132,6 +150,25 @@ impl Slider {
     /// range sliders.
     pub fn reverse(mut self) -> Self {
         self.reverse = true;
+        self
+    }
+
+    /// Whether Tab stops at the thumbs, default: true. Without it a click leaves the keyboard
+    /// where it is, as in a menu.
+    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.tab_stop = tab_stop;
+        self
+    }
+
+    /// What a screen reader calls the slider, in a range the end thumb.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// What a screen reader calls the start thumb of a range.
+    pub fn accessibility_start_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.start_label = Some(label.into());
         self
     }
 }
@@ -192,15 +229,25 @@ impl RenderOnce for Slider {
         };
 
         let ring_color = cx.theme().ring;
-        let entity_id = self.state.entity_id();
-        let start_ring = is_range.then(|| ThumbRing::new(entity_id, true, ring_color, window, cx));
-        let end_ring = ThumbRing::new(entity_id, false, ring_color, window, cx);
+        let start_ring =
+            is_range.then(|| ThumbRing::new(&self.state, true, ring_color, window, cx));
+        let end_ring = ThumbRing::new(&self.state, false, ring_color, window, cx);
 
         let thumb = |position: DefiniteLength, start: bool, ring: ThumbRing| {
             SliderThumb::new(&self.state)
                 .axis(axis)
                 .start(start)
                 .disabled(self.disabled)
+                .tab_stop(self.tab_stop)
+                .when_some(
+                    if start {
+                        &self.start_label
+                    } else {
+                        &self.label
+                    }
+                    .clone(),
+                    SliderThumb::accessibility_label,
+                )
                 .when(!self.disabled, |this| {
                     this.absolute()
                         .when(axis.is_horizontal(), |this| {

@@ -227,7 +227,13 @@ fn url_panel(
                 .px(px(URL_HEADER_PADDING))
                 .items_center()
                 .gap(px(HEADER_GAP))
-                .child(app_icon(state, frame, &heading))
+                .child(app_icon(
+                    state,
+                    frame.app_icon.as_deref(),
+                    &heading,
+                    APP_ICON_SIZE,
+                    APP_ICON_RADIUS,
+                ))
                 .child(
                     v_flex()
                         .flex_1()
@@ -302,24 +308,30 @@ fn url_panel(
 
 /// The app's icon, or its initials while it loads or when it has none. An icon on Teams' own picture
 /// store needs the account's token, so it is drawn from the file the engine fetched.
-fn app_icon(state: &AppState, frame: &UrlDialogFrame, name: &str) -> AnyElement {
+pub fn app_icon(
+    state: &AppState,
+    url: Option<&str>,
+    name: &str,
+    size: f32,
+    radius: f32,
+) -> AnyElement {
     let initials = {
         let name = name.to_owned();
-        move || square_avatar(&name, &name, APP_ICON_SIZE, APP_ICON_RADIUS).into_any_element()
+        move || square_avatar(&name, &name, size, radius).into_any_element()
     };
-    let source: Option<ImageSource> = match &frame.app_icon {
+    let source: Option<ImageSource> = match url {
         Some(url) if teams_core::is_account_image_url(url) => state
             .directory
             .image(url)
             .map(|entry| bounded(entry.path.clone())),
-        Some(url) => Some(bounded(url.clone())),
+        Some(url) => Some(bounded(url.to_owned())),
         None => None,
     };
     match source {
         Some(source) => div()
-            .size(px(APP_ICON_SIZE))
+            .size(px(size))
             .flex_none()
-            .rounded(px(APP_ICON_RADIUS))
+            .rounded(px(radius))
             .overflow_hidden()
             .child(
                 img(source)

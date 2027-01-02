@@ -1,8 +1,10 @@
-use std::cell::Cell;
+use std::{cell::RefCell, sync::OnceLock};
 
 use objc2::{AnyThread, MainThreadMarker, rc::Retained};
 use objc2_app_kit::{NSApplication, NSDockTile, NSImage};
-use objc2_foundation::{NSBundle, NSData, NSString};
+use objc2_foundation::{NSBundle, NSData, NSSize, NSString};
+
+use crate::notify::badge::{DOCK_ICON_PIXELS, dock_icon, icon_with_count};
 
 /// The artwork of the bundle icon, with the margin macOS icons have.
 const DOCK_ICON_PNG: &[u8] =
@@ -12,7 +14,8 @@ const DOCK_ICON_PNG: &[u8] =
 /// (#1207). There the count is drawn into the icon.
 pub struct LauncherBadge {
     tile: Retained<NSDockTile>,
-    count: Cell<usize>,
+    /// What the Dock shows now, `None` for no count.
+    shown: RefCell<Option<String>>,
     drawn: bool,
 }
 
@@ -26,32 +29,32 @@ impl LauncherBadge {
     fn new(tile: Retained<NSDockTile>, initial: usize, drawn: bool) -> Self {
         let badge = Self {
             tile,
-            count: Cell::new(initial),
+            shown: RefCell::new(None),
             drawn,
         };
-        badge.show(initial);
+        badge.set_count(initial);
         badge
     }
 
-    fn show(&self, count: usize) {
-        if self.drawn {
-            draw_into_icon(count);
-        } else {
-            self.tile
-                .setBadgeLabel(text(count).map(|text| NSString::from_str(&text)).as_deref());
-        }
-    }
-
+    /// Does nothing when the Dock shows the same text already, as from 100 to 101.
     pub fn set_count(&self, count: usize) {
-        if self.count.replace(count) != count {
-            self.show(count);
+        let text = text(count);
+        if *self.shown.borrow() == text {
+            return;
         }
+        if self.drawn {
+            draw_into_icon(text.as_deref());
+        } else {
+            let label = text.as_deref().map(NSString::from_str);
+            self.tile.setBadgeLabel(label.as_deref());
+        }
+        self.shown.replace(text);
     }
 }
 
 impl Drop for LauncherBadge {
     fn drop(&mut self) {
-        self.show(0);
+        self.set_count(0);
     }
 }
 
@@ -68,22 +71,32 @@ pub fn set_unbundled_dock_icon() {
     if is_bundled() {
         return;
     }
-    let data = NSData::with_bytes(DOCK_ICON_PNG);
-    let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+    let Some(image) = dock_image(DOCK_ICON_PNG) else {
         return;
     };
     unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
 }
 
 /// Without a count the app gets the icon of its bundle back.
-fn draw_into_icon(count: usize) {
+fn draw_into_icon(text: Option<&str>) {
+    static ICON: OnceLock<Option<image::RgbaImage>> = OnceLock::new();
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    let image = text(count)
-        .and_then(|text| crate::notify::badge::icon_with_count(DOCK_ICON_PNG, &text))
-        .and_then(|png| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png)));
+    let image = text
+        .zip(ICON.get_or_init(|| dock_icon(DOCK_ICON_PNG)).as_ref())
+        .and_then(|(text, icon)| icon_with_count(icon, text))
+        .and_then(|png| dock_image(&png));
     unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(image.as_deref()) };
+}
+
+/// AppKit keeps a copy of the icon at its size in points. Without a size of its own a picture of
+/// 1024 pixels counts as 1024 points, and the copy takes 32 MB on a Retina display.
+fn dock_image(png: &[u8]) -> Option<Retained<NSImage>> {
+    let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png))?;
+    let points = f64::from(DOCK_ICON_PIXELS) / 2.;
+    image.setSize(NSSize::new(points, points));
+    Some(image)
 }
 
 fn text(count: usize) -> Option<String> {
@@ -117,5 +130,22 @@ mod tests {
         }
         drop(badge);
         assert_eq!(text(), "");
+    }
+
+    #[test]
+    fn the_same_text_is_not_set_again() {
+        let tile = NSDockTile::new();
+        let badge = LauncherBadge::new(tile.clone(), 100, false);
+        tile.setBadgeLabel(None);
+        badge.set_count(101);
+        assert!(tile.badgeLabel().is_none());
+        badge.set_count(99);
+        assert_eq!(tile.badgeLabel().unwrap().to_string(), "99");
+    }
+
+    #[test]
+    fn the_dock_picture_has_the_size_of_the_dock() {
+        let image = dock_image(DOCK_ICON_PNG).unwrap();
+        assert_eq!(image.size(), NSSize::new(128., 128.));
     }
 }

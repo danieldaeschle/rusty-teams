@@ -199,6 +199,11 @@ fn parse_away_after(value: Option<&str>) -> Option<Duration> {
     }
 }
 
+/// Whether nobody touched the computer for `quiet`. True as well when the system does not say.
+pub fn untouched_for(quiet: Duration) -> bool {
+    system_idle().is_none_or(|idle| idle >= quiet)
+}
+
 #[cfg(windows)]
 fn system_idle() -> Option<Duration> {
     use windows::Win32::System::SystemInformation::GetTickCount;

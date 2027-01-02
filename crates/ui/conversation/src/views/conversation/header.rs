@@ -721,6 +721,7 @@ impl ConversationView {
         }
         let reason = match leaving {
             Leaving::Return => "chat_pop_out.not_sent",
+            Leaving::Close if self.draft_active => "chat_pop_out.close_again_new_chat",
             Leaving::Close => "chat_pop_out.close_again",
         };
         Some(

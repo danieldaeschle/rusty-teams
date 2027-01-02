@@ -23,6 +23,7 @@ use super::camera_menu::{CameraMenu, MENU_WIDTH, background_items};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::interpretation::open_interpretation_dialog;
+use super::rename_self::{edited_mark, own_name, rename_item, spoken_name};
 use super::widgets::{Corner, corner_badge, count_badge, icon};
 use crate::app_state::AppState;
 use crate::call::{CallModel, CaptionPosition, Focus, contain_size};
@@ -271,9 +272,13 @@ fn confirm_remove(
     });
 }
 
-fn own_tile_items(popup: PopupMenu, app: &Entity<AppState>) -> PopupMenu {
+fn own_tile_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
     let hide_app = app.clone();
-    popup.min_w(px(MENU_WIDTH)).item(
+    let mut popup = popup.min_w(px(MENU_WIDTH));
+    if model.can_rename_self() {
+        popup = popup.item(rename_item(app));
+    }
+    popup.item(
         PopupMenuItem::new(tr("calls.organizer.hide_for_me"))
             .icon(IconName::EyeOff)
             .on_click(move |_, _, cx| {
@@ -291,7 +296,7 @@ pub fn tile_menu(
     own: bool,
 ) -> PopupMenu {
     if own {
-        return own_tile_items(popup, app);
+        return own_tile_items(popup, app, model);
     }
     let pinned = model.is_pinned(mri);
     let spotlighted = model.is_spotlighted(mri);
@@ -624,10 +629,38 @@ fn more_menu(
     let popup = match model.kind {
         crate::call::CallKind::Meeting => meeting_items(popup, window, cx, app, model),
         crate::call::CallKind::Direct => one_to_one_items(popup, window, cx, app, model),
-        _ => record_items(popup, window, cx, app, model),
+        _ => {
+            let popup = record_items(popup, window, cx, app, model);
+            call_caption_items(popup, app, model)
+        }
     };
     let popup = merge_item(popup, app, cx);
     incoming_video_item(popup, app, model)
+}
+
+fn captions_item(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
+    let captions_on = model.captions_on();
+    if !captions_on && !model.captions_allowed() {
+        return popup;
+    }
+    let app = app.clone();
+    popup.item(
+        PopupMenuItem::new(if captions_on {
+            tr("calls.organizer.captions_off")
+        } else {
+            tr("calls.organizer.captions_on")
+        })
+        .icon(if captions_on {
+            IconName::CaptionsOff
+        } else {
+            IconName::Captions
+        })
+        .on_click(move |_, _, cx| app.update(cx, |state, cx| state.toggle_call_captions(cx))),
+    )
+}
+
+fn call_caption_items(popup: PopupMenu, app: &Entity<AppState>, model: &CallModel) -> PopupMenu {
+    transcript_and_settings_items(captions_item(popup, app, model), app, model)
 }
 
 fn merge_item(popup: PopupMenu, app: &Entity<AppState>, cx: &App) -> PopupMenu {
@@ -684,6 +717,7 @@ fn one_to_one_items(
         .on_click(move |_, _, cx| hold_app.update(cx, |state, cx| state.toggle_call_hold(cx))),
     );
     popup = record_items(popup, window, cx, app, model);
+    popup = call_caption_items(popup, app, model);
     let can_transfer = model.can_transfer();
     popup.item(
         PopupMenuItem::new(tr("calls.organizer.transfer_menu"))
@@ -700,9 +734,7 @@ fn meeting_items(
     app: &Entity<AppState>,
     model: &CallModel,
 ) -> PopupMenu {
-    let (mute_app, captions_app, board_app, info_app) =
-        (app.clone(), app.clone(), app.clone(), app.clone());
-    let captions_on = model.captions_on();
+    let (mute_app, board_app, info_app) = (app.clone(), app.clone(), app.clone());
     popup = popup.item(
         PopupMenuItem::new(tr("calls.meeting_info.menu"))
             .icon(IconName::Info)
@@ -720,7 +752,7 @@ fn meeting_items(
         );
     }
     popup = record_items(popup, window, cx, app, model);
-    if model.can_open_whiteboard() {
+    if model.can_open_whiteboard() && !app.read(cx).can_share_board() {
         popup = popup.item(
             PopupMenuItem::new(tr("calls.organizer.whiteboard"))
                 .icon(IconName::Frame)
@@ -747,21 +779,7 @@ fn meeting_items(
                 .on_click(move |_, window, cx| open_interpretation_dialog(&listen_app, window, cx)),
         );
     }
-    let popup = popup.item(
-        PopupMenuItem::new(if captions_on {
-            tr("calls.organizer.captions_off")
-        } else {
-            tr("calls.organizer.captions_on")
-        })
-        .icon(if captions_on {
-            IconName::CaptionsOff
-        } else {
-            IconName::Captions
-        })
-        .on_click(move |_, _, cx| {
-            captions_app.update(cx, |state, cx| state.toggle_call_captions(cx))
-        }),
-    );
+    let popup = captions_item(popup, app, model);
     let muted = app.read(cx).call_notifications_muted();
     let notifications_app = app.clone();
     let popup = popup.item(
@@ -779,7 +797,7 @@ fn meeting_items(
             notifications_app.update(cx, |state, cx| state.toggle_call_notifications(cx))
         }),
     );
-    transcript_and_settings_items(popup, app)
+    transcript_and_settings_items(popup, app, model)
 }
 
 pub fn camera_menu_button(
@@ -962,9 +980,10 @@ pub fn render_focus_stage(
     let call = state.call.as_ref()?;
     let model = &call.model;
     let me = state.directory.me.as_ref();
-    let (name, user_id, speaking, muted, key, caption, hand) = if focus.own {
+    let (name, renamed, user_id, speaking, muted, key, caption, hand) = if focus.own {
         (
-            tr("common.you"),
+            own_name(model, NAME_LIMIT),
+            model.own_renamed.is_some(),
             me.map(|person| person.user_id.clone()),
             model.local_speaking,
             model.muted,
@@ -976,6 +995,7 @@ pub fn render_focus_stage(
         let tile = model.tiles.iter().find(|tile| tile.mri == focus.mri)?;
         (
             tile.name.clone(),
+            tile.renamed,
             tile.user_id.clone(),
             model.tile_speaking(tile),
             tile.muted,
@@ -987,7 +1007,7 @@ pub fn render_focus_stage(
     let image: Option<Arc<RenderImage>> =
         call.pictures.live(&key, now).filter(|_| caption.is_none());
     let avatar_only = image.is_none();
-    let spoken = tile_words(&name, caption, muted);
+    let spoken = tile_words(&spoken_name(&name, renamed), caption, muted);
     let (picture_size, picture) = match image {
         Some(image) => {
             let pixels = image.size(0);
@@ -1066,6 +1086,9 @@ pub fn render_focus_stage(
                 .text_size(theme::text_label())
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name.clone())
+                .when(renamed, |plate| {
+                    plate.child(edited_mark(theme::white().opacity(0.7)))
+                })
                 .when(muted, |plate| {
                     plate.child(icon(IconName::MicOff, 14., theme::red()))
                 }),

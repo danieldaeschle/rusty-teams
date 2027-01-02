@@ -319,7 +319,7 @@ pub fn outlook_calendar_index(
 /// Calendar list position that colours an event (merged events keep Outlook's colour).
 pub fn calendar_index(event: &CalendarEvent, accounts: &store::CalendarAccounts) -> usize {
     match event.source {
-        chatsvc::CalendarSource::Outlook => 0,
+        chatsvc::CalendarSource::Outlook | chatsvc::CalendarSource::Personal => 0,
         chatsvc::CalendarSource::Google => event
             .account_id
             .as_deref()

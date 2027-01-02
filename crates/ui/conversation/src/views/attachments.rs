@@ -5,6 +5,8 @@ use crate::views::image_memory::bounded;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use app_ui_kit::key_stops::{key_stops_wanted, passed_by_tab};
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl as _, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -259,6 +261,7 @@ fn image_view(
     });
     let open_path = path.clone();
     MessagePicture {
+        is_key_stop: key_stops_wanted(),
         frame,
         id: image_id,
         path,
@@ -328,6 +331,7 @@ fn save_button(
                 activate(index, cx);
             }
         });
+    let button = passed_by_tab(button, !clickable);
     match look.percent {
         Some(percent) => button.child(
             div()
@@ -559,6 +563,7 @@ fn file_view(
             }
         })
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .menu_key_as_right_click()
         .context_menu(move |popup, window, cx| {
             let popup = fill_link_menu(popup, menu_url.clone(), window, cx).when_some(
                 add_tab.clone(),

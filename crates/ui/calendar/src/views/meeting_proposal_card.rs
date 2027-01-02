@@ -1,10 +1,12 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use app_ui_kit::spoken::{read_heading, read_text};
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use mcp::MeetingProposal;
+use store::Store;
 
 use super::proposal_parts::{CardAction, age_label, card_button};
 use crate::agent_api::{self, meetings};
@@ -49,12 +51,15 @@ fn description_excerpt(description: &str) -> Option<String> {
     Some(excerpt)
 }
 
-fn card(proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
+fn card(store: &Arc<Store>, proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
+    let (create_store, discard_store) = (store.clone(), store.clone());
     let agent = agent_api::agent_label(proposal.agent.as_deref());
     let draft = &proposal.draft;
     let (create_id, discard_id) = (proposal.id.clone(), proposal.id.clone());
-    let create: CardAction = Rc::new(move |_, cx| meetings::create_meeting(&create_id, cx));
-    let discard: CardAction = Rc::new(move |_, cx| meetings::discard_meeting(&discard_id, cx));
+    let create: CardAction =
+        Rc::new(move |_, cx| meetings::create_meeting(&create_store, &create_id, cx));
+    let discard: CardAction =
+        Rc::new(move |_, cx| meetings::discard_meeting(&discard_store, &discard_id, cx));
     v_flex()
         .flex_none()
         .mx(px(CARD_MARGIN))
@@ -125,12 +130,12 @@ fn card(proposal: &MeetingProposal, now: DateTime<Utc>) -> Div {
         )
 }
 
-pub fn meeting_proposal_cards(cx: &App) -> Vec<AnyElement> {
+pub fn meeting_proposal_cards(store: &Arc<Store>, cx: &App) -> Vec<AnyElement> {
     let now = Utc::now();
-    meetings::pending_meetings(cx)
+    meetings::pending_meetings(store, cx)
         .iter()
         .map(|proposal| {
-            card(proposal, now)
+            card(store, proposal, now)
                 .id(SharedString::from(proposal.id.clone()))
                 .into_any_element()
         })

@@ -47,6 +47,16 @@ impl Error {
     }
 }
 
+impl Error {
+    /// The request did not get through to Teams at all.
+    pub fn is_offline(&self) -> bool {
+        matches!(
+            self,
+            Error::Graph(graph::Error::Session(session::Error::Api { status: 0, .. }))
+        )
+    }
+}
+
 impl From<chatsvc::Error> for Error {
     fn from(error: chatsvc::Error) -> Self {
         match error {

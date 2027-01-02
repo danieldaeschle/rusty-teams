@@ -32,6 +32,14 @@ fn recording_html(comment_markdown: &str, title: &str, url: &str) -> String {
     }
 }
 
+/// What the user adds above a forwarded message.
+pub fn forward_comment_html(markdown: &str) -> String {
+    match markdown {
+        "" => String::new(),
+        markdown => sent_html(markdown),
+    }
+}
+
 impl<R: Remote> SyncEngine<R> {
     /// `message_ids` holds 1 to 5 ids, oldest first.
     pub async fn forward_messages(
@@ -41,18 +49,13 @@ impl<R: Remote> SyncEngine<R> {
         message_ids: &[String],
         comment_markdown: &str,
     ) -> Result<ForwardResult> {
-        let comment_html = if comment_markdown.is_empty() {
-            String::new()
-        } else {
-            sent_html(comment_markdown)
-        };
         let result = self
             .remote
             .forward_messages(
                 source_conversation_id,
                 target_conversation_id,
                 message_ids,
-                &comment_html,
+                &forward_comment_html(comment_markdown),
             )
             .await?;
         let refreshed = [result.thread_id.as_str(), target_conversation_id]

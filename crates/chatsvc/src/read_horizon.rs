@@ -3,6 +3,8 @@ use serde_json::Value;
 
 pub const PROPERTY_NAME: &str = "consumptionhorizon";
 pub const BOOKMARK_PROPERTY_NAME: &str = "consumptionHorizonBookmark";
+/// The channel's horizon for the replies of its threads ("reply chain consumption horizon").
+pub const REPLY_CHAIN_PROPERTY_NAME: &str = "rclch";
 
 /// Read state of one conversation as chatsvc lists it, judged like the Teams worker (`hasUnreadMessages`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -99,6 +101,36 @@ pub fn read_up_to(last_message_at: DateTime<Utc>, now: DateTime<Utc>) -> String 
     format!(
         "{};{};0",
         last_message_at.timestamp_millis(),
+        now.timestamp_millis()
+    )
+}
+
+/// What Teams web writes to the channel's `consumptionhorizon` a moment after a reply that also
+/// goes to the channel: one millisecond after the arrival of the reply, now, and the
+/// `clientmessageid` of the reply.
+pub fn read_after_channel_reply(
+    reply_arrived_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+    client_message_id: &str,
+) -> String {
+    format!(
+        "{};{};{client_message_id}",
+        reply_arrived_at.timestamp_millis() + 1,
+        now.timestamp_millis()
+    )
+}
+
+/// What Teams web writes to `rclch` after a reply: the arrival time of that reply, now, and the
+/// `clientmessageid` of the reply (part 1 equals the `ch` written just before it, part 3 is the
+/// id the reply was sent with).
+pub fn reply_chain_horizon(
+    reply_arrived_at: DateTime<Utc>,
+    now: DateTime<Utc>,
+    client_message_id: &str,
+) -> String {
+    format!(
+        "{};{};{client_message_id}",
+        reply_arrived_at.timestamp_millis(),
         now.timestamp_millis()
     )
 }
@@ -313,6 +345,26 @@ mod tests {
         let last = DateTime::from_timestamp_millis(1792182658901).unwrap();
         let now = DateTime::from_timestamp_millis(1792190000000).unwrap();
         assert_eq!(read_up_to(last, now), "1792182658901;1792190000000;0");
+    }
+
+    #[test]
+    fn the_channel_horizon_after_a_reply_is_one_millisecond_past_it_with_its_client_message_id() {
+        let arrived = DateTime::from_timestamp_millis(1792182658901).unwrap();
+        let now = DateTime::from_timestamp_millis(1792182659764).unwrap();
+        assert_eq!(
+            read_after_channel_reply(arrived, now, "1792182658777"),
+            "1792182658902;1792182659764;1792182658777"
+        );
+    }
+
+    #[test]
+    fn reply_chain_value_carries_the_reply_time_now_and_the_client_message_id() {
+        let arrived = DateTime::from_timestamp_millis(1792182658901).unwrap();
+        let now = DateTime::from_timestamp_millis(1792190000000).unwrap();
+        assert_eq!(
+            reply_chain_horizon(arrived, now, "1792182658777"),
+            "1792182658901;1792190000000;1792182658777"
+        );
     }
 
     #[test]

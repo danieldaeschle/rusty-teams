@@ -17,9 +17,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
+use super::call_apps::{app_panel, apps_button};
 use super::call_banner::{
-    banner_buttons, banner_text, call_banner, language_banner, lower_hand_banner,
-    meeting_end_banner, role_banner, speaker_banner, spotlight_banner,
+    banner_buttons, banner_text, call_banner, green_room_banner, language_banner,
+    lower_hand_banner, meeting_end_banner, rename_banner, role_banner, speaker_banner,
+    spotlight_banner,
 };
 use super::call_breakout::breakout_button;
 use super::call_control_fold::{
@@ -49,11 +51,13 @@ use super::call_toolbar::{
     GROUP_GAP, LEAVE_HEIGHT, SPLIT_CHEVRON_WIDTH, TOOL_GAP, dimmed_tool, group_divider, more_for,
     on_tool_click, split_chevron, tool_face, tool_trigger, unusable_tool,
 };
-use super::call_view_menu::{menu_switch, switch_item, view_button};
+use super::call_view_menu::{switch_item, view_button};
 use super::camera_menu::{CameraMenu, MENU_WIDTH};
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::hand_badge::{RaisedHand, hand_badge, hand_outline};
 use super::interpretation::interpretation_banner;
+use super::presenter_mode::{mode_button, mode_items};
+use super::rename_self::{edited_mark, own_name, spoken_name};
 use super::share_camera::{self, share_camera_page};
 use super::share_panel::share_panel;
 use super::shortcuts::{PUSH_TO_TALK_LABEL, keys_for_label};
@@ -107,7 +111,7 @@ const AVATAR_NAME_GAP: f32 = 12.;
 const NAME_LINE: f32 = 23.;
 const CAPTION_LINE: f32 = 22.;
 /// A longer title leaves the buttons their place in the same line.
-const SHARING_TITLE_MAX_WIDTH: f32 = 660.;
+const SHARING_TITLE_MAX_WIDTH: f32 = 500.;
 pub const SHARING_BANNER_TAG: &str = "shell/islands/main/call-banners/sharing";
 pub const SHARING_STOP_TAG: &str = "shell/islands/main/call-banners/sharing/stop";
 pub const CHAT_PANEL_TAG: &str = "shell/islands/main/call-chat-panel";
@@ -178,6 +182,8 @@ struct TileExtras {
     spotlight: bool,
     pinned: bool,
     fitted: bool,
+    /// The name was changed for this meeting.
+    renamed: bool,
     /// Whose tile it is.
     mri: String,
 }
@@ -189,6 +195,14 @@ impl TileExtras {
 
     fn has_chips(&self) -> bool {
         self.spotlight || self.pinned
+    }
+
+    fn spoken(&self, name: &str) -> String {
+        spoken_name(name, self.renamed)
+    }
+
+    fn edited_mark(&self, color: Hsla) -> Option<impl IntoElement + use<>> {
+        (self.renamed).then(|| edited_mark(color))
     }
 
     fn tile_id(&self) -> SharedString {
@@ -240,7 +254,7 @@ fn compact_focus_chip(
         .into_any_element()
 }
 
-fn reaction_chip(reaction: Reaction, serial: u64) -> AnyElement {
+pub(super) fn reaction_chip(reaction: Reaction, serial: u64) -> AnyElement {
     let glyph = reaction_glyph(&reaction);
     let emoji = is_emoji_glyph(&glyph);
     div()
@@ -500,9 +514,11 @@ fn name_plate(
                         .flex_shrink_0()
                         .max_w(relative(1.))
                         .truncate()
+                        .when(extras.renamed, |name| name.flex_shrink(1.).min_w_0())
                         .debug_selector(|| NAME_PLATE_NAME.into())
                         .child(name.to_owned()),
                 )
+                .children(extras.edited_mark(theme::white().opacity(0.7)))
                 .children(caption.map(|caption| {
                     div()
                         .min_w_0()
@@ -543,7 +559,7 @@ fn video_tile(
 ) -> Stateful<Div> {
     div()
         .id(extras.tile_id())
-        .group_named(tile_words(name, None, muted))
+        .group_named(tile_words(&extras.spoken(name), None, muted))
         .relative()
         .w(px(size.width))
         .h(px(size.height))
@@ -585,7 +601,8 @@ fn tile(
     extras: &TileExtras,
 ) -> Stateful<Div> {
     let badge = mute_badge();
-    let spoken = tile_words(name, caption.as_ref().map(|caption| &*caption.text), muted);
+    let words = caption.as_ref().map(|caption| &*caption.text);
+    let spoken = tile_words(&extras.spoken(name), words, muted);
     let caption = caption.map(Caption::drawn);
     let (below, plate) = if name_fits_below_avatar(size, caption.is_some()) {
         let below = v_flex()
@@ -593,12 +610,14 @@ fn tile(
             .gap(px(2.))
             .max_w(px(size.width - 16.))
             .child(
-                div()
+                h_flex()
                     .max_w_full()
-                    .truncate()
+                    .gap(px(4.))
+                    .items_center()
                     .text_size(theme::text_body())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(name.to_owned()),
+                    .child(div().min_w_0().truncate().child(name.to_owned()))
+                    .children(extras.edited_mark(theme::text_muted())),
             )
             .children(caption);
         (Some(below), None)
@@ -754,6 +773,7 @@ fn share_stage_element(
     app: &Entity<AppState>,
     state: &AppState,
     call: &ActiveCall,
+    board: Option<AnyElement>,
 ) -> Option<AnyElement> {
     if call.share_stage.popped && call.model.screen_sharer.is_some() {
         return Some(popped_placeholder(app));
@@ -761,7 +781,7 @@ fn share_stage_element(
     if call.model.screen_sharer.is_some() {
         return render_stage(app, state, StageMode::Docked, Corners::default());
     }
-    whiteboard_stage(app, &call.model)
+    board.or_else(|| whiteboard_stage(app, &call.model))
 }
 
 pub(super) fn camera_button(app: &Entity<AppState>, model: &CallModel) -> Stateful<Div> {
@@ -815,65 +835,9 @@ pub(super) fn camera_on(state: &AppState) -> bool {
     state.call.as_ref().is_some_and(|call| call.model.camera_on)
 }
 
-/// The "Show me over my content" row. It needs the camera, so it carries a
-/// hint and stays inactive while the camera is off.
-///
-/// The menu is built once, so the row reads the camera live: while it is
-/// off, the menu dims the row and gives it no hover highlight, and a click
-/// or Enter does nothing and leaves the menu open. Once the camera comes
-/// on, the row toggles again without reopening the menu.
-fn standout_switch_item(app: &Entity<AppState>) -> PopupMenuItem {
-    let render_app = app.clone();
-    let inactive_app = app.clone();
-    let toggled_app = app.clone();
-    let app = app.clone();
-    PopupMenuItem::element(move |_, cx| {
-        let state = render_app.read(cx);
-        let camera_on = camera_on(state);
-        v_flex()
-            .id("call-share-standout-row")
-            .w_full()
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(px(16.))
-                    .items_center()
-                    .justify_between()
-                    .child(tr("calls.chrome.show_me_over_content"))
-                    .child(menu_switch("call-share-standout", standout_on(state))),
-            )
-            .when(!camera_on, |row| {
-                row.child(
-                    div()
-                        .text_size(theme::text_caption())
-                        .text_color(theme::text_muted())
-                        .child(tr("calls.chrome.camera_on_first")),
-                )
-            })
-    })
-    .aria_label(tr("calls.chrome.show_me_over_content"))
-    .toggled_when(move |cx| standout_on(toggled_app.read(cx)))
-    .inactive_when(move |cx| !camera_on(inactive_app.read(cx)))
-    .keep_open(true)
-    .on_click(move |_, _, cx| {
-        app.update(cx, |state, cx| {
-            // The menu already ignores a click while the row is inactive;
-            // this keeps the camera rule even if that check is bypassed.
-            if camera_on(state) {
-                state.set_call_share_standout(!state.call_share_standout, cx)
-            }
-        })
-    })
-}
-
-/// Whether the standout switch shows on: it needs the camera.
-pub(super) fn standout_on(state: &AppState) -> bool {
-    state.call_share_standout && camera_on(state)
-}
-
 /// The switch rows at the top of the share menu. They toggle in place and
 /// keep the menu open; only picking what to share closes it.
-fn share_switch_items(app: &Entity<AppState>) -> [PopupMenuItem; 3] {
+fn share_switch_items(app: &Entity<AppState>) -> [PopupMenuItem; 2] {
     [
         switch_item(
             "call-share-sound",
@@ -889,7 +853,6 @@ fn share_switch_items(app: &Entity<AppState>) -> [PopupMenuItem; 3] {
             |state| state.call_share_motion,
             |state, cx| state.set_call_share_motion(!state.call_share_motion, cx),
         ),
-        standout_switch_item(app),
     ]
 }
 
@@ -1011,6 +974,7 @@ fn portal_share_items(app: &Entity<AppState>) -> Vec<PopupMenuItem> {
         .on_click(move |_, _, cx| share_camera::open_page(&camera_app, cx));
     share_switch_items(app)
         .into_iter()
+        .chain(mode_items(app))
         .chain([
             PopupMenuItem::separator(),
             start("calls.chrome.share_entire_screen", ShareKind::Screen),
@@ -1026,7 +990,7 @@ fn share_button(
     menu_open: bool,
     fullscreen: bool,
 ) -> AnyElement {
-    if model.local_share_source.is_some() {
+    if model.is_presenting() {
         let app = app.clone();
         return tool_face(
             "call-share-stop",
@@ -1156,6 +1120,7 @@ fn sharing_banner(app: &Entity<AppState>, model: &CallModel, sound: bool) -> Opt
                                     .update(cx, |state, cx| state.set_call_share_sound(!sound, cx))
                             }),
                     )
+                    .child(mode_button(&app))
                     .child(
                         div()
                             .id("call-sharing-pause")
@@ -1516,6 +1481,7 @@ pub(super) fn plain_person_tile(
         spotlight: remote.spotlight.is_some(),
         pinned: model.is_pinned(&remote.mri),
         fitted: model.is_fitted(&remote.mri),
+        renamed: remote.renamed,
         mri: remote.mri.clone(),
     };
     person_tile_body(state, model, remote, size, now, &extras)
@@ -1586,7 +1552,7 @@ pub(super) fn own_tile(
     if own_mri.is_empty() {
         return element;
     }
-    let you = tr("common.you");
+    let you = own_name(model, usize::MAX);
     with_tile_menu(app, &own_mri, &you, true, model.muted, element)
 }
 
@@ -1605,6 +1571,7 @@ pub(super) fn plain_own_tile(
         spotlight: model.own_spotlight.is_some(),
         pinned: model.is_pinned(own_mri),
         fitted: false,
+        renamed: model.own_renamed.is_some(),
         mri: own_mri.to_owned(),
     };
     own_tile_body(state, model, size, now, &extras)
@@ -1618,22 +1585,15 @@ fn own_tile_body(
     extras: &TileExtras,
 ) -> AnyElement {
     let me = state.directory.me.as_ref();
+    let you = own_name(model, usize::MAX);
     let self_view = state
         .call
         .as_ref()
         .and_then(|call| call.pictures.live(&VideoKey::LocalCamera, now));
     if let Some(image) = self_view {
-        return video_tile(
-            size,
-            image,
-            &tr("common.you"),
-            model.local_speaking,
-            model.muted,
-            extras,
-        )
-        .into_any_element();
+        return video_tile(size, image, &you, model.local_speaking, model.muted, extras)
+            .into_any_element();
     }
-    let you = tr("common.you");
     let avatar = person_avatar(
         &state.directory,
         me.map(|person| person.user_id.as_str()),
@@ -1696,6 +1656,9 @@ fn folded_controls(
     if state.can_manage_breakout_rooms() {
         present.push(Foldable::Rooms);
     }
+    if state.can_show_meeting_apps() {
+        present.push(Foldable::Apps);
+    }
     if model.has_reaction_controls() {
         present.push(Foldable::Reactions);
     }
@@ -1757,6 +1720,7 @@ pub fn render_call_view(
     fullscreen: bool,
     call_width: f32,
     people_search: Option<&PeopleSearch>,
+    board: Option<AnyElement>,
 ) -> Option<AnyElement> {
     let call = state.call.as_ref()?;
     let model = &call.model;
@@ -1818,13 +1782,14 @@ pub fn render_call_view(
         .child(leave_group(app, model));
 
     let hold = hold_panel(app, model);
-    let share_stage = share_stage_element(app, state, call);
+    let share_stage = share_stage_element(app, state, call, board);
     let region = stage_region(app, state, call, now, hold, share_stage);
 
     let shows_reactions = model.has_reaction_controls() && !folded.folds(Foldable::Reactions);
     let shows_chat = state.call_chat_target().is_some() && !folded.folds(Foldable::Chat);
     let shows_rooms = state.can_manage_breakout_rooms() && !folded.folds(Foldable::Rooms);
     let shows_people = model.kind != CallKind::Test && !folded.folds(Foldable::People);
+    let shows_apps = state.can_show_meeting_apps() && !folded.folds(Foldable::Apps);
     let panels_and_reactions = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
@@ -1839,7 +1804,8 @@ pub fn render_call_view(
         })
         .when(shows_rooms, |row| {
             row.child(breakout_button(app, state.breakout_panel.is_some()))
-        });
+        })
+        .when(shows_apps, |row| row.child(apps_button(app)));
     let stage_and_more = h_flex()
         .gap(px(TOOL_GAP))
         .items_center()
@@ -1881,7 +1847,7 @@ pub fn render_call_view(
         .child(devices)
         .child(group_divider())
         .map(|row| {
-            if shows_reactions || shows_chat || shows_people {
+            if shows_reactions || shows_chat || shows_people || shows_apps {
                 row.child(panels_and_reactions).child(group_divider())
             } else {
                 cut_where_the_room_ends(row)
@@ -1906,6 +1872,7 @@ pub fn render_call_view(
         ))
         .children(lock_banner(app, model))
         .children(health_banner(app, model))
+        .children(green_room_banner(app, model))
         .children(meeting_end_banner(app, model))
         .children(language_banner(app, model))
         .children(interpretation_banner(app, model))
@@ -1913,6 +1880,7 @@ pub fn render_call_view(
         .children(lower_hand_banner(app, model))
         .children(spotlight_banner(model))
         .children(role_banner(model))
+        .children(rename_banner(app, model))
         .when(
             model.camera_on && state.call_backgrounds.selection_missing(),
             |banners| {
@@ -1981,7 +1949,8 @@ pub fn render_call_view(
                 .map(IntoElement::into_any_element),
         )
         .chain(people_panel(app, state, call, people_search))
-        .chain(meeting_info_panel(app, call, now))
+        .chain(meeting_info_panel(app, call))
+        .chain(app_panel(app, state))
         .collect();
     // The row below the toolbar is as wide as the call.
     let row_width = call_width;
@@ -2001,10 +1970,12 @@ pub fn render_call_view(
     // In full screen the toolbar hides when idle. The side panels sit
     // below it, so hiding it would move their messages and composer:
     // with a panel open it stays. The banners come and go with it, so it
-    // also shows to say that everybody sees you big or that your role changed.
+    // also shows to say that everybody sees you big, that your role changed or that attendees wait.
     let chrome_visible = !panels.is_empty()
         || model.spotlight_alert.shown().is_some()
         || model.role_alert.shown().is_some()
+        || model.rename_alert.shown().is_some()
+        || model.can_start_meeting()
         || call
             .fullscreen
             .is_none_or(|fullscreen| fullscreen.chrome_visible(now));
@@ -2241,8 +2212,8 @@ mod tests {
     use super::{
         BADGES_ABOVE_PLATE_MIN, HEADER_MENU_RESERVED_HEIGHT, HEADER_MENU_WINDOW_CHROME, NAME_PLATE,
         TILE_BADGES, TileExtras, TileSize, VIDEO_BORDER, badges_above_plate,
-        header_menu_max_height, mic_processing_items, music_mode_item, name_fits_below_avatar,
-        name_plate_metrics, push_to_talk_hint, share_switch_items,
+        header_menu_max_height, mic_processing_items, mode_items, music_mode_item,
+        name_fits_below_avatar, name_plate_metrics, push_to_talk_hint, share_switch_items,
     };
     use crate::app_state::{AppState, Mode};
     use crate::call::{CallModel, Tile};
@@ -2625,16 +2596,20 @@ mod tests {
         assert!(items.iter().all(PopupMenuItem::keeps_open));
     }
 
-    /// Without a camera, the standout row is inactive; the other share
-    /// switches never are.
+    /// Without a camera only the content shows, so the other modes wait for it.
     #[gpui_kit::test]
-    fn share_standout_is_inactive_without_a_camera(cx: &mut TestAppContext) {
+    fn the_presenter_modes_are_inactive_without_a_camera(cx: &mut TestAppContext) {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
-        let [sound, motion, standout] = cx.update(|_| share_switch_items(&app));
-        assert!(!cx.update(|cx| sound.is_inactive(cx)));
-        assert!(!cx.update(|cx| motion.is_inactive(cx)));
-        assert!(cx.update(|cx| standout.is_inactive(cx)));
+        let rows = cx.update(|_| mode_items(&app));
+        let inactive = |cx: &mut TestAppContext| -> Vec<bool> {
+            rows[1..]
+                .iter()
+                .map(|row| cx.update(|cx| row.is_inactive(cx)))
+                .collect()
+        };
+        assert_eq!(inactive(cx), [false, true, true, true]);
+        assert!(rows[1..].iter().all(PopupMenuItem::keeps_open));
     }
 
     /// Music mode in the microphone menu toggles in place like the share

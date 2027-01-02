@@ -76,6 +76,24 @@ double clamp_double(double value, double lo, double hi) {
   return value;
 }
 
+// The pixels where ScreenCaptureKit wrote them. Takes over a surface that is retained, in use and
+// locked for reading.
+class SurfaceFrame final : public webrtc::DesktopFrame {
+ public:
+  SurfaceFrame(IOSurfaceRef surface, webrtc::DesktopSize size, int stride, const uint8_t* data)
+      : DesktopFrame(size, stride, webrtc::FOURCC_ARGB, const_cast<uint8_t*>(data), nullptr),
+        surface_(surface) {}
+
+  ~SurfaceFrame() override {
+    IOSurfaceUnlock(surface_, kIOSurfaceLockReadOnly, NULL);
+    IOSurfaceDecrementUseCount(surface_);
+    CFRelease(surface_);
+  }
+
+ private:
+  IOSurfaceRef surface_;
+};
+
 }  // namespace
 
 @interface LiveKitMacWindowSession
@@ -104,6 +122,8 @@ double clamp_double(double value, double lo, double hi) {
   size_t _configuredHeight;
   IOSurfaceRef _latestSurface;
   CGRect _latestCropRect;
+  // No frame with the latest surface went out yet.
+  BOOL _surfaceIsNew;
   dispatch_queue_t _captureQueue;
   // Guarded by @synchronized(self): read on the main queue when presenting and
   // cleared in stop.
@@ -305,6 +325,7 @@ double clamp_double(double value, double lo, double hi) {
 
   IOSurfaceRef surface = NULL;
   CGRect crop = CGRectZero;
+  BOOL isNew = NO;
   @synchronized(self) {
     if (_stopped) {
       *outStatus = livekit_ffi::SckCaptureStatus::kPickerCancelled;
@@ -332,6 +353,8 @@ double clamp_double(double value, double lo, double hi) {
     }
     surface = _latestSurface;
     crop = _latestCropRect;
+    isNew = _surfaceIsNew;
+    _surfaceIsNew = NO;
     CFRetain(surface);
     IOSurfaceIncrementUseCount(surface);
   }
@@ -369,23 +392,41 @@ double clamp_double(double value, double lo, double hi) {
         size_t rowBytes = w * 4;
         size_t minNeeded = (h - 1) * stride + rowBytes;
         if (w <= INT_MAX && h <= INT_MAX && stride <= INT_MAX && availableBytes >= minNeeded) {
-          auto frame = std::make_unique<webrtc::BasicDesktopFrame>(
-              webrtc::DesktopSize(static_cast<int>(w), static_cast<int>(h)));
-          frame->CopyPixelsFrom(
-              base + offset,
-              static_cast<int>(stride),
-              webrtc::DesktopRect::MakeWH(static_cast<int>(w), static_cast<int>(h)));
+          const webrtc::DesktopSize size(static_cast<int>(w), static_cast<int>(h));
+          std::unique_ptr<webrtc::DesktopFrame> frame;
+          // Readers take whole rows, also of the last line.
+          if (availableBytes >= h * stride) {
+            frame = std::make_unique<SurfaceFrame>(
+                surface, size, static_cast<int>(stride), base + offset);
+            surface = NULL;
+          } else {
+            frame = std::make_unique<webrtc::BasicDesktopFrame>(size);
+            frame->CopyPixelsFrom(
+                base + offset, static_cast<int>(stride), webrtc::DesktopRect::MakeSize(size));
+          }
+          if (isNew) {
+            frame->mutable_updated_region()->SetRect(webrtc::DesktopRect::MakeSize(size));
+          }
           frame->set_may_contain_cursor(_includeCursor ? true : false);
           *outFrame = std::move(frame);
           captured = YES;
         }
       }
     }
-    IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+    if (surface != NULL) {
+      IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+    }
   }
 
-  IOSurfaceDecrementUseCount(surface);
-  CFRelease(surface);
+  if (surface != NULL) {
+    IOSurfaceDecrementUseCount(surface);
+    CFRelease(surface);
+  }
+  if (isNew && !captured) {
+    @synchronized(self) {
+      _surfaceIsNew = YES;
+    }
+  }
   return captured;
 }
 
@@ -660,6 +701,7 @@ double clamp_double(double value, double lo, double hi) {
     oldSurface = _latestSurface;
     _latestSurface = ioSurface;
     _latestCropRect = cropRect;
+    _surfaceIsNew = YES;
   }
 
   if (oldSurface != NULL) {

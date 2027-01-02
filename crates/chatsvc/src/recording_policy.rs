@@ -6,6 +6,10 @@ pub struct RecordingPolicy {
     pub meeting_transcription: bool,
     pub call_recording: bool,
     pub call_transcription: bool,
+    /// `meetingPolicy.liveCaptionsEnabledType`, which group calls follow too.
+    pub meeting_captions: bool,
+    /// `callingPolicy.liveCaptionsEnabledTypeForCalling`, for one-to-one calls.
+    pub call_captions: bool,
     /// Whether the tenant meeting policy allows users to override speaker attribution in live
     /// captions and transcripts (`meetingPolicy.speakerAttributionMode` contains `"UserOverride"`
     /// or is unset).
@@ -25,6 +29,8 @@ impl Default for RecordingPolicy {
             meeting_transcription: true,
             call_recording: true,
             call_transcription: true,
+            meeting_captions: true,
+            call_captions: true,
             speaker_attribution_user_override: true,
             speaker_attribution_default: true,
             attendance_report_default: None,
@@ -42,6 +48,9 @@ pub fn parse_recording_policy(body: &Value) -> RecordingPolicy {
             .and_then(Value::as_bool)
             .unwrap_or(true)
     };
+    // The other value, `DisabledUserOverride`, means off until the user turns them on.
+    let captions =
+        |pointer: &str| body.pointer(pointer).and_then(Value::as_str) != Some("Disabled");
     let attribution_mode = body
         .pointer("/meetingPolicy/value/speakerAttributionMode")
         .and_then(Value::as_str)
@@ -51,6 +60,8 @@ pub fn parse_recording_policy(body: &Value) -> RecordingPolicy {
         meeting_transcription: flag("/meetingPolicy/value/allowTranscription"),
         call_recording: flag("/callingPolicy/value/allowCloudRecordingForCalls"),
         call_transcription: flag("/callingPolicy/value/allowTranscriptionForCalling"),
+        meeting_captions: captions("/meetingPolicy/value/liveCaptionsEnabledType"),
+        call_captions: captions("/callingPolicy/value/liveCaptionsEnabledTypeForCalling"),
         speaker_attribution_user_override: attribution_mode
             .is_none_or(|mode| mode.contains("UserOverride")),
         speaker_attribution_default: attribution_mode.is_none_or(|mode| mode.contains("Enabled")),
@@ -93,6 +104,19 @@ mod tests {
                 ..RecordingPolicy::default()
             }
         );
+    }
+
+    #[test]
+    fn captions_are_off_only_when_the_organization_says_so() {
+        let policy = |meetings: &str, calls: &str| {
+            let policy = parse_recording_policy(&json!({
+                "meetingPolicy": {"value": {"liveCaptionsEnabledType": meetings}},
+                "callingPolicy": {"value": {"liveCaptionsEnabledTypeForCalling": calls}}
+            }));
+            (policy.meeting_captions, policy.call_captions)
+        };
+        assert_eq!(policy("DisabledUserOverride", "Disabled"), (true, false));
+        assert_eq!(policy("Disabled", "DisabledUserOverride"), (false, true));
     }
 
     #[test]

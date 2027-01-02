@@ -1,13 +1,20 @@
 //! What the `teams` command asks the app itself, mostly about the running call.
 
-use gpui_kit::{App, Global};
+use std::sync::Arc;
+
+use gpui_kit::{App, Entity, Global, Task};
 use mcp::{AppAnswer, AppRequest, CallNow};
 use serde_json::{Value, json};
-use state::call::summary::{CallParticipantsSnapshot, CallSummary, ShareSnapshot};
+use state::call::summary::{
+    CallParticipantsSnapshot, CallReactSnapshot, CallSummary, CallSwitch, CallSwitches,
+    CallTransferSnapshot, DeviceSummary, QuietChange, ShareSnapshot,
+};
 use state::notify::settings as device_settings;
 use store::Store;
 
-use crate::app_state::{AppEvent, AppState};
+use crate::app_state::{AppEvent, AppHandle, AppState};
+
+const NOT_READY: &str = "the app is not ready yet";
 
 /// What the program itself does for the command. Each answers with what happens now.
 #[derive(Clone, Copy)]
@@ -27,7 +34,7 @@ fn control(request: &AppRequest, cx: &mut App) -> Option<AppAnswer> {
         return None;
     }
     let Some(control) = cx.try_global::<AppControl>().copied() else {
-        return Some(Err("the app is not ready yet".to_owned()));
+        return Some(Err(NOT_READY.to_owned()));
     };
     let state = if matches!(request, AppRequest::Quit) {
         Ok((control.quit)(cx))
@@ -41,13 +48,50 @@ fn control(request: &AppRequest, cx: &mut App) -> Option<AppAnswer> {
     )
 }
 
-pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
+/// Listing the devices takes too long for the thread of the window.
+pub(super) fn list_devices(store: Arc<Store>, cx: &App) -> Task<AppAnswer> {
+    cx.spawn(async move |cx| {
+        let (audio, cameras) = cx
+            .background_executor()
+            .spawn(async {
+                (
+                    calling::devices::list_devices(&calling::devices::shared_factory()),
+                    calling::camera::list_cameras(),
+                )
+            })
+            .await;
+        cx.update(|cx| {
+            let Some(app) = super::app_of(&store, cx) else {
+                return Err(NOT_READY.to_owned());
+            };
+            Ok(devices_json(app.read(cx).devices_snapshot(audio, cameras)))
+        })
+    })
+}
+
+/// The org in the window, or `home` while there is none.
+fn in_window(home: &Entity<AppState>, cx: &App) -> Entity<AppState> {
+    (cx.try_global::<AppHandle>()).map_or_else(|| home.clone(), |window| window.0.clone())
+}
+
+/// Answers for the account whose agent asks.
+pub(super) fn answer(request: AppRequest, store: &Arc<Store>, cx: &mut App) -> AppAnswer {
     if let Some(answer) = control(&request, cx) {
         return answer;
     }
-    let Some(app) = super::changes::home(cx) else {
-        return Err("another organization is open in Rusty Teams".to_owned());
+    let Some(app) = super::app_of(store, cx) else {
+        return Err(NOT_READY.to_owned());
     };
+    let of_own_agents = matches!(
+        request,
+        AppRequest::Agents
+            | AppRequest::Runs
+            | AppRequest::AskToRun { .. }
+            | AppRequest::StopRun(_)
+    );
+    if of_own_agents && super::first(cx) != super::of(store, cx) {
+        return Err("agents that Rusty Teams starts work with its first account only".to_owned());
+    }
     let no_window = app.read(cx).mode.no_window;
     if no_window
         && matches!(
@@ -57,6 +101,10 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     {
         return Err(mcp::NO_WINDOW.to_owned());
     }
+    // The start dialog opens in the window, for the org that is there.
+    if matches!(request, AppRequest::AskToRun { .. }) && !app.read(cx).shown {
+        return Err("another organization is open in Rusty Teams".to_owned());
+    }
     if let AppRequest::Join(target) = &request
         && target.starts_with("https://")
         && teams_core::parse_meeting_link(target).is_none()
@@ -65,7 +113,7 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
     }
     match &request {
         AppRequest::Orgs => return Ok(orgs(&app.read(cx).orgs)),
-        AppRequest::Settings => return Ok(settings(app.read(cx), cx)),
+        AppRequest::Settings => return Ok(settings(in_window(&app, cx).read(cx), cx)),
         AppRequest::SetSetting { key, value } => {
             if let Some(control) = cx.try_global::<AppControl>().copied()
                 && (control.settings)(cx).iter().any(|(known, _)| known == key)
@@ -76,13 +124,25 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                     .then(|| json!({"key": key, "value": value}))
                     .unwrap_or_default());
             }
-            return Ok(app.update(cx, |state, cx| {
+            let wanted = match value.as_str() {
+                "on" => "true",
+                "off" => "false",
+                other => other,
+            };
+            // All accounts share these settings, and the one in the window has them in memory.
+            let window = in_window(&app, cx);
+            if window != app {
+                window.update(cx, |state, cx| {
+                    if super::app_settings::value(state, key).is_some_and(|now| now != wanted) {
+                        super::app_settings::set(state, key, wanted, cx);
+                    }
+                });
+                // The region, the clock and the first day are saved as one value.
+                let regional = window.read(cx).regional_prefs;
+                app.update(cx, |state, cx| state.set_regional_prefs(regional, cx));
+            }
+            let answer = app.update(cx, |state, cx| {
                 let current = device_settings::load(&state.store);
-                let wanted = match value.as_str() {
-                    "on" => "true",
-                    "off" => "false",
-                    other => other,
-                };
                 if let Some(now) = super::app_settings::value(state, key) {
                     if now != wanted && !super::app_settings::set(state, key, wanted, cx) {
                         return Value::Null;
@@ -100,7 +160,12 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                     cx.emit(AppEvent::DeviceSettings(Box::new(changed)));
                 }
                 json!({"key": key, "value": shown(wanted)})
-            }));
+            });
+            // The change above set the date style of the whole app from this account's mailbox.
+            if window != app {
+                window.read(cx).apply_regional_format();
+            }
+            return Ok(answer);
         }
         AppRequest::Agents => return Ok(super::agent_runs::agents(cx)),
         AppRequest::Runs => return Ok(super::agent_runs::runs(cx)),
@@ -129,6 +194,20 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             return serde_json::to_value(snapshot.map(participants_json))
                 .map_err(|error| error.to_string());
         }
+        AppRequest::CallTransferCandidates => {
+            let snapshot = app.read(cx).call_transfer_snapshot();
+            return serde_json::to_value(snapshot.map(transfer_json))
+                .map_err(|error| error.to_string());
+        }
+        AppRequest::CallReactState => {
+            let snapshot = app.read(cx).call_react_snapshot();
+            return serde_json::to_value(snapshot.map(react_json))
+                .map_err(|error| error.to_string());
+        }
+        AppRequest::CallSwitches => {
+            let switches = app.read(cx).call_switches();
+            return Ok(switches.map_or(Value::Null, switches_json));
+        }
         AppRequest::Report => {
             let written = app.read(cx).create_support_bundle()?;
             return Ok(json!({"path": written.directory.to_string_lossy()}));
@@ -148,7 +227,12 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
             | AppRequest::AskToRun { .. }
             | AppRequest::StopRun(_) => None,
             AppRequest::Get => state.call_summary(),
-            AppRequest::ShareSources { .. } | AppRequest::CallParticipants => None,
+            AppRequest::ShareSources { .. }
+            | AppRequest::CallParticipants
+            | AppRequest::CallTransferCandidates
+            | AppRequest::CallReactState
+            | AppRequest::CallSwitches
+            | AppRequest::Devices => None,
             AppRequest::StopShare => {
                 let summary = state.call_summary();
                 if summary.is_some() {
@@ -169,6 +253,10 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                 ringing
             }
             AppRequest::Join(target) => {
+                if !state.shown {
+                    // The pre-join screen belongs to this account, so the window has to show it.
+                    cx.emit(AppEvent::ShowConversation);
+                }
                 if target.starts_with("https://") {
                     state.join_meeting_link(&target, cx);
                 } else {
@@ -205,12 +293,31 @@ pub(super) fn answer(request: AppRequest, cx: &mut App) -> AppAnswer {
                     &state.store,
                     &conversation_id,
                 );
-                if let Some(selection) = selection {
-                    state.open_message(selection, message_id.unwrap_or_default(), cx);
+                let message_id = message_id.unwrap_or_default();
+                match selection {
+                    // Brings the account and its home org to the window first.
+                    Some(_) if !state.shown => {
+                        state.show_message_here(conversation_id, message_id, cx)
+                    }
+                    Some(selection) => state.open_message(selection, message_id, cx),
+                    None => {}
                 }
                 None
             }
-            AppRequest::TurnOff { microphone, camera } => state.quiet_call(microphone, camera, cx),
+            AppRequest::QuietCall {
+                mute,
+                camera_off,
+                lower_hand,
+                captions,
+            } => {
+                let asked = QuietChange {
+                    mute,
+                    camera_off,
+                    lower_hand,
+                    captions,
+                };
+                state.quiet_call(asked, cx)
+            }
         })
         .map(call_now);
     serde_json::to_value(call).map_err(|error| error.to_string())
@@ -297,6 +404,65 @@ fn participants_json(snapshot: CallParticipantsSnapshot) -> Value {
     })
 }
 
+fn transfer_json(snapshot: CallTransferSnapshot) -> Value {
+    let candidates: Vec<Value> = snapshot
+        .candidates
+        .into_iter()
+        .map(|candidate| {
+            json!({
+                "id": candidate.mri,
+                "user_id": candidate.user_id,
+                "name": candidate.name,
+                "chat_id": candidate.chat_id,
+            })
+        })
+        .collect();
+    json!({
+        "call_id": snapshot.call_id,
+        "title": snapshot.title,
+        "can_transfer": snapshot.can_transfer,
+        "candidates": candidates,
+    })
+}
+
+fn switches_json(switches: CallSwitches) -> Value {
+    let shown = |switch: CallSwitch| json!({"on": switch.on, "can_turn_on": switch.can_turn_on});
+    json!({
+        "call_id": switches.call_id,
+        "title": switches.title,
+        "mic": shown(switches.mic),
+        "camera": shown(switches.camera),
+        "hand": shown(switches.hand),
+        "captions": shown(switches.captions),
+        "hold": shown(switches.hold),
+        "can_end_meeting": switches.can_end_meeting,
+    })
+}
+
+fn react_json(snapshot: CallReactSnapshot) -> Value {
+    json!({
+        "call_id": snapshot.call_id,
+        "title": snapshot.title,
+        "can_react": snapshot.can_react,
+    })
+}
+
+fn devices_json(items: Vec<DeviceSummary>) -> Value {
+    let items: Vec<Value> = items
+        .into_iter()
+        .map(|device| {
+            json!({
+                "id": device.id,
+                "kind": device.kind,
+                "name": device.name,
+                "default": device.default,
+                "selected": device.selected,
+            })
+        })
+        .collect();
+    json!({"items": items})
+}
+
 fn call_now(call: CallSummary) -> CallNow {
     CallNow {
         title: call.title,
@@ -308,5 +474,7 @@ fn call_now(call: CallSummary) -> CallNow {
         sharing: call.sharing,
         on_hold: call.on_hold,
         recording: call.recording,
+        hand_raised: call.hand_raised,
+        captions: call.captions,
     }
 }

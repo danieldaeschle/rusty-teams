@@ -1,4 +1,7 @@
+use std::sync::LazyLock;
+
 use calling::{MeetingRole, Modality};
+use regex::Regex;
 
 use super::model::{CallKind, CallModel, Tile, TileState};
 
@@ -8,6 +11,7 @@ const BOT_PREFIX: &str = "28:";
 pub struct PersonRow {
     pub mri: String,
     pub name: String,
+    pub renamed: bool,
     pub user_id: Option<String>,
     pub own: bool,
     pub label: Option<&'static str>,
@@ -87,6 +91,7 @@ fn tile_row(model: &CallModel, tile: &Tile, role: Option<MeetingRole>) -> Person
     PersonRow {
         mri: tile.mri.clone(),
         name: tile.name.clone(),
+        renamed: tile.renamed,
         user_id: tile.user_id.clone(),
         own: false,
         label: role.and_then(role_label),
@@ -100,6 +105,15 @@ fn tile_row(model: &CallModel, tile: &Tile, role: Option<MeetingRole>) -> Person
     }
 }
 
+/// The characters Teams takes in a changed name: letters, digits, space, `_`, `(`, `)` and `-`.
+pub fn is_meeting_name(name: &str) -> bool {
+    static OTHERS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[^\u{0591}-\u{07FF}\u{FB1D}-\u{FDFD}\u{FE70}-\u{FEFC}\p{L}\p{N} _()\-]")
+            .expect("valid pattern")
+    });
+    !OTHERS.is_match(name)
+}
+
 /// The own id once let in. In the lobby you are not among the people yet.
 fn own_mri_inside(model: &CallModel) -> Option<&String> {
     model.own_mri.as_ref().filter(|_| !model.lobby)
@@ -109,7 +123,8 @@ fn own_row(model: &CallModel, role: Option<MeetingRole>) -> Option<PersonRow> {
     let mri = own_mri_inside(model)?.clone();
     Some(PersonRow {
         mri,
-        name: app_base::ui_locale::tr("common.you"),
+        name: (model.own_renamed.clone()).unwrap_or_else(|| app_base::ui_locale::tr("common.you")),
+        renamed: model.own_renamed.is_some(),
         user_id: None,
         own: true,
         label: role.and_then(role_label),
@@ -494,5 +509,38 @@ mod tests {
             entry("8:orgid:b", "Bo", None),
         ]));
         assert_eq!(model.kind, CallKind::Group);
+    }
+
+    #[test]
+    fn a_changed_name_replaces_the_own_one_and_goes_away_again() {
+        let mut model = meeting(Vec::new());
+        let renamed = |name: Option<&str>| {
+            let mut ana = entry("8:orgid:ana", "Ana", None);
+            ana.renamed = name.map(str::to_owned);
+            CallUpdate::Roster(vec![ana])
+        };
+        for (name, shown) in [(None, "Ana"), (Some("Annie"), "Annie"), (None, "Ana")] {
+            model.apply(renamed(name));
+            assert_eq!(model.tiles[0].name, shown);
+            assert_eq!(model.tiles[0].renamed, name.is_some());
+        }
+
+        // Teams can leave out the own name: the last one stays, instead of none.
+        model.apply(renamed(Some("Annie")));
+        model.apply(CallUpdate::Roster(vec![entry("8:orgid:ana", "", None)]));
+        assert_eq!(model.tiles[0].name, "Annie");
+        model.apply(renamed(None));
+        assert_eq!(model.tiles[0].name, "Ana");
+        assert!(!model.tiles[0].renamed);
+    }
+
+    #[test]
+    fn a_name_for_the_meeting_has_letters_digits_and_a_few_signs() {
+        for name in ["Ana (she) - B_2", "Zoë Müller", "李小龙", "محمد", ""] {
+            assert!(is_meeting_name(name), "{name}");
+        }
+        for name in ["Ana!", "a@b", "O'Neil", "Ana 🎉"] {
+            assert!(!is_meeting_name(name), "{name}");
+        }
     }
 }

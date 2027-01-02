@@ -2,6 +2,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::http_client::HttpClient;
 use gpui_kit::{App, Asset, ImageCacheError, RenderImage, SharedUri};
 use image::{Delay, Frame, ImageFormat, RgbaImage};
 
@@ -11,16 +12,36 @@ pub struct StripSource {
     pub frame_duration: Duration,
 }
 
-pub struct StripImages {
-    pub animated: Arc<RenderImage>,
+/// A downloaded animation. It stays compressed, about a twentieth of its size as pixels:
+/// [`image_memory::strip`](crate::image_memory::strip) decodes the frames when it plays and frees them again.
+pub struct Strip {
+    pub source: StripSource,
     pub still: Arc<RenderImage>,
+    png: Vec<u8>,
+}
+
+impl Strip {
+    pub(crate) fn new(source: StripSource, png: Vec<u8>) -> Result<Self, image::ImageError> {
+        let mut frames = split_strip(&png, source.frame_duration)?;
+        frames.truncate(1);
+        Ok(Self {
+            source,
+            still: Arc::new(RenderImage::new(frames)),
+            png,
+        })
+    }
+
+    pub(crate) fn decode(&self) -> Option<RenderImage> {
+        let frames = split_strip(&self.png, self.source.frame_duration).ok()?;
+        Some(RenderImage::new(frames))
+    }
 }
 
 pub enum StripLoader {}
 
 impl Asset for StripLoader {
     type Source = StripSource;
-    type Output = Result<Arc<StripImages>, ImageCacheError>;
+    type Output = Result<Arc<Strip>, ImageCacheError>;
 
     fn load(
         source: Self::Source,
@@ -28,25 +49,28 @@ impl Asset for StripLoader {
     ) -> impl Future<Output = Self::Output> + Send + 'static {
         let client = cx.http_client();
         async move {
-            use futures_util::AsyncReadExt as _;
-            let mut response = client.get(source.url.as_ref(), ().into(), true).await?;
-            let mut body = Vec::new();
-            response.body_mut().read_to_end(&mut body).await?;
-            if !response.status().is_success() {
-                return Err(ImageCacheError::BadStatus {
-                    uri: source.url,
-                    status: response.status(),
-                    body: String::new(),
-                });
-            }
-            let frames = split_strip(&body, source.frame_duration)?;
-            let still = RenderImage::new(frames[..1].to_vec());
-            Ok(Arc::new(StripImages {
-                animated: Arc::new(RenderImage::new(frames)),
-                still: Arc::new(still),
-            }))
+            let png = download(&source, client).await?;
+            Ok(Arc::new(Strip::new(source, png)?))
         }
     }
+}
+
+pub(super) async fn download(
+    source: &StripSource,
+    client: Arc<dyn HttpClient>,
+) -> Result<Vec<u8>, ImageCacheError> {
+    use futures_util::AsyncReadExt as _;
+    let mut response = client.get(source.url.as_ref(), ().into(), true).await?;
+    let mut body = Vec::new();
+    response.body_mut().read_to_end(&mut body).await?;
+    if !response.status().is_success() {
+        return Err(ImageCacheError::BadStatus {
+            uri: source.url.clone(),
+            status: response.status(),
+            body: String::new(),
+        });
+    }
+    Ok(body)
 }
 
 pub fn split_strip(

@@ -9,6 +9,9 @@ pub enum Error {
     /// An older-page link that is no longer followed or no longer answered with a message list.
     #[error("older page link no longer usable: {0}")]
     StaleLink(String),
+    /// Which meeting of a CalDAV series a date is cannot be told for sure, so nothing was sent.
+    #[error("the dates of this CalDAV series cannot be read reliably")]
+    UnreadableSeries,
     #[error("no Favorites folder in the conversation folders")]
     NoFavoritesFolder,
     #[error("unknown folder {0}")]

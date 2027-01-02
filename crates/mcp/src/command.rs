@@ -459,6 +459,7 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
         },
         ("call", "get") => commands.call(AppRequest::Get).await,
         ("call", "leave") => commands.call(AppRequest::Leave).await,
+        ("call", "end") => commands.end_meeting().await,
         ("call", "decline") => commands.call(AppRequest::Decline).await,
         ("call", "join") => match parse(&body) {
             Ok(asked) => commands.join_call(asked).await,
@@ -3360,6 +3361,27 @@ impl Commands {
         }
         let change = ReviewedChange::Call { video: asked.video };
         self.propose(asked.conversation, change)
+    }
+
+    async fn end_meeting(&self) -> Answer {
+        self.may_use_calls()?;
+        let now = self.ask_app(AppRequest::CallSwitches).await?;
+        if now.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        if now["can_end_meeting"] != true {
+            return Err(Failure::argument(
+                "you cannot end this meeting for everyone",
+            ));
+        }
+        let (call_id, call_title) = call_snapshot_meta(&now)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallEnd {
+                call_id,
+                call_title,
+            },
+        )
     }
 
     /// What others notice waits on a card, the rest is done at once.

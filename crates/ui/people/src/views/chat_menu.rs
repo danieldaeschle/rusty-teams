@@ -1,12 +1,16 @@
+use std::sync::Arc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
+use store::Store;
 use teams_core::{ChatNotificationMode, DesktopNotifications, chat_link, is_notes_chat};
 
 use super::app_hooks::pop_out_conversation;
+use super::chat_apps_dialog::open_chat_apps;
 use super::proposal_parts::duration_label;
 use super::widgets::menu_icon;
 use super::workflows_dialog::open_workflows;
@@ -72,14 +76,10 @@ pub fn chat_menu(
     target: &ChatMenuTarget,
 ) -> PopupMenu {
     let mut popup = popup;
+    let full_menu = context.state.read(cx).supports_full_chat_menu();
     let read_state = context.state.clone();
     let read_id = target.id.clone();
     let unread = target.unread;
-    let mute_state = context.state.clone();
-    let mute_id = target.id.clone();
-    let muted = target.muted;
-    let hide_state = context.state.clone();
-    let hide_id = target.id.clone();
     let notes = is_notes_chat(&target.id);
     popup = popup.item(
         PopupMenuItem::new(if unread {
@@ -102,106 +102,118 @@ pub fn chat_menu(
             });
         }),
     );
-    let current = target.folder_id.clone();
-    let folders: Vec<(String, String)> = context
-        .folders
-        .iter()
-        .filter(|(folder_id, _)| current.as_ref() != Some(folder_id))
-        .cloned()
-        .collect();
-    if !folders.is_empty() {
-        let move_state = context.state.clone();
-        let move_id = target.id.clone();
-        popup = popup.submenu_with_icon(
-            Some(menu_icon(IconName::Folder)),
-            tr("chat_menu.move_to_section"),
-            window,
-            cx,
-            move |submenu, _, _| {
-                folders.iter().fold(submenu, |submenu, (folder_id, name)| {
-                    let (state, chat_id, folder_id) =
-                        (move_state.clone(), move_id.clone(), folder_id.clone());
-                    submenu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
-                        state.update(cx, |state, cx| {
-                            state.move_chat(&chat_id, Some(&folder_id), cx)
-                        });
-                    }))
-                })
-            },
-        );
+    if full_menu {
+        let current = target.folder_id.clone();
+        let folders: Vec<(String, String)> = context
+            .folders
+            .iter()
+            .filter(|(folder_id, _)| current.as_ref() != Some(folder_id))
+            .cloned()
+            .collect();
+        if !folders.is_empty() {
+            let move_state = context.state.clone();
+            let move_id = target.id.clone();
+            popup = popup.submenu_with_icon(
+                Some(menu_icon(IconName::Folder)),
+                tr("chat_menu.move_to_section"),
+                window,
+                cx,
+                move |submenu, _, _| {
+                    folders.iter().fold(submenu, |submenu, (folder_id, name)| {
+                        let (state, chat_id, folder_id) =
+                            (move_state.clone(), move_id.clone(), folder_id.clone());
+                        submenu.item(PopupMenuItem::new(name.clone()).on_click(move |_, _, cx| {
+                            state.update(cx, |state, cx| {
+                                state.move_chat(&chat_id, Some(&folder_id), cx)
+                            });
+                        }))
+                    })
+                },
+            );
+        }
+        if current.is_some() {
+            let remove_state = context.state.clone();
+            let remove_id = target.id.clone();
+            popup = popup.item(
+                PopupMenuItem::new(tr("chat_menu.remove_from_section"))
+                    .icon(menu_icon(IconName::FolderMinus))
+                    .on_click(move |_, _, cx| {
+                        remove_state.update(cx, |state, cx| state.move_chat(&remove_id, None, cx));
+                    }),
+            );
+        }
     }
-    if current.is_some() {
-        let remove_state = context.state.clone();
-        let remove_id = target.id.clone();
-        popup = popup.item(
-            PopupMenuItem::new(tr("chat_menu.remove_from_section"))
-                .icon(menu_icon(IconName::FolderMinus))
-                .on_click(move |_, _, cx| {
-                    remove_state.update(cx, |state, cx| state.move_chat(&remove_id, None, cx));
-                }),
-        );
-    }
-    let hide_item = PopupMenuItem::new(tr("chat_menu.hide"))
-        .icon(menu_icon(IconName::EyeOff))
-        .on_click(move |_, _, cx| {
-            hide_state.update(cx, |state, cx| state.hide_chat(&hide_id, cx));
-        });
     if notes {
-        return popup
-            .item(pop_out_item(context, target))
-            .separator()
-            .item(hide_item);
+        popup = popup.item(pop_out_item(context, target));
+        if full_menu {
+            let hide_state = context.state.clone();
+            let hide_id = target.id.clone();
+            popup = popup.separator().item(
+                PopupMenuItem::new(tr("chat_menu.hide"))
+                    .icon(menu_icon(IconName::EyeOff))
+                    .on_click(move |_, _, cx| {
+                        hide_state.update(cx, |state, cx| state.hide_chat(&hide_id, cx));
+                    }),
+            );
+        }
+        return popup;
     }
-    popup = popup.item(
-        PopupMenuItem::new(if muted {
-            tr("chat_menu.unmute")
-        } else {
-            tr("chat_menu.mute")
-        })
-        .icon(menu_icon(if muted {
-            IconName::Bell
-        } else {
-            IconName::BellOff
-        }))
-        .on_click(move |_, _, cx| {
-            mute_state.update(cx, |state, cx| state.set_chat_muted(&mute_id, !muted, cx));
-        }),
-    );
-    popup = chat_notifications_submenu(popup, window, cx, context, target);
-    // Agents work with the home org only.
-    if context.state.read(cx).orgs.active_guest().is_none() {
-        popup = agent_writing_submenu(popup, window, cx, &target.id);
-    }
-    let partner = (!target.is_group)
-        .then(|| context.state.read(cx).one_on_one_partner(&target.id))
-        .flatten();
-    if let Some(partner) = partner {
-        let follow_state = context.state.clone();
-        let follow = !context
-            .state
-            .read(cx)
-            .is_presence_followed(&partner.user_id);
+    if full_menu {
+        let mute_state = context.state.clone();
+        let mute_id = target.id.clone();
+        let muted = target.muted;
         popup = popup.item(
-            PopupMenuItem::new(if follow {
-                notify_when_available()
+            PopupMenuItem::new(if muted {
+                tr("chat_menu.unmute")
             } else {
-                turn_off_notifications()
+                tr("chat_menu.mute")
             })
-            .icon(menu_icon(if follow {
-                IconName::BellRing
+            .icon(menu_icon(if muted {
+                IconName::Bell
             } else {
                 IconName::BellOff
             }))
             .on_click(move |_, _, cx| {
-                follow_state.update(cx, |state, cx| {
-                    state.set_presence_followed(&partner.user_id, &partner.name, follow, cx)
-                });
+                mute_state.update(cx, |state, cx| state.set_chat_muted(&mute_id, !muted, cx));
             }),
         );
+        popup = chat_notifications_submenu(popup, window, cx, context, target);
     }
-    let (link_state, link_id) = (context.state.clone(), target.id.clone());
-    popup = popup
-        .item(
+    // Agents work with the home org only.
+    if context.state.read(cx).orgs.active_guest().is_none() {
+        let store = context.state.read(cx).store.clone();
+        popup = agent_writing_submenu(popup, window, cx, store, &target.id);
+    }
+    if full_menu {
+        let partner = (!target.is_group)
+            .then(|| context.state.read(cx).one_on_one_partner(&target.id))
+            .flatten();
+        if let Some(partner) = partner {
+            let follow_state = context.state.clone();
+            let follow = !context
+                .state
+                .read(cx)
+                .is_presence_followed(&partner.user_id);
+            popup = popup.item(
+                PopupMenuItem::new(if follow {
+                    notify_when_available()
+                } else {
+                    turn_off_notifications()
+                })
+                .icon(menu_icon(if follow {
+                    IconName::BellRing
+                } else {
+                    IconName::BellOff
+                }))
+                .on_click(move |_, _, cx| {
+                    follow_state.update(cx, |state, cx| {
+                        state.set_presence_followed(&partner.user_id, &partner.name, follow, cx)
+                    });
+                }),
+            );
+        }
+        let (link_state, link_id) = (context.state.clone(), target.id.clone());
+        popup = popup.item(
             PopupMenuItem::new(tr("common.copy_link"))
                 .icon(menu_icon(IconName::Link))
                 .on_click(move |_, _, cx| {
@@ -210,45 +222,64 @@ pub fn chat_menu(
                         state.raise_notice(tr("shell.link_copied"), None, cx)
                     });
                 }),
-        )
-        .item(pop_out_item(context, target));
-    if context.state.read(cx).can_set_up_workflows(&target.id) {
-        let (state, chat_id) = (context.state.clone(), target.id.clone());
-        popup = popup.item(
-            PopupMenuItem::new(tr("workflows_dialog.title"))
-                .icon(menu_icon(IconName::Zap))
-                .on_click(move |_, window, cx| open_workflows(&state, &chat_id, window, cx)),
         );
     }
-    popup = popup.separator().item(hide_item);
-    if !target.is_group {
-        let remove_state = context.state.clone();
-        let remove_id = target.id.clone();
-        popup = popup.item(
-            PopupMenuItem::new(tr("chat_menu.remove_history"))
-                .icon(menu_icon(IconName::Trash))
-                .on_click(move |_, window, cx| {
-                    confirm_remove_history(&remove_state, &remove_id, window, cx);
+    popup = popup.item(pop_out_item(context, target));
+    if full_menu {
+        if context.state.read(cx).can_set_up_workflows(&target.id) {
+            let (state, chat_id) = (context.state.clone(), target.id.clone());
+            popup = popup.item(
+                PopupMenuItem::new(tr("workflows_dialog.title"))
+                    .icon(menu_icon(IconName::Zap))
+                    .on_click(move |_, window, cx| open_workflows(&state, &chat_id, window, cx)),
+            );
+        }
+        if context.state.read(cx).can_manage_apps(&target.id) {
+            let (state, chat_id) = (context.state.clone(), target.id.clone());
+            popup = popup.item(
+                PopupMenuItem::new(tr("chat_apps.title"))
+                    .icon(menu_icon(IconName::LayoutGrid))
+                    .on_click(move |_, window, cx| open_chat_apps(&state, &chat_id, window, cx)),
+            );
+        }
+        let hide_state = context.state.clone();
+        let hide_id = target.id.clone();
+        popup = popup.separator().item(
+            PopupMenuItem::new(tr("chat_menu.hide"))
+                .icon(menu_icon(IconName::EyeOff))
+                .on_click(move |_, _, cx| {
+                    hide_state.update(cx, |state, cx| state.hide_chat(&hide_id, cx));
                 }),
         );
-    }
-    if target.is_group {
-        let leave_state = context.state.clone();
-        let leave_id = target.id.clone();
-        let title = target.title.clone();
-        let member_count = target.member_count;
-        popup = popup.item(
-            PopupMenuItem::element(|_, _| {
-                div()
-                    .text_color(theme::red_soft())
-                    .child(tr("chat_menu.leave"))
-            })
-            .aria_label(tr("chat_menu.leave"))
-            .icon(menu_icon(IconName::LogOut).text_color(theme::red_soft()))
-            .on_click(move |_, window, cx| {
-                confirm_leave(&leave_state, &leave_id, &title, member_count, window, cx);
-            }),
-        );
+        if !target.is_group {
+            let remove_state = context.state.clone();
+            let remove_id = target.id.clone();
+            popup = popup.item(
+                PopupMenuItem::new(tr("chat_menu.remove_history"))
+                    .icon(menu_icon(IconName::Trash))
+                    .on_click(move |_, window, cx| {
+                        confirm_remove_history(&remove_state, &remove_id, window, cx);
+                    }),
+            );
+        }
+        if target.is_group {
+            let leave_state = context.state.clone();
+            let leave_id = target.id.clone();
+            let title = target.title.clone();
+            let member_count = target.member_count;
+            popup = popup.item(
+                PopupMenuItem::element(|_, _| {
+                    div()
+                        .text_color(theme::red_soft())
+                        .child(tr("chat_menu.leave"))
+                })
+                .aria_label(tr("chat_menu.leave"))
+                .icon(menu_icon(IconName::LogOut).text_color(theme::red_soft()))
+                .on_click(move |_, window, cx| {
+                    confirm_leave(&leave_state, &leave_id, &title, member_count, window, cx);
+                }),
+            );
+        }
     }
     popup
 }
@@ -295,10 +326,11 @@ fn agent_writing_submenu(
     popup: PopupMenu,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
+    store: Arc<Store>,
     chat_id: &str,
 ) -> PopupMenu {
     let chat_id = chat_id.to_owned();
-    let running = agent_api::free_writing(&chat_id, cx);
+    let running = agent_api::free_writing(&store, &chat_id, cx);
     popup.submenu_with_icon(
         Some(menu_icon(IconName::Bot)),
         tr("chat_menu.let_agents_write"),
@@ -306,9 +338,9 @@ fn agent_writing_submenu(
         cx,
         move |submenu, _, _| {
             let grant = |until: fn() -> chrono::DateTime<chrono::Utc>| {
-                let chat_id = chat_id.clone();
+                let (store, chat_id) = (store.clone(), chat_id.clone());
                 move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    agent_api::let_agents_write(&chat_id, until(), cx)
+                    agent_api::let_agents_write(&store, &chat_id, until(), cx)
                 }
             };
             let submenu = AGENT_WRITING_CHOICES
@@ -330,13 +362,13 @@ fn agent_writing_submenu(
             };
             let until = running.until.with_timezone(&chrono::Local);
             let until = crate::format::clock_label(&until);
-            let chat_id = chat_id.clone();
+            let (store, chat_id) = (store.clone(), chat_id.clone());
             submenu.separator().item(
                 PopupMenuItem::new(tr_with(
                     "chat_menu.stop_agents_writing",
                     &[("time", &until)],
                 ))
-                .on_click(move |_, _, cx| agent_api::stop_free_writing(&chat_id, cx)),
+                .on_click(move |_, _, cx| agent_api::stop_free_writing(&store, &chat_id, cx)),
             )
         },
     )

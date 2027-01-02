@@ -297,9 +297,15 @@ impl DateForm {
                     .text_color(theme::text_soft())
                     .child(field.label()),
             )
-            .child(div().child(calendar).on_prepaint(move |bounds, _, cx| {
-                measured_form.update(cx, |form, _| form.field_bounds[field as usize] = bounds);
-            }))
+            .child(
+                div()
+                    // Before the field: what measures sits where the next child would.
+                    .on_prepaint(move |bounds, _, cx| {
+                        measured_form
+                            .update(cx, |form, _| form.field_bounds[field as usize] = bounds);
+                    })
+                    .child(calendar),
+            )
     }
 
     fn calendar(&self, field: Field, cx: &mut Context<Self>) -> Div {
@@ -667,10 +673,10 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_double_click_on_a_day_keeps_the_popover_open(cx: &mut TestAppContext) {
-        let (_, cx) = host(None, cx);
+        let (_, cx) = host(Some(DateRange::Between(march(10), march(20))), cx);
         click(CHIP_TAG, cx);
-        click(FROM, cx);
-        let day = format!("{DAY_GRID}-{}", today());
+        click(TO, cx);
+        let day = format!("{DAY_GRID}-{}", march(31));
         let position = cx.debug_bounds(day.clone().leak()).unwrap().center();
         assert!(!cx.debug_bounds(POPOVER_TAG).unwrap().contains(&position));
         click(&day, cx);

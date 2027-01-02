@@ -234,6 +234,10 @@ impl DesktopFrame {
         self.sys_handle.top()
     }
 
+    pub(crate) fn changed(&self) -> bool {
+        self.sys_handle.changed()
+    }
+
     pub(crate) fn data(&self) -> &[u8] {
         let data = self.sys_handle.data();
         unsafe { std::slice::from_raw_parts(data, self.stride() as usize * self.height() as usize) }

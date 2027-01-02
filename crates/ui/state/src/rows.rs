@@ -9,13 +9,13 @@ use gpui_kit::Image;
 use store::{MessageImportance, MessageRecord};
 use teams_core::roster_event::{RosterEvent, roster_event};
 use teams_core::{
-    AdaptiveCard, AnnouncementBanner, BotNotes, CallEvent, CallPhase, Draft, FileCard,
-    ForwardHeader, ForwardInfo, ImageRef, JumboEmoji, LinkPreview, MentionInput, PolicyMark,
-    ReactionInfo, Span, VoiceNote, adaptive_cards_from_attachments, attachments, call_event,
-    card_texts, files, files_from_attachments, forwarded_texts, forwards, images, is_forwarded,
-    jumbo_emoji, link_preview_with_attachments, linked_message_spans_with, meeting_link_in_html,
-    message_spans, quotes, reactions, readable_text, rename_quoted_senders, translated_spans,
-    voice_notes,
+    AdaptiveCard, AnnouncementBanner, BotNotes, CallEvent, CallPhase, CrossPostMark, Draft,
+    EmailDetails, FileCard, ForwardHeader, ForwardInfo, ImageRef, JumboEmoji, LinkPreview,
+    MentionInput, PolicyMark, ReactionInfo, Span, VoiceNote, adaptive_cards_from_attachments,
+    attachments, call_event, card_texts, files, files_from_attachments, forwarded_texts, forwards,
+    images, is_forwarded, jumbo_emoji, link_preview_with_attachments, linked_message_spans_with,
+    meeting_link_in_html, message_spans, quotes, reactions, readable_text, rename_quoted_senders,
+    translated_spans, voice_notes,
 };
 
 pub use crate::call_rows::{
@@ -256,6 +256,12 @@ pub struct MessageRow {
     /// What Teams shows beside the message of a bot.
     pub bot_notes: Option<BotNotes>,
     pub policy_mark: Option<PolicyMark>,
+    /// Set for a post that is in several channels.
+    pub cross_post: Option<CrossPostMark>,
+    /// Somebody else's post that only its author and the moderators answer.
+    pub replies_limited: bool,
+    /// Only for a post that came by email.
+    pub email: Option<EmailDetails>,
     pub translation: Option<TranslationLine>,
     pub call: Option<CallCard>,
 }
@@ -901,6 +907,7 @@ pub struct RowContext {
     pub offset: Zone,
     pub today: NaiveDate,
     pub my_user_id: Option<String>,
+    /// Only the people that `complete_context` collects: a new reader adds its ids there.
     pub names: HashMap<String, String>,
     pub pending_reactions: PendingReactions,
     pub card_overrides: HashMap<String, CardOverride>,
@@ -1100,6 +1107,9 @@ fn event_row(
         forwarded: false,
         bot_notes: None,
         policy_mark: None,
+        cross_post: None,
+        replies_limited: false,
+        email: None,
         translation: None,
         call: Some(card),
         time,
@@ -1186,6 +1196,47 @@ pub fn forward_sender_ids(records: &[MessageRecord]) -> Vec<String> {
     {
         if !user_ids.contains(&user_id) {
             user_ids.push(user_id);
+        }
+    }
+    user_ids
+}
+
+/// The people that the lines about calls and members may have to name.
+pub fn event_people(records: &[MessageRecord]) -> HashSet<String> {
+    let mut user_ids = HashSet::new();
+    for record in records {
+        // Every field is listed, so that a new one with people in it is not forgotten.
+        if let Some(CallEvent {
+            phase: _,
+            call_type: _,
+            call_id: _,
+            duration_seconds: _,
+            initiator_id,
+            initiator_name: _,
+            participant_ids,
+            participant_names: _,
+            recording,
+            huddle: _,
+        }) = call_event(record)
+        {
+            user_ids.extend(initiator_id);
+            user_ids.extend(participant_ids);
+            user_ids.extend(recording.and_then(|recording| recording.organizer_id));
+        }
+        if let Some(RosterEvent {
+            change: _,
+            initiator_id,
+            initiator_name: _,
+            member_ids,
+            member_names: _,
+            unknown_members: _,
+            history: _,
+            topic: _,
+            app_name: _,
+        }) = roster_event(record)
+        {
+            user_ids.extend(initiator_id);
+            user_ids.extend(member_ids);
         }
     }
     user_ids
@@ -1293,6 +1344,10 @@ fn message_row_with(
         bot_notes: BotNotes::from_attachments(&parsed_attachments).filter(|_| !record.deleted),
         policy_mark: PolicyMark::from_attachments(&parsed_attachments)
             .filter(|mark| !record.deleted && mark.is_shown(own)),
+        cross_post: CrossPostMark::from_attachments(&parsed_attachments)
+            .filter(|mark| !record.deleted || mark.is_left_somewhere()),
+        replies_limited: !own && teams_core::replies_are_limited(&parsed_attachments),
+        email: EmailDetails::from_attachments(&parsed_attachments).filter(|_| !record.deleted),
         translation: translation.line,
         call: None,
     }
@@ -1519,13 +1574,34 @@ fn thread_preview(root: &MessageRecord, context: &RowContext) -> String {
 fn thread_summary_row(
     root: MessageRow,
     replies: Vec<&MessageRecord>,
+    shared: &HashSet<String>,
     context: &RowContext,
     _timeline: &CallTimeline,
 ) -> PostRow {
+    // The time of the latest reply of somebody else that I did not answer, for "New". A reply that
+    // went to the channel as well shows as a post of its own, so it is not new in the thread.
+    let unanswered_at = unanswered_at(&replies, shared, context);
     PostRow {
-        summary: Some(thread_summary(replies, context)),
+        summary: Some(ThreadSummary {
+            unanswered_at,
+            ..thread_summary(replies, context)
+        }),
         ..PostRow::local(root)
     }
+}
+
+/// What a thread of a Threads channel counts as read until, for [`ThreadSummary::mark_new_after`]:
+/// the unread mark of the thread when it has one (replies after it are unread), else the newest
+/// reply seen, else what the channel was read until. The ids of a channel are times in ms.
+pub fn thread_read_until(
+    state: Option<&store::ThreadStateRecord>,
+    channel_read_until: Option<DateTime<Utc>>,
+) -> Option<DateTime<Utc>> {
+    state
+        .and_then(|state| state.unread_after.or(state.seen_reply_id))
+        .filter(|id| *id > 0)
+        .and_then(DateTime::from_timestamp_millis)
+        .or(channel_read_until)
 }
 
 /// A reply of mine says that I saw the ones before it, and a shared one is read in the chat.
@@ -1624,6 +1700,11 @@ fn shows_in_feed(record: &MessageRecord, event: Option<&CallEvent>) -> bool {
     }
 }
 
+/// Whether a channel shows `record` as a post or under one.
+pub fn shows_in_channel(record: &MessageRecord) -> bool {
+    shows_in_feed(record, call_event(record).as_ref())
+}
+
 fn is_blank_system_record(record: &MessageRecord) -> bool {
     record.sender_id.is_none()
         && record.call_event_json.is_none()
@@ -1671,7 +1752,9 @@ pub fn thread_channel_rows(
         has_older,
         ChannelPostOrder::OldestFirst,
         true,
-        thread_summary_row,
+        |root, replies, context, timeline| {
+            thread_summary_row(root, replies, shared, context, timeline)
+        },
     );
     if shared.is_empty() {
         return rows;
@@ -1691,6 +1774,7 @@ pub fn thread_channel_rows(
         let mut post = thread_summary_row(
             post_message_row(record, context, &timeline),
             Vec::new(),
+            shared,
             context,
             &timeline,
         );
@@ -3061,6 +3145,85 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_of_a_threads_channel_is_new_after_a_reply_of_somebody_else_past_what_was_read() {
+        let root = || record("a", None, 8, 6);
+        let theirs = |id: &str, hour| reply_by(id, "a", "Ada", hour);
+        let mine = |hour| {
+            let mut reply = reply_by("mine", "a", "Me", hour);
+            reply.sender_id = Some("me".into());
+            reply
+        };
+        let read_until = record("read", None, 10, 6).created_at;
+        let is_new = |replies: Vec<MessageRecord>, shared: &HashSet<String>| {
+            let records: Vec<_> = std::iter::once(root()).chain(replies).collect();
+            let context = RowContext {
+                my_user_id: Some("me".into()),
+                ..context()
+            };
+            let mut rows = thread_channel_rows(&records, shared, &context, false);
+            let Row::Post(post) = rows
+                .iter_mut()
+                .find(|row| row.key() == "a")
+                .expect("the post")
+            else {
+                panic!("a post");
+            };
+            let summary = post.summary.as_mut().expect("a summary");
+            assert!(!summary.is_new, "nothing is new without a read time");
+            summary.mark_new_after(read_until);
+            summary.is_new
+        };
+        let none = HashSet::new();
+        assert!(is_new(vec![theirs("x1", 11)], &none));
+        assert!(!is_new(vec![theirs("x1", 10)], &none), "read already");
+        assert!(!is_new(vec![mine(11)], &none), "my own reply");
+        assert!(
+            !is_new(vec![theirs("x1", 11), mine(12)], &none),
+            "I answered it"
+        );
+        assert!(is_new(vec![mine(11), theirs("x1", 12)], &none));
+        let shared = HashSet::from(["x1".to_owned()]);
+        assert!(
+            !is_new(vec![theirs("x1", 11)], &shared),
+            "it stands in the channel as a post of its own"
+        );
+    }
+
+    #[test]
+    fn a_thread_counts_as_read_until_its_unread_mark_else_its_newest_reply_seen_else_the_channel() {
+        let ms = |hour| record("t", None, 8, hour).created_at.timestamp_millis();
+        let time = |hour| record("t", None, 8, hour).created_at;
+        let state = |seen: Option<i64>, unread_after: Option<i64>| store::ThreadStateRecord {
+            root_id: "a".to_owned(),
+            follow: None,
+            seen_reply_id: seen,
+            unread_after,
+        };
+        let channel = Some(time(5));
+        assert_eq!(
+            thread_read_until(Some(&state(Some(ms(9)), Some(ms(7)))), channel),
+            Some(time(7)),
+            "replies after the unread mark are unread, whatever was seen"
+        );
+        assert_eq!(
+            thread_read_until(Some(&state(Some(ms(9)), None)), channel),
+            Some(time(9))
+        );
+        assert_eq!(
+            thread_read_until(Some(&state(None, None)), channel),
+            channel,
+            "a row that says nothing of reading"
+        );
+        assert_eq!(thread_read_until(None, channel), channel);
+        assert_eq!(thread_read_until(None, None), None);
+        assert_eq!(
+            thread_read_until(Some(&state(Some(0), Some(0))), channel),
+            channel,
+            "0 is no mark"
+        );
+    }
+
+    #[test]
     fn a_chat_shows_a_thread_as_a_line_below_its_message() {
         let records = vec![
             record("a", None, 8, 6),
@@ -3219,6 +3382,9 @@ mod tests {
             link_preview: None,
             importance: Default::default(),
             share_in_main: false,
+            limit_replies: false,
+            cross_post_channels: Vec::new(),
+            cards: Vec::new(),
         };
         let mut pending = crate::pending_rows::pending_row(
             "pending-1".into(),

@@ -9,6 +9,10 @@ pub trait BrowserControl: Send + Sync {
     /// the same Chromium/Firefox profile lock. Windows WebView2 ends with the process.
     fn stop(&self);
 
+    /// Restarts a browser that does not answer now, not at the next automatic try. Default no-op:
+    /// a web view inside the app is no browser to restart.
+    fn restart_unresponsive(&self) {}
+
     /// Shows the Microsoft sign-in window. `force` may open it again after the user closed it.
     fn open_login_window(&self, force: bool);
 

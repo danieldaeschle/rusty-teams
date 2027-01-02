@@ -2,17 +2,14 @@
 //! of the account.
 
 use serde_json::{Value, json};
-use session::{Method, Request, SPACES, Scope, Session};
+use session::Session;
 
-use crate::error::{Error, Result};
-use crate::language_settings::with_headers;
-use crate::messages::{encode, ensure_success};
-use crate::pins::{CsaTransport, DEFAULT_REGION, SessionTransport};
+use crate::contact_book::{ContactBook, TagList, has_tag, one_change};
+use crate::error::Result;
+use crate::pins::{CsaTransport, SessionTransport};
 
-const SKYPE_SCOPE: &str = "user_impersonation";
 const FOLLOWED_TAG: &str = "Tagged";
 const ORGID_PREFIX: &str = "8:orgid:";
-const MOST_PAGES: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FollowedContact {
@@ -21,27 +18,24 @@ pub struct FollowedContact {
 }
 
 pub struct FollowedPeople<T: CsaTransport = SessionTransport> {
-    transport: T,
-    url: String,
+    book: ContactBook<T>,
 }
 
 impl FollowedPeople<SessionTransport> {
     pub fn new(session: &Session) -> Self {
-        let transport = SessionTransport::with_scope(session, Scope::new(SPACES, SKYPE_SCOPE));
-        FollowedPeople::with_transport(transport, DEFAULT_REGION)
+        let book = ContactBook::new(session);
+        FollowedPeople { book }
     }
 }
 
 impl<T: CsaTransport> FollowedPeople<T> {
     pub fn with_transport(transport: T, region: &str) -> Self {
-        FollowedPeople {
-            transport,
-            url: format!("https://teams.cloud.microsoft/api/mt/{region}/beta/contactsv3/"),
-        }
+        let book = ContactBook::with_transport(transport, region);
+        FollowedPeople { book }
     }
 
     pub async fn list(&self) -> Result<Vec<FollowedContact>> {
-        let contacts = self.contacts().await?;
+        let contacts = self.book.contacts().await?;
         Ok(contacts
             .iter()
             .filter(|contact| is_followed(contact))
@@ -60,6 +54,7 @@ impl<T: CsaTransport> FollowedPeople<T> {
 
     /// Somebody who is no contact yet becomes one, as in Teams. `tenant_id` is their organization.
     pub async fn follow(&self, followed_id: &str, tenant_id: &str) -> Result<()> {
+        let _alone = one_change().await;
         match self.contact_of(followed_id).await? {
             Some(contact) if is_followed(&contact) => Ok(()),
             Some(contact) => self.change_tag(&contact, "Post").await,
@@ -72,12 +67,13 @@ impl<T: CsaTransport> FollowedPeople<T> {
                     }],
                     "systemTags": [{"displayName": FOLLOWED_TAG}],
                 });
-                self.send(Method::Post, self.url.clone(), body).await
+                self.book.add(body).await
             }
         }
     }
 
     pub async fn unfollow(&self, followed_id: &str) -> Result<()> {
+        let _alone = one_change().await;
         match self.contact_of(followed_id).await? {
             Some(contact) if is_followed(&contact) => self.change_tag(&contact, "Delete").await,
             _ => Ok(()),
@@ -85,72 +81,20 @@ impl<T: CsaTransport> FollowedPeople<T> {
     }
 
     async fn contact_of(&self, followed_id: &str) -> Result<Option<Value>> {
-        let contacts = self.contacts().await?;
+        let contacts = self.book.contacts().await?;
         Ok(contacts
             .into_iter()
             .find(|contact| user_id(contact).as_deref() == Some(followed_id)))
     }
 
-    async fn contacts(&self) -> Result<Vec<Value>> {
-        let mut contacts = Vec::new();
-        let mut url = format!("{}?pageSize=1000", self.url);
-        for _ in 0..MOST_PAGES {
-            let answer = self.transport.send(with_headers(Request::get(url))).await?;
-            ensure_success(&answer)?;
-            let page = answer.body.get("value").and_then(Value::as_array);
-            contacts.extend(
-                page.ok_or_else(|| Error::UnexpectedAnswer("no contacts list".into()))?
-                    .iter()
-                    .cloned(),
-            );
-            let next = answer.body.get("skipToken").and_then(Value::as_str);
-            match next.filter(|token| !token.is_empty()) {
-                Some(token) => {
-                    url = format!("{}?pageSize=1000&skipToken={}", self.url, encode(token));
-                }
-                None => return Ok(contacts),
-            }
-        }
-        // A cut list would read as people who are not followed any more.
-        Err(Error::UnexpectedAnswer("too many pages of contacts".into()))
-    }
-
-    /// The other tags go along: they are the groups and favorites of the contact.
     async fn change_tag(&self, contact: &Value, action: &str) -> Result<()> {
-        let id = contact["id"]
-            .as_str()
-            .ok_or_else(|| Error::UnexpectedAnswer("a contact without an id".into()))?;
-        let mut tags: Vec<Value> = tags(contact)
-            .filter(|tag| tag["displayName"] != FOLLOWED_TAG)
-            .cloned()
-            .collect();
-        tags.push(json!({"displayName": FOLLOWED_TAG, "action": action}));
-        let body = json!({
-            "id": id,
-            "mri": contact["mri"],
-            "defaultEmail": contact["defaultEmail"],
-            "systemTags": tags,
-        });
-        let url = format!(
-            "{}{}?isConcatenatedId=false",
-            self.url,
-            encode(&id.replace('/', "-"))
-        );
-        self.send(Method::Patch, url, body).await
+        let tag = json!({"displayName": FOLLOWED_TAG, "action": action});
+        self.book.change_tag(contact, TagList::System, tag).await
     }
-
-    async fn send(&self, method: Method, url: String, body: Value) -> Result<()> {
-        let request = with_headers(Request::with_body(method, url, body));
-        ensure_success(&self.transport.send(request).await?)
-    }
-}
-
-fn tags(contact: &Value) -> impl Iterator<Item = &Value> {
-    contact["systemTags"].as_array().into_iter().flatten()
 }
 
 fn is_followed(contact: &Value) -> bool {
-    tags(contact).any(|tag| tag["displayName"] == FOLLOWED_TAG)
+    has_tag(contact, TagList::System, FOLLOWED_TAG)
 }
 
 fn user_id(contact: &Value) -> Option<String> {
@@ -162,7 +106,7 @@ fn user_id(contact: &Value) -> Option<String> {
 mod tests {
     use std::sync::Mutex;
 
-    use session::ApiResponse;
+    use session::{ApiResponse, Method, Request};
 
     use super::*;
 

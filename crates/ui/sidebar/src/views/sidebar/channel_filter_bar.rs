@@ -1,3 +1,4 @@
+use app_ui_kit::list_cursor::TabStop as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
@@ -174,7 +175,8 @@ impl SidebarView {
                         .aria_label(channel_unread_pill())
                         .aria_toggled(Toggled::from(selected))
                         .h(px(PILL_HEIGHT))
-                        .px(px(12.))
+                        .px(px(10.))
+                        .tab_stop_with_ring()
                         .flex()
                         .flex_none()
                         .items_center()
@@ -182,7 +184,9 @@ impl SidebarView {
                         .text_size(theme::text_small())
                         .cursor_pointer()
                         .when(selected, |chip| {
-                            chip.bg(theme::accent()).text_color(theme::on_accent())
+                            chip.bg(theme::accent())
+                                .text_color(theme::on_accent())
+                                .ring_on_accent()
                         })
                         .when(!selected, |chip| {
                             chip.bg(theme::surface_raised())

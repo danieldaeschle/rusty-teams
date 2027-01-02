@@ -1,5 +1,5 @@
 use crate::i18n::{tr, tr_shortcut, tr_with};
-use crate::views::image_memory::{bounded, cached_image, preview};
+use crate::views::image_memory::{bounded, cached_image, preview, trim_later};
 use app_ui_kit::spoken::{read_news, read_text};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -42,8 +42,8 @@ use crate::window_corners::WindowCorners as _;
 pub(super) const HEADER_HEIGHT: f32 = 52.;
 const IMAGE_VIEWER_BUTTONS_TAG: &str = "image-viewer/buttons";
 const FOOTER_HEIGHT: f32 = 120.;
-const BUTTON_SIZE: f32 = 36.;
-const BUTTON_RADIUS: f32 = 8.;
+pub(super) const BUTTON_SIZE: f32 = 36.;
+pub(super) const BUTTON_RADIUS: f32 = 8.;
 const BUTTON_ICON_SIZE: f32 = 20.;
 const NAV_ICON_SIZE: f32 = 24.;
 const ZOOM_LABEL_WIDTH: f32 = 52.;
@@ -61,7 +61,7 @@ const STATUS_HEIGHT: f32 = 18.;
 const STRIP_HEIGHT: f32 = THUMBNAIL_SIZE + 2. * THUMBNAIL_BORDER;
 const WHEEL_LINE_HEIGHT: f32 = 20.;
 pub(super) const BACKDROP: u32 = 0x080809fc;
-const DISABLED_OPACITY: f32 = 0.35;
+pub(super) const DISABLED_OPACITY: f32 = 0.35;
 const NOTICE_DURATION: Duration = Duration::from_secs(2);
 
 const IMAGE_VIEWER_BROWSER_TAG: &str = "image-viewer/refusal/open";
@@ -326,6 +326,8 @@ impl ImageViewer {
             focus_handle,
             _observation: observation,
         };
+        // Also runs when the whole window closes, unlike `on_release_in`.
+        cx.on_release(|_, cx| trim_later(cx)).detach();
         cx.on_release_in(window, |this, window, _| {
             this.release_rotated(window);
             if this.entered_fullscreen && window.is_fullscreen() {

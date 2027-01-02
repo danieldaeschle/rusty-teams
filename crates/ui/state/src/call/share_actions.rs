@@ -1,7 +1,7 @@
-use calling::CallCommand;
+use calling::{CallCommand, PresenterMode};
 use gpui_kit::*;
 
-use super::share_view::{SHARE_MOTION_META_KEY, SHARE_STANDOUT_META_KEY};
+use super::share_view::{PRESENTER_MODE_META_KEY, SHARE_MOTION_META_KEY};
 use crate::app_state::{AppEvent, AppState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,10 +140,10 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn set_call_share_standout(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.call_share_standout = on;
-        let _ = self.store.set_meta(SHARE_STANDOUT_META_KEY, flag_text(on));
-        self.send_call_command(CallCommand::SetShareStandout(on));
+    pub fn set_call_presenter_mode(&mut self, mode: PresenterMode, cx: &mut Context<Self>) {
+        self.call_presenter_mode = mode;
+        let _ = self.store.set_meta(PRESENTER_MODE_META_KEY, mode.name());
+        self.send_call_command(CallCommand::SetPresenterMode(mode));
         cx.notify();
     }
 }

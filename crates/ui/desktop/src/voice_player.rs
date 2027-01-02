@@ -303,6 +303,27 @@ mod tests {
         assert!(playback.failed());
     }
 
+    /// Teams records how a name is said as WAV, 16 bit mono at 16 kHz.
+    #[test]
+    fn a_recorded_name_is_read() {
+        let samples = [0i16, 1000, -1000, 0].repeat(400);
+        let size = samples.len() as u32 * 2;
+        let mut wav = Vec::new();
+        wav.extend(b"RIFF");
+        wav.extend((36 + size).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend([1u16, 1].map(u16::to_le_bytes).concat());
+        wav.extend([16_000u32, 32_000].map(u32::to_le_bytes).concat());
+        wav.extend([2u16, 16].map(u16::to_le_bytes).concat());
+        wav.extend(b"data");
+        wav.extend(size.to_le_bytes());
+        wav.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+        let recording = Recording::decode(wav).unwrap();
+        assert_eq!((recording.rate, recording.channels), (16_000, 1));
+        assert_eq!(recording.length(), Duration::from_millis(100));
+    }
+
     #[test]
     fn what_is_no_recording_is_refused() {
         assert!(Recording::decode(b"<html>sign in</html>".to_vec()).is_err());

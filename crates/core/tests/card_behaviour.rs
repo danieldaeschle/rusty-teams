@@ -192,6 +192,77 @@ fn fallback_elements_replace_unknown_or_unmet_elements() {
 }
 
 #[test]
+fn fallback_actions_replace_unknown_or_unmet_actions() {
+    let open = |title: &str| json!({"type": "Action.OpenUrl", "title": title, "url": "https://example.com"});
+    let card = parse(
+        json!({"body": [{"type": "TextBlock", "text": "x"}], "actions": [
+            {"type": "Action.Hologram", "title": "Newer", "fallback": open("Older")},
+            {"type": "Action.Hologram", "title": "Dropped", "fallback": "drop"},
+            {"type": "Action.Submit", "title": "Future", "requires": {"adaptiveCards": "1.9"},
+             "fallback": open("Now")},
+            {"type": "Action.Hologram", "title": "Deep",
+             "fallback": {"type": "Action.Hologram", "title": "Deeper", "fallback": open("Deepest")}},
+            {"type": "Action.Execute", "title": "Known", "verb": "go", "fallback": open("Not needed")},
+            {"type": "Action.Hologram", "title": "No fallback"},
+            {"type": "Action.Hologram", "title": "Bad fallback", "fallback": {"type": "TextBlock", "text": "x"}},
+            {"type": "Action.Submit", "title": "Dropped in the end", "requires": {"adaptiveCards": "1.9"},
+             "fallback": {"type": "Action.Hologram", "title": "Deeper", "fallback": "drop"}},
+            {"type": "Action.Submit", "title": "No fallback for this version", "requires": {"adaptiveCards": "1.9"}}
+        ]}),
+    );
+    let shown: Vec<(&str, bool)> = card
+        .actions
+        .iter()
+        .map(|action| (action.title.as_str(), action.is_clickable()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Older", true),
+            ("Now", true),
+            ("Deepest", true),
+            ("Known", true),
+            ("No fallback", false),
+            ("No fallback for this version", true)
+        ]
+    );
+}
+
+#[test]
+fn an_action_set_shows_the_fallbacks_of_its_buttons() {
+    let card = parse(json!({"body": [{"type": "ActionSet", "actions": [
+        {"type": "Action.Hologram", "title": "Newer", "fallback": {"type": "Action.Submit", "title": "Older"}},
+        {"type": "Action.Hologram", "title": "Dropped", "fallback": "drop"}
+    ]}]}));
+    let CardElement::Actions(actions) = &card.items[0].element else {
+        panic!("an action set");
+    };
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].title, "Older");
+}
+
+#[test]
+fn a_refresh_and_a_clickable_area_have_no_fallback() {
+    let execute = json!({"type": "Action.Execute", "verb": "go", "requires": {"adaptiveCards": "1.9"},
+                         "fallback": "drop"});
+    let newer =
+        json!({"type": "Action.Hologram", "fallback": {"type": "Action.Execute", "verb": "go"}});
+    let card = |action: &serde_json::Value| {
+        parse(json!({
+            "refresh": {"action": action},
+            "selectAction": action,
+            "body": [{"type": "TextBlock", "text": "x"}]
+        }))
+    };
+    let known = card(&execute);
+    assert!(known.refresh.is_some() && known.select_action.is_some());
+    let nameless = card(&json!({"type": "Action.Execute"}));
+    assert!(nameless.refresh.is_some() && nameless.select_action.is_some());
+    let unknown = card(&newer);
+    assert!(unknown.refresh.is_none() && unknown.select_action.is_none());
+}
+
+#[test]
 fn requirements_up_to_version_1_6_are_met() {
     let card = parse(json!({"body": [
         {"type": "TextBlock", "text": "a", "requires": {"adaptiveCards": "1.x"}},

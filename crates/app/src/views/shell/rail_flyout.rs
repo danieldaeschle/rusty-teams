@@ -32,13 +32,15 @@ impl AppShell {
                     .selected(self.rail_flyout)
                     .accessibility_label(tr("shell.show_apps"))
                     .tooltip(tr("shell.show_apps"))
-                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                    .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                         let was_open = match event {
                             ClickEvent::Mouse(_) => this.rail_flyout_at_press,
                             _ => this.rail_flyout,
                         };
-                        this.rail_flyout = !was_open;
-                        cx.notify();
+                        match was_open {
+                            true => this.close_rail_flyout(window, cx),
+                            false => this.open_rail_flyout(event, window, cx),
+                        }
                     })),
             )
             .into_any_element()
@@ -54,6 +56,7 @@ impl AppShell {
         }
         let panel = div()
             .debug_selector(|| RAIL_FLYOUT_TAG.into())
+            .track_focus(&self.rail_flyout_focus)
             .occlude()
             .absolute()
             .top_0()
@@ -69,7 +72,7 @@ impl AppShell {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.close_rail_flyout(cx)),
+                cx.listener(|this, _, window, cx| this.close_rail_flyout(window, cx)),
             )
             .child(self.rail.clone());
         Some(
@@ -83,11 +86,11 @@ impl AppShell {
                 .bottom_0()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.close_rail_flyout(cx)),
+                    cx.listener(|this, _, window, cx| this.close_rail_flyout(window, cx)),
                 )
-                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     if event.button == MouseButton::Left {
-                        this.close_rail_flyout(cx);
+                        this.close_rail_flyout(window, cx);
                     }
                 }))
                 .child(panel)
@@ -95,11 +98,48 @@ impl AppShell {
         )
     }
 
-    /// Also called on Escape and whenever the app changes, so a keyboard switch closes it too.
-    pub(super) fn close_rail_flyout(&mut self, cx: &mut Context<Self>) {
-        if self.rail_flyout {
-            self.rail_flyout = false;
-            cx.notify();
+    /// A click leaves the keyboard where it is, but the press of a screen reader is a click too.
+    fn open_rail_flyout(
+        &mut self,
+        press: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.rail_flyout = true;
+        if press.is_keyboard() || window.is_a11y_active() {
+            self.focus_before_rail = window.focused(cx);
+            self.rail
+                .update(cx, |rail, cx| rail.focus_open_entry(window, cx));
         }
+        cx.notify();
+    }
+
+    /// Another window in front leaves the keyboard in the flyout, and the window itself gets it
+    /// when a control of the flyout goes.
+    pub(super) fn close_rail_flyout_without_keyboard(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let moved_on = !self.focus_handle.is_focused(window);
+        if moved_on && !self.rail_flyout_focus.contains_focused(window, cx) {
+            self.close_rail_flyout(window, cx);
+        }
+    }
+
+    /// Also called on Escape, whenever the app changes, so a keyboard switch closes it too, and
+    /// when the keyboard leaves it.
+    pub(super) fn close_rail_flyout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.rail_flyout {
+            return;
+        }
+        self.rail_flyout = false;
+        if let Some(before) = self.focus_before_rail.take()
+            && self.rail_flyout_focus.contains_focused(window, cx)
+        {
+            window.focus(&before, cx);
+        }
+        self.rail.update(cx, |rail, cx| rail.close_other_orgs(cx));
+        cx.notify();
     }
 }

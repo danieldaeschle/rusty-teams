@@ -1,8 +1,10 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::Duration;
-use graph::{Message, MessageExtras};
+use graph::{Message, MessageExtras, UploadedFile};
 use serde_json::json;
+use store::{ChannelRecord, TeamRecord};
 use teams_core::{ChannelPrivacy, CoreEvent, Error, SyncConfig, SyncEngine};
 
 use super::common::*;
@@ -30,6 +32,44 @@ async fn channel_posts_are_published_while_the_initial_delta_is_pending() {
 
     gate.notify_one();
     assert!(!fetch.await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn posts_learn_from_the_chat_service_what_graph_does_not_tell() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let posts = vec![thread(30, 30, 0), thread(20, 20, 0), thread(10, 10, 0)];
+    *fake.channel_pages.lock().unwrap() = vec![posts.clone()];
+    let limited = json!({"replyPermission": "AuthorAndOwners"});
+    let email = json!({"emaildetails": {"to": [{"name": "Incidents"}]}});
+    *fake.emotion_pages.lock().unwrap() = HashMap::from([
+        (
+            "m0030".to_owned(),
+            json!({"messages": [{"id": "m0030", "properties": limited}]}),
+        ),
+        (
+            "m0020".to_owned(),
+            json!({"messages": [{"id": "m0020"}, {"id": "m0010", "properties": email}]}),
+        ),
+    ]);
+    let marks = |engine: &SyncEngine<Handle>| -> Vec<(bool, bool)> {
+        (engine.open_conversation(CHANNEL).unwrap().iter())
+            .map(teams_core::attachments)
+            .map(|found| {
+                let email = teams_core::EmailDetails::from_attachments(&found);
+                (teams_core::replies_are_limited(&found), email.is_some())
+            })
+            .collect()
+    };
+    let expected = [(false, true), (false, false), (true, false)];
+
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(marks(&engine), expected);
+
+    fake.emotion_pages.lock().unwrap().clear();
+    engine.refresh_message(CHANNEL, "m0030").await.ok();
+    engine.fetch_newer(CHANNEL).await.unwrap();
+    assert_eq!(marks(&engine), expected);
 }
 
 #[tokio::test]
@@ -735,6 +775,236 @@ async fn a_refused_banner_card_still_keeps_the_post() {
     assert!(cached.iter().any(|record| record.message_id == "m9001"));
 }
 #[tokio::test]
+async fn a_post_with_limited_replies_goes_through_the_chat_service() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let extras = MessageExtras {
+        limit_replies: true,
+        ..Default::default()
+    };
+    let record = engine
+        .post_to_channel_with_extras(CHANNEL, "<p>hi</p>", Some("Topic"), &[], &extras)
+        .await
+        .unwrap();
+    assert_eq!(record.subject.as_deref(), Some("Topic"));
+    assert_eq!(record.reply_to_id, None);
+    let posts = fake.chatsvc_posts.lock().unwrap();
+    let [(conversation, html, _, properties)] = &posts[..] else {
+        panic!("one post");
+    };
+    assert_eq!(
+        (conversation.as_str(), html.as_str()),
+        (CHANNEL, "<p>hi</p>")
+    );
+    assert_eq!(properties["replyPermission"], "AuthorAndOwners");
+    assert_eq!(properties["subject"], "Topic");
+    assert!(!fake.calls().iter().any(|call| call.starts_with("post ")));
+}
+#[tokio::test]
+async fn a_post_goes_to_several_channels_with_all_it_has() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let extras = MessageExtras {
+        cross_post_channels: vec![
+            "19:reached@thread.tacv2".into(),
+            "19:full@thread.tacv2".into(),
+        ],
+        links_json: Some("[]".into()),
+        ..Default::default()
+    };
+    let banner = teams_core::AnnouncementBanner {
+        title: "Ship it".into(),
+        background: teams_core::BannerBackground::Color("indigo".into()),
+    };
+    let record = engine
+        .post_announcement(CHANNEL, "<p>hi</p>", Some("Topic"), &[], &extras, &banner)
+        .await
+        .unwrap();
+    let mark = teams_core::CrossPostMark::from_attachments(&teams_core::attachments(&record));
+    let mark = mark.expect("the mark of a cross-post");
+    assert_eq!(mark.id, "cross-1");
+    assert_eq!(mark.failed_channels, ["19:full@thread.tacv2"]);
+    assert!(mark.can_retry);
+    let posts = fake.chatsvc_posts.lock().unwrap();
+    let [(_, _, _, properties)] = &posts[..] else {
+        panic!("one post");
+    };
+    assert_eq!(properties["title"], "Ship it");
+    assert_eq!(properties["subject"], "Topic");
+    assert_eq!(properties["links"], "[]");
+    assert!(
+        properties["cards"]
+            .as_str()
+            .is_some_and(|cards| cards.contains("colorTheme"))
+    );
+    let calls = fake.calls();
+    assert!(
+        !calls.iter().any(|call| call.starts_with("cards ")),
+        "{calls:?}"
+    );
+}
+#[tokio::test]
+async fn a_post_in_several_channels_is_changed_and_deleted_in_all_of_them() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let extras = MessageExtras {
+        cross_post_channels: vec![
+            "19:reached@thread.tacv2".into(),
+            "19:full@thread.tacv2".into(),
+        ],
+        ..Default::default()
+    };
+    let posted = engine
+        .post_to_channel_with_extras(CHANNEL, "<p>hi</p>", None, &[], &extras)
+        .await
+        .unwrap();
+    let id = posted.message_id.as_str();
+    let stored = || {
+        let mut found = (engine.store())
+            .messages_by_id(CHANNEL, &[id.to_owned()])
+            .unwrap();
+        found.remove(id).expect("the post")
+    };
+    let mark = || {
+        teams_core::CrossPostMark::from_attachments(&teams_core::attachments(&stored())).unwrap()
+    };
+
+    // An edit does not hide that the post is missing in a channel.
+    let served = |text: &str| {
+        let served = Message {
+            id: id.to_owned(),
+            ..message(900, 900, text)
+        };
+        let page = &mut fake.channel_pages.lock().unwrap()[0];
+        page.retain(|message| message.id != id);
+        page.push(served);
+    };
+    let missing = mark();
+    assert_eq!(missing.change, teams_core::CrossPostChange::Post);
+    assert!(!missing.failed_channels.is_empty());
+    let same = chatsvc::cross_posts::FailedChannels {
+        channel_ids: missing.failed_channels.clone(),
+        can_retry: false,
+    };
+    for failed in [Default::default(), same] {
+        *fake.cross_post_failures.lock().unwrap() = failed;
+        served("<p>better</p>");
+        engine.edit_message(CHANNEL, id, "better").await.unwrap();
+        assert!(stored().body_html.contains("better"));
+        assert_eq!(mark(), missing);
+    }
+    *fake.cross_post_failures.lock().unwrap() = Default::default();
+
+    engine.retry_cross_post(CHANNEL, id).await.unwrap();
+    assert!(mark().failed_channels.is_empty());
+
+    let failed = |channels: &[&str]| chatsvc::cross_posts::FailedChannels {
+        channel_ids: channels
+            .iter()
+            .map(|channel| (*channel).to_owned())
+            .collect(),
+        can_retry: true,
+    };
+    *fake.cross_post_failures.lock().unwrap() = failed(&["19:full@thread.tacv2"]);
+    served("<p>changed</p>");
+    engine.edit_message(CHANNEL, id, "changed").await.unwrap();
+    assert!(stored().body_html.contains("changed"));
+    assert_eq!(mark().change, teams_core::CrossPostChange::Edit);
+    assert_eq!(mark().failed_channels, ["19:full@thread.tacv2"]);
+    engine.retry_cross_post(CHANNEL, id).await.unwrap();
+    let repeated = format!("repeat edit cross-1 {id}");
+    assert!(fake.calls().contains(&repeated));
+    engine.forget_failed_channels(CHANNEL, id).unwrap();
+    assert!(mark().failed_channels.is_empty());
+
+    engine.delete_cross_post(CHANNEL, id).await.unwrap();
+    assert_eq!(mark().change, teams_core::CrossPostChange::Delete);
+    assert!(!stored().deleted);
+    // Gone in this channel, but not in the other one.
+    for message in fake.channel_pages.lock().unwrap()[0].iter_mut() {
+        if message.id == id {
+            message.deleted_date_time = Some(chrono::Utc::now());
+        }
+    }
+    engine.refresh_message(CHANNEL, id).await.unwrap();
+    assert!(stored().deleted);
+    assert!(mark().is_left_somewhere());
+    *fake.cross_post_failures.lock().unwrap() = failed(&[]);
+    engine.retry_cross_post(CHANNEL, id).await.unwrap();
+    assert!(!mark().is_left_somewhere());
+    let deletes = fake
+        .calls()
+        .iter()
+        .filter(|call| *call == "delete cross post cross-1")
+        .count();
+    assert_eq!(deletes, 2);
+}
+
+#[tokio::test]
+async fn the_teams_of_the_other_channels_can_read_the_files() {
+    let fake = Arc::new(Fake::default());
+    let engine = engine_with(&fake, SyncConfig::default());
+    store_alpha_team(&engine);
+    let other = ChannelRecord {
+        id: "19:other@thread.tacv2".into(),
+        team_id: "beta".into(),
+        name: "Other".into(),
+        membership_type: Some("standard".into()),
+        last_message_at: None,
+        unread: false,
+    };
+    let beta = TeamRecord {
+        id: "beta".into(),
+        name: "Beta".into(),
+    };
+    engine.store().upsert_teams(&[beta]).unwrap();
+    engine.store().upsert_channels(&[other]).unwrap();
+    let file = UploadedFile {
+        drive_id: "drive".into(),
+        item_id: "item".into(),
+        name: "plan.pdf".into(),
+        web_url: "https://files.example/plan.pdf".into(),
+        web_dav_url: None,
+        etag: String::new(),
+        home_drive: false,
+    };
+    let (general, secret) = ("19:general@thread.tacv2", "19:secret@thread.tacv2");
+    let files = [file];
+    let others = [secret.to_owned(), "19:other@thread.tacv2".to_owned()];
+    (engine.share_with_teams(general, &others, &files))
+        .await
+        .unwrap();
+    assert_eq!(fake.calls().last().unwrap(), "share item beta");
+
+    (engine.share_with_teams(secret, &[general.to_owned()], &files))
+        .await
+        .unwrap();
+    assert_eq!(fake.calls().last().unwrap(), "share item alpha");
+}
+
+#[tokio::test]
+async fn a_post_in_several_channels_can_go_from_one_alone() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let extras = MessageExtras {
+        cross_post_channels: vec!["19:reached@thread.tacv2".into()],
+        ..Default::default()
+    };
+    let posted = engine
+        .post_to_channel_with_extras(CHANNEL, "<p>hi</p>", None, &[], &extras)
+        .await
+        .unwrap();
+    let id = posted.message_id.as_str();
+    engine.soft_delete_confirmed(CHANNEL, id).await.unwrap();
+    let deleted = format!("delete cross post cross-1 in {CHANNEL} of ");
+    assert!(fake.calls().iter().any(|call| call.starts_with(&deleted)));
+    let stored = (engine.store())
+        .messages_by_id(CHANNEL, &[id.to_owned()])
+        .unwrap();
+    assert!(stored[id].deleted);
+}
+
+#[tokio::test]
 async fn channel_sends_post_and_reply_through_graph() {
     let fake = Arc::new(Fake::default());
     let engine = channel_engine(&fake).await;
@@ -754,6 +1024,8 @@ async fn channel_sends_post_and_reply_through_graph() {
         .into_iter()
         .filter(|call| !call.starts_with("channel_delta"))
         .collect();
+    // A channel that is not laid out as Threads gets no read markers: only a Threads channel was
+    // seen writing them.
     assert_eq!(sends, ["post subject=Some(\"Topic\")", "reply to m0030"]);
     assert!(engine.post_to_channel(CHAT, "x", None).await.is_err());
 }
@@ -1145,46 +1417,6 @@ async fn an_interrupted_fill_goes_on_the_next_time_the_channel_opens() {
         engine.fill_channel(CHANNEL).await.unwrap();
         assert_eq!(cached(), 60);
     }
-}
-
-/// The team's General channel, which is not the channel under test: the feed takes the team's
-/// thread id and the channel id, and the two must not be mixed up.
-const GENERAL: &str = "19:general@thread.tacv2";
-
-/// The channel is laid out as Threads in the store, as the sidebar refresh stores it from Teams.
-fn make_threaded(engine: &SyncEngine<Handle>) {
-    engine
-        .store()
-        .upsert_channels(&[store::ChannelRecord {
-            id: GENERAL.into(),
-            team_id: "team-1".into(),
-            name: "General".into(),
-            membership_type: Some("standard".into()),
-            last_message_at: None,
-            unread: false,
-        }])
-        .unwrap();
-    let layout = |channel_id: &str, general, threaded| store::ChannelLayoutRecord {
-        channel_id: channel_id.into(),
-        general,
-        hidden: false,
-        tabs: Vec::new(),
-        notifications: store::ChannelNotifications::default(),
-        substrate_group_id: None,
-        threaded,
-        external_members: false,
-        access: Default::default(),
-    };
-    engine
-        .store()
-        .replace_team_layout(&[store::TeamLayoutRecord {
-            team_id: "team-1".into(),
-            copy_blocked: false,
-            hidden: false,
-            rights: store::TeamRights::default(),
-            channels: vec![layout(GENERAL, true, false), layout(CHANNEL, false, true)],
-        }])
-        .unwrap();
 }
 
 fn feed_calls(fake: &Fake) -> usize {

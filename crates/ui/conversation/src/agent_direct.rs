@@ -19,6 +19,7 @@ use crate::backend::Engine;
 use crate::delivery_options::{UrgentAvailability, urgent_too_many_members};
 use crate::emoji;
 use crate::i18n::tr;
+use crate::message_actions::has_files;
 use crate::notice::short_error;
 use crate::outbox::{Delivered, deliver, new_outbox_id, outbox_record};
 use crate::rows::{api_reaction, own_reaction_glyph, reaction_glyph, reply_excerpt};
@@ -27,18 +28,21 @@ use crate::views::attachment_tray::Destination;
 use crate::views::composer::{Outgoing, ReplyPreview};
 use crate::views::proposal_card::{needs_upload, outgoing_for};
 
+/// Sends what the agents of one account may send without a review, always with that account's own
+/// connection.
 pub fn install(state: Entity<AppState>, cx: &mut App) {
-    let Some(api) = agent_api::handle(cx) else {
+    let store = state.read(cx).store.clone();
+    let Some(api) = agent_api::of(&store, cx) else {
         return;
     };
     load_custom_emoji(&state, cx);
     let reacting: Rc<RefCell<HashSet<String>>> = Rc::default();
     cx.observe(&api, move |_, cx| {
         load_custom_emoji(&state, cx);
-        for entry in agent_api::direct_messages(cx) {
+        for entry in agent_api::direct_messages(&store, cx) {
             send_message(&state, entry, cx);
         }
-        for reaction in agent_api::direct_reactions(cx) {
+        for reaction in agent_api::direct_reactions(&store, cx) {
             if reacting.borrow_mut().insert(reaction.id.clone()) {
                 apply_change(&state, reaction, reacting.clone(), cx);
             }
@@ -49,11 +53,13 @@ pub fn install(state: Entity<AppState>, cx: &mut App) {
 
 /// In the composer the first typed colon loads the catalog; nobody types an agent's message.
 fn load_custom_emoji(state: &Entity<AppState>, cx: &mut App) {
-    if agent_api::policy(cx).enabled {
+    let store = state.read(cx).store.clone();
+    if agent_api::policy(&store, cx).enabled {
         state.update(cx, AppState::load_custom_emoji);
     }
 }
 
+/// Only the connection of the account itself: another one would send in the wrong name.
 fn live_engine(
     state: &Entity<AppState>,
     cx: &App,
@@ -63,6 +69,7 @@ fn live_engine(
         .engine
         .clone()
         .filter(|_| !state.mode.read_only && !state.mode.demo)
+        .filter(|engine| Arc::ptr_eq(engine.store(), &state.store))
 }
 
 fn message(
@@ -113,20 +120,21 @@ fn route(in_channel: bool, target_message: Option<MessageRecord>) -> Route {
 }
 
 pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &mut App) -> bool {
+    let store = state.read(cx).store.clone();
     let conversation_id = entry.proposal.conversation_id.clone();
-    let destination = Destination::of(Some(&conversation_id), &state.read(cx).store);
+    let destination = Destination::of(Some(&conversation_id), &store);
     let Some(engine) = live_engine(state, cx).filter(|_| !needs_upload(&entry, destination)) else {
-        agent_api::hold_for_review(&conversation_id, cx);
+        agent_api::hold_for_review(&store, &conversation_id, cx);
         return false;
     };
     if let Some(reason) = files_refusal(state.read(cx), &conversation_id, &entry.proposal.files) {
-        agent_api::hold_for_review(&conversation_id, cx);
-        agent_api::fail_proposal(&conversation_id, reason, cx);
+        agent_api::hold_for_review(&store, &conversation_id, cx);
+        agent_api::fail_proposal(&store, &conversation_id, reason, cx);
         return false;
     }
     if let Some(reason) = urgent_refusal(state.read(cx), &entry.proposal) {
-        agent_api::hold_for_review(&conversation_id, cx);
-        agent_api::fail_proposal(&conversation_id, reason, cx);
+        agent_api::hold_for_review(&store, &conversation_id, cx);
+        agent_api::fail_proposal(&store, &conversation_id, reason, cx);
         return false;
     }
     if let Some(from) = entry.proposal.forward.clone() {
@@ -135,8 +143,8 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
     if let Some(send_at) = entry.proposal.send_at
         && send_at <= Utc::now()
     {
-        agent_api::hold_for_review(&conversation_id, cx);
-        agent_api::fail_proposal(&conversation_id, tr("base.schedule.past"), cx);
+        agent_api::hold_for_review(&store, &conversation_id, cx);
+        agent_api::fail_proposal(&store, &conversation_id, tr("base.schedule.past"), cx);
         return false;
     }
     let in_channel = destination == Destination::Channel;
@@ -151,8 +159,8 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         && entry.proposal.reply_to_message_id.is_some()
         && target_message.is_none()
     {
-        agent_api::hold_for_review(&conversation_id, cx);
-        agent_api::fail_proposal(&conversation_id, tr("agent_run.message_gone"), cx);
+        agent_api::hold_for_review(&store, &conversation_id, cx);
+        agent_api::fail_proposal(&store, &conversation_id, tr("agent_run.message_gone"), cx);
         return false;
     }
     let Route {
@@ -178,12 +186,12 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
     if let Some(send_at) = entry.proposal.send_at {
         return schedule(state, engine, entry.proposal, delivery, send_at, cx);
     }
-    agent_api::expect_delivery(&entry.proposal.id, &delivery.id, cx);
+    agent_api::expect_delivery(&store, &entry.proposal.id, &delivery.id, cx);
     if !entry.proposal.files.is_empty() {
         files::send(state, engine, entry.proposal, delivery, cx);
         return true;
     }
-    if !agent_api::take_for_sending(&entry.proposal, delivery.target, cx) {
+    if !agent_api::take_for_sending(&store, &entry.proposal, delivery.target, cx) {
         return false;
     }
     if !entry.proposal.messages.is_empty() {
@@ -191,7 +199,7 @@ pub(crate) fn send_message(state: &Entity<AppState>, entry: ProposalEntry, cx: &
         return true;
     }
     if let Some(record) = delivery.record() {
-        state.read(cx).store.put_outbox(&record).ok();
+        store.put_outbox(&record).ok();
     }
     deliver_queued(state, engine, delivery, cx);
     true
@@ -259,18 +267,19 @@ fn schedule(
     send_at: DateTime<Utc>,
     cx: &mut App,
 ) -> bool {
-    if !agent_api::owns_store(engine.store(), cx) {
-        agent_api::hold_for_review(&proposal.conversation_id, cx);
+    let store = engine.store().clone();
+    if !agent_api::owns_store(&store, cx) {
+        agent_api::hold_for_review(&store, &proposal.conversation_id, cx);
         return false;
     }
-    let Some(hub) = agent_api::begin_upload(&proposal, cx) else {
+    let Some(hub) = agent_api::begin_upload(&store, &proposal, cx) else {
         return false;
     };
     if !hub.may_upload(&proposal, delivery.target) {
-        agent_api::upload_failed(&proposal, tr("proposal.needs_review"), cx);
+        agent_api::upload_failed(&store, &proposal, tr("proposal.needs_review"), cx);
         return false;
     }
-    agent_api::expect_delivery(&proposal.id, &delivery.id, cx);
+    agent_api::expect_delivery(&store, &proposal.id, &delivery.id, cx);
     let Delivery {
         id: delivery_id,
         conversation_id,
@@ -312,17 +321,17 @@ fn schedule(
             // The right to write without a review may have ended during the request.
             Ok(draft) if !hub.may_upload(&proposal, target) => {
                 cancel(&state, engine, draft, cx);
-                agent_api::upload_failed(&proposal, tr("proposal.needs_review"), cx);
+                agent_api::upload_failed(&store, &proposal, tr("proposal.needs_review"), cx);
             }
-            Ok(draft) if agent_api::take_sent(&proposal, cx) => {
+            Ok(draft) if agent_api::take_sent(&store, &proposal, cx) => {
                 state
                     .update(cx, |state, cx| state.scheduled_upserted(draft, cx))
                     .ok();
-                agent_api::settle_delivery(&delivery_id, Ok(None), cx);
+                agent_api::settle_delivery(&store, &delivery_id, Ok(None), cx);
             }
             // Discarded while the request was on its way.
             Ok(draft) => cancel(&state, engine, draft, cx),
-            Err(reason) => agent_api::upload_failed(&proposal, reason, cx),
+            Err(reason) => agent_api::upload_failed(&store, &proposal, reason, cx),
         });
     })
     .detach();
@@ -337,25 +346,31 @@ fn forward(
     from: ForwardedFrom,
     cx: &mut App,
 ) -> bool {
+    let store = engine.store().clone();
     let target_id = proposal.conversation_id.clone();
-    if message(state, &from.conversation_id, &from.message_id, cx).is_none() {
-        agent_api::hold_for_review(&target_id, cx);
-        agent_api::fail_proposal(&target_id, tr("agent_run.message_gone"), cx);
+    let refused = match message(state, &from.conversation_id, &from.message_id, cx) {
+        None => Some("agent_run.message_gone"),
+        Some(record) => (has_files(&record) && state.read(cx).chat_has_external_member(&target_id))
+            .then_some("forward.files_outside"),
+    };
+    if let Some(reason) = refused {
+        agent_api::hold_for_review(&store, &target_id, cx);
+        agent_api::fail_proposal(&store, &target_id, tr(reason), cx);
         return false;
     }
-    if !agent_api::owns_store(engine.store(), cx) {
-        agent_api::hold_for_review(&target_id, cx);
+    if !agent_api::owns_store(&store, cx) {
+        agent_api::hold_for_review(&store, &target_id, cx);
         return false;
     }
-    let Some(hub) = agent_api::begin_upload(&proposal, cx) else {
+    let Some(hub) = agent_api::begin_upload(&store, &proposal, cx) else {
         return false;
     };
     if !hub.may_upload(&proposal, OutboxTarget::Flat) {
-        agent_api::upload_failed(&proposal, tr("proposal.needs_review"), cx);
+        agent_api::upload_failed(&store, &proposal, tr("proposal.needs_review"), cx);
         return false;
     }
     let delivery_id = new_outbox_id();
-    agent_api::expect_delivery(&proposal.id, &delivery_id, cx);
+    agent_api::expect_delivery(&store, &proposal.id, &delivery_id, cx);
     let comment = proposal.text.clone();
     let receiver = runtime::spawn(async move {
         engine
@@ -375,11 +390,11 @@ fn forward(
         };
         cx.update(|cx| match result {
             Ok(message_id) => {
-                agent_api::take_sent(&proposal, cx);
+                agent_api::take_sent(&store, &proposal, cx);
                 let message_id = Some(message_id).filter(|id| !id.is_empty());
-                agent_api::settle_delivery(&delivery_id, Ok(message_id), cx);
+                agent_api::settle_delivery(&store, &delivery_id, Ok(message_id), cx);
             }
-            Err(reason) => agent_api::upload_failed(&proposal, reason, cx),
+            Err(reason) => agent_api::upload_failed(&store, &proposal, reason, cx),
         });
     })
     .detach();
@@ -550,11 +565,8 @@ fn send_batch(
         thread_root_id,
         outgoing,
     } = delivery;
-    let started_at = latest_timestamp(
-        &state.read(cx).store,
-        &conversation_id,
-        thread_root_id.as_deref(),
-    );
+    let store = engine.store().clone();
+    let started_at = latest_timestamp(&store, &conversation_id, thread_root_id.as_deref());
     let me = engine.me().map(|person| person.user_id);
     let custom_emoji = state.read(cx).custom_emoji.clone();
     let weak_state = state.downgrade();
@@ -572,7 +584,7 @@ fn send_batch(
             // The first one goes at once, like any accepted draft.
             if index > 0 {
                 let can_continue =
-                    cx.update(|cx| agent_api::may_continue_direct(&proposal, target, cx));
+                    cx.update(|cx| agent_api::may_continue_direct(&store, &proposal, target, cx));
                 if !can_continue {
                     let hold = HoldReason::AccessEnded;
                     reason = Some(hold.event_reason());
@@ -612,8 +624,8 @@ fn send_batch(
                     let step = tick.min(pause - elapsed);
                     cx.background_executor().timer(step).await;
                     elapsed += step;
-                    let can_continue =
-                        cx.update(|cx| agent_api::may_continue_direct(&proposal, target, cx));
+                    let can_continue = cx
+                        .update(|cx| agent_api::may_continue_direct(&store, &proposal, target, cx));
                     if !can_continue {
                         paused_by_other = Some(HoldReason::AccessEnded);
                         break;
@@ -655,6 +667,9 @@ fn send_batch(
                 link_preview: None,
                 importance: Default::default(),
                 share_in_main: false,
+                limit_replies: false,
+                cross_post_channels: Vec::new(),
+                cards: Vec::new(),
             };
             let msg_delivery = Delivery {
                 id: new_outbox_id(),
@@ -663,7 +678,6 @@ fn send_batch(
                 thread_root_id: thread_root_id.clone(),
                 outgoing: msg_outgoing.clone(),
             };
-            let store = engine.store().clone();
             if let Some(record) = msg_delivery.record() {
                 store.put_outbox(&record).ok();
                 cx.update(|cx| {
@@ -733,12 +747,18 @@ fn send_batch(
                 && let Some(hold) = hold_notice
                 && let Some(state) = weak_state.upgrade()
             {
-                state.update(cx, |state, cx| {
-                    state.raise_notice(hold.notice(held_count), None, cx);
-                });
+                agent_api::notices::raise(&state, hold.notice(held_count), None, None, cx);
             }
-            agent_api::report_message_batch(&proposal.id, &conversation_id, sent, held, reason, cx);
-            agent_api::settle_delivery(&delivery_id, delivery, cx);
+            agent_api::report_message_batch(
+                &store,
+                &proposal.id,
+                &conversation_id,
+                sent,
+                held,
+                reason,
+                cx,
+            );
+            agent_api::settle_delivery(&store, &delivery_id, delivery, cx);
         });
     })
     .detach();
@@ -774,7 +794,9 @@ fn deliver_queued(state: &Entity<AppState>, engine: Arc<Engine>, delivery: Deliv
     let state = state.downgrade();
     cx.spawn(async move |cx| {
         let result = receiver.await;
-        cx.update(|cx| agent_api::settle_delivery(&outbox_id, delivery_result(&result), cx));
+        cx.update(|cx| {
+            agent_api::settle_delivery(&store, &outbox_id, delivery_result(&result), cx)
+        });
         let failure = match result {
             Ok(Ok(_)) => None,
             Ok(Err(error)) => Some(short_error(&error)),
@@ -806,15 +828,15 @@ fn apply_change(
         reaction.conversation_id.clone(),
         reaction.message_id.clone(),
     );
+    let store = state.read(cx).store.clone();
     let Some(engine) = live_engine(state, cx) else {
-        agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+        agent_api::hold_reaction_for_review(&store, &conversation_id, &message_id, cx);
         reacting.borrow_mut().remove(&reaction.id);
         return;
     };
-    let store = state.read(cx).store.clone();
     let Ok(mut records) = store.messages_by_id(&conversation_id, std::slice::from_ref(&message_id))
     else {
-        agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+        agent_api::hold_reaction_for_review(&store, &conversation_id, &message_id, cx);
         reacting.borrow_mut().remove(&reaction.id);
         return;
     };
@@ -823,6 +845,7 @@ fn apply_change(
         record.filter(|record| !record.deleted || matches!(reaction.action, MessageAction::Delete))
     else {
         agent_api::resolve_reaction_proposal(
+            &store,
             &conversation_id,
             &message_id,
             &reaction.id,
@@ -834,6 +857,7 @@ fn apply_change(
     };
     if record.deleted {
         agent_api::resolve_reaction_proposal(
+            &store,
             &conversation_id,
             &message_id,
             &reaction.id,
@@ -845,7 +869,7 @@ fn apply_change(
     }
     let removal = if let MessageAction::Unreact { emoji } = &reaction.action {
         let Some(me) = crate::data::me(&store) else {
-            agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+            agent_api::hold_reaction_for_review(&store, &conversation_id, &message_id, cx);
             reacting.borrow_mut().remove(&reaction.id);
             return;
         };
@@ -853,7 +877,7 @@ fn apply_change(
     } else {
         None
     };
-    if !agent_api::begin_direct_reaction_execution(&reaction.id, cx) {
+    if !agent_api::begin_direct_reaction_execution(&store, &reaction.id, cx) {
         reacting.borrow_mut().remove(&reaction.id);
         return;
     }
@@ -865,8 +889,8 @@ fn apply_change(
                 .begin(&state.store, &conversation_id, &message_id)
         })
     {
-        agent_api::release_reaction_execution(&reaction.id, cx);
-        agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+        agent_api::release_reaction_execution(&store, &reaction.id, cx);
+        agent_api::hold_reaction_for_review(&store, &conversation_id, &message_id, cx);
         reacting.borrow_mut().remove(&reaction.id);
         return;
     }
@@ -901,7 +925,7 @@ fn apply_change(
                 MessageAction::Edit { text, mentions } => {
                     let (html, mentions) = direct_edit(&text, &mentions, &custom_emoji);
                     engine
-                        .edit_post_confirmed(&conversation_id, &message_id, &html, &mentions, None)
+                        .edit_post_html(&conversation_id, &message_id, &html, &mentions, None)
                         .await
                 }
             }
@@ -925,6 +949,7 @@ fn apply_change(
             }
             if done {
                 agent_api::resolve_reaction_proposal(
+                    &store,
                     &conversation_id,
                     &message_id,
                     &reaction.id,
@@ -932,8 +957,8 @@ fn apply_change(
                     cx,
                 );
             } else {
-                agent_api::release_reaction_execution(&reaction.id, cx);
-                agent_api::hold_reaction_for_review(&conversation_id, &message_id, cx);
+                agent_api::release_reaction_execution(&store, &reaction.id, cx);
+                agent_api::hold_reaction_for_review(&store, &conversation_id, &message_id, cx);
             }
             reacting.borrow_mut().remove(&reaction.id);
         });
@@ -962,6 +987,9 @@ fn direct_edit(
         link_preview: None,
         importance: Default::default(),
         share_in_main: false,
+        limit_replies: false,
+        cross_post_channels: Vec::new(),
+        cards: Vec::new(),
     }
     .html();
     (html, mentions)
@@ -971,10 +999,11 @@ fn direct_edit(
 mod tests {
     use std::sync::Arc;
 
+    use gpui_kit::{AppContext as _, TestAppContext};
     use store::{ChatRecord, MemberRecord, MessageRecord, OutboxTarget, Store};
 
-    use super::{Route, direct_edit, files_refusal, route};
-    use crate::agent_api::ProposalEntry;
+    use super::{Route, direct_edit, files_refusal, live_engine, route, send_message};
+    use crate::agent_api::{self, ProposalEntry};
     use crate::app_state::{AppState, Mode};
     use crate::views::proposal_parts::sample_entry;
 
@@ -1179,6 +1208,37 @@ mod tests {
                 super::interrupted_by_other(&weak, "chat1", None, t0, Some("me"), cx),
                 Some(super::HoldReason::Typing("Ada".to_owned()))
             );
+        });
+    }
+
+    /// Agents of an account write in its name, whatever else is loaded.
+    #[gpui_kit::test]
+    fn the_connection_of_another_account_sends_nothing(cx: &mut TestAppContext) {
+        const NOTES: &str = "48:notes";
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let stores = [(); 2].map(|()| Arc::new(Store::open_in_memory().unwrap()));
+        let [first, second] = stores.clone();
+        cx.update(|cx| {
+            for store in &stores {
+                agent_api::init(store.clone(), false, cx);
+            }
+            let app = cx.new(|_| {
+                let mut state = AppState::new(second.clone(), Mode::default());
+                state.engine = Some(crate::app_state::test_engine(first.clone()));
+                state
+            });
+            assert!(live_engine(&app, cx).is_none());
+            let mut entry = sample_entry("in the wrong name", &[], &[]);
+            entry.proposal.conversation_id = NOTES.into();
+            assert!(!send_message(&app, entry.clone(), cx));
+            app.update(cx, |state, _| {
+                state.engine = Some(crate::app_state::test_engine(second.clone()));
+            });
+            let waiting = |store: &Arc<Store>| store.outbox_for_conversation(NOTES).unwrap().len();
+            assert_eq!(stores.each_ref().map(waiting), [0, 0]);
+            assert!(send_message(&app, entry, cx), "by its own connection");
+            assert_eq!(stores.each_ref().map(waiting), [0, 1]);
         });
     }
 }

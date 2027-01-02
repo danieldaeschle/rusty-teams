@@ -17,6 +17,7 @@ mod write;
 pub use words::is_command;
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 
 use clap::Parser as _;
 use clap::error::ErrorKind;
@@ -26,7 +27,12 @@ use failure::Failure;
 use output::{Format, Printer};
 
 /// Runs the command and gives its exit code.
-pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
+/// `database`: the cache of the account to ask, which only the app can name. It is asked for once
+/// the account is selected.
+pub fn run(
+    arguments: impl IntoIterator<Item = OsString>,
+    database: impl FnOnce() -> Option<PathBuf>,
+) -> i32 {
     let arguments = match Arguments::try_parse_from(arguments) {
         Ok(arguments) => arguments,
         Err(error) => {
@@ -45,7 +51,7 @@ pub fn run(arguments: impl IntoIterator<Item = OsString>) -> i32 {
         Ok(runtime) => runtime,
         Err(error) => return report(&Failure::internal(error), format),
     };
-    match runtime.block_on(execute(arguments)) {
+    match runtime.block_on(execute(arguments, database)) {
         Ok(()) => 0,
         // `teams ... | head` closes the pipe early, which is no failure.
         Err(failure) if failure.code == failure::PIPE_CLOSED => 0,
@@ -61,10 +67,14 @@ fn report(failure: &Failure, format: Format) -> i32 {
     failure.exit_code()
 }
 
-async fn execute(arguments: Arguments) -> Result<(), Failure> {
+async fn execute(
+    arguments: Arguments,
+    database: impl FnOnce() -> Option<PathBuf>,
+) -> Result<(), Failure> {
     if let Some(account) = &arguments.account {
         store::account::select(account).map_err(Failure::argument)?;
     }
+    client::ask_account_with(database());
     let mut printer = Printer::new(arguments.output);
     match arguments.noun {
         Noun::App { verb } => arguments::app(verb, &mut printer).await,
@@ -92,6 +102,7 @@ async fn execute(arguments: Arguments) -> Result<(), Failure> {
         Noun::Call { verb } => meeting::call(verb, &mut printer).await,
         Noun::Share { verb } => meeting::share(verb, &mut printer).await,
         Noun::Participant { verb } => meeting::participant(verb, &mut printer).await,
+        Noun::Device { verb } => meeting::device(verb, &mut printer).await,
         Noun::Recording { verb } => meeting::recording(verb, &mut printer).await,
         Noun::Attendance { verb } => meeting::attendance(verb, &mut printer).await,
         Noun::Transcript { verb } => meeting::transcript(verb, &mut printer).await,

@@ -8,6 +8,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::key_stops::{key_stop, key_stops_wanted, passed_by_tab};
+
 /// Only the Windows accessibility adapter passes on whether an element is expanded.
 const EXPANDED_IS_REPORTED: bool = cfg!(target_os = "windows");
 
@@ -17,7 +19,12 @@ pub trait SpokenControl: StatefulInteractiveElement + Sized {
     fn on_press(self, act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         let act = Rc::new(act);
         let pressed = act.clone();
-        self.on_click(move |event, window, cx| act(event, window, cx))
+        let control = match key_stops_wanted() {
+            true => key_stop(self),
+            false => self,
+        };
+        control
+            .on_click(move |event, window, cx| act(event, window, cx))
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
                 pressed(&ClickEvent::default(), window, cx)
             })
@@ -65,8 +72,10 @@ pub trait SpokenControl: StatefulInteractiveElement + Sized {
 
     /// For a control that is drawn but does nothing now.
     fn on_press_nothing(self) -> Self {
-        self.aria_disabled(true)
-            .on_press(|_, _, cx| cx.stop_propagation())
+        let control = self
+            .aria_disabled(true)
+            .on_press(|_, _, cx| cx.stop_propagation());
+        passed_by_tab(control, true)
     }
 
     fn button_named(self, label: impl Into<SharedString>) -> Self {

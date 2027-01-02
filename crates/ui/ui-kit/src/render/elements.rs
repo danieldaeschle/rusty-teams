@@ -11,9 +11,10 @@ use super::hooks::quote_jump;
 use super::selectable::{Pill, SelectableRichText};
 use super::spoken_links::{has_links, spoken_links};
 use super::syntax::{self, Token};
+use crate::copied::CopyButton;
 use crate::emoji::fluent;
 use crate::scroll_edge::{EdgeTags, edge_lines};
-use crate::spoken::{SpokenControl as _, announcement};
+use crate::spoken::SpokenControl as _;
 use crate::theme;
 use crate::widgets::symbol;
 use app_base::ui_locale::tr;
@@ -30,12 +31,6 @@ const CODE_LINE_PADDING_X: f32 = 6.;
 const CODE_LINE_PADDING_Y: f32 = 4.;
 const CODE_LINE_RADIUS: f32 = 4.;
 const QUOTE_NAME_LENGTH: usize = 80;
-const COPIED_SHOWN: std::time::Duration = std::time::Duration::from_millis(1500);
-
-// shortcut: one "Copied" at a time app-wide, which is all a click can produce.
-// The click number lets a later click on the same block keep "Copied" for its full time.
-static COPIED_BLOCK: std::sync::Mutex<Option<(String, u64)>> = std::sync::Mutex::new(None);
-static COPY_CLICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub const CODE_LINE_TAG: &str = "message/code-line";
 pub const CODE_BLOCK_TAG: &str = "message/code-block";
 pub const CODE_BODY_TAG: &str = "message/code-block-body";
@@ -673,13 +668,9 @@ fn code_meta(own: bool) -> Hsla {
 
 fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
     let muted = code_meta(own);
-    let code = code.to_owned();
     let copy_id = format!("{id}-copy");
-    let click = COPIED_BLOCK.lock().ok().and_then(|block| {
-        let (shown, click) = block.as_ref()?;
-        (*shown == copy_id).then_some(*click)
-    });
-    let copied = click.is_some();
+    let copy = CopyButton::new(copy_id.clone(), code.to_owned());
+    let copied = copy.is_copied();
     h_flex()
         .w_full()
         .h(px(26.))
@@ -693,10 +684,10 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
         .text_size(theme::text_caption())
         .text_color(muted)
         .child(language.to_owned())
-        .children(click.map(|click| announcement(("code-copied", click), tr("common.copied"))))
+        .children(copy.news())
         .child(
             h_flex()
-                .id(ElementId::Name(copy_id.clone().into()))
+                .id(ElementId::Name(copy_id.into()))
                 .size(px(20.))
                 .justify_center()
                 .items_center()
@@ -716,8 +707,7 @@ fn code_header(language: &str, code: &str, id: &str, own: bool) -> Div {
                     if crate::copy_guard::refused(cx) {
                         return;
                     }
-                    cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                    show_copied(copy_id.clone(), cx);
+                    copy.copy(cx);
                 })
                 .child(symbol(
                     if copied { "check" } else { "content_copy" },
@@ -747,24 +737,6 @@ fn has_code(blocks: &[Block]) -> bool {
         Block::List { items, .. } => items.iter().any(|item| has_code(item)),
         _ => false,
     })
-}
-
-fn show_copied(copy_id: String, cx: &mut App) {
-    let click = COPY_CLICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    if let Ok(mut block) = COPIED_BLOCK.lock() {
-        *block = Some((copy_id.clone(), click));
-    }
-    cx.refresh_windows();
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(COPIED_SHOWN).await;
-        let ended = COPIED_BLOCK
-            .lock()
-            .is_ok_and(|mut block| block.take_if(|shown| shown.1 == click).is_some());
-        if ended {
-            cx.update(|cx| cx.refresh_windows());
-        }
-    })
-    .detach();
 }
 
 pub(crate) fn token_style(token: Token) -> HighlightStyle {

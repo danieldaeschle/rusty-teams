@@ -30,6 +30,7 @@ use crate::devices::DeviceChoice;
 use crate::effects::CameraEffects;
 use crate::error::{Error, Result};
 use crate::notices::{CAMERA_STOPPED_NOTICE, SCREEN_SHARE_STOPPED_NOTICE, notice_with_detail};
+use crate::presenter_mode::{PresenterMode, PresenterOverlay};
 use crate::running_camera::RunningCamera;
 use crate::screen::{
     PortalFollowUp, ScreenFrame, ShareKind, ShareSource, start_portal_capture_frames,
@@ -38,7 +39,6 @@ use crate::screen::{
 use crate::send_control::{
     EncoderLimits, LayerPlan, SendLimit, encoder_limits, keyframe_rids, largest_max_fs, plan_layers,
 };
-use crate::standout::StandoutOverlay;
 use crate::timeline::Timeline;
 use crate::urgent::{FrameStop, Urgent};
 use crate::video_frame::{
@@ -113,7 +113,7 @@ pub struct LocalSink {
     source: NativeVideoSource,
     self_view: Option<(Arc<VideoHub>, VideoKey, FrameGate)>,
     mirror: Option<Arc<BlurSettings>>,
-    standout: Option<StandoutOverlay>,
+    presenter: Option<PresenterOverlay>,
     frame_size: Option<Arc<AtomicU64>>,
     closed: Arc<AtomicBool>,
 }
@@ -137,7 +137,7 @@ impl LocalSink {
             source,
             self_view,
             mirror: None,
-            standout: None,
+            presenter: None,
             frame_size: None,
             closed: Arc::default(),
         }
@@ -158,8 +158,8 @@ impl LocalSink {
         self
     }
 
-    pub fn with_standout(mut self, settings: Arc<BlurSettings>) -> Self {
-        self.standout = Some(StandoutOverlay::new(settings));
+    pub fn with_presenter(mut self, settings: Arc<BlurSettings>) -> Self {
+        self.presenter = Some(PresenterOverlay::new(settings));
         self
     }
 
@@ -172,7 +172,7 @@ impl LocalSink {
         if freeze.as_ref().is_some_and(|freeze| freeze.frozen) {
             return;
         }
-        let buffer = match &mut self.standout {
+        let buffer = match &mut self.presenter {
             Some(overlay) => overlay.apply(buffer),
             None => buffer,
         };
@@ -216,9 +216,9 @@ impl LocalSink {
             #[cfg(target_os = "linux")]
             ScreenFrame::Native(native) => {
                 if self
-                    .standout
+                    .presenter
                     .as_ref()
-                    .is_some_and(StandoutOverlay::is_active)
+                    .is_some_and(PresenterOverlay::is_active)
                 {
                     if let Some(i420) = native.try_to_i420() {
                         self.push(i420);
@@ -352,6 +352,7 @@ pub struct LocalVideo {
     blur: Arc<BlurSettings>,
     share_fps: Arc<AtomicU32>,
     camera_preview: bool,
+    camera_sink_closed: Arc<AtomicBool>,
     preview_binding: Option<CameraBinding>,
     quality: VideoQuality,
     camera_stats: Arc<CameraCaptureStats>,
@@ -400,6 +401,7 @@ impl LocalVideo {
             blur: Arc::new(BlurSettings::default()),
             share_fps: Arc::new(AtomicU32::new(SCREEN_SHARE_FPS)),
             camera_preview: false,
+            camera_sink_closed: Arc::default(),
             preview_binding: None,
             quality: VideoQuality::default(),
             camera_stats: CameraCaptureStats::new(),
@@ -475,8 +477,8 @@ impl LocalVideo {
         }
     }
 
-    pub fn set_standout(&self, standout: bool) {
-        self.blur.set_standout(standout);
+    pub fn set_presenter_mode(&self, mode: PresenterMode) {
+        self.blur.set_presenter_mode(mode);
     }
 
     fn share_fps_limit(&self) -> f64 {
@@ -771,14 +773,14 @@ impl LocalVideo {
         let effects = self.blur.effects();
         let flag = |on: bool| if on { "on" } else { "off" };
         format!(
-            "blur={} compose={} standout={} framing={} brightness={} soft_focus={}",
+            "blur={} compose={} presenter={} framing={} brightness={} soft_focus={}",
             flag(self.blur.enabled()),
             if self.blur.composed_on_gpu() {
                 "gpu"
             } else {
                 "cpu"
             },
-            flag(self.blur.standout()),
+            self.blur.presenter_mode().name(),
             flag(effects.auto_framing),
             flag(effects.adjust_brightness),
             flag(effects.soft_focus)
@@ -1335,7 +1337,7 @@ impl LocalVideo {
         let self_view =
             (self.mode == VideoMode::Pattern).then(|| (self.hub.clone(), VideoKey::LocalScreen));
         LocalSink::new(self.screen.source.clone(), self_view)
-            .with_standout(self.blur.clone())
+            .with_presenter(self.blur.clone())
             .reporting_size(self.screen.frame_size.clone())
             .frozen_by(self.share_freeze.clone())
     }
@@ -1396,6 +1398,7 @@ impl LocalVideo {
         if !self.is_available() {
             return Err(Error::Webrtc("video is switched off".into()));
         }
+        self.blur.set_sent_camera(None);
         self.camera.capture = None;
         self.camera.capture = Some(self.capture_camera(choice)?);
         self.camera_preview = true;
@@ -1458,6 +1461,8 @@ impl LocalVideo {
             self.camera_cap_for_begin(),
         )?;
         self.camera_preview = false;
+        self.blur
+            .set_sent_camera(Some(self.camera_sink_closed.clone()));
         self.limit_camera_again();
         Ok(())
     }
@@ -1667,6 +1672,8 @@ impl LocalVideo {
         self.camera.capture = Some(self.capture_camera(choice)?);
         self.camera_preview = preview;
         if !preview {
+            self.blur
+                .set_sent_camera(Some(self.camera_sink_closed.clone()));
             if let Some(lines) = self.lines.as_ref() {
                 Self::begin_sending_on(
                     &lines.camera,
@@ -1684,6 +1691,7 @@ impl LocalVideo {
         self.camera_preview = false;
         self.camera.capture = None;
         self.hub.reset_camera_key();
+        self.blur.set_sent_camera(None);
         self.blur.set_cutout(None);
         if let Some(lines) = &self.lines
             && lines.camera.direction() != RtpTransceiverDirection::Stopped
@@ -1830,7 +1838,8 @@ impl LocalVideo {
         Ok(())
     }
 
-    fn camera_started(&self, sink_closed: Arc<AtomicBool>, capture: &Capture) {
+    fn camera_started(&mut self, sink_closed: Arc<AtomicBool>, capture: &Capture) {
+        self.camera_sink_closed = sink_closed.clone();
         if let Some(urgent) = &self.urgent {
             urgent.camera_started(FrameStop {
                 sink_closed,
@@ -2371,6 +2380,25 @@ mod tests {
         assert!(hub.drain().is_empty());
         video.camera_sink().push(I420Buffer::new(16, 16));
         assert_eq!(hub.drain()[0].0, VideoKey::LocalCamera);
+    }
+
+    #[test]
+    fn a_picture_that_comes_after_the_camera_went_off_stays_out_of_the_share() {
+        let settings = Arc::new(BlurSettings::default());
+        settings.set_presenter_mode(PresenterMode::SideBySide);
+        let late = || {
+            let mut room = I420Buffer::new(64, 36);
+            settings.set_cutout(crate::presenter_mode::Cutout::whole(&mut room).map(Arc::new));
+            settings.cutout().is_some()
+        };
+        assert!(!late(), "a preview nobody else sees");
+        let closed = Arc::new(AtomicBool::new(false));
+        settings.set_sent_camera(Some(closed.clone()));
+        assert!(late());
+        closed.store(true, Ordering::SeqCst);
+        assert!(!late(), "switched off, the call loop has not got to it");
+        settings.set_sent_camera(None);
+        assert!(!late());
     }
 
     #[tokio::test]

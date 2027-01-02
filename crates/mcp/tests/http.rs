@@ -4063,6 +4063,58 @@ async fn a_card_asks_for_what_others_notice_in_a_call() {
 }
 
 #[tokio::test]
+async fn call_leave_for_everyone_waits_on_card_and_expires_when_stale() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        review: false,
+        ..policy.clone()
+    });
+    let switch = |on: bool, can_turn_on: bool| json!({"on": on, "can_turn_on": can_turn_on});
+    let done = in_a_call(
+        &harness,
+        json!({
+            "call_id": 7,
+            "title": "Standup",
+            "mic": switch(false, true),
+            "camera": switch(false, true),
+            "hand": switch(false, true),
+            "captions": switch(false, true),
+            "hold": switch(false, false),
+            "can_end_meeting": true,
+        }),
+    );
+
+    // Normal leave runs at once.
+    let (status, _) = command(&harness, "call/leave", json!({})).await;
+    assert_eq!(status, 200);
+    assert!(harness.hub.pending_changes().is_empty());
+    assert_eq!(*done.lock().unwrap(), [mcp::AppRequest::Leave]);
+
+    // Leave for everyone waits on a review card via call/end.
+    let (status, answer) = command(&harness, "call/end", json!({})).await;
+    assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+    let pending = harness.hub.pending_changes();
+    assert_eq!(
+        pending[0].change,
+        mcp::ReviewedChange::CallEnd {
+            call_id: 7,
+            call_title: "Standup".to_owned(),
+        }
+    );
+    assert!(harness.hub.policy().can_change(&pending[0].change, ""));
+    harness.hub.set_policy(AgentPolicy {
+        calls: false,
+        ..policy
+    });
+    assert!(!harness.hub.policy().can_change(&pending[0].change, ""));
+
+    harness.hub.expire_stale_call_changes(Some(8));
+    assert!(harness.hub.pending_changes().is_empty());
+}
+
+#[tokio::test]
 async fn outdated_call_participant_card_resolves_as_stale() {
     let harness = Harness::start(true).await;
     let proposal = harness

@@ -3,10 +3,11 @@ use std::ops::Range;
 
 use gpui::{
     AccessibleAction, Along, AnyElement, App, AppContext as _, Axis, Bounds, Context, Div,
-    DragMoveEvent, Empty, Entity, EntityId, EventEmitter, HitboxBehavior, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, Orientation, ParentElement, Pixels, Point, Render,
-    RenderOnce, Role, StatefulInteractiveElement, StyleRefinement, Styled, TouchDragEvent,
-    TouchPhase, Window, div, prelude::FluentBuilder as _, px,
+    DragMoveEvent, Empty, Entity, EntityId, EventEmitter, FocusHandle, HitboxBehavior,
+    InteractiveElement, IntoElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
+    Orientation, ParentElement, Pixels, Point, Render, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, TouchDragEvent, TouchPhase, Window,
+    accesskit::ActionData, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{element_ext::ElementExt, geometry::AxisExt};
@@ -166,6 +167,9 @@ impl SliderScale {
     }
 }
 
+/// How many presses of Page Up or Page Down go through the whole slider.
+const PAGES: f32 = 10.;
+
 /// State of the [`Slider`].
 pub struct SliderState {
     min: f32,
@@ -182,6 +186,8 @@ pub struct SliderState {
     dragging: bool,
     /// The touch drag this slider claimed, while one is live.
     touch_drag: Option<TouchDrag>,
+    /// The keyboard focus of the range start thumb and of the end thumb, once drawn.
+    thumb_focus: [Option<FocusHandle>; 2],
 }
 
 /// A touch drag claimed by a slider.
@@ -206,6 +212,7 @@ impl SliderState {
             scale: SliderScale::default(),
             dragging: false,
             touch_drag: None,
+            thumb_focus: [None, None],
         }
     }
 
@@ -405,6 +412,90 @@ impl SliderState {
         along < center
     }
 
+    /// The value of the range start thumb, or of the end thumb.
+    fn thumb_value(&self, is_start: bool) -> f32 {
+        if is_start {
+            self.value.start()
+        } else {
+            self.value.end()
+        }
+    }
+
+    /// Moves a thumb without the mouse. Each move is a whole change, unlike a drag, and like a
+    /// click it also counts where the thumb already is.
+    fn move_thumb(&mut self, is_start: bool, target: f32, cx: &mut Context<Self>) {
+        let target = self.on_a_step(target);
+        if is_start {
+            self.value.set_start(target);
+        } else {
+            self.value.set_end(target);
+        }
+        self.update_thumb_pos();
+        cx.emit(SliderEvent::Change(self.value));
+        cx.emit(SliderEvent::Release(self.value));
+        cx.notify();
+    }
+
+    /// The nearest step. The two ends count as steps, also when the range is no multiple of one.
+    fn on_a_step(&self, value: f32) -> f32 {
+        if value <= self.min {
+            self.min
+        } else if value >= self.max {
+            self.max
+        } else {
+            ((value / self.step).round() * self.step).clamp(self.min, self.max)
+        }
+    }
+
+    /// Moves the thumb by `steps` steps, in a range the end thumb.
+    pub fn step_by(&mut self, steps: f32, cx: &mut Context<Self>) {
+        self.move_thumb(false, self.value.end() + steps * self.step, cx);
+    }
+
+    /// Where a key takes a thumb, if it is one that moves it.
+    fn target_of_key(&self, key: &Keystroke, axis: Axis, is_start: bool) -> Option<f32> {
+        if key.modifiers.modified() {
+            return None;
+        }
+        let name = match axis {
+            Axis::Horizontal => gpui::reading_key(&key.key),
+            Axis::Vertical => key.key.as_str(),
+        };
+        let page = ((self.max - self.min) / PAGES).max(self.step);
+        let change = match name {
+            "right" | "up" => self.step,
+            "left" | "down" => -self.step,
+            "pageup" => page,
+            "pagedown" => -page,
+            "home" => return Some(self.min),
+            "end" => return Some(self.max),
+            _ => return None,
+        };
+        Some(self.thumb_value(is_start) + change)
+    }
+
+    fn focus_of_thumb(&mut self, is_start: bool, cx: &mut Context<Self>) -> FocusHandle {
+        self.thumb_focus[usize::from(!is_start)]
+            .get_or_insert_with(|| cx.focus_handle().tab_index(0).tab_stop(true))
+            .clone()
+    }
+
+    /// The keys go on from a click on the track or a thumb, if the thumbs take the keyboard.
+    fn focus_clicked_thumb(&self, is_start: bool, window: &mut Window, cx: &mut App) {
+        let focus = &self.thumb_focus[usize::from(!is_start)];
+        if let Some(focus) = focus.as_ref().filter(|_| !window.default_prevented()) {
+            window.focus(focus, cx);
+            window.prevent_default();
+        }
+    }
+
+    /// Whether the user reached the range start thumb, or the end thumb, with the keyboard.
+    pub fn keyboard_is_on_thumb(&self, is_start: bool, window: &Window) -> bool {
+        let focus = &self.thumb_focus[usize::from(!is_start)];
+        window.last_input_was_keyboard()
+            && focus.as_ref().is_some_and(|focus| focus.is_focused(window))
+    }
+
     /// Emit [`SliderEvent::Release`] if the user was actively interacting
     /// with the slider. Called on mouse-up both inside and outside the slider.
     #[doc(hidden)]
@@ -492,51 +583,10 @@ impl Styled for Slider {
 }
 
 impl RenderOnce for Slider {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let axis = self.axis;
-        let entity_id = self.state.entity_id();
-        let state = self.state.read(cx);
-        let slider_state = self.state.clone();
-
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         self.base
-            .id(("slider", entity_id))
+            .id(("slider", self.state.entity_id()))
             .test_support()
-            .role(Role::Slider)
-            .aria_numeric_value(state.value().end() as f64)
-            .aria_min_numeric_value(state.min_value() as f64)
-            .aria_max_numeric_value(state.max_value() as f64)
-            .aria_numeric_value_step(state.step_value() as f64)
-            .aria_orientation(if axis.is_vertical() {
-                Orientation::Vertical
-            } else {
-                Orientation::Horizontal
-            })
-            .on_a11y_action(AccessibleAction::Increment, {
-                let state = slider_state.clone();
-                move |_, window, cx| {
-                    state.update(cx, |state, cx| {
-                        let value =
-                            (state.value().end() + state.step_value()).min(state.max_value());
-                        state.set_value(value, window, cx);
-                        cx.emit(SliderEvent::Change(state.value()));
-                        // One action is a whole change, unlike a drag.
-                        cx.emit(SliderEvent::Release(state.value()));
-                    });
-                }
-            })
-            .on_a11y_action(AccessibleAction::Decrement, {
-                let state = slider_state.clone();
-                move |_, window, cx| {
-                    state.update(cx, |state, cx| {
-                        let value =
-                            (state.value().end() - state.step_value()).max(state.min_value());
-                        state.set_value(value, window, cx);
-                        cx.emit(SliderEvent::Change(state.value()));
-                        // One action is a whole change, unlike a drag.
-                        cx.emit(SliderEvent::Release(state.value()));
-                    });
-                }
-            })
             .when(!self.disabled, |this| {
                 this.on_mouse_up(
                     MouseButton::Left,
@@ -701,6 +751,7 @@ impl RenderOnce for SliderTrack {
                                 window,
                                 cx,
                             );
+                            state.focus_clicked_thumb(is_start, window, cx);
                         },
                     ),
                 )
@@ -786,6 +837,8 @@ pub struct SliderThumb {
     axis: Axis,
     start: bool,
     disabled: bool,
+    tab_stop: bool,
+    label: Option<SharedString>,
     base: Div,
     children: Vec<AnyElement>,
 }
@@ -797,6 +850,8 @@ impl SliderThumb {
             axis: Axis::Horizontal,
             start: false,
             disabled: false,
+            tab_stop: true,
+            label: None,
             base: div(),
             children: Vec::new(),
         }
@@ -814,6 +869,83 @@ impl SliderThumb {
         self.disabled = disabled;
         self
     }
+    /// Whether the thumb takes the keyboard, default: true.
+    pub fn tab_stop(mut self, tab_stop: bool) -> Self {
+        self.tab_stop = tab_stop;
+        self
+    }
+    /// What a screen reader calls the value of this thumb.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// The thumb is the slider for a screen reader, as a range has a value for each of the two.
+    fn spoken(&self, thumb: Stateful<Div>, cx: &App) -> Stateful<Div> {
+        let state = self.state.read(cx);
+        thumb
+            .role(Role::Slider)
+            .when_some(self.label.clone(), |thumb, label| thumb.aria_label(label))
+            .aria_numeric_value(spoken_number(state.thumb_value(self.start)))
+            .aria_min_numeric_value(spoken_number(state.min))
+            .aria_max_numeric_value(spoken_number(state.max))
+            .aria_numeric_value_step(spoken_number(state.step))
+            .aria_orientation(if self.axis.is_vertical() {
+                Orientation::Vertical
+            } else {
+                Orientation::Horizontal
+            })
+            .aria_disabled(self.disabled)
+    }
+
+    /// Windows and Linux ask for a value, macOS for a step.
+    fn moved_by_screen_reader(&self, thumb: Stateful<Div>) -> Stateful<Div> {
+        let start = self.start;
+        let step = |direction: f32| {
+            let state = self.state.clone();
+            move |_: Option<&ActionData>, _: &mut Window, cx: &mut App| {
+                state.update(cx, |state, cx| {
+                    let target = state.thumb_value(start) + direction * state.step;
+                    state.move_thumb(start, target, cx);
+                });
+            }
+        };
+        let state = self.state.clone();
+        thumb
+            .on_a11y_action(AccessibleAction::Increment, step(1.))
+            .on_a11y_action(AccessibleAction::Decrement, step(-1.))
+            .on_a11y_action(AccessibleAction::SetValue, move |value, _, cx| {
+                if let Some(ActionData::NumericValue(value)) = value {
+                    state.update(cx, |state, cx| {
+                        state.move_thumb(start, *value as f32, cx);
+                    });
+                }
+            })
+    }
+
+    fn moved_by_keys(
+        &self,
+        thumb: Stateful<Div>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Stateful<Div> {
+        let (axis, start) = (self.axis, self.start);
+        let focus = (self.state).update(cx, |state, cx| state.focus_of_thumb(start, cx));
+        thumb.track_focus(&focus).on_key_down(window.listener_for(
+            &self.state,
+            move |state, event: &KeyDownEvent, _, cx| {
+                if let Some(target) = state.target_of_key(&event.keystroke, axis, start) {
+                    cx.stop_propagation();
+                    state.move_thumb(start, target, cx);
+                }
+            },
+        ))
+    }
+}
+
+/// Without the digits that an `f32` like 0.53 gets when it becomes an `f64`.
+fn spoken_number(value: f32) -> f64 {
+    (f64::from(value) * 10_000.).round() / 10_000.
 }
 
 impl ParentElement for SliderThumb {
@@ -837,35 +969,46 @@ impl InteractiveElement for SliderThumb {
 impl StatefulInteractiveElement for SliderThumb {}
 
 impl RenderOnce for SliderThumb {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let entity_id = self.state.entity_id();
         let axis = self.axis;
         let start = self.start;
-        self.base
-            .id(("slider-thumb", start as u32))
+        let base = std::mem::replace(&mut self.base, div());
+        let mut thumb = self.spoken(base.id(("slider-thumb", start as u32)), cx);
+        if !self.disabled {
+            thumb = self.moved_by_screen_reader(thumb);
+        }
+        if !self.disabled && self.tab_stop {
+            thumb = self.moved_by_keys(thumb, window, cx);
+        }
+        thumb
             .test_support()
             .children(self.children)
             .when(!self.disabled, |this| {
-                this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_drag(DragThumb((entity_id, start)), |drag, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.new(|_| drag.clone())
-                    })
-                    .on_drag_move(window.listener_for(
-                        &self.state,
-                        move |state, event: &DragMoveEvent<DragThumb>, window, cx| {
-                            let DragThumb((id, start)) = event.drag(cx);
-                            if *id == entity_id {
-                                state.update_value_by_position(
-                                    axis,
-                                    event.event.position,
-                                    *start,
-                                    window,
-                                    cx,
-                                );
-                            }
-                        },
-                    ))
+                let state = self.state.clone();
+                this.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    state.update(cx, |state, cx| state.focus_clicked_thumb(start, window, cx));
+                })
+                .on_drag(DragThumb((entity_id, start)), |drag, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.new(|_| drag.clone())
+                })
+                .on_drag_move(window.listener_for(
+                    &self.state,
+                    move |state, event: &DragMoveEvent<DragThumb>, window, cx| {
+                        let DragThumb((id, start)) = event.drag(cx);
+                        if *id == entity_id {
+                            state.update_value_by_position(
+                                axis,
+                                event.event.position,
+                                *start,
+                                window,
+                                cx,
+                            );
+                        }
+                    },
+                ))
             })
     }
 }

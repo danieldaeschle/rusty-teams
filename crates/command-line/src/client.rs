@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -13,9 +15,26 @@ const TOKEN_ENV: &str = "RUSTY_TEAMS_COMMAND_TOKEN";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// A large file takes a while to load from Teams.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// A recording of some hours is gigabytes.
+const RECORDING_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 const LARGEST_PAGE: usize = 200;
 
 static INCOMPLETE: AtomicBool = AtomicBool::new(false);
+static DATABASE: OnceLock<PathBuf> = OnceLock::new();
+
+pub(crate) fn ask_account_with(database: Option<PathBuf>) {
+    if let Some(database) = database {
+        let _ = DATABASE.set(database);
+    }
+}
+
+/// The cache of the account to ask: a personal account has a file of its own.
+pub(crate) fn database() -> Result<PathBuf, Failure> {
+    match DATABASE.get() {
+        Some(database) => Ok(database.clone()),
+        None => store::default_database_path(store::account::process()).map_err(Failure::internal),
+    }
+}
 
 /// Whether a list lacks newer messages that the app could not load from Teams.
 pub fn incomplete() -> bool {
@@ -56,7 +75,6 @@ impl Client {
             // The token must not reach a proxy.
             .no_proxy()
             .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(ANSWER_TIMEOUT)
             .build()
             .map_err(Failure::internal)?;
         Ok(Client {
@@ -83,6 +101,10 @@ impl Client {
         if self.offline {
             return crate::offline::ask(noun, verb, asked).await;
         }
+        let timeout = match (noun, verb) {
+            ("recording", "get") => RECORDING_TIMEOUT,
+            _ => ANSWER_TIMEOUT,
+        };
         let sent = self
             .http
             .post(format!(
@@ -91,6 +113,7 @@ impl Client {
                 mcp::COMMAND_ROUTE
             ))
             .bearer_auth(&self.token)
+            .timeout(timeout)
             .body(asked.to_string())
             .send()
             .await;
@@ -163,8 +186,7 @@ pub fn app_closed() -> Failure {
 }
 
 fn local_server() -> Result<(String, String), Failure> {
-    let path =
-        store::default_database_path(store::account::process()).map_err(Failure::internal)?;
+    let path = database()?;
     if !path.is_file() {
         return Err(app_closed());
     }

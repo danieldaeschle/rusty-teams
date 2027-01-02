@@ -10,6 +10,7 @@ use regex::{Captures, Regex};
 
 use super::markup::{QuotedMessage, graph_body};
 use crate::bot_notes::BotNotes;
+use crate::email_details::EmailDetails;
 use crate::forwarded::FORWARDED_CONTENT_TYPE;
 use crate::policy_mark::PolicyMark;
 use crate::teams_quote::SHARED_CONTACT;
@@ -137,6 +138,8 @@ pub(crate) fn graph_message_json(conversation_id: &str, native: &Value) -> Optio
     if nothing_left {
         message["isDeleted"] = json!(true);
     }
+    attachments.extend(EmailDetails::of_native(native).map(|email| email.attachment()));
+    attachments.extend(crate::reply_limit::attachment_of_native(native));
     message["body"] = json!({
         "contentType": if message_type == "Text" { "text" } else { "html" },
         "content": html,
@@ -621,6 +624,18 @@ mod tests {
     }
 
     #[test]
+    fn a_post_only_the_author_and_moderators_answer_is_marked() {
+        let limited = |permission: &str| {
+            let properties = json!({"replyPermission": permission});
+            let post = graph_message(CHAT, &native("RichText/Html", "<p>hi</p>", properties));
+            let record = crate::mapping::message_record(CHAT, &post.unwrap()).unwrap();
+            crate::replies_are_limited(&crate::stored::attachments(&record))
+        };
+        assert!(limited("AuthorAndOwners"));
+        assert!(!limited("Everyone"));
+    }
+
+    #[test]
     fn a_deleted_message_is_deleted() {
         let graph = graph_message(
             CHAT,
@@ -641,6 +656,9 @@ mod tests {
         assert!(deleted("", json!({"files": "[]", "subject": ""})));
         assert!(!deleted("<p>hi</p>", json!({})));
         assert!(!deleted("", json!({"subject": "Release"})));
+        assert!(deleted("", json!({"replyPermission": "AuthorAndOwners"})));
+        let email = r#"{"to": [{"name": "Incidents"}]}"#;
+        assert!(deleted("", json!({"emaildetails": email})));
         let files =
             r#"[{"itemid": "f1", "fileName": "a.txt", "objectUrl": "https://example.com/a.txt"}]"#;
         assert!(!deleted("", json!({"files": files})));

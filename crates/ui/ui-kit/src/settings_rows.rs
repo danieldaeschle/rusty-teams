@@ -12,6 +12,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::copied::CopyButton;
 use crate::settings_search::marked;
 use crate::spoken::SpokenControl as _;
 use crate::theme;
@@ -340,6 +341,16 @@ pub fn text_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> 
         .text_color(theme::text())
         .hover(|button| button.bg(theme::popup_hover()))
         .child(label)
+}
+
+/// Copies the text and says so.
+pub fn copy_button(id: &'static str, label: String, text: String) -> Div {
+    let copy = CopyButton::new(id, text);
+    div().flex_none().children(copy.news()).child(
+        text_button(id, copy.label(label.clone()))
+            .aria_label(label)
+            .on_press(move |_, _, cx| copy.copy(cx)),
+    )
 }
 
 pub fn select_selector(id: &str) -> String {

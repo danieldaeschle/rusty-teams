@@ -1,7 +1,8 @@
+use std::sync::Once;
 use std::time::{Duration as Elapsed, Instant};
 
-use chrono::{DateTime, Duration, NaiveDateTime, Offset, TimeZone, Utc};
-use rrule::{RRuleSet, Tz};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc};
+use rrule::{RRuleError, RRuleSet, Tz, ValidationError};
 
 use super::parse::{OccurrenceSlot, ParsedEvent, zoned_instant};
 
@@ -91,31 +92,47 @@ fn occurrence_starts(
                     && over.recurrence_id.is_some_and(|id| slot.is_targeted_by(id))
             })
     };
+    // A series keeps an occurrence that began before the window and still runs in it, as an event
+    // without a rule does. All-day dates are midnights in UTC: west of it, the first day of a
+    // window has begun before the window.
+    let duration = master.end - master.start;
+    let in_window = |start: DateTime<Utc>| {
+        start < window_end
+            && (start >= window_start
+                || start
+                    .checked_add_signed(duration)
+                    .is_some_and(|end| end > window_start))
+    };
+    let first_start = window_start
+        .checked_sub_signed(duration)
+        .unwrap_or(window_start);
 
     let mut starts = if let Some(rrule) = &master.rrule {
         let slots = match master.start_zone {
-            Some(zone) => zoned_rule_starts(master, zone, rrule, window_start, window_end, budget),
-            None => {
-                let normalized = master.all_day.then(|| normalize_all_day_until(rrule));
-                utc_rule_starts(
-                    master.start,
-                    normalized.as_deref().unwrap_or(rrule),
-                    window_start,
-                    window_end,
-                    budget,
-                )
-                .into_iter()
-                .map(OccurrenceSlot::absolute)
-                .collect()
-            }
+            Some(zone) => zoned_rule_starts(master, zone, rrule, first_start, window_end, budget),
+            None => utc_rule_starts(
+                master.start,
+                &with_utc_until(rrule, master.all_day),
+                first_start,
+                window_end,
+                budget,
+            )
+            .into_iter()
+            .map(OccurrenceSlot::absolute)
+            .collect(),
         };
         let mut starts: Vec<_> = slots
             .into_iter()
+            .filter(|slot| in_window(slot.instant))
             .filter(included)
             .map(|slot| slot.instant)
             .collect();
         starts.sort_unstable();
         starts.dedup();
+        // Over the cap, the occurrences from before the window go first.
+        let before_window = starts.partition_point(|start| *start < window_start);
+        let over_cap = starts.len().saturating_sub(usize::from(MAX_OCCURRENCES));
+        starts.drain(..before_window.min(over_cap));
         starts.truncate(usize::from(MAX_OCCURRENCES));
         starts
     } else {
@@ -132,7 +149,7 @@ fn occurrence_starts(
         master
             .rdates
             .iter()
-            .filter(|slot| slot.instant >= window_start && slot.instant < window_end)
+            .filter(|slot| in_window(slot.instant))
             .filter(|slot| included(slot))
             .map(|slot| slot.instant),
     );
@@ -141,23 +158,17 @@ fn occurrence_starts(
     starts
 }
 
-// All-day DATE values are stored as UTC midnights. rrule reads a date-only UNTIL in the
-// host zone and rejects it beside that UTC DTSTART, so make the inclusive date explicit in UTC.
-fn normalize_all_day_until(rrule: &str) -> String {
+/// The rule with its UNTIL as a UTC time, the only form rrule takes beside a UTC DTSTART. All-day
+/// dates are midnights in UTC.
+fn with_utc_until(rrule: &str, all_day: bool) -> String {
     rrule
         .split(';')
-        .map(|part| {
-            let Some((key, value)) = part.split_once('=') else {
-                return part.to_owned();
-            };
-            if key.eq_ignore_ascii_case("UNTIL")
-                && value.len() == 8
-                && value.bytes().all(|byte| byte.is_ascii_digit())
-            {
-                format!("{key}={value}T000000Z")
-            } else {
-                part.to_owned()
+        .map(|part| match until(part, None) {
+            Some((key, _)) if all_day && part.len() == key.len() + 1 + "20260101".len() => {
+                format!("{part}T000000Z")
             }
+            Some((key, instant)) => format!("{key}={}", instant.format("%Y%m%dT%H%M%SZ")),
+            None => part.to_owned(),
         })
         .collect::<Vec<_>>()
         .join(";")
@@ -176,7 +187,7 @@ fn utc_rule_starts(
         rrule,
         window_start,
         window_end,
-        MAX_OCCURRENCES,
+        MAX_OCCURRENCES * 4,
         budget,
     )
 }
@@ -184,7 +195,29 @@ fn utc_rule_starts(
 /// Most occurrences of one series in a window.
 const MAX_OCCURRENCES: u16 = 512;
 
-/// Up to `limit` dates of `DTSTART:start` + `rrule` in `[window_start, window_end)`, in UTC.
+fn parse_rule(start: DateTime<Utc>, rrule: &str) -> Result<RRuleSet, RRuleError> {
+    format!("DTSTART:{}\nRRULE:{rrule}", start.format("%Y%m%dT%H%M%SZ")).parse()
+}
+
+/// A series cut off before its start still has its first meeting, and no other.
+fn ends_before_start(error: &RRuleError) -> bool {
+    matches!(
+        error,
+        RRuleError::ValidationError(ValidationError::UntilBeforeStart { .. })
+    )
+}
+
+/// Whether the series has a rule that gives no dates here, so that only its start is known.
+pub(super) fn has_unreadable_rule(series: &ParsedEvent) -> bool {
+    series.rrule.as_ref().is_some_and(|rrule| {
+        parse_rule(series.start, &with_utc_until(rrule, series.all_day))
+            .is_err_and(|error| !ends_before_start(&error))
+    })
+}
+
+/// Up to `limit` dates of `DTSTART:start` + `rrule` in `[window_start, window_end)`, in UTC. The
+/// start is the first one and counts toward COUNT (RFC 5545 3.3.10), also when the rule does not
+/// name it: 3.8.5.3 leaves the dates of such a series open, and sabre/dav counts it too.
 fn rule_dates(
     start: DateTime<Utc>,
     rrule: &str,
@@ -193,13 +226,23 @@ fn rule_dates(
     limit: u16,
     budget: &mut ExpansionBudget,
 ) -> Vec<DateTime<Utc>> {
-    let text = format!("DTSTART:{}\nRRULE:{rrule}", start.format("%Y%m%dT%H%M%SZ"));
-    let Ok(set) = text.parse::<RRuleSet>() else {
-        return Vec::new();
-    };
     if budget.is_spent() {
         return Vec::new();
     }
+    let set = match parse_rule(start, rrule) {
+        Ok(set) => set,
+        Err(error) => {
+            if !ends_before_start(&error) {
+                // Every load of the calendar comes here again.
+                static LOGGED: Once = Once::new();
+                LOGGED.call_once(|| {
+                    log::warn!("only the first date of a recurring event is shown: {error}");
+                });
+            }
+            let in_window = window_start <= start && start < window_end;
+            return in_window.then_some(start).into_iter().collect();
+        }
+    };
     let began = Instant::now();
     // rrule's bounds are inclusive and the window is half-open, so the upper bound is the last
     // nanosecond before its end (a whole second earlier would drop a date in a fractional end).
@@ -208,7 +251,18 @@ fn rule_dates(
     // rrule steps through every occurrence before the window even with after(): walk it here
     // so a series stops after MAX_SERIES_STEPS and a calendar after its time.
     let mut dates = Vec::new();
-    for (steps, date) in set.limit().into_iter().enumerate() {
+    let start = Tz::UTC.from_utc_datetime(&start.naive_utc());
+    let mut by_rule = set.limit().into_iter().peekable();
+    let start_alone = by_rule
+        .peek()
+        .is_none_or(|first| *first != start)
+        .then_some(start);
+    let others = match (start_alone, count(rrule)) {
+        (Some(_), Some(count)) => count.saturating_sub(1),
+        _ => usize::MAX,
+    };
+    let all = start_alone.into_iter().chain(by_rule.take(others));
+    for (steps, date) in all.enumerate() {
         if date > before || dates.len() == usize::from(limit) {
             break;
         }
@@ -240,12 +294,12 @@ fn zoned_rule_starts(
         .unwrap_or_else(|| master.start.with_timezone(&zone).naive_local());
     // UNTIL is an instant. Its wall-clock time is only a loose bound (the clocks may be turned
     // back before it), so the expansion runs a day past it and the instant is checked below.
-    let mut until = None;
+    let mut last = None;
     let rrule = rrule
         .split(';')
-        .map(|part| match utc_until(part) {
+        .map(|part| match until(part, Some(zone)) {
             Some((key, instant)) => {
-                until = Some(instant);
+                last = Some(instant);
                 let loose = instant.with_timezone(&zone).naive_local() + Duration::days(1);
                 format!("{key}={}", loose.format("%Y%m%dT%H%M%SZ"))
             }
@@ -259,7 +313,12 @@ fn zoned_rule_starts(
     // offsets in effect from a day before it to its end; that also covers a zone moving across
     // the date line. Only the occurrences whose instant falls inside the window are kept, and
     // only then is the cap applied, so the margin cannot use it up.
+    if budget.is_spent() {
+        return Vec::new();
+    }
+    let began = Instant::now();
     let (earliest, latest) = offset_range(zone, window_start - Duration::days(1), window_end);
+    budget.time_left = budget.time_left.saturating_sub(began.elapsed());
     rule_dates(
         Utc.from_utc_datetime(&local_start),
         &rrule,
@@ -277,7 +336,7 @@ fn zoned_rule_starts(
         })
     })
     .filter(|slot| slot.instant >= window_start && slot.instant < window_end)
-    .filter(|slot| until.is_none_or(|until| slot.instant <= until))
+    .filter(|slot| slot.instant == master.start || last.is_none_or(|last| slot.instant <= last))
     .collect()
 }
 
@@ -308,14 +367,37 @@ fn offset_range(
     (earliest, latest)
 }
 
-/// An `UNTIL=…Z` rule part as its key and instant; `None` for any other part.
-fn utc_until(part: &str) -> Option<(&str, DateTime<Utc>)> {
+/// An `UNTIL=` rule part as its key and last instant; `None` for any other part. RFC 5545 3.3.10
+/// wants a UTC time beside a start with a time, but some programs write a date, which then counts
+/// to its end, or a local time.
+fn until(part: &str, zone: Option<chrono_tz::Tz>) -> Option<(&str, DateTime<Utc>)> {
     let (key, value) = part.split_once('=')?;
     if !key.eq_ignore_ascii_case("UNTIL") {
         return None;
     }
-    let until = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%SZ").ok()?;
-    Some((key, Utc.from_utc_datetime(&until)))
+    if let Ok(instant) = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%SZ") {
+        return Some((key, Utc.from_utc_datetime(&instant)));
+    }
+    let local = NaiveDateTime::parse_from_str(value, "%Y%m%dT%H%M%S")
+        .ok()
+        .or_else(|| {
+            let day = NaiveDate::parse_from_str(value, "%Y%m%d").ok()?;
+            day.and_hms_opt(23, 59, 59)
+        })?;
+    let instant = match zone {
+        Some(zone) => zoned_instant(zone, local)?,
+        None => Utc.from_utc_datetime(&local),
+    };
+    Some((key, instant))
+}
+
+/// The `COUNT=` of a rule.
+fn count(rrule: &str) -> Option<usize> {
+    rrule.split(';').find_map(|part| {
+        let (key, value) = part.split_once('=')?;
+        key.eq_ignore_ascii_case("COUNT")
+            .then(|| value.parse().ok())?
+    })
 }
 
 #[cfg(test)]
@@ -650,14 +732,9 @@ mod tests {
     fn a_series_without_a_zone_stays_inside_the_half_open_window() {
         let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260101T090000Z\nDTEND:20260101T093000Z\nRRULE:FREQ=DAILY\nEND:VEVENT\n";
         let master = &parse_calendar(ics)[0];
-        // The window ends exactly at the 6 January occurrence and starts a second after the
-        // 2 January one, so neither belongs to it.
-        let starts = occurrence_starts(
-            master,
-            &[],
-            utc(2026, 1, 2, 9, 0) + Duration::seconds(1),
-            utc(2026, 1, 6, 9, 0),
-        );
+        // The window ends exactly at the 6 January occurrence and starts when the 2 January one
+        // is over, so neither belongs to it.
+        let starts = occurrence_starts(master, &[], utc(2026, 1, 2, 9, 30), utc(2026, 1, 6, 9, 0));
         assert_eq!(
             starts,
             vec![
@@ -666,6 +743,106 @@ mod tests {
                 utc(2026, 1, 5, 9, 0)
             ]
         );
+    }
+
+    #[test]
+    fn an_occurrence_that_runs_into_the_window_is_kept() {
+        // Sunday 22:00 to Monday 06:00 in Berlin; the window is the week from Monday 00:00 there.
+        let night = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;TZID=Europe/Berlin:20260104T220000\nDTEND;TZID=Europe/Berlin:20260105T060000\nRRULE:FREQ=WEEKLY\nEND:VEVENT\n";
+        let in_utc = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260104T210000Z\nDTEND:20260105T050000Z\nRRULE:FREQ=WEEKLY\nEND:VEVENT\n";
+        let (from, to) = (utc(2026, 1, 18, 23, 0), utc(2026, 1, 25, 23, 0));
+        for ics in [night, in_utc] {
+            let events = expand_events(parse_calendar(ics), from, to);
+            let times: Vec<_> = events
+                .iter()
+                .map(|event| (event.start, event.end))
+                .collect();
+            assert_eq!(
+                times,
+                vec![
+                    (utc(2026, 1, 18, 21, 0), utc(2026, 1, 19, 5, 0)),
+                    (utc(2026, 1, 25, 21, 0), utc(2026, 1, 26, 5, 0)),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn occurrences_from_before_the_window_do_not_use_up_the_cap() {
+        // Every hour for 30 days: 719 of them still run when the week starts.
+        let long = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260101T000000Z\nDTEND:20260131T000000Z\nRRULE:FREQ=HOURLY\nEND:VEVENT\n";
+        let (from, to) = (utc(2026, 6, 1, 0, 0), utc(2026, 6, 8, 0, 0));
+        let starts = occurrence_starts(&parse_calendar(long)[0], &[], from, to);
+        assert_eq!(starts.len(), 512);
+        assert_eq!(starts.iter().filter(|start| **start >= from).count(), 168);
+
+        let short = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260601T000000Z\nDTEND:20260601T000100Z\nRRULE:FREQ=MINUTELY\nEND:VEVENT\n";
+        let (from, to) = (utc(2026, 6, 10, 12, 0), utc(2026, 6, 11, 0, 0));
+        let starts = occurrence_starts(&parse_calendar(short)[0], &[], from, to);
+        assert_eq!(starts.len(), 512);
+        assert_eq!(starts[0], from);
+    }
+
+    #[test]
+    fn an_extra_date_that_runs_into_the_window_is_kept() {
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260104T210000Z\nDTEND:20260105T050000Z\nRDATE:20260110T210000Z,20260111T210000Z\nEND:VEVENT\n";
+        let events = expand_events(
+            parse_calendar(ics),
+            utc(2026, 1, 12, 0, 0),
+            utc(2026, 1, 13, 0, 0),
+        );
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].start, utc(2026, 1, 11, 21, 0));
+    }
+
+    #[test]
+    fn a_start_outside_its_rule_that_runs_into_the_window_is_kept() {
+        // Sunday night to Monday morning; the rule names Wednesdays.
+        for start in [
+            "DTSTART;TZID=Europe/Berlin:20260104T220000\nDTEND;TZID=Europe/Berlin:20260105T060000",
+            "DTSTART:20260104T210000Z\nDTEND:20260105T050000Z",
+        ] {
+            let ics = format!(
+                "BEGIN:VEVENT\nUID:u\n{start}\nRRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=2\nEND:VEVENT\n"
+            );
+            let starts = |from, to| -> Vec<_> {
+                let events = expand_events(parse_calendar(&ics), from, to);
+                events.into_iter().map(|event| event.start).collect()
+            };
+            assert_eq!(
+                starts(utc(2026, 1, 5, 0, 0), utc(2026, 1, 12, 0, 0)),
+                [utc(2026, 1, 4, 21, 0), utc(2026, 1, 7, 21, 0)]
+            );
+            // It has ended by then, and it counted as one of the two.
+            assert!(starts(utc(2026, 1, 12, 0, 0), utc(2026, 1, 19, 0, 0)).is_empty());
+        }
+    }
+
+    #[test]
+    fn an_all_day_series_shows_on_its_day_west_of_utc() {
+        // Every Monday; the window is one day in New York, which starts at 05:00 UTC.
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART;VALUE=DATE:20260105\nDTEND;VALUE=DATE:20260106\nRRULE:FREQ=WEEKLY\nEND:VEVENT\n";
+        let day = |day| {
+            expand_events(
+                parse_calendar(ics),
+                utc(2026, 1, day, 5, 0),
+                utc(2026, 1, day + 1, 5, 0),
+            )
+        };
+        assert_eq!(day(19).len(), 1);
+        assert_eq!(day(19)[0].start, utc(2026, 1, 19, 0, 0));
+        assert!(day(20).is_empty());
+    }
+
+    #[test]
+    fn a_skipped_occurrence_that_would_run_into_the_window_stays_out() {
+        let ics = "BEGIN:VEVENT\nUID:u\nSUMMARY:S\nDTSTART:20260104T210000Z\nDTEND:20260105T050000Z\nRRULE:FREQ=WEEKLY\nEXDATE:20260118T210000Z\nEND:VEVENT\n";
+        let events = expand_events(
+            parse_calendar(ics),
+            utc(2026, 1, 19, 0, 0),
+            utc(2026, 1, 20, 0, 0),
+        );
+        assert!(events.is_empty());
     }
 
     #[test]
@@ -732,6 +909,64 @@ mod tests {
         assert!(budget.is_spent());
         let weekly = vec![master_weekly()];
         assert!(super::expand_events(weekly, window_start, window_end, &mut budget).is_empty());
+    }
+
+    fn starts_in_2026(ics: &str) -> Vec<DateTime<Utc>> {
+        let (from, to) = (utc(2026, 1, 1, 0, 0), utc(2027, 1, 1, 0, 0));
+        let events = expand_events(parse_calendar(ics), from, to);
+        events.into_iter().map(|event| event.start).collect()
+    }
+
+    #[test]
+    fn a_timed_series_may_end_on_a_date_or_at_a_local_time() {
+        // 1 October is still summer time in Berlin.
+        for (start, until, hour) in [
+            ("DTSTART;TZID=Europe/Berlin:20260917T100000", "20261001", 8),
+            (
+                "DTSTART;TZID=Europe/Berlin:20260917T100000",
+                "20261001T100000",
+                8,
+            ),
+            ("DTSTART:20260917T100000Z", "20261001", 10),
+            ("DTSTART:20260917T100000Z", "20261001T100000", 10),
+        ] {
+            let ics = format!(
+                "BEGIN:VEVENT\nUID:u\n{start}\nRRULE:FREQ=WEEKLY;UNTIL={until}\nEND:VEVENT\n"
+            );
+            assert_eq!(
+                starts_in_2026(&ics),
+                [
+                    utc(2026, 9, 17, hour, 0),
+                    utc(2026, 9, 24, hour, 0),
+                    utc(2026, 10, 1, hour, 0)
+                ],
+                "{start} {until}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_start_is_the_first_meeting_also_when_its_rule_does_not_name_it() {
+        // 8 January is a Thursday, and its rule names Mondays.
+        let ics = |rule: &str| {
+            format!(
+                "BEGIN:VEVENT\nUID:u\nDTSTART;TZID=Europe/Berlin:20260108T100000\nRRULE:{rule}\nEND:VEVENT\n"
+            )
+        };
+        let at_nine = |day| utc(2026, 1, day, 9, 0);
+        assert_eq!(
+            starts_in_2026(&ics("FREQ=WEEKLY;BYDAY=MO;COUNT=3")),
+            [at_nine(8), at_nine(12), at_nine(19)]
+        );
+        assert_eq!(
+            starts_in_2026(&ics("FREQ=WEEKLY;BYDAY=TH;COUNT=2")),
+            [at_nine(8), at_nine(15)]
+        );
+        // A series cut off before its start.
+        assert_eq!(
+            starts_in_2026(&ics("FREQ=WEEKLY;UNTIL=20251231T000000Z")),
+            [at_nine(8)]
+        );
     }
 
     #[test]

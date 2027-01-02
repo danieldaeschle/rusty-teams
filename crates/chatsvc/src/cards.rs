@@ -3,8 +3,17 @@ use session::{ApiResponse, Method, Request, SPACES, Scope, Session};
 
 use crate::error::{Error, Result};
 use crate::members::remove_picture_request;
+use crate::message_extensions::{AppCommand, ExtensionAnswer, app_commands, parse_answer};
 use crate::messages::{encode, messages_scope};
 use crate::pins::DEFAULT_REGION;
+
+mod app_catalog;
+mod meeting;
+mod tab_apps;
+
+pub use app_catalog::parse_catalog_page;
+pub use meeting::{PanelApp, parse_panel_apps};
+pub use tab_apps::{TabApp, parse_tab_apps};
 
 pub const DEFAULT_MT_REGION: &str = "emea";
 pub const FALLBACK_INVOKE_REGION: &str = "de";
@@ -72,7 +81,8 @@ pub struct InvokeRequest {
     pub name: Option<String>,
     pub value: Value,
     pub display_name: String,
-    pub server_message_id: String,
+    /// `None` for an app started from the message box.
+    pub server_message_id: Option<String>,
     pub client_message_id: Option<String>,
     pub conversation_id: String,
 }
@@ -123,6 +133,7 @@ pub struct ChatApp {
     pub valid_domains: Vec<String>,
     /// The pages of the app itself, outside a chat's or channel's own tabs.
     pub tabs: Vec<AppTab>,
+    pub commands: Vec<AppCommand>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -217,6 +228,15 @@ impl<T: CardTransport> CardActions<T> {
     }
 
     pub async fn invoke(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {
+        Ok(parse_invoke_response(&self.ask_bot(invoke).await?))
+    }
+
+    /// One step of a message extension: a search, a picked result or an action's dialog.
+    pub async fn ask_extension(&self, invoke: InvokeRequest) -> Result<ExtensionAnswer> {
+        Ok(parse_answer(&self.ask_bot(invoke).await?))
+    }
+
+    async fn ask_bot(&self, invoke: InvokeRequest) -> Result<Value> {
         let body = invoke_body(&invoke);
         let mut answer = self.post(&self.invoke_url(&invoke.bot_id), &body).await?;
         if answer.status == 404 && self.fallback_chatsvc_base != self.chatsvc_base {
@@ -230,7 +250,7 @@ impl<T: CardTransport> CardActions<T> {
                 answer.body,
             )));
         }
-        Ok(parse_invoke_response(&answer.body))
+        Ok(answer.body)
     }
 
     pub async fn chat_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
@@ -241,6 +261,18 @@ impl<T: CardTransport> CardActions<T> {
             )
             .await?;
         parse_chat_apps(&body)
+    }
+
+    pub async fn installed_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
+        let request = Request::get(self.entitlements_url(chat_id));
+        parse_installed_apps(&self.read_apps(request, "chatentitlements").await?)
+    }
+
+    /// Whether the chat gave the app this resource-specific permission.
+    pub async fn has_permission(&self, chat_id: &str, app_id: &str, name: &str) -> Result<bool> {
+        let request = Request::get(self.entitlements_url(chat_id));
+        let body = self.read_apps(request, "chatentitlements").await?;
+        Ok(permission_given(&body, app_id, name))
     }
 
     /// Removes a bot's app from the chat, the way Teams web does when an agent is removed from
@@ -256,11 +288,16 @@ impl<T: CardTransport> CardActions<T> {
             )
             .await?;
         let entitlement = bot_entitlement_id(&body, bot_id).ok_or(Error::NoAgentEntitlement)?;
+        self.remove_app(chat_id, &entitlement).await
+    }
+
+    /// Removes an app from the chat for everybody in it.
+    pub async fn remove_app(&self, chat_id: &str, app_id: &str) -> Result<()> {
         let url = format!(
             "{}/chats/{}/apps/entitlements/{}",
             self.mt_base,
             encode(chat_id),
-            encode(&entitlement)
+            encode(app_id)
         );
         let answer = self
             .transport
@@ -354,15 +391,17 @@ pub fn invoke_body(invoke: &InvokeRequest) -> Value {
     }
     let rest = json!({
         "appId": invoke.app_id,
-        "messageType": CARD_MESSAGE_TYPE,
         "value": invoke.value,
         "imdisplayname": invoke.display_name,
         "userAadToken": TOKEN_PLACEHOLDER,
-        "serverMessageId": invoke.server_message_id,
         "conversation": {"id": invoke.conversation_id},
     });
     if let Value::Object(rest) = rest {
         body.extend(rest);
+    }
+    if let Some(server_message_id) = &invoke.server_message_id {
+        body.insert("messageType".to_owned(), json!(CARD_MESSAGE_TYPE));
+        body.insert("serverMessageId".to_owned(), json!(server_message_id));
     }
     if let Some(client_message_id) = &invoke.client_message_id {
         body.insert("clientMessageId".to_owned(), json!(client_message_id));
@@ -395,7 +434,7 @@ pub fn parse_invoke_response(body: &Value) -> InvokeResponse {
     }
 }
 
-fn parse_task(task: &Value) -> InvokeResponse {
+pub(crate) fn parse_task(task: &Value) -> InvokeResponse {
     let value = task.get("value");
     match task.get("type").and_then(Value::as_str) {
         Some("message") => InvokeResponse::Task(TaskResponse::Message(
@@ -562,12 +601,44 @@ pub fn bot_entitlement_id(body: &Value, bot_id: &str) -> Option<String> {
     })
 }
 
+/// The apps in an answer of the chat app list, none when it has another shape.
+pub fn apps_in_answer(body: &Value) -> Vec<ChatApp> {
+    parse_chat_apps(body).unwrap_or_default()
+}
+
 pub fn parse_chat_apps(body: &Value) -> Result<Vec<ChatApp>> {
     let definitions = body
         .pointer("/value/definitions")
         .and_then(Value::as_array)
         .ok_or_else(|| Error::UnexpectedAnswer("no app definitions".into()))?;
     Ok(definitions.iter().filter_map(parse_app).collect())
+}
+
+/// The states with which Teams lists an app under "Manage apps" of a chat.
+const LISTED_IN_CHAT: [&str; 3] = ["Installed", "AdminPreInstalled", "InstalledAndFavorited"];
+
+/// The apps that stand in the chat, by name.
+pub fn parse_installed_apps(body: &Value) -> Result<Vec<ChatApp>> {
+    let entitlements = body["value"]["entitlements"].as_array();
+    let listed: Vec<&str> = (entitlements.into_iter().flatten())
+        .filter(|entry| (entry["state"].as_str()).is_some_and(|it| LISTED_IN_CHAT.contains(&it)))
+        .filter_map(|entry| entry["id"].as_str())
+        .collect();
+    let mut apps = parse_chat_apps(body)?;
+    apps.retain(|app| (listed.iter()).any(|id| id.eq_ignore_ascii_case(&app.app_id)));
+    apps.sort_by_cached_key(|app| app.name.to_lowercase());
+    Ok(apps)
+}
+
+fn permission_given(body: &Value, app_id: &str, name: &str) -> bool {
+    let entitlements = body["value"]["entitlements"].as_array();
+    let entry = entitlements.into_iter().flatten().find(|entry| {
+        (entry["id"].as_str()).is_some_and(|id| id.eq_ignore_ascii_case(app_id))
+            && (entry["state"].as_str()).is_some_and(|it| INSTALLED_IN_CHAT.contains(&it))
+    });
+    let given = entry
+        .and_then(|entry| entry["authorization"]["permissions"]["resourceSpecific"].as_array());
+    (given.into_iter().flatten()).any(|it| it["name"] == name && it["type"] == "Delegated")
 }
 
 /// The user's apps arrive keyed by app id instead of as a list.
@@ -615,7 +686,7 @@ fn works_in_team(bots: &Value, bot_id: &str) -> bool {
     })
 }
 
-fn parse_app(definition: &Value) -> Option<ChatApp> {
+pub(crate) fn parse_app(definition: &Value) -> Option<ChatApp> {
     let text = |key: &str| {
         definition
             .get(key)
@@ -654,6 +725,7 @@ fn parse_app(definition: &Value) -> Option<ChatApp> {
             .flatten()
             .filter_map(parse_tab)
             .collect(),
+        commands: app_commands(definition),
     })
 }
 
@@ -706,6 +778,7 @@ mod tests {
             web_application_resource: Some(resource.into()),
             valid_domains: vec!["*.bot.example".into()],
             tabs: Vec::new(),
+            commands: Vec::new(),
         };
         let page = "https://tasks.bot.example/dialog";
         for own in [
@@ -778,7 +851,7 @@ mod tests {
             name: Some("messageback".into()),
             value: json!({"type": "unwatch", "page": "p1"}),
             display_name: "Test User".into(),
-            server_message_id: "1700000000001".into(),
+            server_message_id: Some("1700000000001".into()),
             client_message_id: None,
             conversation_id: "19:chat@unq.gbl.spaces".into(),
         }
@@ -905,6 +978,7 @@ mod tests {
             web_application_resource: None,
             valid_domains: domains.iter().map(|domain| (*domain).to_owned()).collect(),
             tabs: Vec::new(),
+            commands: Vec::new(),
         }
     }
 
@@ -1204,6 +1278,42 @@ mod tests {
         assert_eq!(bot_entitlement_id(&body, bot).as_deref(), Some("app-1"));
         body["value"]["entitlements"][0]["state"] = json!("PreConsented");
         assert_eq!(bot_entitlement_id(&body, bot), None);
+    }
+
+    #[test]
+    fn only_apps_that_stand_in_the_chat_are_listed() {
+        let app = |id: &str| json!({"id": id, "name": id});
+        let body = json!({"value": {
+            "definitions": [app("polls"), app("Agenda"), app("allowed"), app("hidden"), app("gone")],
+            "entitlements": [
+                {"id": "POLLS", "state": "Installed"},
+                {"id": "Agenda", "state": "AdminPreInstalled"},
+                {"id": "allowed", "state": "PreConsented"},
+                {"id": "hidden", "state": "InstalledAndHidden"},
+            ],
+        }});
+        let found = parse_installed_apps(&body).unwrap();
+        let names: Vec<_> = found.iter().map(|app| app.name.as_str()).collect();
+        assert_eq!(names, ["Agenda", "polls"]);
+    }
+
+    #[test]
+    fn a_permission_counts_when_the_chat_gave_it_to_the_app() {
+        let name = "OnlineMeeting.ReadBasic.Chat";
+        let entry = |id: &str, state: &str, kind: &str| {
+            json!({"id": id, "state": state, "authorization": {"permissions": {
+                "resourceSpecific": [{"name": name, "type": kind}]}}})
+        };
+        let body = json!({"value": {"entitlements": [
+            entry("agenda", "Installed", "Delegated"),
+            entry("bot", "Installed", "Application"),
+            entry("offered", "PreConsented", "Delegated"),
+            {"id": "plain", "state": "Installed"},
+        ]}});
+        let given = |app_id| permission_given(&body, app_id, name);
+        assert!(given("AGENDA"));
+        assert!(!given("bot") && !given("offered") && !given("plain") && !given("other"));
+        assert!(!permission_given(&body, "agenda", "ChatMessage.Read.Chat"));
     }
 
     #[test]

@@ -81,6 +81,7 @@ pub fn describe_chatsvc(error: &chatsvc::Error) -> String {
         Error::AccessDenied => tr("errors.chatsvc.access_denied"),
         Error::Decode(detail) => with_error("errors.chatsvc.decode", detail),
         Error::NoAgentEntitlement => tr("errors.core.no_agent_entitlement"),
+        Error::UnreadableSeries => tr("calls.meeting.err_caldav_series"),
     }
 }
 
@@ -115,6 +116,7 @@ pub fn describe_session(error: &session::Error) -> String {
             "errors.session.no_browser",
             &[("endpoint", endpoint), ("reason", reason)],
         ),
+        Error::BrowserStuck => tr("errors.session.browser_stuck"),
         Error::NoAppTab => tr("errors.session.no_app_tab"),
         Error::LoginRequired(detail) => with_error("errors.session.login_required", detail),
         Error::NoFreshToken { scope, detail } => tr_with(
@@ -170,8 +172,9 @@ mod tests {
 
     #[test]
     fn english_text_is_the_display_text() {
-        let error = session::Error::NoAppTab;
-        assert_eq!(describe_session(&error), error.to_string());
+        for error in [session::Error::NoAppTab, session::Error::BrowserStuck] {
+            assert_eq!(describe_session(&error), error.to_string());
+        }
         let error = graph::Error::NotAMember;
         assert_eq!(describe_graph(&error), error.to_string());
         let error = teams_core::Error::UnknownConversation("19:x".to_owned());

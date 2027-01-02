@@ -9,6 +9,7 @@ use gpui_kit::*;
 use app_base::ui_locale::tr;
 
 use super::hooks::{copy_link, is_openable_link, open_link};
+use crate::list_cursor::TabStop as _;
 use crate::widgets::menu_icon;
 
 const WINDOW_MARGIN: f32 = 8.;
@@ -102,6 +103,7 @@ pub fn with_link_menu(element: Stateful<Div>, url: String) -> AnyElement {
     }
     element
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .menu_key_as_right_click()
         .context_menu(move |popup, window, cx| fill_link_menu(popup, url.clone(), window, cx))
         .into_any_element()
 }

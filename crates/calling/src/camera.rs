@@ -558,6 +558,16 @@ pub fn camera_present_or_default(cameras: &[CameraDevice], choice: &DeviceChoice
     }
 }
 
+/// The entry of the camera list that a saved choice stands for, under the key it is listed with.
+pub fn listed_choice(cameras: &[CameraDevice], choice: &DeviceChoice) -> DeviceChoice {
+    let DeviceChoice::Device(key) = choice else {
+        return DeviceChoice::SystemDefault;
+    };
+    listed_camera(cameras, key).map_or(DeviceChoice::SystemDefault, |camera| {
+        DeviceChoice::Device(camera.key.clone())
+    })
+}
+
 /// Like [`camera_present_or_default`], but keeps `choice` when the backend
 /// responsible for `choice` failed to enumerate rather than confirming absence.
 pub(crate) fn resolved_choice_for_inventory(

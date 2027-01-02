@@ -59,7 +59,12 @@ impl Render for CustomColorForm {
                         .text_color(theme::text_soft())
                         .child(tr(label)),
                 )
-                .child(div().flex_1().min_w_0().child(Slider::new(slider)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Slider::new(slider).accessibility_label(tr(label))),
+                )
         };
         let sliders = picker.sliders();
         v_flex()
@@ -76,12 +81,9 @@ impl Render for CustomColorForm {
                             .rounded(px(8.))
                             .bg(color.opacity(1.)),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(picker.hex_input())),
-                    ),
+                    .child(div().flex_1().min_w_0().child(
+                        Input::new(picker.hex_input()).aria_label(tr("calendar.view.color_hex")),
+                    )),
             )
             .child(row("calendar.view.color_hue", sliders.hue()))
             .child(row("calendar.view.color_saturation", sliders.saturation()))

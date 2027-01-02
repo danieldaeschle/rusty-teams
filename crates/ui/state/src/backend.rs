@@ -29,6 +29,7 @@ use crate::renewal_wait::RenewalWait;
 pub type Engine = SyncEngine<Graph>;
 
 const FORWARD_HEAL_PAUSE: Duration = Duration::from_secs(2);
+const CLEANUP_QUIET: Duration = Duration::from_secs(120);
 /// Between two chats whose list line is looked up after a sync.
 const LINE_FILL_PAUSE: Duration = Duration::from_millis(500);
 const CONNECT_RETRY: Duration = Duration::from_secs(8);
@@ -129,6 +130,8 @@ pub enum BackendEvent {
     BrowserSignIn(BrowserSignInState),
     /// The host of the page the managed sign-in window shows, while it is open.
     SignInHost(Option<String>),
+    /// The managed browser does not answer and is restarted, or it answers again.
+    BrowserRestart(Option<crate::connection_banner::BrowserRestart>),
     /// Microsoft ended the login while the tokens already there still work, or it works again.
     LoginEnded(bool),
     Workplace(crate::workplace_link::Workplace),
@@ -210,6 +213,7 @@ impl BackendEvent {
             BackendEvent::Connection(_) => "Connection".into(),
             BackendEvent::BrowserSignIn(_) => "BrowserSignIn".into(),
             BackendEvent::SignInHost(_) => "SignInHost".into(),
+            BackendEvent::BrowserRestart(_) => "BrowserRestart".into(),
             BackendEvent::LoginEnded(ended) => format!("LoginEnded({ended})"),
             BackendEvent::Workplace(_) => "Workplace".into(),
             BackendEvent::Engine(_) => "Engine".into(),
@@ -293,7 +297,9 @@ impl EventSender {
 pub fn classify_session_error(error: &session::Error) -> ConnectionState {
     match error {
         other if other.other_account() => ConnectionState::OtherAccount,
-        session::Error::NoBrowser { .. } => ConnectionState::NoBrowser,
+        session::Error::NoBrowser { .. } | session::Error::BrowserStuck => {
+            ConnectionState::NoBrowser
+        }
         session::Error::NoAppTab => ConnectionState::NoAppTab,
         session::Error::LoginRequired(detail) if session::is_consumer_token_refused(detail) => {
             ConnectionState::UnsupportedAccount
@@ -531,6 +537,18 @@ pub(crate) fn image_directory(account: &Account) -> Option<std::path::PathBuf> {
     account
         .data_local_dir()
         .map(|folder| folder.join(IMAGE_DIRECTORY))
+}
+
+/// Rebuilds the database once, and saving anything waits for it: only while nobody is there.
+pub(crate) fn clear_deleted_text(store: Arc<Store>, log: SessionDiagnostics) {
+    if !app_base::user_activity::untouched_for(CLEANUP_QUIET) {
+        return;
+    }
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = store.finish_deleted_text_cleanup() {
+            log.record(format!("old deleted messages are cleared later: {error}"));
+        }
+    });
 }
 
 fn shorten(text: &str) -> String {
@@ -1229,6 +1247,7 @@ async fn refresh_loop(
                     let engine = engine.clone();
                     tokio::spawn(async move { engine.heal_all_forwards(FORWARD_HEAL_PAUSE).await });
                 }
+                clear_deleted_text(engine.store().clone(), events.log().clone());
                 // Returns at once while a run is going or when no listed line is unknown and no
                 // listed departure waits for its check. Stops
                 // when the app no longer listens (sign-out, org switch), like the other loops here.
@@ -1597,6 +1616,9 @@ async fn realtime_loop(
                             tokio::spawn(async move {
                                 receipt_engine.handle_receipt_status(&receipt_status).await
                             });
+                        }
+                        RealtimeEvent::SuggestedReplies(replies) => {
+                            engine.handle_suggested_replies(&replies);
                         }
                         RealtimeEvent::Presence(updates) => {
                             engine.apply_presence(&updates);

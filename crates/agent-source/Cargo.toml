@@ -1,0 +1,22 @@
+[package]
+name = "agent-source"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+chatsvc.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+graph.workspace = true
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+mcp.workspace = true
+serde_json.workspace = true
+session.workspace = true
+store.workspace = true
+teams-core.workspace = true
+tokio.workspace = true

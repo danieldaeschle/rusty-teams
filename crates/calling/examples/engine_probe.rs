@@ -34,6 +34,7 @@ async fn main() {
         window_title: "Rusty Teams engine probe - Sign in".into(),
         log: std::sync::Arc::new(|line| println!("{line}")),
         apps: &session::App::ALL,
+        park_clock: None,
         runtime: tokio::runtime::Handle::current(),
     });
     let sessions = async {

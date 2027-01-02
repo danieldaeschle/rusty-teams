@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use session::{Method, Request, Session};
 
-use crate::cards::{CardTransport, DEFAULT_MT_REGION, SessionCardTransport, spaces_scope};
+use crate::cards::{CardTransport, ChatApp, DEFAULT_MT_REGION, SessionCardTransport, spaces_scope};
 use crate::error::{Error, Result};
 
 pub const ACTIVITY_APP_ID: &str = "14d6962d-6eeb-4f48-8890-de55454bb136";
@@ -18,9 +18,19 @@ pub struct PinnedApp {
     pub order: f64,
 }
 
+/// An app of the user that has a page or a chat of its own, outside chats and channels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PersonalApp {
+    pub app: ChatApp,
+    /// The bar shows the outline, which takes the colour of the text.
+    pub outline_url: Option<String>,
+    /// Its place in the bar. `None` for an app that is only under "More apps".
+    pub pinned_at: Option<f64>,
+}
+
 pub struct AppBarClient<T: CardTransport = SessionCardTransport> {
-    transport: T,
-    mt_base: String,
+    pub(crate) transport: T,
+    pub(crate) mt_base: String,
 }
 
 impl AppBarClient<SessionCardTransport> {
@@ -58,6 +68,28 @@ impl<T: CardTransport> AppBarClient<T> {
     pub async fn pinned_apps_strict(&self) -> Result<Vec<PinnedApp>> {
         let body = self.fetch_entitlements().await?;
         parse_pinned_apps_strict(&body)
+    }
+
+    /// The apps that stand beside Chat, Teams and the other parts of Teams itself, and everything
+    /// that is pinned, those parts too.
+    pub async fn personal_apps(&self) -> Result<(Vec<PersonalApp>, Vec<PinnedApp>)> {
+        let body = self.fetch_entitlements().await?;
+        Ok((parse_personal_apps(&body)?, parse_pinned_apps(&body)?))
+    }
+
+    /// Whether the admin lets people pin apps.
+    pub async fn can_pin_apps(&self) -> Result<bool> {
+        let request = Request::get(format!("{}/me/settings/appPolicy", self.mt_base));
+        let answer = self.transport.send(request, spaces_scope()).await?;
+        if !answer.is_success() {
+            return Err(Error::Session(session::Error::api(
+                answer.status,
+                "appPolicy",
+                answer.body,
+            )));
+        }
+        let policy = answer.body.get("value").unwrap_or(&answer.body);
+        Ok(policy["isUserPinningAllowed"].as_bool().unwrap_or(false))
     }
 
     async fn fetch_entitlements(&self) -> Result<Value> {
@@ -118,6 +150,71 @@ fn entitlement_entries(body: &Value) -> Result<Vec<&Value>> {
     } else {
         Err(Error::UnexpectedAnswer("no user entitlements".into()))
     }
+}
+
+const INSTALLED_STATES: [&str; 5] = [
+    "Installed",
+    "InstalledAndFavorited",
+    "InstalledAndPermanent",
+    "AdminPreInstalled",
+    "RequireConsent",
+];
+
+/// Pinned apps first, in their order. The rest by name.
+pub fn parse_personal_apps(body: &Value) -> Result<Vec<PersonalApp>> {
+    let definitions = body
+        .pointer("/value/definitions")
+        .and_then(Value::as_object)
+        .ok_or_else(|| Error::UnexpectedAnswer("no app definitions".into()))?;
+    let by_id = |id: &str| {
+        let mut all = definitions.values();
+        all.find(|definition| {
+            let known = definition["id"].as_str();
+            known.is_some_and(|known| known.eq_ignore_ascii_case(id))
+        })
+    };
+    let mut apps: Vec<PersonalApp> = Vec::new();
+    for entry in entitlement_entries(body)? {
+        let Some(id) = non_empty_str(entry, "id").or_else(|| non_empty_str(entry, "appId")) else {
+            continue;
+        };
+        let Some(definition) = by_id(id).filter(|it| it["isCoreApp"] != true) else {
+            continue;
+        };
+        let pinned_at = parse_pinned_entry(entry).map(|pinned| pinned.order);
+        let installed = entry["state"]
+            .as_str()
+            .is_some_and(|state| INSTALLED_STATES.contains(&state));
+        if pinned_at.is_none() && !(installed && is_personal(definition)) {
+            continue;
+        }
+        let Some(app) = crate::cards::parse_app(definition) else {
+            continue;
+        };
+        if apps.iter().any(|known| known.app.app_id == app.app_id) {
+            continue;
+        }
+        apps.push(PersonalApp {
+            app,
+            outline_url: non_empty_str(definition, "smallImageUrl").map(str::to_owned),
+            pinned_at,
+        });
+    }
+    apps.sort_by(|left, right| {
+        let place = |app: &PersonalApp| app.pinned_at.unwrap_or(f64::INFINITY);
+        let names = || (left.app.name.to_lowercase()).cmp(&right.app.name.to_lowercase());
+        place(left).total_cmp(&place(right)).then_with(names)
+    });
+    Ok(apps)
+}
+
+/// Teams looks at the first bot and the first page only.
+fn is_personal(definition: &Value) -> bool {
+    ["bots", "staticTabs"].iter().any(|part| {
+        let scopes = definition[part][0]["scopes"].as_array();
+        let mut scopes = scopes.into_iter().flatten().filter_map(Value::as_str);
+        scopes.any(|scope| scope.eq_ignore_ascii_case("personal"))
+    })
 }
 
 pub fn parse_pinned_apps(body: &Value) -> Result<Vec<PinnedApp>> {
@@ -232,6 +329,64 @@ mod tests {
         );
         assert_eq!(sent[0].0.body, Some(json!([])));
         assert_eq!(sent[0].1, spaces_scope());
+    }
+
+    #[test]
+    fn personal_apps_are_the_pinned_ones_and_the_installed_ones_with_a_personal_part() {
+        let app = |id: &str, name: &str, part: &str, scope: &str| {
+            json!({"id": id, "name": name, "smallImageUrl": "https://example.com/o.png",
+                part: [{"id": "bot", "entityId": "home", "contentUrl": "https://example.com",
+                    "scopes": [scope]}]})
+        };
+        let mut core = app(CHAT_APP_ID, "Chat", "staticTabs", "Personal");
+        core["isCoreApp"] = json!(true);
+        let body = json!({"value": {
+            "definitions": {
+                "a": app("tasks", "tasks", "staticTabs", "Personal"),
+                "b": app("polls", "Polls", "bots", "personal"),
+                "c": app("team-only", "Team only", "staticTabs", "Team"),
+                "d": app("gone", "Gone", "staticTabs", "Personal"),
+                "e": app("wiki", "Wiki", "staticTabs", "Team"),
+                "f": core
+            },
+            "userEntitlements": {"user-1": [
+                {"id": "tasks", "state": "Installed"},
+                {"id": "POLLS", "state": "AdminPreInstalled"},
+                {"id": "team-only", "state": "Installed"},
+                {"id": "gone", "state": "Uninstalled"},
+                {"id": "wiki", "state": "Installed", "isAppBarPinned": true, "appBarOrder": 6},
+                {"id": CHAT_APP_ID, "state": "Installed", "isAppBarPinned": true, "appBarOrder": 1}
+            ]}
+        }});
+        let apps = parse_personal_apps(&body).unwrap();
+        let found: Vec<_> = (apps.iter())
+            .map(|it| (it.app.name.as_str(), it.pinned_at))
+            .collect();
+        assert_eq!(
+            found,
+            [("Wiki", Some(6.0)), ("Polls", None), ("tasks", None)]
+        );
+        assert!(apps[0].outline_url.is_some());
+    }
+
+    #[tokio::test]
+    async fn the_policy_of_the_admin_says_whether_apps_can_be_pinned() {
+        for (body, allowed) in [
+            (json!({"value": {"isUserPinningAllowed": true}}), true),
+            (json!({"isUserPinningAllowed": true}), true),
+            (json!({}), false),
+        ] {
+            let transport = FakeTransport {
+                responses: Mutex::new(vec![(200, body)]),
+                sent: Mutex::new(Vec::new()),
+            };
+            let client = AppBarClient::with_transport(transport, "emea");
+            assert_eq!(client.can_pin_apps().await.unwrap(), allowed);
+            assert_eq!(
+                client.transport.sent.lock().unwrap()[0].0.url,
+                "https://teams.cloud.microsoft/api/mt/emea/beta/me/settings/appPolicy"
+            );
+        }
     }
 
     #[test]

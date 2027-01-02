@@ -1,9 +1,12 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::params;
 
 use crate::error::Result;
 use crate::store::Store;
 use crate::time::{from_millis, to_millis};
+
+/// As in Teams: for this long a deleted message of one's own keeps its line with "Undo".
+pub const RESTORABLE_FOR: TimeDelta = TimeDelta::hours(24);
 
 impl Store {
     /// (conversation id, message id, when) of own messages deleted here after `since`. Older ones

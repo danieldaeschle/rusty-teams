@@ -1,10 +1,11 @@
 //! Changes that others notice and the `teams` command asked for. Those of a group chat wait on a
 //! card in that chat, those of the user (status, absence, invitations) on one above the chat list.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use agent_source::AppSource;
 use app_base::ui_locale::{tr, tr_with};
 use calling::{CallState, MeetingRole};
 use chrono::{DateTime, Utc};
@@ -15,13 +16,14 @@ use mcp::{
 };
 use state::call::features::TransferCandidate;
 use state::call::model::{CallKind, TileState};
+use state::call::summary::TurnOn;
 use state::out_of_office::{OutOfOfficeSettings, summary_label};
 use state::own_status::{choice_label, end_of_day, until_label};
+use store::Store;
 use teams_core::{ForcedAvailability, ForcedKind, StatusNote, WorkLocationKind};
 
-use super::handle;
-use super::source::AppSource;
-use crate::app_state::{AppEvent, AppHandle, AppState, Selection};
+use super::{app_of, of};
+use crate::app_state::{AppEvent, AppState, Selection};
 use crate::backend::Engine;
 use crate::notice::{NoticeAction, short_error, truncated};
 
@@ -37,6 +39,8 @@ pub fn action_label(change: &ReviewedChange) -> String {
         ReviewedChange::ClearHistory => "state.label.remove_history",
         ReviewedChange::PinMessage { pinned: true, .. } => "message_menu.pin",
         ReviewedChange::PinMessage { pinned: false, .. } => "message_menu.unpin",
+        ReviewedChange::RestoreMessage { .. } => "team_page.restore",
+        ReviewedChange::DeleteRecording { .. } => "common.delete",
         ReviewedChange::NewChat { .. } => "sidebar.new_chat",
         ReviewedChange::SetStatus(_) => "state.label.status",
         ReviewedChange::ResetStatus => "status_menu.reset_status",
@@ -67,7 +71,40 @@ pub fn action_label(change: &ReviewedChange) -> String {
                 _ => "common.save",
             },
         },
+        ReviewedChange::CallTransfer { .. } => "calls.chrome.transfer",
+        ReviewedChange::CallReact { .. } => "calls.chrome.reactions",
+        ReviewedChange::CallSet { .. } => match turned_on(change)[..] {
+            [only] => only,
+            _ => "common.save",
+        },
+        ReviewedChange::CallEnd { .. } => "calls.chrome.end_meeting_for_all",
     })
+}
+
+/// What the card turns on, in words the app has for it.
+fn turned_on(change: &ReviewedChange) -> Vec<&'static str> {
+    let ReviewedChange::CallSet {
+        mic,
+        camera,
+        hand,
+        hold,
+        ..
+    } = change
+    else {
+        return Vec::new();
+    };
+    [
+        mic.then_some("calls.notice.unmute"),
+        camera.then_some("calls.people.camera_on"),
+        hand.then_some("calls.chrome.raise_hand"),
+        hold.map(|hold| match hold {
+            true => "calls.organizer.hold",
+            false => "common.resume",
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 pub fn button_label(change: &ReviewedChange) -> String {
@@ -230,6 +267,7 @@ async fn set_status(engine: &Engine, change: Option<StatusChange>) -> teams_core
             text,
             show_when_messaged: false,
             expires_at,
+            mentions: Vec::new(),
         };
         engine.set_own_status_note(Some(note)).await?;
     }
@@ -250,6 +288,33 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
     match change {
         ReviewedChange::Rename(title) => Some(title.clone()),
         ReviewedChange::PinMessage { preview, .. } => Some(preview.clone()),
+        // Teams took its text, so the time tells which one it is.
+        ReviewedChange::RestoreMessage {
+            sent_at, channel, ..
+        } => {
+            let lines = [
+                channel.clone().unwrap_or_default(),
+                moment_label(*sent_at),
+                tr("sidebar.chat_message_deleted"),
+            ];
+            let lines = lines.into_iter().filter(|line| !line.is_empty());
+            Some(lines.collect::<Vec<_>>().join("\n"))
+        }
+        ReviewedChange::DeleteRecording {
+            name,
+            start,
+            channel,
+            ..
+        } => {
+            let lines = [
+                name.clone().unwrap_or_default(),
+                channel.clone().unwrap_or_default(),
+                moment_label(*start),
+                tr("base.recap.delete_question"),
+            ];
+            let lines = lines.into_iter().filter(|line| !line.is_empty());
+            Some(lines.collect::<Vec<_>>().join("\n"))
+        }
         ReviewedChange::ClearHistory => Some(tr("chat_menu.remove_history_text")),
         ReviewedChange::NewChat { people, title } => {
             let names: Vec<&str> = people.iter().map(|person| person.name.as_str()).collect();
@@ -315,6 +380,34 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
         ReviewedChange::CallParticipants {
             call_title, action, ..
         } => Some(call_participants_detail(call_title, action)),
+        ReviewedChange::CallTransfer {
+            call_title, target, ..
+        } => {
+            let title = (!call_title.is_empty()).then(|| call_title.as_str());
+            let lines: Vec<&str> = title.into_iter().chain([target.name.as_str()]).collect();
+            Some(lines.join("\n"))
+        }
+        ReviewedChange::CallReact {
+            call_title,
+            reaction,
+            ..
+        } => {
+            let title = (!call_title.is_empty()).then(|| call_title.as_str());
+            let reaction = tr(&format!("calls.reaction.{reaction}"));
+            let lines: Vec<&str> = title.into_iter().chain([reaction.as_str()]).collect();
+            Some(lines.join("\n"))
+        }
+        ReviewedChange::CallSet { call_title, .. } => {
+            let lines = [call_title.clone()].into_iter().filter(|it| !it.is_empty());
+            let lines = lines.chain(turned_on(change).into_iter().map(|key| match key {
+                "calls.notice.unmute" => format!("{}: {}", tr("calls.prejoin.microphone"), tr(key)),
+                _ => tr(key),
+            }));
+            Some(lines.collect::<Vec<_>>().join("\n"))
+        }
+        ReviewedChange::CallEnd { call_title, .. } => {
+            (!call_title.is_empty()).then(|| call_title.clone())
+        }
     }
 }
 
@@ -323,8 +416,8 @@ pub fn note(change: &ReviewedChange) -> Option<String> {
     matches!(change, ReviewedChange::AddPeople(_)).then(|| tr("add_people.no_history"))
 }
 
-pub fn pending_in(conversation_id: &str, cx: &App) -> Vec<ChangeProposal> {
-    let Some(api) = handle(cx) else {
+pub fn pending_in(store: &Arc<Store>, conversation_id: &str, cx: &App) -> Vec<ChangeProposal> {
+    let Some(api) = of(store, cx) else {
         return Vec::new();
     };
     let mut pending = api.read(cx).hub.pending_changes();
@@ -332,41 +425,43 @@ pub fn pending_in(conversation_id: &str, cx: &App) -> Vec<ChangeProposal> {
     pending
 }
 
-/// The home org, whose chats these are.
-pub(super) fn home(cx: &App) -> Option<Entity<AppState>> {
-    let store = handle(cx)?.read(cx).store.clone();
-    let app = cx.try_global::<AppHandle>()?.0.clone();
-    Arc::ptr_eq(&app.read(cx).store, &store).then_some(app)
-}
-
+/// `app`: the home org, whose chats these are. `announced`: the open changes with their notices,
+/// which go once the change is decided.
 pub(super) fn announce(
-    announced: &mut HashSet<String>,
+    announced: &mut HashMap<String, Option<u64>>,
     pending: Vec<ChangeProposal>,
+    app: Option<Entity<AppState>>,
     cx: &mut App,
 ) {
-    if let Some(app) = home(cx) {
-        for proposal in pending.iter().filter(|it| !announced.contains(&it.id)) {
-            offer(&app, proposal, cx);
+    let mut before = std::mem::take(announced);
+    for proposal in pending {
+        let notice = before.remove(&proposal.id).unwrap_or_else(|| {
+            let app = app.as_ref()?;
+            offer(app, &proposal, cx)
+        });
+        announced.insert(proposal.id, notice);
+    }
+    if let Some(app) = app {
+        for notice in before.into_values().flatten() {
+            app.update(cx, |state, cx| state.withdraw_notice(notice, cx));
         }
     }
-    *announced = pending.into_iter().map(|proposal| proposal.id).collect();
 }
 
-fn offer(app: &Entity<AppState>, proposal: &ChangeProposal, cx: &mut App) {
+/// Gives the id of the notice.
+fn offer(app: &Entity<AppState>, proposal: &ChangeProposal, cx: &mut App) -> Option<u64> {
     let chat = Selection::Chat(proposal.conversation_id.clone());
     if proposal.change.is_personal() {
         let action = NoticeAction::new(&tr("agents.toast.review"), |_, cx| {
             cx.emit(AppEvent::ShowConversation)
         });
         let text = header(proposal);
-        app.update(cx, |state, cx| {
-            state.raise_lasting_notice(OFFER_DURATION, text, action, cx)
-        });
-        return;
+        return super::notices::raise(app, text, Some(action), Some(OFFER_DURATION), cx);
     }
-    app.update(cx, |state, cx| {
-        if state.selection.as_ref() == Some(&chat) {
-            return;
+    let (text, action) = {
+        let state = app.read(cx);
+        if state.shown && state.selection.as_ref() == Some(&chat) {
+            return None;
         }
         let title = (state.store.chat(&proposal.conversation_id).ok().flatten())
             .map(|chat| crate::app_state::chat_title(&chat))
@@ -375,8 +470,9 @@ fn offer(app: &Entity<AppState>, proposal: &ChangeProposal, cx: &mut App) {
         let action = NoticeAction::new(&tr("agents.toast.review"), move |state, cx| {
             state.select(chat.clone(), cx)
         });
-        state.raise_lasting_notice(OFFER_DURATION, text, action, cx);
-    });
+        (text, action)
+    };
+    super::notices::raise(app, text, Some(action), Some(OFFER_DURATION), cx)
 }
 
 pub fn header(proposal: &ChangeProposal) -> String {
@@ -389,8 +485,8 @@ pub fn header(proposal: &ChangeProposal) -> String {
     )
 }
 
-pub fn discard(proposal_id: &str, cx: &mut App) {
-    let Some(hub) = handle(cx).map(|api| api.read(cx).hub.clone()) else {
+pub fn discard(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
+    let Some(hub) = of(store, cx).map(|api| api.read(cx).hub.clone()) else {
         return;
     };
     if hub.take_change(proposal_id).is_some() {
@@ -398,8 +494,9 @@ pub fn discard(proposal_id: &str, cx: &mut App) {
     }
 }
 
-pub fn accept(proposal_id: &str, cx: &mut App) {
-    let (Some(api), Some(app)) = (handle(cx), home(cx)) else {
+/// Makes the change in the account whose agent asked for it.
+pub fn accept(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
+    let (Some(api), Some(app)) = (of(store, cx), app_of(store, cx)) else {
         return;
     };
     // Says so itself when the app is read-only.
@@ -469,7 +566,6 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
                         .then(|| state.share_target(&source_id, &source_title))
                         .flatten();
                     let Some(target) = target else {
-                        state.raise_notice(tr("calls.notice.card_outdated"), None, cx);
                         return false;
                     };
                     state.start_share_once(target, sound, cx);
@@ -478,6 +574,7 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
                 let (outcome, feedback) = if shared {
                     (ChangeOutcome::Done, None)
                 } else {
+                    super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
                     let feedback =
                         "the call, the screen or the window changed, or the call is on hold";
                     (ChangeOutcome::Stale, Some(feedback.to_owned()))
@@ -498,9 +595,7 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         let (outcome, feedback) = if applied {
             (ChangeOutcome::Done, None)
         } else {
-            app.update(cx, |state, cx| {
-                state.raise_notice(tr("calls.notice.card_outdated"), None, cx)
-            });
+            super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
             (
                 ChangeOutcome::Stale,
                 Some("the call or participants changed".to_owned()),
@@ -509,10 +604,115 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
         hub.resolve_change(&id, outcome, feedback);
         return;
     }
+    if let ReviewedChange::CallTransfer {
+        call_id, target, ..
+    } = change
+    {
+        let transferred = app.update(cx, |state, cx| {
+            state.transfer_call_by_mri(call_id, &target.user_id, cx)
+        });
+        let (outcome, feedback) = if transferred {
+            (ChangeOutcome::Done, None)
+        } else {
+            super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
+            (
+                ChangeOutcome::Stale,
+                Some("the call or transfer target changed".to_owned()),
+            )
+        };
+        hub.resolve_change(&id, outcome, feedback);
+        return;
+    }
+    if let ReviewedChange::CallReact {
+        call_id, reaction, ..
+    } = change
+    {
+        let reacted = app.update(cx, |state, cx| {
+            state.send_call_reaction_for_call(call_id, &reaction, cx)
+        });
+        let (outcome, feedback) = if reacted {
+            (ChangeOutcome::Done, None)
+        } else {
+            super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
+            (
+                ChangeOutcome::Stale,
+                Some("the call ended or changed".to_owned()),
+            )
+        };
+        hub.resolve_change(&id, outcome, feedback);
+        return;
+    }
+    if let ReviewedChange::CallSet {
+        call_id,
+        mic,
+        camera,
+        hand,
+        hold,
+        ..
+    } = change
+    {
+        let asked = TurnOn {
+            mic,
+            camera,
+            hand,
+            hold,
+        };
+        let done = app.update(cx, |state, cx| state.turn_on_in_call(call_id, asked, cx));
+        let (outcome, feedback) = if done {
+            (ChangeOutcome::Done, None)
+        } else {
+            super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
+            let feedback = "the call ended or cannot do this any more";
+            (ChangeOutcome::Stale, Some(feedback.to_owned()))
+        };
+        hub.resolve_change(&id, outcome, feedback);
+        return;
+    }
+    if let ReviewedChange::CallEnd { call_id, .. } = change {
+        let done = app.update(cx, |state, cx| state.end_meeting_for_call(call_id, cx));
+        let (outcome, feedback) = if done {
+            (ChangeOutcome::Done, None)
+        } else {
+            super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
+            let feedback = "the call ended or cannot do this any more";
+            (ChangeOutcome::Stale, Some(feedback.to_owned()))
+        };
+        hub.resolve_change(&id, outcome, feedback);
+        return;
+    }
+    let restored = match &change {
+        ReviewedChange::RestoreMessage {
+            conversation_id,
+            message_id,
+            ..
+        } => Some((conversation_id.clone(), message_id.clone())),
+        _ => None,
+    };
+    if let Some((conversation_id, message_id)) = &restored
+        && !still_restorable(app.read(cx), conversation_id, message_id)
+    {
+        super::notices::raise(
+            &app,
+            state::restorable_deletes::restore_failed_notice(),
+            None,
+            None,
+            cx,
+        );
+        let feedback = "the message is back already, or its 24 hours are over";
+        hub.resolve_change(&id, ChangeOutcome::Stale, Some(feedback.to_owned()));
+        return;
+    }
     let Some(engine) = engine else {
         hub.resolve_change(&id, ChangeOutcome::Done, None);
         return;
     };
+    // No second one, from "Undo" or another card, while this one is on its way.
+    let restoring = restored.and_then(|(conversation_id, message_id)| {
+        let deleted_at = app.update(cx, |state, _| {
+            (state.restorable_deletes).forget(&state.store, &conversation_id, &message_id)
+        })?;
+        Some((conversation_id, message_id, deleted_at))
+    });
     let label = action_label(&change);
     let leaves = change == ReviewedChange::Leave;
     let in_calendar = matches!(
@@ -543,13 +743,37 @@ pub fn accept(proposal_id: &str, cx: &mut App) {
             }
         }
         Err(reason) => {
+            if let Some((conversation_id, message_id, deleted_at)) = restoring {
+                app.update(cx, |state, _| {
+                    (state.restorable_deletes).remember(
+                        &state.store,
+                        &conversation_id,
+                        &message_id,
+                        deleted_at,
+                    )
+                })
+                .ok();
+            }
             let text = format!("{label}: {reason}");
             hub.resolve_change(&id, ChangeOutcome::Failed, Some(reason));
-            app.update(cx, |state, cx| state.raise_notice(text, None, cx))
-                .ok();
+            cx.update(|cx| {
+                if let Some(app) = app.upgrade() {
+                    super::notices::raise(&app, text, None, None, cx);
+                }
+            });
         }
     })
     .detach();
+}
+
+/// The user may have clicked "Undo" while the card waited.
+fn still_restorable(state: &AppState, conversation_id: &str, message_id: &str) -> bool {
+    let deleted = (state.store)
+        .messages_by_id(conversation_id, &[message_id.to_owned()])
+        .ok()
+        .and_then(|mut found| found.remove(message_id))
+        .is_some_and(|message| message.deleted);
+    (state.restorable_deletes).can_undo(conversation_id, message_id, true, deleted)
 }
 
 fn run(
@@ -685,7 +909,7 @@ fn apply_call_participants(
     match action {
         CallParticipantAction::Add { people } => {
             // Each person added to a call of two would open a group of its own.
-            if !model.can_invite()
+            if !state.can_invite_to(model)
                 || people.is_empty()
                 || people.len() > 1 && model.kind == CallKind::Direct
             {
@@ -937,6 +1161,41 @@ mod tests {
     }
 
     #[test]
+    fn the_card_of_a_restored_message_names_its_channel_and_time() {
+        let restore = |channel: Option<&str>| ReviewedChange::RestoreMessage {
+            conversation_id: "19:a".to_owned(),
+            message_id: "1".to_owned(),
+            sent_at: chrono::Utc::now(),
+            channel: channel.map(str::to_owned),
+        };
+        assert_eq!(action_label(&restore(None)), "Restore");
+        let in_chat = detail(&restore(None)).unwrap();
+        assert!(in_chat.ends_with("\nThis message was deleted"), "{in_chat}");
+        assert_eq!(in_chat.lines().count(), 2);
+        let in_channel = detail(&restore(Some("General"))).unwrap();
+        assert!(in_channel.starts_with("General\n"), "{in_channel}");
+    }
+
+    #[test]
+    fn the_card_of_a_deleted_recording_names_it_and_says_for_whom() {
+        let change = ReviewedChange::DeleteRecording {
+            conversation_id: "19:a".to_owned(),
+            message_id: "1".to_owned(),
+            url: "https://example.sharepoint.com/a".to_owned(),
+            name: Some("Sprint review.mp4".to_owned()),
+            start: chrono::Utc::now(),
+            channel: None,
+        };
+        assert_eq!(action_label(&change), "Delete");
+        let text = detail(&change).unwrap();
+        assert!(text.starts_with("Sprint review.mp4\n"), "{text}");
+        assert!(
+            text.ends_with("\nDelete this recording for everyone?"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn an_absence_keeps_what_was_not_asked_for() {
         let now = chrono::Utc::now();
         let mut before = state::out_of_office::OutOfOfficeSettings::default_at(now);
@@ -1101,5 +1360,86 @@ mod tests {
             share("", true, true),
             "Standup\nShare entire screen\nInclude computer sound"
         );
+    }
+
+    #[gpui_kit::test]
+    fn transfer_and_react_cards_name_the_call_and_reject_stale_calls(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use calling::{CallState, CallUpdate, call_channel};
+        use gpui_kit::AppContext as _;
+        use state::app_state::{AppState, Mode};
+        use state::call::{ActiveCall, CallModel};
+        use std::sync::Arc;
+        use store::Store;
+
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let mut model = CallModel::meeting("Standup", true);
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: std::time::Instant::now(),
+        }));
+        app.update(cx, |state, _| {
+            state.call = Some(ActiveCall::new(
+                41,
+                model,
+                handle.commands,
+                None,
+                handle.video,
+            ));
+        });
+
+        let transfer_detail = detail(&ReviewedChange::CallTransfer {
+            call_id: 41,
+            call_title: "Standup".to_owned(),
+            target: ProposalMention {
+                user_id: "8:orgid:ada".to_owned(),
+                name: "Ada".to_owned(),
+            },
+        })
+        .unwrap();
+        assert_eq!(transfer_detail, "Standup\nAda");
+
+        let react_detail = detail(&ReviewedChange::CallReact {
+            call_id: 41,
+            call_title: "Standup".to_owned(),
+            reaction: "like".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(react_detail, "Standup\nLike");
+
+        let set = |camera| ReviewedChange::CallSet {
+            call_id: 41,
+            call_title: "Standup".to_owned(),
+            mic: true,
+            camera,
+            hand: false,
+            hold: None,
+        };
+        assert_eq!(action_label(&set(false)), "Unmute");
+        assert_eq!(action_label(&set(true)), "Save");
+        assert_eq!(
+            detail(&set(true)).unwrap(),
+            "Standup\nMicrophone: Unmute\nCamera on"
+        );
+
+        let end_meeting = ReviewedChange::CallEnd {
+            call_id: 41,
+            call_title: "Standup".to_owned(),
+        };
+        assert_eq!(action_label(&end_meeting), "End meeting for everyone");
+        assert_eq!(detail(&end_meeting).unwrap(), "Standup");
+
+        // Wrong call_id must not transfer or react.
+        let wrong_transfer = app.update(cx, |state, cx| {
+            state.transfer_call_by_mri(99, "8:orgid:ada", cx)
+        });
+        assert!(!wrong_transfer);
+        let wrong_react = app.update(cx, |state, cx| {
+            state.send_call_reaction_for_call(99, "like", cx)
+        });
+        assert!(!wrong_react);
+        assert!(control.try_recv_command().is_none());
     }
 }

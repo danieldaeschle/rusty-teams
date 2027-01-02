@@ -103,7 +103,11 @@ impl FolderSource for FakeFolders {
             if let Some(release) = release {
                 let _ = release.await;
             }
-            Ok((self.layout.clone(), self.copy_blocks.clone()))
+            Ok(teams_core::TeamLayoutAnswer {
+                teams: self.layout.clone(),
+                copy_blocks: self.copy_blocks.clone(),
+                about: Default::default(),
+            })
         })
     }
 
@@ -455,6 +459,35 @@ impl FolderSource for FakeFolders {
                     web_url: format!("https://contoso.sharepoint.com/sites/Biology/{title}"),
                 })
                 .to_vec())
+        })
+    }
+
+    fn share_channel<'a>(
+        &'a self,
+        channel: chatsvc::SharedChannel<'a>,
+        with: &'a chatsvc::ChannelShare,
+    ) -> BoxFuture<'a, Result<Vec<chatsvc::ShareRefusal>>> {
+        Box::pin(async move {
+            let of = (
+                channel.team_group_id,
+                channel.substrate_group_id,
+                channel.tenant_id,
+            );
+            self.calls.lock().unwrap().push(format!("{of:?} {with:?}"));
+            Ok(Vec::new())
+        })
+    }
+
+    fn archive_channel<'a>(
+        &'a self,
+        group_id: &'a str,
+        channel_id: &'a str,
+        change: chatsvc::ChannelArchiving,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let call = format!("{group_id} {channel_id} {change:?}");
+            self.calls.lock().unwrap().push(call);
+            Ok(())
         })
     }
 
@@ -887,6 +920,7 @@ async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
     store_alpha_team(&engine);
     engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
     // A layout read a moment ago.
+    teams_core::save_teams_about(engine.store(), &Default::default()).unwrap();
     engine
         .store()
         .set_meta_time("team_layout_refreshed_at", chrono::Utc::now())
@@ -909,6 +943,27 @@ async fn a_new_channel_layout_dropped_every_time_is_read_on_the_next_refresh() {
 
     engine.refresh_folders().await.unwrap();
     assert_eq!(engine.store().channel_tabs(CHANNEL).unwrap().len(), 1);
+}
+#[tokio::test]
+async fn a_fresh_layout_of_a_version_without_team_details_is_read_again() {
+    let read_again = |details_known: bool| async move {
+        let source = FakeFolders::new();
+        let fake = Arc::new(Fake::default());
+        let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source);
+        let before = chrono::Utc::now() - chrono::Duration::minutes(1);
+        let store = engine.store();
+        store
+            .set_meta_time("team_layout_refreshed_at", before)
+            .unwrap();
+        if details_known {
+            teams_core::save_teams_about(store, &Default::default()).unwrap();
+        }
+        engine.refresh_folders().await.unwrap();
+        let read = store.meta_time("team_layout_refreshed_at").unwrap();
+        read.unwrap() > before + chrono::Duration::seconds(30)
+    };
+    assert!(read_again(false).await);
+    assert!(!read_again(true).await);
 }
 #[tokio::test(start_paused = true)]
 async fn a_new_channel_layout_waits_for_a_hide_that_overlapped_its_read() {
@@ -943,6 +998,7 @@ async fn a_new_channel_layout_waits_for_a_hide_that_overlapped_its_read() {
     store_alpha_team(&engine);
     engine.store().set_meta("me_tenant_id", "tenant-1").unwrap();
     // A layout read a moment ago.
+    teams_core::save_teams_about(engine.store(), &Default::default()).unwrap();
     engine
         .store()
         .set_meta_time("team_layout_refreshed_at", chrono::Utc::now())
@@ -1455,4 +1511,52 @@ async fn a_new_tab_of_a_channel_is_there_at_once() {
     let calls = fake.calls();
     assert!(calls.contains(&format!("add tab alpha {SECRET} Plan")));
     assert!(calls.contains(&format!("rename tab alpha {SECRET} tab-new Roadmap")));
+}
+
+#[tokio::test]
+async fn an_archived_channel_leaves_the_list_until_it_is_restored() {
+    use chatsvc::ChannelArchiving;
+
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    Arc::get_mut(&mut source).unwrap().layout = alpha_layout(false);
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    store_alpha_team(&engine);
+    engine.refresh_folders().await.unwrap();
+    let team = || engine.store().sidebar().unwrap().teams.remove(0);
+
+    let archive = ChannelArchiving::Archive {
+        read_only_site: true,
+    };
+    engine.archive_channel(SECRET, archive).await.unwrap();
+    let locked = Some(store::ChannelLock::ChannelArchived);
+    assert_eq!(team().channel_access(SECRET).post_lock, locked);
+    assert_eq!(team().hidden_channel_ids, ids(&[SECRET]));
+
+    let restore = ChannelArchiving::Restore;
+    engine.archive_channel(SECRET, restore).await.unwrap();
+    assert_eq!(team().channel_access(SECRET).post_lock, None);
+    assert!(team().hidden_channel_ids.is_empty());
+    let calls = source.calls.lock().unwrap().clone();
+    let expected = [archive, restore].map(|change| format!("alpha {SECRET} {change:?}"));
+    assert!(calls.ends_with(&expected), "{calls:?}");
+}
+
+#[tokio::test]
+async fn only_a_shared_channel_is_shared_under_the_id_of_its_group() {
+    let fake = Arc::new(Fake::default());
+    let mut source = FakeFolders::new();
+    let mut layout = alpha_layout(false);
+    layout[0].channels[1].substrate_group_id = Some("secret-group".into());
+    Arc::get_mut(&mut source).unwrap().layout = layout;
+    let engine = engine_with(&fake, SyncConfig::default()).with_folder_source(source.clone());
+    store_alpha_team(&engine);
+    engine.refresh_folders().await.unwrap();
+
+    let with = chatsvc::ChannelShare::People(vec!["user-ada".into()]);
+    assert!(engine.share_channel(GENERAL, &with).await.is_err());
+    engine.share_channel(SECRET, &with).await.unwrap();
+    let calls = source.calls.lock().unwrap().clone();
+    let expected = format!("{:?} {with:?}", ("alpha", "secret-group", "tenant-1"));
+    assert_eq!(calls.last(), Some(&expected));
 }

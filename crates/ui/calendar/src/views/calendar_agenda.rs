@@ -169,7 +169,7 @@ impl AgendaList {
                             .into_any_element(),
                         Some(AgendaRow::Event { day, index }) => row.event(*day, *index, cx),
                         Some(AgendaRow::Now) => now_line().into_any_element(),
-                        Some(AgendaRow::Empty(date)) => row.empty(*date, today),
+                        Some(AgendaRow::Empty(date)) => row.empty(*date, today, cx),
                         None => Empty.into_any_element(),
                     }
                 })
@@ -229,7 +229,8 @@ fn now_line() -> Div {
 }
 
 impl RowDraw {
-    fn empty(&self, date: NaiveDate, today: NaiveDate) -> AnyElement {
+    fn empty(&self, date: NaiveDate, today: NaiveDate, cx: &App) -> AnyElement {
+        let creates = (self.state.read(cx).mode.capabilities()).changes_calendar();
         let text = if date == today {
             tr("calendar.view.agenda_empty_today")
         } else {
@@ -251,7 +252,7 @@ impl RowDraw {
                 SharedString::from(format!("calendar-agenda-empty-{date}")),
                 text,
             ))
-            .when(date >= today, |row| {
+            .when(date >= today && creates, |row| {
                 row.child(
                     Button::new("calendar-agenda-schedule")
                         .small()

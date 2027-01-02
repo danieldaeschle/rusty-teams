@@ -219,6 +219,35 @@
         ]
       }
     },
+    "change the own name in a meeting": {
+      "source": "teams-modular-packages `rename` of the self participant, calling-pluginless `UpdateParticipantsProperties`",
+      "method": "POST",
+      "link": "updateParticipantProperties",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>"
+        },
+        "to": [
+          {
+            "id": "<string>",
+            "propertyBag": {
+              "displayNameOverride": {
+                "sequenceNumber": 1,
+                "value": {
+                  "displayNameOverrideValue": "<string>"
+                }
+              }
+            }
+          }
+        ],
+        "links": {
+          "updateParticipantPropertiesStatus": "<string>"
+        },
+        "operationId": "<string>"
+      }
+    },
     "join shared content": {
       "source": "calling-shell `requestName` JOIN_CONTENT_SHARING",
       "method": "POST",
@@ -259,6 +288,77 @@
         "links": {
           "sessionUpdate": "<string>",
           "sessionEnd": "<string>"
+        }
+      }
+    },
+    "share a whiteboard": {
+      "source": "calling-pluginless `ADD_CONTENT_SHARING_MODALITY`, identifier from `stringifySharingContent`; the page of an app goes the same way, `platform-app-rail` `share-extensible-app-button`",
+      "method": "POST",
+      "link": "addModality",
+      "body": {
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          },
+          "to": "<array>"
+        },
+        "contentSharing": {
+          "identifier": "<string>",
+          "subject": "<null>",
+          "sessionState": "<null>",
+          "sequenceNumber": 1,
+          "links": {
+            "sessionUpdate": "<string>",
+            "sessionEnd": "<string>"
+          }
+        },
+        "links": {
+          "addModalitySuccess": "<string>",
+          "addModalityFailure": "<string>"
+        }
+      }
+    },
+    "tell the address of the shared whiteboard": {
+      "source": "calling-pluginless `UPDATE_SESSION_STATE_CONTENT_SHARING`, state from `sendSessionUpdate` of the whiteboard session",
+      "method": "POST",
+      "link": "updateSessionState of the session",
+      "body": {
+        "operationId": "<string>",
+        "sessionUpdateSequenceNumber": 1,
+        "sessionState": "<string>",
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          }
+        }
+      }
+    },
+    "stop sharing a whiteboard": {
+      "source": "calling-pluginless `DELETE_CONTENT_SHARING`",
+      "method": "DELETE",
+      "link": "contentSharingController of the session",
+      "body": {
+        "contentSharingTransactionEnd": {
+          "code": 0,
+          "subCode": 0,
+          "phrase": "CallEndReasonLocalUserInitiated"
+        },
+        "participants": {
+          "from": {
+            "id": "<string>",
+            "displayName": "<string>",
+            "endpointId": "<string>",
+            "participantId": "<string>",
+            "languageId": "<string>"
+          }
         }
       }
     },
@@ -665,6 +765,80 @@
           "allowJoinBackToMainMeeting": "<string>",
           "allowMoveParticipantsAutomatically": "<string>"
         }
+      }
+    },
+    "choose who manages the breakout rooms": {
+      "source": "`updateBreakoutRoomSettings` of the breakout room service in 669515, the person as `Md` writes it in 85707",
+      "body": {
+        "allowUsersToSelectBreakoutRoom": false,
+        "roomDuration": "<string>",
+        "extensionData": {
+          "allowJoinBackToMainMeeting": "<string>",
+          "allowMoveParticipantsAutomatically": "<string>"
+        },
+        "managers": [
+          {
+            "upn": "<string>",
+            "mri": "<string>",
+            "objectId": "<string>"
+          }
+        ]
+      }
+    },
+    "start the meeting from the green room": {
+      "source": "calling-shell `updateMeetingLiveStateAsync`, `meetingGoLive` in 85707",
+      "method": "POST",
+      "link": "updateMeetingLiveState",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "meetingLiveState": {
+          "phase": "live",
+          "sequenceNumber": 3
+        },
+        "links": {
+          "updateMeetingLiveStateStatus": "<string>"
+        },
+        "operationId": "<string>"
+      }
+    },
+    "take control of the breakout rooms": {
+      "source": "`takeControlToManageBreakoutRooms` in 85707, state type `ManageBreakoutRooms` in 412089, sent as the other calling-pluginless PUBLISH_STATE requests",
+      "method": "POST",
+      "link": "publishState",
+      "body": {
+        "from": {
+          "id": "<string>",
+          "displayName": "<string>",
+          "endpointId": "<string>",
+          "participantId": "<string>",
+          "languageId": "<string>"
+        },
+        "publishedState": {
+          "content": "{}",
+          "level": "endpoint",
+          "stateType": "manageBreakoutRooms",
+          "sequenceNumber": "<number>"
+        }
+      }
+    },
+    "turn the green room on or off in meeting options": {
+      "source": "Teams web script data-resolvers-browser-virtual-events.js (enableGreenRoom is StagingRoomEnabled, a boolean option); the request is the one of every other boolean option; not tried on a real account",
+      "method": "POST",
+      "body": {
+        "options": [
+          {
+            "name": "StagingRoomEnabled",
+            "type": "Boolean",
+            "currentValue": "<boolean>",
+            "isRecommended": null
+          }
+        ]
       }
     },
     "toggle Facilitator in meeting options": {

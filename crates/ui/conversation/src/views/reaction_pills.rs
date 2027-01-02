@@ -1,6 +1,7 @@
 use crate::views::image_memory::bounded;
 use std::rc::Rc;
 
+use app_ui_kit::list_cursor::opens_a_menu;
 use app_ui_kit::spoken::SpokenControl as _;
 use chrono::Local;
 use gpui_kit::base::GlobalState;
@@ -209,14 +210,20 @@ fn pill(
         .child(pill_content(chip, background, directory))
         .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
         .when_some(toggle, |pill, (open, close, glyph, is_open)| {
-            pill.on_mouse_down(MouseButton::Right, move |_, _, cx| {
+            let show_or_hide = Rc::new(move |cx: &mut App| {
                 cx.stop_propagation();
-                if is_open {
-                    close(cx);
-                } else {
-                    open(&glyph, cx);
+                match is_open {
+                    true => close(cx),
+                    false => open(&glyph, cx),
                 }
-            })
+            });
+            let on_key = show_or_hide.clone();
+            pill.on_mouse_down(MouseButton::Right, move |_, _, cx| show_or_hide(cx))
+                .on_key_down(move |event, window, cx| {
+                    if opens_a_menu(&event.keystroke) && !window.key_is_held() {
+                        on_key(cx);
+                    }
+                })
         })
         .when_some(react, |pill, react| {
             pill.cursor_pointer()
@@ -325,6 +332,7 @@ fn popover(
     let close = controls.close.clone();
     let panel = v_flex()
         .id("reaction-popover")
+        .debug_selector(|| "reaction-popover".into())
         .w(px(POPOVER_WIDTH))
         .p(px(6.))
         .gap(px(4.))

@@ -3,7 +3,9 @@ use crate::views::image_memory::{bounded, cached_image};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl, joined, open_words};
 use gpui_kit::component::tooltip::{PopupTriggerTooltip as _, Tooltip};
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
@@ -760,11 +762,14 @@ fn facts_view(facts: &[CardFact], id: &str, context: &CardContext) -> AnyElement
         .into_any_element()
 }
 
-/// A column set with no column shown takes no room: no tint, padding or spacing.
+/// A column set with no column shown, or only empty ones, takes no room: no tint, padding or spacing.
 fn has_shown_content(element: &CardElement, context: &CardContext) -> bool {
     match element {
-        CardElement::Columns { columns, .. } => {
-            columns.iter().any(|column| column_shown(column, context))
+        CardElement::Columns { columns, layout } => {
+            let mut shown = columns
+                .iter()
+                .filter(|column| column_shown(column, context));
+            shown.any(|column| layout.takes_room() || column.takes_room())
         }
         _ => true,
     }
@@ -795,7 +800,6 @@ fn columns_view(
         })
         .items_stretch()
         .w_full()
-        .gap(px(COLUMN_GAP))
         .when_some(layout.min_height, |row, height| row.min_h(px(height)))
         .when(tint.is_some() || layout.border, |row| {
             row.p(px(CONTAINER_PADDING))
@@ -810,30 +814,95 @@ fn columns_view(
                 .iter()
                 .enumerate()
                 .filter(|(_, column)| column_shown(column, context))
-                .map(|(index, column)| {
+                .enumerate()
+                .flat_map(|(position, (index, column))| {
+                    let gap = (position > 0).then(|| column_gap(column).into_any_element());
                     let column_id = format!("{id}-{index}");
                     let (items, layout) = (&column.items, &column.layout);
-                    let content = selectable(
-                        || {
-                            container_view(items, &column_id, context, layout, None)
-                                .into_any_element()
-                        },
-                        column.select_action.as_ref(),
-                        &column_id,
-                        context,
-                    );
-                    let aligned =
-                        v_flex()
-                            .h_full()
-                            .map(|aligned| match column.layout.vertical_alignment {
-                                VerticalAlignment::Top => aligned.justify_start(),
-                                VerticalAlignment::Center => aligned.justify_center(),
-                                VerticalAlignment::Bottom => aligned.justify_end(),
-                            });
-                    sized_column(aligned, column.width).child(content)
+                    let select_action = column.select_action.as_ref();
+                    let column = if items.is_empty() {
+                        let sized = sized_column(div(), column.width);
+                        empty_column(sized, layout, select_action, &column_id, context)
+                    } else {
+                        let content = selectable(
+                            || {
+                                container_view(items, &column_id, context, layout, None)
+                                    .into_any_element()
+                            },
+                            select_action,
+                            &column_id,
+                            context,
+                        );
+                        let aligned =
+                            v_flex()
+                                .h_full()
+                                .map(|aligned| match layout.vertical_alignment {
+                                    VerticalAlignment::Top => aligned.justify_start(),
+                                    VerticalAlignment::Center => aligned.justify_center(),
+                                    VerticalAlignment::Bottom => aligned.justify_end(),
+                                });
+                        sized_column(aligned, column.width).child(content)
+                    };
+                    let column = column.debug_selector(|| column_id);
+                    gap.into_iter().chain([column.into_any_element()])
                 }),
         )
         .into_any_element()
+}
+
+/// The colour, border and picture of a column without items, as high as the row.
+fn empty_column(
+    column: Div,
+    layout: &ContainerLayout,
+    select_action: Option<&CardAction>,
+    id: &str,
+    context: &CardContext,
+) -> Div {
+    let radius = container_radius(layout);
+    let tint = container_tint(layout.style);
+    let padded = tint.is_some() || layout.border || layout.background_image.is_some();
+    let area = || {
+        div()
+            .debug_selector(|| format!("{id}-area"))
+            .size_full()
+            .into_any_element()
+    };
+    column
+        .relative()
+        .when_some(layout.min_height, |column, height| column.min_h(px(height)))
+        .when(padded, |column| {
+            column.p(px(CONTAINER_PADDING)).rounded(px(radius))
+        })
+        .when_some(tint, |column, tint| column.bg(tint))
+        .when(layout.border, |column| {
+            column
+                .border_1()
+                .border_color(container_border(layout.style))
+        })
+        .when_some(layout.background_image.clone(), |column, url| {
+            column.child(background_layer(&url, radius, context.cx))
+        })
+        .when(select_action.is_some(), |column| {
+            column.child(div().absolute().inset_0().child(select_fitted(
+                area,
+                select_action,
+                id,
+                SelectFit::Area,
+                context,
+            )))
+        })
+}
+
+/// The room between a column and the one before it, with a line in its middle for a separator.
+fn column_gap(column: &CardColumn) -> Div {
+    let spacing = spacing_pixels(column.spacing);
+    let gap = div().flex_none();
+    if !column.separator {
+        return gap.w(px(spacing));
+    }
+    gap.px(px(spacing / 2.))
+        .flex()
+        .child(div().w(px(1.)).bg(theme::border()))
 }
 
 pub(super) fn sized_column(column: Div, width: ColumnWidth) -> Div {
@@ -865,7 +934,9 @@ fn selectable_image(image: &CardImage, id: &str, context: &CardContext) -> AnyEl
         || image_view(image, id, context),
         image.select_action.as_ref(),
         id,
-        SelectFit::Picture,
+        SelectFit::Picture {
+            has_menu: loaded_picture(image, context.cx).is_some(),
+        },
         context,
     )
 }
@@ -875,18 +946,21 @@ fn selectable_image(image: &CardImage, id: &str, context: &CardContext) -> AnyEl
 enum SelectFit {
     /// The width of its parent.
     Fill,
+    /// The whole of its parent, for a column without items.
+    Area,
     /// Its content's size, for content of a fixed size such as an icon.
     Content,
     /// Its content's size, kept to the width of its column: a picture narrows with its column,
     /// and without the cap one asking for the full width card's width spills out of a narrower column.
-    Picture,
+    Picture { has_menu: bool },
 }
 
 fn select_fit<E: Styled>(wrapper: E, fit: SelectFit) -> E {
     match fit {
         SelectFit::Fill => wrapper.w_full(),
+        SelectFit::Area => wrapper.size_full(),
         SelectFit::Content => wrapper.self_start().flex_none(),
-        SelectFit::Picture => wrapper.self_start().flex_none().max_w(relative(1.)),
+        SelectFit::Picture { .. } => wrapper.self_start().flex_none().max_w(relative(1.)),
     }
 }
 
@@ -963,6 +1037,10 @@ fn select_fitted(
         .relative()
         .cursor_pointer()
         .map(|wrapper| select_fit(wrapper, fit))
+        .when(
+            matches!(fit, SelectFit::Picture { has_menu: true }),
+            |wrapper| wrapper.menu_key_as_right_click(),
+        )
         .area_named(action, &told)
         .on_press(move |_, _, cx| {
             cx.stop_propagation();
@@ -977,6 +1055,13 @@ fn select_fitted(
                 .group_hover(group, |tint| tint.bg(white().opacity(SELECT_TINT))),
         )
         .into_any_element()
+}
+
+/// The pixels of a card picture, once they are there. Its menu needs them.
+fn loaded_picture(image: &CardImage, cx: &App) -> Option<Arc<RenderImage>> {
+    let state = cx.global::<AppHandle>().0.read(cx);
+    let entry = state.directory.image(&image.url)?;
+    cached_image(&ImageSource::from(entry.path.clone()), cx)
 }
 
 fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement {
@@ -1044,7 +1129,7 @@ fn image_view(image: &CardImage, id: &str, context: &CardContext) -> AnyElement 
     };
     let fit = PictureFit::new(width, height, natural);
     let alt_text = image.alt_text.clone();
-    let pixels = cached_image(&source, context.cx);
+    let pixels = loaded_picture(image, context.cx);
     let picture = img(bounded(source))
         .rounded(radius)
         .with_loading(move || image_placeholder(radius))
@@ -1692,7 +1777,7 @@ mod picture_layout_tests {
             let picture = img(source).debug_selector(|| PICTURE.into());
             let fit = PictureFit::new(696., None, Some((1392, 32)));
             div().w(px(self.width)).flex().flex_col().child(
-                select_fit(div(), SelectFit::Picture).child(
+                select_fit(div(), SelectFit::Picture { has_menu: false }).child(
                     image_frame(fit.width(), None, fit.unknown_size(), false)
                         .debug_selector(|| FRAME.into())
                         .child(fit.apply(picture)),

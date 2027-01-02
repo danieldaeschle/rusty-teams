@@ -1,11 +1,15 @@
 //! The running call in plain words, for the `teams` command.
 
 use app_base::ui_locale::tr;
+use calling::camera::CameraDevice;
+use calling::devices::DeviceLists;
 use calling::{
-    CallCommand, CallState, HoldState, MeetingRole, MuteCommand, ShareKind, ShareSource,
+    CallCommand, CallState, DeviceChoice, HoldState, MeetingRole, MuteCommand, Reaction, ShareKind,
+    ShareSource,
 };
 use gpui_kit::Context;
 
+use super::features::TransferCandidate;
 use super::model::TileState;
 use crate::app_state::AppState;
 
@@ -76,6 +80,69 @@ pub struct CallParticipantsSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallTransferSnapshot {
+    pub call_id: u64,
+    pub title: String,
+    pub can_transfer: bool,
+    pub candidates: Vec<TransferCandidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallReactSnapshot {
+    pub call_id: u64,
+    pub title: String,
+    pub can_react: bool,
+}
+
+/// What the user can turn on and off for themselves in a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CallSwitch {
+    pub on: bool,
+    pub can_turn_on: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallSwitches {
+    pub call_id: u64,
+    pub title: String,
+    pub mic: CallSwitch,
+    pub camera: CallSwitch,
+    pub hand: CallSwitch,
+    pub captions: CallSwitch,
+    /// On when the user holds the call, not when the other side does.
+    pub hold: CallSwitch,
+    pub can_end_meeting: bool,
+}
+
+/// What a card turns on. `hold` is false to go on with a held call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TurnOn {
+    pub mic: bool,
+    pub camera: bool,
+    pub hand: bool,
+    pub hold: Option<bool>,
+}
+
+/// What nobody else notices, or what makes the user less visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct QuietChange {
+    pub mute: bool,
+    pub camera_off: bool,
+    pub lower_hand: bool,
+    pub captions: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceSummary {
+    pub id: String,
+    /// "microphone", "speaker", or "camera".
+    pub kind: &'static str,
+    pub name: String,
+    pub default: bool,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallSummary {
     pub title: String,
     /// ringing, connecting, connected or reconnecting.
@@ -87,6 +154,8 @@ pub struct CallSummary {
     pub sharing: bool,
     pub on_hold: bool,
     pub recording: bool,
+    pub hand_raised: bool,
+    pub captions: bool,
 }
 
 fn role_word(role: MeetingRole) -> &'static str {
@@ -117,6 +186,8 @@ impl AppState {
             sharing: model.local_share_source.is_some(),
             on_hold: model.hold != HoldState::Active,
             recording: model.recording,
+            hand_raised: model.own_hand.is_some(),
+            captions: model.captions_on(),
         })
     }
 
@@ -193,8 +264,8 @@ impl AppState {
         let own = CallParticipantSummary {
             id: model.own_mri.clone().unwrap_or_default(),
             user_id: self.directory.me.as_ref().map(|me| me.user_id.clone()),
-            name: (self.directory.me.as_ref())
-                .map(|me| me.display_name.clone())
+            name: (model.own_renamed.clone())
+                .or_else(|| Some(self.directory.me.as_ref()?.display_name.clone()))
                 .unwrap_or_default(),
             state: if model.lobby { "in_lobby" } else { "in_call" },
             role: model.own_role.map(role_word),
@@ -229,7 +300,7 @@ impl AppState {
         Some(CallParticipantsSnapshot {
             call_id: call.id,
             title: model.title.clone(),
-            can_invite: model.can_invite(),
+            can_invite: self.can_invite_to(model),
             direct: call.model.kind == super::model::CallKind::Direct,
             can_manage: model.can_manage(),
             can_lower_hands: model.can_lower_hands(),
@@ -237,6 +308,220 @@ impl AppState {
             can_change_roles: model.organizes_meeting(),
             participants,
         })
+    }
+
+    pub fn call_transfer_snapshot(&self) -> Option<CallTransferSnapshot> {
+        let call = self.call.as_ref()?;
+        if matches!(call.model.state, CallState::Ended { .. }) {
+            return None;
+        }
+        Some(CallTransferSnapshot {
+            call_id: call.id,
+            title: call.model.title.clone(),
+            can_transfer: self.can_transfer_call(),
+            candidates: self.transfer_candidates(),
+        })
+    }
+
+    pub fn transfer_call_by_mri(
+        &mut self,
+        call_id: u64,
+        mri: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let reachable = (self.call.as_ref())
+            .is_some_and(|call| call.id == call_id && !call.commands.is_closed());
+        if !reachable || !self.can_transfer_call() {
+            return false;
+        }
+        let Some(target) = self
+            .transfer_candidates()
+            .into_iter()
+            .find(|candidate| candidate.mri == mri)
+        else {
+            return false;
+        };
+        self.transfer_call_blind(target, cx);
+        true
+    }
+
+    pub fn call_react_snapshot(&self) -> Option<CallReactSnapshot> {
+        let call = self.call.as_ref()?;
+        if matches!(call.model.state, CallState::Ended { .. }) {
+            return None;
+        }
+        Some(CallReactSnapshot {
+            call_id: call.id,
+            title: call.model.title.clone(),
+            can_react: call.model.can_react() && call.model.has_reaction_controls(),
+        })
+    }
+
+    pub fn send_call_reaction_for_call(
+        &mut self,
+        call_id: u64,
+        reaction: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(call) = self.call.as_ref() else {
+            return false;
+        };
+        if call.id != call_id
+            || call.commands.is_closed()
+            || !call.model.can_react()
+            || !call.model.has_reaction_controls()
+        {
+            return false;
+        }
+        let Some(reaction) = Reaction::from_name(reaction) else {
+            return false;
+        };
+        self.send_call_reaction(reaction, cx);
+        true
+    }
+
+    pub fn call_switches(&self) -> Option<CallSwitches> {
+        self.active_call_id()?;
+        let call = self.call.as_ref()?;
+        let model = &call.model;
+        let talking = model.is_live() && model.hold == HoldState::Active;
+        // Before the consent to a recording the call refuses both.
+        let may_send = talking && !model.consent_required;
+        Some(CallSwitches {
+            call_id: call.id,
+            title: model.title.clone(),
+            mic: CallSwitch {
+                on: !model.muted,
+                can_turn_on: may_send && model.can_unmute(),
+            },
+            camera: CallSwitch {
+                on: model.camera_on,
+                can_turn_on: may_send && model.can_use_camera(),
+            },
+            hand: CallSwitch {
+                on: model.own_hand.is_some(),
+                can_turn_on: model.can_react() && model.has_reaction_controls(),
+            },
+            captions: CallSwitch {
+                on: model.captions_on(),
+                can_turn_on: model.captions_allowed(),
+            },
+            hold: CallSwitch {
+                on: model.hold == HoldState::Local,
+                can_turn_on: talking && model.can_hold(),
+            },
+            can_end_meeting: model.can_end_meeting && model.is_live() && !model.lobby,
+        })
+    }
+
+    pub fn end_meeting_for_call(&mut self, call_id: u64, cx: &mut Context<Self>) -> bool {
+        let allowed = self.call.as_ref().is_some_and(|call| {
+            call.id == call_id
+                && !call.commands.is_closed()
+                && call.model.can_end_meeting
+                && call.model.is_live()
+                && !call.model.lobby
+        });
+        if !allowed {
+            return false;
+        }
+        self.end_meeting_for_all(cx);
+        true
+    }
+
+    /// Does all of it or, when the call is another one or cannot do a part of it now, nothing.
+    pub fn turn_on_in_call(&mut self, call_id: u64, asked: TurnOn, cx: &mut Context<Self>) -> bool {
+        let reachable = (self.call.as_ref()).is_some_and(|call| !call.commands.is_closed());
+        let Some(now) = self
+            .call_switches()
+            .filter(|now| reachable && now.call_id == call_id)
+        else {
+            return false;
+        };
+        let wanted = [
+            (asked.mic, now.mic),
+            (asked.camera, now.camera),
+            (asked.hand, now.hand),
+            (asked.hold == Some(true), now.hold),
+        ];
+        if (wanted.iter()).any(|(asked, switch)| *asked && !switch.on && !switch.can_turn_on) {
+            return false;
+        }
+        // A call that is being joined keeps this one on hold.
+        if asked.hold == Some(false) && now.hold.on && self.call_switch_in_flight() {
+            return false;
+        }
+        if asked.mic && !now.mic.on {
+            self.send_call_command(CallCommand::Mute(MuteCommand::Unmute));
+        }
+        if asked.camera && !now.camera.on {
+            self.send_call_command(CallCommand::SetCamera(true));
+        }
+        if asked.hand && !now.hand.on {
+            self.toggle_call_hand(cx);
+        }
+        if asked.hold.is_some_and(|hold| hold != now.hold.on) {
+            self.toggle_call_hold(cx);
+        }
+        cx.notify();
+        true
+    }
+
+    pub fn devices_snapshot(
+        &self,
+        audio: DeviceLists,
+        cameras: Vec<CameraDevice>,
+    ) -> Vec<DeviceSummary> {
+        let input = calling::devices::in_use(&audio.inputs, &self.call_input);
+        let output = calling::devices::in_use(&audio.outputs, &self.call_output);
+        let camera_in_use = calling::camera::listed_choice(&cameras, &self.call_camera);
+        let mut items = Vec::new();
+        for entry in audio.input_entries() {
+            let selected = entry.choice == input;
+            let (id, default) = match entry.choice {
+                DeviceChoice::SystemDefault => ("default".to_owned(), true),
+                DeviceChoice::Device(key) => (key, false),
+            };
+            items.push(DeviceSummary {
+                id,
+                kind: "microphone",
+                name: entry.label,
+                default,
+                selected,
+            });
+        }
+        for entry in audio.output_entries() {
+            let selected = entry.choice == output;
+            let (id, default) = match entry.choice {
+                DeviceChoice::SystemDefault => ("default".to_owned(), true),
+                DeviceChoice::Device(key) => (key, false),
+            };
+            items.push(DeviceSummary {
+                id,
+                kind: "speaker",
+                name: entry.label,
+                default,
+                selected,
+            });
+        }
+        items.push(DeviceSummary {
+            id: "default".to_owned(),
+            kind: "camera",
+            name: calling::devices::DEFAULT_DEVICE_LABEL.to_owned(),
+            default: true,
+            selected: camera_in_use == DeviceChoice::SystemDefault,
+        });
+        for camera in cameras {
+            let selected = camera_in_use == DeviceChoice::Device(camera.key.clone());
+            items.push(DeviceSummary {
+                id: camera.key,
+                kind: "camera",
+                name: camera.name,
+                default: false,
+                selected,
+            });
+        }
+        items
     }
 
     /// The call that rings, None without one.
@@ -253,6 +538,8 @@ impl AppState {
             sharing: false,
             on_hold: false,
             recording: false,
+            hand_raised: false,
+            captions: false,
         })
     }
 
@@ -274,27 +561,40 @@ impl AppState {
             .as_ref()
             .is_some_and(|call| call.conversation_id.as_deref() == Some(conversation_id));
         if started {
-            self.quiet_call(true, false, cx);
+            let mute = QuietChange {
+                mute: true,
+                ..QuietChange::default()
+            };
+            self.quiet_call(mute, cx);
         }
         started
     }
 
-    /// Never turns anything on. The summary already shows what was asked for: the call itself
+    /// Never turns anything on that others notice. The summary already shows what was asked for: the call itself
     /// follows a moment later.
     pub fn quiet_call(
         &mut self,
-        microphone: bool,
-        camera: bool,
+        asked: QuietChange,
         cx: &mut Context<Self>,
     ) -> Option<CallSummary> {
         let mut summary = self.call_summary()?;
-        if microphone && !summary.muted {
+        // The model shows the microphone and the camera only once they are on. Off must also stop
+        // one that is starting, or a microphone that waits for the consent to a recording.
+        if asked.mute {
             self.send_call_command(CallCommand::Mute(MuteCommand::Mute));
             summary.muted = true;
         }
-        if camera && summary.camera_on {
+        if asked.camera_off && (summary.camera_on || self.live_camera_starting()) {
             self.send_call_command(CallCommand::SetCamera(false));
             summary.camera_on = false;
+        }
+        if asked.lower_hand && summary.hand_raised {
+            self.toggle_call_hand(cx);
+            summary.hand_raised = false;
+        }
+        if let Some(captions) = asked.captions.filter(|on| *on != summary.captions) {
+            self.toggle_call_captions(cx);
+            summary.captions = captions;
         }
         cx.notify();
         Some(summary)
@@ -399,6 +699,234 @@ mod tests {
                 state.share_target("window", ""),
                 Some(ShareTarget::Portal(ShareKind::Window))
             );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_reaction_needs_a_call_that_is_past_the_lobby(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, control) = call_channel();
+        app.update(cx, |state, cx| {
+            state.call = Some(ActiveCall::new(
+                10,
+                CallModel::meeting("Standup", true),
+                handle.commands,
+                None,
+                handle.video,
+            ));
+            let mut may_react = |state: &mut AppState, update| {
+                state.call.as_mut().unwrap().model.apply(update);
+                let may = state.call_react_snapshot().unwrap().can_react;
+                assert_eq!(state.send_call_reaction_for_call(10, "like", cx), may);
+                may
+            };
+            assert!(!may_react(state, CallUpdate::State(CallState::Connecting)));
+            let since = std::time::Instant::now();
+            let connected = CallUpdate::State(CallState::Connected { since });
+            assert!(may_react(state, connected));
+            assert!(!may_react(state, CallUpdate::Lobby(true)));
+            assert!(may_react(state, CallUpdate::Lobby(false)));
+            drop(control);
+            let sent = state.send_call_reaction_for_call(10, "like", cx);
+            assert!(!sent, "the call is over, only its last update is missing");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_card_turns_on_everything_it_names_or_nothing(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let since = std::time::Instant::now();
+        let mut model = CallModel::meeting("Standup", true);
+        model.apply(CallUpdate::State(CallState::Connected { since }));
+        model.apply(CallUpdate::Muted(true));
+        app.update(cx, |state, cx| {
+            let (commands, video) = (handle.commands, handle.video);
+            state.call = Some(ActiveCall::new(10, model, commands, None, video));
+            let mic_and_hand = TurnOn {
+                mic: true,
+                hand: true,
+                ..TurnOn::default()
+            };
+            assert!(!state.turn_on_in_call(9, mic_and_hand, cx), "another call");
+            // A meeting cannot be held, and there is no camera.
+            for asked in [
+                TurnOn {
+                    hold: Some(true),
+                    ..TurnOn::default()
+                },
+                TurnOn {
+                    camera: true,
+                    ..mic_and_hand
+                },
+            ] {
+                assert!(!state.turn_on_in_call(10, asked, cx));
+            }
+            assert!(control.try_recv_command().is_none());
+
+            assert!(state.turn_on_in_call(10, mic_and_hand, cx));
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::Mute(MuteCommand::Unmute))
+            );
+            let raised = control.try_recv_command();
+            assert!(matches!(raised, Some(CallCommand::RaiseHand(_))));
+
+            // It is up already, so a second card must not lower it.
+            let hand = TurnOn {
+                hand: true,
+                ..TurnOn::default()
+            };
+            assert!(state.turn_on_in_call(10, hand, cx));
+            assert!(control.try_recv_command().is_none());
+
+            let lower = QuietChange {
+                lower_hand: true,
+                ..QuietChange::default()
+            };
+            assert!(!state.quiet_call(lower, cx).unwrap().hand_raised);
+            assert_eq!(control.try_recv_command(), Some(CallCommand::LowerOwnHand));
+            state.quiet_call(lower, cx);
+            assert!(control.try_recv_command().is_none(), "it is down already");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn off_also_stops_what_is_only_starting(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let since = std::time::Instant::now();
+        let mut model = CallModel::meeting("Standup", true);
+        model.apply(CallUpdate::State(CallState::Connected { since }));
+        model.apply(CallUpdate::Muted(true));
+        app.update(cx, |state, cx| {
+            let (commands, video) = (handle.commands, handle.video);
+            state.call = Some(ActiveCall::new(10, model, commands, None, video));
+            state.send_call_command(CallCommand::SetCamera(true));
+            control.try_recv_command();
+            let off = QuietChange {
+                mute: true,
+                camera_off: true,
+                ..QuietChange::default()
+            };
+            state.quiet_call(off, cx);
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::Mute(MuteCommand::Mute))
+            );
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::SetCamera(false))
+            );
+
+            let mic = TurnOn {
+                mic: true,
+                ..TurnOn::default()
+            };
+            let model = &mut state.call.as_mut().unwrap().model;
+            model.apply(CallUpdate::ConsentRequired(true));
+            assert!(!state.turn_on_in_call(10, mic, cx), "consent first");
+            let model = &mut state.call.as_mut().unwrap().model;
+            model.apply(CallUpdate::ConsentRequired(false));
+            assert!(state.turn_on_in_call(10, mic, cx));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_command_holds_a_call_of_two_and_goes_on_with_it(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let since = std::time::Instant::now();
+        let mut model = CallModel::people("Ada", &[("8:orgid:ada".into(), "Ada".into())]);
+        model.apply(CallUpdate::State(CallState::Connected { since }));
+        model.apply(CallUpdate::Muted(true));
+        app.update(cx, |state, cx| {
+            let (commands, video) = (handle.commands, handle.video);
+            state.call = Some(ActiveCall::new(10, model, commands, None, video));
+            let hold = |on| TurnOn {
+                hold: Some(on),
+                ..TurnOn::default()
+            };
+            assert!(state.turn_on_in_call(10, hold(false), cx));
+            assert!(control.try_recv_command().is_none(), "nobody holds it");
+            assert!(state.turn_on_in_call(10, hold(true), cx));
+            assert_eq!(control.try_recv_command(), Some(CallCommand::Hold(true)));
+
+            let model = &mut state.call.as_mut().unwrap().model;
+            model.apply(CallUpdate::Hold(HoldState::Local));
+            assert!(!state.call_switches().unwrap().mic.can_turn_on);
+            assert!(state.turn_on_in_call(10, hold(false), cx));
+            assert_eq!(control.try_recv_command(), Some(CallCommand::Hold(false)));
+
+            let model = &mut state.call.as_mut().unwrap().model;
+            model.apply(CallUpdate::Hold(HoldState::Remote));
+            assert!(!state.turn_on_in_call(10, hold(true), cx));
+            assert!(control.try_recv_command().is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_unplugged_device_leaves_the_default_selected(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, _| {
+            let gone = DeviceChoice::Device("gone".to_owned());
+            state.call_input = gone.clone();
+            state.call_output = gone.clone();
+            state.call_camera = gone;
+            let camera = CameraDevice {
+                key: "cam".to_owned(),
+                name: "Desk camera".to_owned(),
+                dshow_alias: Some("old-cam".to_owned()),
+            };
+            let desk = calling::AudioDevice {
+                index: 0,
+                guid: "desk".to_owned(),
+                name: "Desk".to_owned(),
+            };
+            let audio = DeviceLists {
+                inputs: vec![desk.clone()],
+                outputs: vec![desk],
+            };
+            let devices = state.devices_snapshot(audio.clone(), vec![camera.clone()]);
+            let selected: Vec<_> = (devices.iter().filter(|device| device.selected))
+                .map(|device| (device.kind, device.id.as_str()))
+                .collect();
+            let kinds = ["microphone", "speaker", "camera"];
+            assert_eq!(selected, kinds.map(|kind| (kind, "default")));
+
+            state.call_camera = DeviceChoice::Device("old-cam".to_owned());
+            let devices = state.devices_snapshot(audio, vec![camera]);
+            let camera = devices.iter().find(|device| device.id == "cam").unwrap();
+            assert!(camera.selected, "saved under its earlier key");
+        });
+    }
+
+    #[gpui_kit::test]
+    fn end_meeting_for_call_requires_matching_call_and_permission(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let since = std::time::Instant::now();
+        let mut model = CallModel::meeting("Standup", false);
+        model.apply(CallUpdate::State(CallState::Connected { since }));
+        app.update(cx, |state, cx| {
+            let (commands, video) = (handle.commands, handle.video);
+            state.call = Some(ActiveCall::new(10, model, commands, None, video));
+
+            assert!(!state.end_meeting_for_call(10, cx));
+            assert!(control.try_recv_command().is_none());
+
+            state.call.as_mut().unwrap().model.can_end_meeting = true;
+            assert!(!state.end_meeting_for_call(99, cx));
+            assert!(control.try_recv_command().is_none());
+
+            assert!(state.end_meeting_for_call(10, cx));
+            assert_eq!(control.try_recv_command(), Some(CallCommand::EndMeeting));
         });
     }
 }

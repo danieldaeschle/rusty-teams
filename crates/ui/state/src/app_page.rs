@@ -1,9 +1,10 @@
 //! The page of an app that an Activity entry leads to, shown beside the list as in Teams.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use app_base::open_link::open_url;
-use app_base::task_dialog::sdk::{HostContext, HostPage};
+use app_base::task_dialog::sdk::{HOST_NAME, HostContext, HostPage, MeetingAccess, meeting_id};
 use gpui_kit::Context;
 use serde_json::Value;
 use teams_core::{ChatApp, DialogIdentity};
@@ -34,6 +35,10 @@ pub struct AppLink {
 }
 
 impl AppLink {
+    pub fn app_id(&self) -> &str {
+        &self.app_id
+    }
+
     /// `None` for any other link, also for the tab of an app in a chat or channel.
     pub fn parse(link: &str) -> Option<AppLink> {
         let url = teams_link(link)?;
@@ -114,6 +119,8 @@ pub struct AppPage {
     /// Changes with every page that opens.
     pub id: u64,
     pub link: AppLink,
+    /// Opened from the app bar: no list beside it.
+    pub whole_window: bool,
     /// `None` while the app is looked up.
     pub page: Option<HostedPage>,
 }
@@ -125,6 +132,7 @@ struct Places<'a> {
     dark: bool,
     entity_id: &'a str,
     sub_entity_id: &'a str,
+    place: Place<'a>,
     /// `contoso-my.sharepoint.com`
     my_site: Option<&'a str>,
 }
@@ -152,28 +160,48 @@ impl Places<'_> {
                 break;
             };
             filled.push_str(&rest[..start]);
-            let value = self.value(&rest[start + 1..start + length]);
+            let name = &rest[start + 1..start + length];
+            // OneDrive has JSON in its address.
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|it| it.is_ascii_alphanumeric() || it == '.')
+            {
+                filled.push('{');
+                rest = &rest[start + 1..];
+                continue;
+            }
+            let value = self.value(name);
             filled.extend(url::form_urlencoded::byte_serialize(value.as_bytes()));
             rest = &rest[start + length + 1..];
         }
         filled + rest
     }
 
-    fn value(&self, name: &str) -> &str {
-        match name {
-            "locale" => "en-us",
-            "theme" if self.dark => "dark",
-            "theme" => "default",
-            "ringId" => "general",
-            "hostClientType" => "web",
-            "hostName" => "Teams",
-            "tid" => &self.identity.tenant_id,
-            "userObjectId" => &self.identity.user_id,
-            "sessionId" | "appSessionId" => self.session_id,
-            "entityId" => self.entity_id,
-            "subEntityId" => self.sub_entity_id,
+    fn value(&self, name: &str) -> Cow<'_, str> {
+        let value = match name {
+            "locale" | "app.locale" => "en-us",
+            "theme" | "app.theme" if self.dark => "dark",
+            "theme" | "app.theme" => "default",
+            "ringId" | "app.host.ringId" => "general",
+            "hostClientType" | "app.host.clientType" => "web",
+            "hostName" | "app.host.name" => HOST_NAME,
+            "tid" | "user.tenant.id" => &self.identity.tenant_id,
+            "userObjectId" | "user.id" => &self.identity.user_id,
+            "sessionId" | "appSessionId" | "app.sessionId" | "app.host.sessionId" => {
+                self.session_id
+            }
+            "entityId" | "page.id" => self.entity_id,
+            "subEntityId" | "page.subPageId" => self.sub_entity_id,
+            "chatId" | "chat.id" => self.place.chat_id().unwrap_or_default(),
+            "frameContext" | "page.frameContext" => self.place.frame(),
+            "meetingId" | "meeting.id" => {
+                let meeting = self.place.chat_id().map(meeting_id);
+                return meeting.unwrap_or_default().into();
+            }
             _ => "",
-        }
+        };
+        value.into()
     }
 
     fn allows(&self, app: &ChatApp, address: &str) -> bool {
@@ -210,6 +238,51 @@ fn tab_of<'a>(app: &'a ChatApp, entity_id: Option<&str>) -> Option<&'a teams_cor
     named.or_else(|| personal.next())
 }
 
+/// The page that the app opens with.
+pub fn personal_tab(app: &ChatApp) -> Option<&teams_core::AppTab> {
+    tab_of(app, None)
+}
+
+/// A page of an app and where it stands.
+pub(crate) struct Opened<'a> {
+    pub tab: &'a teams_core::AppTab,
+    pub sub_entity_id: Option<&'a str>,
+    pub place: Place<'a>,
+    /// The running meeting of the chat, for an app that may know about it.
+    pub meeting: Option<Value>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Place<'a> {
+    Alone,
+    /// Beside the call, with the chat of the meeting.
+    Meeting(&'a str),
+    /// In front of everybody in the meeting of this chat.
+    Stage(&'a str),
+    /// The page asks what a new tab of this chat shows.
+    TabSetup(&'a str),
+}
+
+impl<'a> Place<'a> {
+    fn chat_id(self) -> Option<&'a str> {
+        match self {
+            Place::Alone => None,
+            Place::Meeting(chat_id) | Place::Stage(chat_id) | Place::TabSetup(chat_id) => {
+                Some(chat_id)
+            }
+        }
+    }
+
+    fn frame(self) -> &'static str {
+        match self {
+            Place::Alone => "",
+            Place::Meeting(_) => "sidePanel",
+            Place::Stage(_) => "meetingStage",
+            Place::TabSetup(_) => "settings",
+        }
+    }
+}
+
 async fn hosted_page(engine: Arc<Engine>, link: &AppLink) -> Option<HostedPage> {
     let apps = match engine.user_apps().await {
         Ok(apps) => apps,
@@ -221,7 +294,35 @@ async fn hosted_page(engine: Arc<Engine>, link: &AppLink) -> Option<HostedPage> 
     let app = apps
         .iter()
         .find(|app| app.app_id.eq_ignore_ascii_case(&link.app_id))?;
-    let tab = tab_of(app, link.entity_id.as_deref())?;
+    let opened = Opened {
+        tab: tab_of(app, link.entity_id.as_deref())?,
+        sub_entity_id: link.sub_entity_id.as_deref(),
+        place: Place::Alone,
+        meeting: None,
+    };
+    page_of(engine.clone(), app, opened).await
+}
+
+pub(crate) async fn page_of(
+    engine: Arc<Engine>,
+    app: &ChatApp,
+    opened: Opened<'_>,
+) -> Option<HostedPage> {
+    let Opened { tab, .. } = opened;
+    let chat_id = opened.place.chat_id().unwrap_or_default();
+    let meeting = match opened.meeting {
+        None => MeetingAccess::None,
+        Some(mut told) if engine.app_may_read_meeting(chat_id, &app.app_id).await => {
+            if let Some(kind) = engine.meeting_type(chat_id).await {
+                told["details"]["type"] = kind.into();
+            }
+            MeetingAccess::Details(told)
+        }
+        Some(_) => MeetingAccess::Denied,
+    };
+    let in_meeting = matches!(opened.place, Place::Meeting(_) | Place::Stage(_));
+    let live_share = in_meeting && engine.app_may_live_share(chat_id, &app.app_id).await;
+    let may_go_on_stage = in_meeting && engine.app_may_go_on_stage(chat_id, &app.app_id).await;
     let my_site = if needs_sharepoint(app, &tab.content_url) {
         engine.my_site_host().await.ok()
     } else {
@@ -235,7 +336,8 @@ async fn hosted_page(engine: Arc<Engine>, link: &AppLink) -> Option<HostedPage> 
         session_id: &session_id,
         dark: crate::theme::custom::is_dark(background),
         entity_id: &tab.entity_id,
-        sub_entity_id: link.sub_entity_id.as_deref().unwrap_or_default(),
+        sub_entity_id: opened.sub_entity_id.unwrap_or_default(),
+        place: opened.place,
         my_site: my_site.as_deref(),
     };
     let address = places.fill(&tab.content_url);
@@ -263,7 +365,7 @@ async fn hosted_page(engine: Arc<Engine>, link: &AppLink) -> Option<HostedPage> 
             user_id: identity.user_id,
             user_display_name: identity.display_name,
             tenant_id: identity.tenant_id,
-            conversation_id: String::new(),
+            conversation_id: chat_id.to_owned(),
             app_id: app.app_id.clone(),
             session_id,
             dark,
@@ -272,19 +374,31 @@ async fn hosted_page(engine: Arc<Engine>, link: &AppLink) -> Option<HostedPage> 
                 .ok()
                 .and_then(|page| page.host_str().map(str::to_owned)),
             tab: Some(tab.entity_id.clone()),
-            sub_entity_id: link.sub_entity_id.clone(),
+            sub_entity_id: opened.sub_entity_id.map(str::to_owned),
+            in_meeting,
+            on_stage: matches!(opened.place, Place::Stage(_)),
+            sets_up_tab: matches!(opened.place, Place::TabSetup(_)),
+            meeting,
+            live_share,
+            may_go_on_stage,
         },
     })
 }
 
 impl AppState {
+    /// The page would sign in to the home organization while a guest organization is open.
+    pub(crate) fn hosts_app_pages(&self) -> bool {
+        self.web_pages.is_some() && self.orgs.active_guest().is_none()
+    }
+
     /// The page of an app beside the Activity list, or in the browser where no page can be shown.
-    pub fn open_app_link(&mut self, link: &str, cx: &mut Context<Self>) {
+    /// Gives whether it is in the window.
+    pub fn open_app_link(&mut self, link: &str, cx: &mut Context<Self>) -> bool {
         let parsed = AppLink::parse(link);
-        let engine = self.engine.clone().filter(|_| self.web_pages.is_some());
+        let engine = self.engine.clone().filter(|_| self.hosts_app_pages());
         let Some((link, engine)) = parsed.zip(engine) else {
             open_url(cx, link);
-            return;
+            return false;
         };
         self.close_pages();
         self.app_pages_opened += 1;
@@ -292,6 +406,7 @@ impl AppState {
         self.app_page = Some(AppPage {
             id,
             link: link.clone(),
+            whole_window: false,
             page: None,
         });
         cx.emit(AppEvent::Sidebar);
@@ -306,6 +421,7 @@ impl AppState {
             .ok();
         })
         .detach();
+        true
     }
 
     fn show_app_page(&mut self, id: u64, page: HostedPage, cx: &mut Context<Self>) {
@@ -359,6 +475,7 @@ mod tests {
             dark: true,
             entity_id: "home",
             sub_entity_id: "report 1&2",
+            place: Place::Alone,
             my_site: Some("contoso-my.sharepoint.com"),
         }
     }
@@ -371,6 +488,7 @@ mod tests {
             bot_ids: Vec::new(),
             icon_url: None,
             accent_color: None,
+            commands: Vec::new(),
             web_application_resource: None,
             valid_domains: domains.iter().map(|&domain| domain.into()).collect(),
             tabs: tabs
@@ -381,6 +499,24 @@ mod tests {
                     scopes: vec![scope.into()],
                 })
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn a_page_opens_in_the_browser_in_a_guest_organization() {
+        use crate::app_state::{Mode, TestAccount, WebViewProfile};
+
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let mut state = AppState::new(store, Mode::default());
+        assert!(!state.hosts_app_pages(), "no web view here");
+        state.web_pages = Some(WebViewProfile {
+            user_data_folder: Default::default(),
+            os_sso: false,
+        });
+        assert!(state.hosts_app_pages());
+        for account in [TestAccount::Guest, TestAccount::MemberOrg] {
+            state.set_test_account(account);
+            assert!(!state.hosts_app_pages());
         }
     }
 
@@ -424,6 +560,57 @@ mod tests {
                 "https://{teamSiteDomain}/a?t={theme}&u={userObjectId}&s={subEntityId}&x={other}&m={mySiteDomain}"
             ),
             "https://contoso.sharepoint.com/a?t=dark&u=user-1&s=report+1%262&x=&m=contoso-my.sharepoint.com"
+        );
+    }
+
+    #[test]
+    fn a_page_beside_a_meeting_learns_its_chat() {
+        let identity = identity();
+        let address = "https://a.example/?c={chatId}&f={frameContext}&m={meetingId}";
+        assert_eq!(
+            places(&identity).fill(address),
+            "https://a.example/?c=&f=&m="
+        );
+        let beside = Places {
+            place: Place::Meeting("19:chat@thread.v2"),
+            ..places(&identity)
+        };
+        assert_eq!(
+            beside.fill(address),
+            "https://a.example/?c=19%3Achat%40thread.v2&f=sidePanel&m=MCMxOTpjaGF0QHRocmVhZC52MiMw"
+        );
+        let setup = Places {
+            place: Place::TabSetup("19:chat@thread.v2"),
+            ..places(&identity)
+        };
+        assert_eq!(
+            setup.fill(address),
+            "https://a.example/?c=19%3Achat%40thread.v2&f=settings&m=MCMxOTpjaGF0QHRocmVhZC52MiMw"
+        );
+    }
+
+    #[test]
+    fn the_newer_names_of_the_parts_are_known() {
+        let identity = identity();
+        assert_eq!(
+            places(&identity).fill(
+                "https://a.example/?o={user.id}@{user.tenant.id}&h={app.host.name}&c={app.host.clientType}&t={app.theme}&s={page.subPageId}&x={page.other}"
+            ),
+            format!(
+                "https://a.example/?o=user-1@{}&h=TeamsModern&c=web&t=dark&s=report+1%262&x=",
+                identity.tenant_id
+            )
+        );
+    }
+
+    #[test]
+    fn json_in_the_address_of_a_page_stays() {
+        let identity = identity();
+        assert_eq!(
+            places(&identity).fill(
+                r#"https://a.example/?b={"sdk":"8.0","entry":{"recent":{}},"look":"{theme}"}&t={theme}"#
+            ),
+            r#"https://a.example/?b={"sdk":"8.0","entry":{"recent":{}},"look":"dark"}&t=dark"#
         );
     }
 

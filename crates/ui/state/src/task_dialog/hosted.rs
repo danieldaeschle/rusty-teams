@@ -139,6 +139,12 @@ async fn run(
         page_host: None,
         tab: None,
         sub_entity_id: None,
+        in_meeting: false,
+        on_stage: false,
+        meeting: Default::default(),
+        live_share: false,
+        may_go_on_stage: false,
+        sets_up_tab: false,
     };
     let page_html = HostPage {
         task_url: &dialog.url,
@@ -389,13 +395,19 @@ async fn apply(
             state,
             cx,
         ),
+        // Only other pages say that, no dialogs.
+        Effect::Board(_)
+        | Effect::Setup(_)
+        | Effect::LiveShare(_)
+        | Effect::Stage(_)
+        | Effect::Failed => {}
         Effect::OpenLink(link) => {
             cx.update(|cx| app_base::open_link::open_url(cx, &link));
         }
         Effect::Submit(result) => {
             let scope = dialog.scope.clone();
             let recipient = dialog.recipient.clone();
-            let task = CardTask::of_dialog(dialog.feedback, result);
+            let task = CardTask::of_dialog(dialog.purpose.clone(), result);
             let next = state
                 .update(cx, |state, cx| {
                     state.submit_url_dialog(scope, recipient, task, cx)

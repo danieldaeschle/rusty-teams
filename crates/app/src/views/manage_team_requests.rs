@@ -1,5 +1,6 @@
 //! The people who ask to join, on the page of a team.
 
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_text};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
@@ -9,7 +10,7 @@ use state::manage_team_requests::{JoinAnswer, RequestsLoad};
 use teams_core::{JoinCandidate, JoinRefusal};
 
 use super::avatar::person_avatar;
-use super::manage_team_page::notice;
+use super::manage_team_page::{no_match, notice};
 use crate::app_state::AppState;
 use crate::data::Directory;
 use crate::i18n::{tr, tr_with};
@@ -85,7 +86,8 @@ pub(super) fn requests_body(
         RequestsLoad::Loaded(_) => {
             let people = team.requests.matching(query);
             if people.is_empty() {
-                tr_with("team_page.no_match", &[("query", query.trim())])
+                let text = tr_with("team_page.no_match", &[("query", query.trim())]);
+                return vec![no_match(text).into_any_element()];
             } else {
                 let rows = people
                     .into_iter()
@@ -97,7 +99,7 @@ pub(super) fn requests_body(
     vec![notice(text).into_any_element()]
 }
 
-fn answer_text(answer: JoinAnswer, name: &str) -> String {
+pub(super) fn answer_text(answer: JoinAnswer, name: &str) -> String {
     let refusal = match answer {
         JoinAnswer::Accepted => return tr("team_page.request_accepted"),
         JoinAnswer::Denied => return tr("team_page.request_denied"),
@@ -139,16 +141,24 @@ fn request_row(
     };
     let mri = &person.user_mri;
     let answer = match team.requests.answers.get(mri) {
-        Some(answer) => div()
-            .text_size(theme::text_small())
-            .text_color(theme::text_soft())
-            .child(answer_text(*answer, &person.name))
-            .into_any_element(),
+        Some(answer) => read_text(
+            SharedString::from(format!("join-answer-{mri}")),
+            answer_text(*answer, &person.name),
+        )
+        .text_size(theme::text_small())
+        .text_color(theme::text_soft())
+        .into_any_element(),
         None => {
             answer_buttons(app, person, team.requests.on_the_way.contains(mri)).into_any_element()
         }
     };
     let sponsors = SharedString::from(person.sponsors.join(", "));
+    let requested_by = if sponsors.is_empty() {
+        String::new()
+    } else {
+        counted(&tr("team_page.requested_by"), &sponsors)
+    };
+    let spoken = joined([person.name.clone(), subtitle.join(", "), requested_by]);
     h_flex()
         .w_full()
         .min_h(px(ROW_HEIGHT))
@@ -167,6 +177,8 @@ fn request_row(
         )))
         .child(
             v_flex()
+                .id(SharedString::from(format!("join-request-{mri}")))
+                .text_reading(spoken)
                 .flex_1()
                 .min_w_0()
                 .child(
@@ -215,6 +227,7 @@ fn answer_buttons(app: &Entity<AppState>, person: &JoinCandidate, waiting: bool)
             .small()
             .disabled(waiting)
             .label(tr(label))
+            .accessibility_label(counted(&tr(label), &person.name))
             .on_click(move |_, _, cx| {
                 app.update(cx, |state, cx| state.answer_join_request(&mri, accept, cx))
             })

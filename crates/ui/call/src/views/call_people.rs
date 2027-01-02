@@ -24,6 +24,7 @@ use super::camera_menu::MENU_WIDTH;
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
 use super::label_reason_dialog::ask_label_reason;
 use super::meeting_options::{EditOptions, meeting_options_body};
+use super::rename_self::{edited_mark, own_name, rename_item, spoken_name};
 use super::scroll_edge::with_top_edge;
 use super::widgets::{Corner, corner_badge_at, count_badge, icon};
 use crate::app_state::AppState;
@@ -228,7 +229,7 @@ fn has_people_menu(model: &CallModel) -> bool {
     model.organizes_meeting()
 }
 
-fn panel_header(app: &Entity<AppState>, model: &CallModel, count: usize) -> Div {
+fn panel_header(app: &Entity<AppState>, state: &AppState, model: &CallModel, count: usize) -> Div {
     let (invite_app, menu_app, close_app) = (app.clone(), app.clone(), app.clone());
     let title = tr_with(
         "calls.people.people_count",
@@ -253,7 +254,7 @@ fn panel_header(app: &Entity<AppState>, model: &CallModel, count: usize) -> Div 
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title),
         )
-        .when(model.can_invite(), |header| {
+        .when(state.can_invite_to(model), |header| {
             header.child(
                 Button::new("call-people-invite")
                     .label(tr("common.invite"))
@@ -382,8 +383,8 @@ fn person_row(
             .then(|| state.directory.me.as_ref().map(|me| me.user_id.clone()))
             .flatten()
     });
-    let own_name = state.directory.me.as_ref().filter(|_| row.own);
-    let avatar_name = own_name.map_or(row.name.as_str(), |me| me.display_name.as_str());
+    let me = state.directory.me.as_ref().filter(|_| row.own);
+    let avatar_name = me.map_or(row.name.as_str(), |me| me.display_name.as_str());
     let subtitle = if row.ringing {
         Some(tr("calls.people.ringing"))
     } else if row.on_hold {
@@ -392,13 +393,23 @@ fn person_row(
         row.label.map(str::to_owned)
     };
     let (more_app, more_mri, more_name) = (app.clone(), row.mri.clone(), row.name.clone());
-    let name = state.directory.tagged_name(&row.mri, &row.name, NAME_LIMIT);
+    let model = state.call.as_ref().map(|call| &call.model);
+    let name = match model.filter(|_| row.own) {
+        Some(model) => own_name(model, NAME_LIMIT),
+        None => (state.directory).tagged_name(&row.mri, &row.name, NAME_LIMIT),
+    };
+    let own = row.own;
+    let has_menu = !own || model.is_some_and(CallModel::can_rename_self);
     h_flex()
         .id(SharedString::from(format!(
             "call-people-row-{section}-{}",
             row.mri
         )))
-        .group_named(row_words(&name, subtitle.as_deref(), row))
+        .group_named(row_words(
+            &spoken_name(&name, row.renamed),
+            subtitle.as_deref(),
+            row,
+        ))
         .group(group.clone())
         .w_full()
         .h(px(ROW_HEIGHT))
@@ -418,11 +429,13 @@ fn person_row(
                 .flex_1()
                 .min_w_0()
                 .child(
-                    div()
-                        .truncate()
+                    h_flex()
+                        .gap(px(4.))
+                        .items_center()
                         .text_size(theme::text_label())
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(name.clone()),
+                        .child(div().min_w_0().truncate().child(name.clone()))
+                        .children(row.renamed.then(|| edited_mark(theme::text_muted()))),
                 )
                 .children(subtitle.map(|text| {
                     div()
@@ -440,7 +453,7 @@ fn person_row(
             div()
                 .size(px(MORE_SIZE))
                 .flex_none()
-                .when(!row.own, |slot| {
+                .when(has_menu, |slot| {
                     slot.opacity(0.)
                         .group_hover(group, |slot| slot.opacity(1.))
                         .child(
@@ -457,6 +470,9 @@ fn person_row(
                             .dropdown_menu_with_anchor(
                                 Anchor::TopRight,
                                 move |popup, _, cx| {
+                                    if own {
+                                        return popup.item(rename_item(&more_app));
+                                    }
                                     let state = more_app.read(cx);
                                     let Some(call) = state.call.as_ref() else {
                                         return popup;
@@ -664,7 +680,7 @@ pub fn people_panel(
     let model = &call.model;
     let query = search.map_or("", |search| search.query.trim());
     let sections = people_sections(model).found(query);
-    let others = if query.is_empty() || !model.can_invite() {
+    let others = if query.is_empty() || !state.can_invite_to(model) {
         Vec::new()
     } else {
         let candidates: Vec<(String, TransferCandidate)> = state
@@ -768,7 +784,7 @@ pub fn people_panel(
             .rounded(px(10.))
             .overflow_hidden()
             .bg(theme::surface())
-            .child(panel_header(app, model, sections.count))
+            .child(panel_header(app, state, model, sections.count))
             .children(search.map(|search| search_field(&search.input)))
             .child(with_top_edge(
                 body,

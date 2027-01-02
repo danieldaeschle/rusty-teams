@@ -47,6 +47,17 @@ fn message(visual: &mut VisualTestContext, words: &str) -> String {
 }
 
 #[gpui_kit::test]
+fn a_post_that_came_by_email_says_who_got_it_and_offers_the_original(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let channel = Selection::Channel("demo-channel-1-1".into());
+    let (mut visual, _) = opened(cx, channel, 1280.);
+    let mail = message(&mut visual, "The disk of build-07");
+    let recipients = "To: Incidents, Mara Lindqvist, Jonas Ortega, and 2 others";
+    assert!(mail.contains(recipients), "{mail}");
+    node(&mut visual, "Button", "View original email");
+}
+
+#[gpui_kit::test]
 fn the_messages_of_a_chat_are_read_out(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     for width in [1280., 700.] {
@@ -594,7 +605,7 @@ fn the_dialog_of_a_card_is_read_and_can_be_closed(cx: &mut TestAppContext) {
             width: chatsvc::DialogLength::Small,
             height: chatsvc::DialogLength::Small,
             recipient: None,
-            feedback: None,
+            purpose: Default::default(),
         });
         cx.emit(AppEvent::TaskDialog);
     });
@@ -745,4 +756,16 @@ fn a_post_in_the_open_channel_is_said(cx: &mut TestAppContext) {
     receive(&mut visual, &app, post);
     let spoken = said(&mut visual, "The build is green");
     assert_eq!(spoken, ["Priya Nair, The build is green"]);
+}
+
+#[gpui_kit::test]
+fn the_copy_button_of_code_in_a_card_says_what_it_did(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let code = json!({"type": "CodeBlock", "codeSnippet": "sync --once", "language": "Bash"});
+    let card = json!({"type": "AdaptiveCard", "body": [code]});
+    let (mut visual, ..) = opened_with_card(cx, card);
+    press(&mut visual, "Copy code", AccessibleAction::Click);
+    let copied = visual.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("sync --once"));
+    assert_eq!(said(&mut visual, "Copied"), ["Copied"]);
 }

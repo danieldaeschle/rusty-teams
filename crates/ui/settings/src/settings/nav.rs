@@ -153,6 +153,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
             tr("settings.chats.meeting_section"),
             tr("settings.chats.muted_section"),
             tr("settings.chats.enter_to"),
+            tr("conversation.suggested_replies"),
             tr("settings.chats.markdown"),
         ],
         SettingsSection::Calls => vec![
@@ -631,6 +632,7 @@ mod tests {
                 "settings.chats.meeting_section",
                 "settings.chats.muted_section",
                 "settings.chats.enter_to",
+                "conversation.suggested_replies",
                 "settings.chats.markdown",
             ],
             SettingsSection::Devices => &[

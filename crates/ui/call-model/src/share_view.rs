@@ -6,7 +6,8 @@ pub const ZOOM_MAX: f32 = 4.;
 const ZOOM_STEP: f32 = 1.25;
 const WHEEL_ZOOM_PER_PIXEL: f32 = 0.0015;
 pub const SHARE_MOTION_META_KEY: &str = "call_share_motion";
-pub const SHARE_STANDOUT_META_KEY: &str = "call_share_standout";
+/// Older versions kept a flag for Standout here.
+pub const PRESENTER_MODE_META_KEY: &str = "call_share_standout";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShareView {
@@ -86,6 +87,19 @@ impl ShareView {
         let (offset_x, offset_y) = self.offset(stage);
         self.offset = (offset_x + delta.0, offset_y + delta.1);
         self.offset = self.offset(stage);
+    }
+}
+
+pub fn load_presenter_mode(store: &store::Store) -> calling::PresenterMode {
+    match store
+        .meta(PRESENTER_MODE_META_KEY)
+        .ok()
+        .flatten()
+        .as_deref()
+    {
+        Some("1") => calling::PresenterMode::Standout,
+        Some(name) => calling::PresenterMode::from_name(name).unwrap_or_default(),
+        None => calling::PresenterMode::default(),
     }
 }
 
@@ -176,6 +190,23 @@ mod tests {
         assert_eq!(view.percent(), 125);
         view.reset();
         assert_eq!(view.percent(), 100);
+    }
+
+    #[test]
+    fn the_presenter_mode_is_kept_and_an_old_standout_flag_still_counts() {
+        use calling::PresenterMode;
+        let store = store::Store::open_in_memory().unwrap();
+        assert_eq!(load_presenter_mode(&store), PresenterMode::ContentOnly);
+        let cases = [
+            ("1", PresenterMode::Standout),
+            ("0", PresenterMode::ContentOnly),
+            (PresenterMode::Reporter.name(), PresenterMode::Reporter),
+            ("from a newer version", PresenterMode::ContentOnly),
+        ];
+        for (text, mode) in cases {
+            store.set_meta(PRESENTER_MODE_META_KEY, text).unwrap();
+            assert_eq!(load_presenter_mode(&store), mode, "{text}");
+        }
     }
 
     #[test]

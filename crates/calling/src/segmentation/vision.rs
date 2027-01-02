@@ -402,7 +402,12 @@ mod apple {
         // the frames before.
         autoreleasepool(|_| {
             let request = new_request(quality)?;
-            perform(&request, frame)
+            let mask = perform(&request, frame)?;
+            Ok(match quality {
+                // Balanced already hugs the outline; tightening it pulls the edge into the person.
+                Quality::Balanced => mask.into_tight(),
+                Quality::Fast => mask,
+            })
         })
     }
 

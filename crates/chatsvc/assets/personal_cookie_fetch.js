@@ -69,10 +69,12 @@ try {
     "auth.fl": "https://auth.fl.teams.microsoft.com/teams.auth.readwrite",
     "mtsvc.fl": "https://mtsvc.fl.teams.microsoft.com/teams.mt.readwrite",
     "personal.files": "https://my.microsoftpersonalcontent.com/v2/files.readwrite.all",
+    "personal.graph": "https://graph.microsoft.com/files.readwrite",
   };
 
   const BEARER_PATTERNS = {
     "personal.files": /https:\/\/my\.microsoftpersonalcontent\.com\/v2\/files\.readwrite\.all/i,
+    "personal.graph": /https:\/\/graph\.microsoft\.com\/files\.readwrite(?:\s|$)/i,
   };
 
   // Teams web renews a token only when it asks for something itself, which a hidden page may never
@@ -474,6 +476,65 @@ try {
     };
   };
 
+  const withBearer = async (service, sendWith) => {
+    const bearer = await bearerFor(service, currentIdentity, false);
+    if (!bearer) {
+      return { status: 0, body: "no " + service + " access token on the personal page" };
+    }
+    let response = await sendWith(bearer);
+    if (response.status === 401) {
+      signal.throwIfAborted();
+      if (currentIdentity && currentIdentity.home) {
+        const rejectedBearers = (cache.rejectedBearers = cache.rejectedBearers || {});
+        rejectedBearers[service + "|" + currentIdentity.home] = bearer;
+      }
+      const renewedBearer = await bearerFor(service, currentIdentity, true);
+      if (renewedBearer && renewedBearer !== bearer) {
+        if (response.body) await response.body.cancel();
+        response = await sendWith(renewedBearer);
+      }
+    }
+    return await readResponse(response);
+  };
+
+  const bodyOf = () => {
+    if (typeof args.base64 === "string") {
+      return Uint8Array.from(atob(args.base64), (character) => character.charCodeAt(0));
+    }
+    return args.body ? JSON.stringify(args.body) : undefined;
+  };
+
+  // The user's own OneDrive, for files sent in a chat.
+  if (args.authMode === "personal_graph") {
+    const url = args.url || "";
+    if (!/^https:\/\/graph\.microsoft\.com\/v1\.0\/(?:me\/drive\/(?:root:\/|items\/)|drive\/items\/)/.test(url)) {
+      return { status: 0, body: "untrusted_personal_drive_url" };
+    }
+    const body = bodyOf();
+    return await withBearer("personal.graph", (token) =>
+      fetch(url, {
+        method: args.method,
+        credentials: "omit",
+        redirect: "error",
+        headers: { ...(args.headers || {}), Authorization: "Bearer " + token },
+        body,
+        signal,
+      }),
+    );
+  }
+
+  // The address Graph gave out for one upload is enough on its own, it gets no token.
+  if (args.authMode === "upload_part") {
+    const response = await fetch(args.url, {
+      method: "PUT",
+      credentials: "omit",
+      headers: args.headers,
+      body: bodyOf(),
+      signal,
+    });
+    return await readResponse(response);
+  }
+
   // Personal OneDrive downloads use their own bearer token (never the Skype token), sent in the
   // POST form body with redirect: "error" so the token can never be forwarded on a 307/308.
   if (args.authMode === "personal_content") {
@@ -491,7 +552,7 @@ try {
     ) {
       return { status: 0, body: "untrusted_personal_content_url" };
     }
-    const sendContent = async (token) =>
+    return await withBearer("personal.files", (token) =>
       fetch(parsed.href, {
         method: "POST",
         credentials: "omit",
@@ -499,25 +560,8 @@ try {
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ access_token: token }).toString(),
         signal,
-      });
-    let contentBearer = await bearerFor("personal.files", currentIdentity, false);
-    if (!contentBearer) {
-      return { status: 0, body: "no personal content access token on the personal page" };
-    }
-    let response = await sendContent(contentBearer);
-    if (response.status === 401) {
-      signal.throwIfAborted();
-      if (currentIdentity && currentIdentity.home) {
-        const rejectedBearers = (cache.rejectedBearers = cache.rejectedBearers || {});
-        rejectedBearers["personal.files|" + currentIdentity.home] = contentBearer;
-      }
-      const renewedBearer = await bearerFor("personal.files", currentIdentity, true);
-      if (renewedBearer && renewedBearer !== contentBearer) {
-        if (response.body) await response.body.cancel();
-        response = await sendContent(renewedBearer);
-      }
-    }
-    return await readResponse(response);
+      }),
+    );
   }
 
   // A token cached by an older script has no AMS host next to it.

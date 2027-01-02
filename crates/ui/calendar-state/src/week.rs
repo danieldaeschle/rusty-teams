@@ -686,10 +686,11 @@ impl CalendarState {
         }
         self.load_people_calendars((from, to), cx);
         // Grid load needs only the signed-in session, never the calling engine.
-        let Some(engine) = self.engine(cx) else {
+        let (engine, personal) = (self.engine(cx), self.personal_session(cx));
+        if engine.is_none() && personal.is_none() {
             self.calendar_week.pending = true;
             return;
-        };
+        }
         self.calendar_week.request += 1;
         let request = self.calendar_week.request;
         self.calendar_week.loading = true;
@@ -707,9 +708,16 @@ impl CalendarState {
                 if !accounts.outlook_selected {
                     return None;
                 }
-                let result = Calendar::new(engine.remote().session())
-                    .calendar_view(from, to)
-                    .await;
+                let result = match (&engine, &personal) {
+                    (Some(engine), _) => {
+                        let calendar = Calendar::new(engine.remote().session());
+                        calendar.calendar_view(from, to).await
+                    }
+                    (None, personal) => {
+                        let session = personal.as_ref()?;
+                        chatsvc::personal::calendar_view(session, from, to).await
+                    }
+                };
                 Some(
                     result
                         .map(|events| (events, Vec::new()))
@@ -769,7 +777,7 @@ impl CalendarState {
             // The mailbox's other calendars and the group calendars, read through Graph.
             // Refusals for lack of permission stay out of the failures.
             let other_outlook = async {
-                let calendar = Calendar::new(engine.remote().session());
+                let calendar = Calendar::new(engine.as_ref()?.remote().session());
                 let (events, failure) = crate::outlook_calendar_sync::fetch_other_outlook_events(
                     &calendar, &store, from, to, &log,
                 )
@@ -784,13 +792,11 @@ impl CalendarState {
             let mut combined = Vec::new();
             let mut failures = Vec::new();
             let no_sign_in = |_: &str| false;
-            let outlook_count = take_source(
-                outlook,
-                CalendarSource::Outlook,
-                no_sign_in,
-                &mut combined,
-                &mut failures,
-            );
+            let own = match engine {
+                Some(_) => CalendarSource::Outlook,
+                None => CalendarSource::Personal,
+            };
+            let outlook_count = take_source(outlook, own, no_sign_in, &mut combined, &mut failures);
             let google_count = take_source(
                 google,
                 CalendarSource::Google,
@@ -1458,6 +1464,11 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
             if event.subject == "Q4 all-hands" {
                 with_demo_details(&mut event);
             }
+            if event.subject == "Release review" {
+                event.attendees = with_people(&DEMO_REVIEWERS);
+                // Every week, so there is always a next one to plan.
+                event.series = true;
+            }
             if event.cancelled {
                 event.location = Some("Microsoft Teams meeting".to_owned());
                 event.thread_id = Some("19:meeting_demovendor@thread.v2".to_owned());
@@ -1470,6 +1481,23 @@ fn demo_week(monday: NaiveDate) -> Vec<CalendarEvent> {
         })
         .chain(demo_all_day(monday))
         .collect()
+}
+
+const DEMO_REVIEWERS: [&str; 4] = [
+    "Mara Lindqvist",
+    "Priya Nair",
+    "Lea Schneider",
+    "Lena Brandt",
+];
+
+fn with_people(names: &[&str]) -> Vec<EventAttendee> {
+    let accepted = |name: &&str| EventAttendee {
+        name: (*name).to_owned(),
+        address: None,
+        response: ResponseType::Accepted,
+        required: true,
+    };
+    names.iter().map(accepted).collect()
 }
 
 fn demo_categories(subject: &str) -> Vec<String> {

@@ -297,7 +297,7 @@ fn sent_value(task: Option<CardTask>) -> serde_json::Value {
     match task {
         Some(CardTask::Action(action)) => action.invoke_payload().unwrap().value,
         Some(CardTask::Submit(data)) => data,
-        Some(CardTask::FeedbackForm(_) | CardTask::Feedback(..)) | None => serde_json::Value::Null,
+        _ => serde_json::Value::Null,
     }
 }
 

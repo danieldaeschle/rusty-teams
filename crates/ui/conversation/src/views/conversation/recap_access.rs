@@ -10,6 +10,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use super::ConversationView;
+use super::recap::MeetingKey;
 use crate::i18n::{tr, tr_with};
 use crate::notice::short_error;
 use crate::recap::RecordingAccess;
@@ -24,7 +25,8 @@ const MAX_ROWS: usize = 8;
 
 impl ConversationView {
     pub(super) fn open_access_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(occurrence) = self.selected_occurrence() else {
+        let (Some(occurrence), Some(meeting)) = (self.selected_occurrence(), self.shown_meeting())
+        else {
             return;
         };
         let owner = self.owner_name(&occurrence, cx);
@@ -35,7 +37,8 @@ impl ConversationView {
         });
         let view = cx.weak_entity();
         window.open_dialog(cx, move |dialog: Dialog, _, _| {
-            let (view, message, occurrence) = (view.clone(), message.clone(), occurrence.clone());
+            let (view, message) = (view.clone(), message.clone());
+            let asked = (meeting.clone(), occurrence.clone());
             let cancel = Button::new("recap-access-cancel")
                 .label(tr("common.cancel"))
                 .on_click(|_, window, cx| window.close_dialog(cx));
@@ -45,8 +48,8 @@ impl ConversationView {
                 .primary()
                 .on_click(move |_, window, cx| {
                     let text = message_text(&written.read(cx).value());
-                    let occurrence = occurrence.clone();
-                    view.update(cx, |this, cx| this.request_access(occurrence, text, cx))
+                    let asked = asked.clone();
+                    view.update(cx, |this, cx| this.request_access(asked, text, cx))
                         .ok();
                     window.close_dialog(cx);
                 });
@@ -83,16 +86,19 @@ impl ConversationView {
             .map(|member| member.display_name)
     }
 
-    fn request_access(&mut self, occurrence: Occurrence, text: String, cx: &mut Context<Self>) {
+    fn request_access(
+        &mut self,
+        (meeting, occurrence): (MeetingKey, Occurrence),
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
         let state = self.app.read(cx);
         if state.mode.demo {
-            self.recap.access = RecordingAccess::Requested;
-            return cx.notify();
+            return self.finish_access_request(&meeting, cx);
         }
         let Some(engine) = state.engine.clone() else {
             return;
         };
-        let generation = self.recap.generation;
         let receiver = runtime::spawn(async move {
             Recap::new(engine.remote().session())
                 .request_access(&occurrence, &text)
@@ -104,22 +110,26 @@ impl ConversationView {
                 Ok(Err(error)) => Some(short_error(&error)),
                 Err(error) => Some(short_error(&error)),
             };
-            this.update(cx, |this, cx| {
-                match failure {
-                    Some(reason) => {
-                        let reason = [("reason", reason.as_str())];
-                        this.notice = Some(tr_with("recap.request_not_sent", &reason));
-                    }
-                    None if generation == this.recap.generation => {
-                        this.recap.access = RecordingAccess::Requested;
-                    }
-                    None => {}
+            this.update(cx, |this, cx| match failure {
+                Some(reason) => {
+                    let reason = [("reason", reason.as_str())];
+                    this.notice = Some(tr_with("recap.request_not_sent", &reason));
+                    cx.notify();
                 }
-                cx.notify();
+                None => this.finish_access_request(&meeting, cx),
             })
             .ok();
         })
         .detach();
+    }
+
+    /// The page can show another meeting by now, or have loaded the recording after all.
+    fn finish_access_request(&mut self, meeting: &MeetingKey, cx: &mut Context<Self>) {
+        let waits_for_access = self.recap.details.ready().is_none();
+        if waits_for_access && self.shows_meeting(meeting) {
+            self.recap.access = RecordingAccess::Requested;
+            cx.notify();
+        }
     }
 }
 

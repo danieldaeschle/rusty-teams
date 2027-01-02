@@ -55,6 +55,7 @@ fn describe(event: &RealtimeEvent) -> String {
             mask_conversation_id(&typing.conversation_id),
         ),
         RealtimeEvent::Status(status) => format!("# status {:?} {}", status.kind, status.detail),
+        RealtimeEvent::SuggestedReplies(_) => "# suggested replies".to_owned(),
         RealtimeEvent::Presence(updates) => format!("# presence updates={}", updates.len()),
         RealtimeEvent::Endpoint(endpoint) => format!(
             "# endpoint host={}",

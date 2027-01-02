@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
+use app_ui_kit::key_stops::StopArea;
 use gpui_kit::base::{GlobalState, POPUP_PRIORITY};
 use gpui_kit::component::h_flex;
 use gpui_kit::component::menu::PopupMenu;
@@ -9,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::message_actions::{MenuActions, MessageMenu, picker_button, reaction_button};
+use super::message_keys::{Towards, on_tab};
 use super::toolbar_placement::TOOLBAR_HEIGHT;
 use crate::theme::ElevatedSurface as _;
 
@@ -23,7 +25,7 @@ const REACTION_STAGGER: Duration = Duration::from_millis(35);
 const LIST_SLIDE: f32 = 6.;
 const REACTION_RISE: f32 = 8.;
 
-pub type Close = Rc<dyn Fn(&mut App)>;
+pub type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// One open right-click menu: the menu entity lives as long as the menu is open, so hover and submenus keep their state.
 #[derive(Clone)]
@@ -35,10 +37,54 @@ pub struct OpenContextMenu {
     popup: Rc<RefCell<Option<(Entity<PopupMenu>, Subscription)>>>,
     bar_pressed: Rc<Cell<bool>>,
     list_height: Rc<Cell<Option<f32>>>,
+    keys: MenuKeys,
+}
+
+/// The keyboard goes from the list of the menu to the reactions above it, and back.
+#[derive(Clone)]
+struct MenuKeys {
+    menu: FocusHandle,
+    bar: FocusHandle,
+    area: StopArea,
+    /// What had the keyboard when the menu opened.
+    before: Rc<RefCell<Option<FocusHandle>>>,
+}
+
+impl MenuKeys {
+    fn new(cx: &App) -> Self {
+        MenuKeys {
+            menu: cx.focus_handle(),
+            bar: cx.focus_handle(),
+            area: StopArea::default(),
+            before: Rc::default(),
+        }
+    }
+
+    fn go_on(&self, towards: Towards, list: &FocusHandle, window: &mut Window, cx: &mut App) {
+        if !self.bar.contains_focused(window, cx) {
+            towards.enter(&self.bar, window, cx);
+            return;
+        }
+        if self.area.drawn_stop().is_none() {
+            // The emoji picker is open and has keys of its own.
+            cx.propagate();
+            return;
+        }
+        towards.step(window, cx);
+        if !self.bar.contains_focused(window, cx) {
+            window.focus(list, cx);
+        }
+    }
 }
 
 impl OpenContextMenu {
-    pub fn new(key: &str, position: Point<Pixels>, serial: u64, selection: Option<String>) -> Self {
+    pub fn new(
+        key: &str,
+        position: Point<Pixels>,
+        serial: u64,
+        selection: Option<String>,
+        cx: &App,
+    ) -> Self {
         OpenContextMenu {
             key: key.to_owned(),
             position,
@@ -47,6 +93,21 @@ impl OpenContextMenu {
             popup: Rc::default(),
             bar_pressed: Rc::default(),
             list_height: Rc::default(),
+            keys: MenuKeys::new(cx),
+        }
+    }
+
+    pub(super) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.keys.menu.contains_focused(window, cx)
+    }
+
+    /// Does nothing if the keyboard went on already, for example to a dialog.
+    pub(super) fn give_keyboard_back(&self, window: &mut Window, cx: &mut App) {
+        let before = self.keys.before.borrow().clone();
+        if let Some(before) = before
+            && self.has_keyboard(window, cx)
+        {
+            window.focus(&before, cx);
         }
     }
 
@@ -61,14 +122,23 @@ impl OpenContextMenu {
             return popup.clone();
         }
         let actions = MenuActions::for_context_menu(menu, self.selection.as_deref());
+        let before = window.focused(cx);
+        *self.keys.before.borrow_mut() = before.clone();
         let popup = PopupMenu::build(window, cx, move |popup, window, cx| {
+            // Gets the keyboard back when the menu closes.
+            let popup = match before {
+                Some(before) => popup.action_context(before),
+                None => popup,
+            };
             actions.fill(popup, true, window, cx)
         });
-        popup.focus_handle(cx).focus(window, cx);
+        // Not in the middle of a frame that already told a screen reader where the keyboard is.
+        let keyboard = popup.focus_handle(cx);
+        window.defer(cx, move |window, cx| keyboard.focus(window, cx));
         let bar_pressed = self.bar_pressed.clone();
-        let subscription = cx.subscribe(&popup, move |_, _: &DismissEvent, cx| {
+        let subscription = window.subscribe(&popup, cx, move |_, _: &DismissEvent, window, cx| {
             if !bar_pressed.replace(false) {
-                close(cx);
+                close(window, cx);
             }
         });
         *self.popup.borrow_mut() = Some((popup.clone(), subscription));
@@ -117,19 +187,25 @@ pub fn message_context_menu(
     let after_pick = close.clone();
     menu.done = Rc::new(move |window, cx| {
         picked(window, cx);
-        after_pick(cx);
+        after_pick(window, cx);
     });
+    let keys = open.keys.clone();
+    let list_focus = popup.focus_handle(cx);
     let serial = open.serial;
     let mut reactions: Vec<AnyElement> = menu
         .quick
         .iter()
         .enumerate()
         .map(|(index, glyph)| {
-            animated_reaction(reaction_button(&menu, glyph, index, cx), index, serial)
+            animated_reaction(
+                reaction_button(&menu, glyph, index, true, cx),
+                index,
+                serial,
+            )
         })
         .collect();
     reactions.push(animated_reaction(
-        picker_button(&menu, cx),
+        picker_button(&menu, true, cx),
         menu.quick.len(),
         serial,
     ));
@@ -152,6 +228,13 @@ pub fn message_context_menu(
             }
         })
         .occlude()
+        .track_focus(&open.keys.bar)
+        .on_key_down(move |event, window, cx| {
+            if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                cx.stop_propagation();
+                close(window, cx);
+            }
+        })
         .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
         .h(px(TOOLBAR_HEIGHT))
         .px(px(BAR_PADDING))
@@ -163,7 +246,8 @@ pub fn message_context_menu(
             bar_pressed.set(true);
             GlobalState::suppress_text_selection(cx);
         })
-        .children(reactions);
+        .children(reactions)
+        .child(open.keys.area.clone().ring());
     let slide = if upside_down { LIST_SLIDE } else { -LIST_SLIDE };
     let list = div()
         .relative()
@@ -202,6 +286,12 @@ pub fn message_context_menu(
                     .debug_selector(|| CONTEXT_MENU_TAG.into())
                     .relative()
                     .occlude()
+                    .track_focus(&open.keys.menu)
+                    .map(|menu| {
+                        on_tab(menu, move |towards, window, cx| {
+                            keys.go_on(towards, &list_focus, window, cx)
+                        })
+                    })
                     .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                     .child(list)
                     .child(bar),

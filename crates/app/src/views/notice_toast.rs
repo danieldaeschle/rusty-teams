@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+
+use app_ui_kit::copied::CopyButton;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
@@ -10,10 +13,23 @@ use crate::notice::{Notice, error_details};
 struct NoticeToast;
 struct UpdateFailedToast;
 
+/// The notice whose toast each window has, with its org. The views of an org the user left draw no
+/// more, so the ones of the next org take its toast away.
+#[derive(Default)]
+struct ToastInWindow(HashMap<WindowId, ShownNotice>);
+
+impl Global for ToastInWindow {}
+
+type ShownNotice = (EntityId, u64);
+
+fn toast_key((app, notice): ShownNotice) -> SharedString {
+    format!("{}-{notice}", app.as_u64()).into()
+}
+
 /// Mirrors `AppState::notice` as a toast bottom right; the state keeps the 6 s lifetime.
 #[derive(Default)]
 pub struct NoticeToasts {
-    shown: Option<u64>,
+    shown: Option<ShownNotice>,
     update_failure: Option<String>,
 }
 
@@ -29,21 +45,29 @@ impl NoticeToasts {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let current = notice.map(|notice| notice.id);
-        if current == self.shown {
+        let current = notice.map(|notice| (app.entity_id(), notice.id));
+        let window_id = window.window_handle().window_id();
+        let toasts = &mut cx.default_global::<ToastInWindow>().0;
+        let in_window = toasts.get(&window_id).copied();
+        if current == self.shown && current == in_window {
             return;
         }
-        if let Some(previous) = self.shown.take() {
+        self.shown = current;
+        match current {
+            Some(current) => toasts.insert(window_id, current),
+            None => toasts.remove(&window_id),
+        };
+        if let Some(previous) = in_window.filter(|previous| Some(*previous) != current) {
             window.defer(cx, move |window, cx| {
-                window.remove_notification1::<NoticeToast>(previous, cx)
+                window.remove_notification1::<NoticeToast>(toast_key(previous), cx)
             });
         }
         let Some(notice) = notice else {
             return;
         };
-        self.shown = Some(notice.id);
+        let key = (app.entity_id(), notice.id);
         let mut toast = Notification::new()
-            .id1::<NoticeToast>(notice.id)
+            .id1::<NoticeToast>(toast_key(key))
             .placement(toast_placement())
             .message(notice.text.clone())
             .autohide(false);
@@ -60,18 +84,28 @@ impl NoticeToasts {
                     })
             });
         } else if let Some(details) = error_details(&notice.text) {
+            let copy = CopyButton::new(format!("notice-toast-copy-{}", notice.id), details);
+            let news = copy.clone();
+            toast = toast.content(move |toast, _, _| {
+                let news = (!toast.is_closing()).then(|| news.news());
+                div().absolute().children(news.flatten()).into_any_element()
+            });
             toast = toast.action(move |_, _, _| {
-                let details = details.clone();
+                let copy = copy.clone();
                 Button::new("notice-toast-copy")
-                    .label(tr("common.copy"))
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(details.clone()))
-                    })
+                    .label(copy.label(tr("common.copy")))
+                    .accessibility_label(tr("common.copy"))
+                    .on_click(move |_, _, cx| copy.copy(cx))
             });
         }
         let dismiss = app.clone();
         let notice_id = notice.id;
-        toast = toast.on_close(move |_, cx| {
+        toast = toast.on_close(move |window, cx| {
+            // Another org's views took it away, and the notice waits for the user to come back.
+            let window_id = window.window_handle().window_id();
+            if cx.default_global::<ToastInWindow>().0.get(&window_id) != Some(&key) {
+                return;
+            }
             dismiss.update(cx, |state, cx| {
                 if state
                     .notice

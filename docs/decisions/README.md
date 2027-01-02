@@ -8,7 +8,8 @@ Write one when a future contributor would otherwise have to guess. Skip one for 
 
 1. Copy `0000-template.md` to `NNNN-short-title.md`. Numbers start at `0001` and only go up.
 2. Fill the frontmatter: `status`, `date` (YYYY-MM-DD). `status` starts as `proposed`. It becomes `accepted` when the pull request that introduces it is merged, unless the discussion says otherwise.
-3. One decision per file. If a later change replaces it, add a new ADR and set the old one to `status: superseded` and `superseded-by: NNNN-new-title.md`. Leave `superseded-by` empty or out otherwise. Do not rewrite history in place.
+3. Write why you chose it, next to the choice. "Teams does it too" or "Firefox and VS Code do the same" is a good reason when it names the source. It lets others check the choice later instead of arguing it again.
+4. One decision per file. If a later change replaces it, add a new ADR and set the old one to `status: superseded` and `superseded-by: NNNN-new-title.md`. Leave `superseded-by` empty or out otherwise. Do not rewrite history in place.
 
 Statuses: `proposed`, `accepted`, `superseded`.
 
@@ -148,5 +149,15 @@ Statuses: `proposed`, `accepted`, `superseded`.
 | [0140](0140-which-alerts-go-to-the-system.md) | Which alerts go to the system on macOS and Windows |
 | [0141](0141-macos-sign-in-with-webkit.md) | On macOS the sign-in and the hidden Teams page can run inside the app with WebKit, without a browser |
 | [0142](0142-video-clips-are-uploaded-when-added.md) | A recorded video clip is uploaded when it is added to the message |
+| [0143](0143-messages-of-left-chats-go-from-the-computer.md) | The messages of a chat the user is no longer in are deleted here, and deleted text is overwritten |
+| [0144](0144-a-new-chat-window-becomes-the-chat.md) | A chat started in a new window stays in that window, and the main window stays as it is |
+| [0145](0145-contacts-come-from-the-address-book-of-teams.md) | The contacts come from the address book of Teams, with favorites and categories; categories open in a dialog |
+| [0146](0146-agent-access-for-every-account.md) | Each account in the window has agent access of its own, off at first |
+| [0147](0147-the-whiteboard-opens-inside-the-app-on-windows.md) | A whiteboard stands in the call window and the meeting chat on Windows and can be shared from there; Linux and macOS open it in the browser |
+| [0148](0148-your-apps-stand-in-the-app-bar.md) | The app bar shows the pinned apps of the account and the others under "More apps"; their pages open in the window on Windows, in the browser elsewhere |
+| [0149](0149-apps-of-a-meeting-open-beside-the-stage.md) | "Apps" in a meeting lists the apps of its chat that have a page for the side panel; it opens there on Windows, in the browser elsewhere |
+| [0150](0150-tabs-of-apps.md) | "+" in a chat offers apps too: the page of the app asks what the tab shows, and an app is added only after "Add"; Windows only |
+| [0151](0151-personal-tokens-in-the-app.md) | The access tokens of a personal account may be in the memory of the app, so that its browser can sleep; the refresh token stays in the page |
+| [0152](0152-agent-source-without-gpui.md) | What agents read and change lives in a crate without GPUI; what it needs from the app comes through a trait |
 
 Records `0001` to `0021` are the decisions already shipped. `0024` to `0031` and `0033` are proposed. `0027` supersedes `0006`. `0041` is proposed to supersede `0017`. `0032` replaces the "no rename" line of `0013`. `0042` extends `0022` to macOS. `0059` stops the idle managed browser after parking. `0045` changes how `0003` talks to a Chromium browser. `0046` replaces the device track processing of `0027`. `0053` is proposed to supersede `0036`. `0001` follows Daniel's call-window note in `GUARDRAILS.md`. `0025` and `0031` are proposed for [#169](https://github.com/danieldaeschle/rusty-teams/issues/169).

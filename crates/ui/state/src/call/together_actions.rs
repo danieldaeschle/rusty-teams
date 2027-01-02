@@ -3,7 +3,7 @@ use std::time::Duration;
 use app_base::ui_locale::{tr, tr_with};
 use calling::CallCommand;
 use calling::signaling::Callee;
-use calling::together::{TOGETHER_BOT_MRI, TogetherNews};
+use calling::together::{Seats, TOGETHER_BOT_MRI, TogetherNews};
 use gpui_kit::*;
 
 use super::model::CallModel;
@@ -25,7 +25,7 @@ impl AppState {
             call.model.together.tries += 1;
         }
         let this_try = call.model.together.tries;
-        if call.model.has_content() {
+        if call.model.together.bot_here && !call.model.together.has_panorama {
             call.model.set_content_aside(true);
         }
         self.sync_video_wants();
@@ -44,15 +44,18 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(BOT_TIMEOUT).await;
             this.update(cx, |state, cx| {
-                let waits = state.call.as_ref().is_some_and(|call| {
+                let Some(call) = state.call.as_mut().filter(|call| {
                     let together = &call.model.together;
-                    call.id == call_id
-                        && together.tries == this_try
-                        && together.shown
-                        && !together.bot_here
-                });
-                if waits {
+                    call.id == call_id && together.tries == this_try && together.shown
+                }) else {
+                    return;
+                };
+                if !call.model.together.bot_here {
                     state.together_mode_failed(cx);
+                } else if !call.model.together.has_panorama && call.model.has_content() {
+                    call.model.set_content_aside(true);
+                    state.sync_video_wants();
+                    cx.notify();
                 }
             })
             .ok();
@@ -115,6 +118,15 @@ impl AppState {
             }
         };
         self.raise_notice(text, None, cx);
+    }
+
+    pub(super) fn seat_together(&mut self, seats: Seats, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut()
+            && call.model.together.seats != seats
+        {
+            call.model.together.seats = seats;
+            cx.notify();
+        }
     }
 
     pub(super) fn tell_together_changes(&mut self, before: &Together, cx: &mut Context<Self>) {

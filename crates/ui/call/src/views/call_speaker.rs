@@ -1,6 +1,9 @@
 //! The volume row under the speakers in the call's audio menu: a speaker icon that mutes and a
 //! slider, as in Teams. It changes only what this computer plays, not the system volume.
 
+use std::time::Duration;
+
+use app_ui_kit::spoken::announcement;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::h_flex;
 use gpui_kit::component::menu::PopupMenuItem;
@@ -25,12 +28,18 @@ const PERCENT_HEIGHT: f32 = 24.;
 const PERCENT_RADIUS: f32 = 6.;
 /// Below this the icon shows one wave, as in Teams.
 const QUIET: u8 = 50;
+/// How far Left and Right change the volume, in percent.
+const KEY_STEP: f32 = 5.;
+/// How long the percentage stays after a key.
+const PERCENT_TIME: Duration = Duration::from_millis(1500);
 
 pub struct SpeakerVolume {
     app: Entity<AppState>,
     slider: Entity<SliderState>,
     hovered: bool,
     dragging: bool,
+    /// Runs while the percentage stays after a key.
+    changed_by_key: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -63,8 +72,25 @@ impl SpeakerVolume {
             slider,
             hovered: false,
             dragging: false,
+            changed_by_key: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Left and Right in the menu, which keeps the keyboard.
+    fn change_by_key(&mut self, direction: f32, cx: &mut Context<Self>) {
+        self.slider.update(cx, |slider, cx| {
+            slider.step_by(direction * KEY_STEP, cx);
+        });
+        self.changed_by_key = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PERCENT_TIME).await;
+            this.update(cx, |this, cx| {
+                this.changed_by_key = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 }
 
@@ -82,6 +108,7 @@ impl Render for SpeakerVolume {
         } else {
             "calls.chrome.mute_speaker"
         });
+        let by_key = self.changed_by_key.is_some();
         h_flex()
             .debug_selector(|| SPEAKER_VOLUME_TAG.into())
             .w_full()
@@ -110,9 +137,16 @@ impl Render for SpeakerVolume {
                     .capture_any_mouse_down(|_, window, _| window.prevent_default())
                     // A click on the slider is not a click on the row, which mutes.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(Slider::new(&self.slider))
-                    .when(self.hovered || self.dragging, |slider| {
+                    .child(
+                        Slider::new(&self.slider)
+                            .tab_stop(false)
+                            .accessibility_label(tr("calls.chrome.speaker")),
+                    )
+                    .when(self.hovered || self.dragging || by_key, |slider| {
                         slider.child(percent_bubble(level.volume))
+                    })
+                    .when(by_key, |slider| {
+                        slider.child(announcement("call-speaker-said", percent(level.volume)))
                     }),
             )
     }
@@ -133,12 +167,20 @@ fn percent_bubble(volume: u8) -> impl IntoElement {
         .bg(theme::border_strong())
         .text_size(theme::text_caption())
         .text_color(theme::text())
-        .child(format!("{volume} %"))
+        .child(percent(volume))
+}
+
+fn percent(volume: u8) -> String {
+    format!("{volume} %")
 }
 
 pub fn speaker_volume_item(app: &Entity<AppState>, volume: Entity<SpeakerVolume>) -> PopupMenuItem {
     let (shown, app) = (app.clone(), app.clone());
+    let changed = volume.clone();
     PopupMenuItem::element(move |_, _| volume.clone())
+        .on_side_keys(move |direction, _, cx| {
+            changed.update(cx, |volume, cx| volume.change_by_key(direction, cx));
+        })
         .aria_label(tr("calls.chrome.mute_speaker"))
         .toggled_when(move |cx| shown.read(cx).call_speaker().heard() == 0)
         .keep_open(true)

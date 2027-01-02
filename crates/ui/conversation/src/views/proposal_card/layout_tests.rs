@@ -39,6 +39,7 @@ const SIZES: [(f32, f32); 7] = [
 const ROUNDING: Pixels = px(1.);
 
 struct Host {
+    store: std::sync::Arc<store::Store>,
     entry: ProposalEntry,
     quote: Option<String>,
     feedback: Option<Entity<InputState>>,
@@ -50,10 +51,11 @@ impl Render for Host {
         let nothing: CardAction = Rc::new(|_, _| {});
         let sent = self.sent.clone();
         let actions = CardActions {
+            store: self.store.clone(),
             send: Rc::new(move |_, _| sent.set(sent.get() + 1)),
             edit: nothing.clone(),
             discard: nothing.clone(),
-            allow: Rc::new(|_, _, _| {}),
+            allow: Some(Rc::new(|_, _, _| {})),
             request_changes: nothing.clone(),
         };
         let field = self.feedback.clone().map(|input| FeedbackField {
@@ -291,6 +293,7 @@ fn open(cx: &mut TestAppContext, entry: ProposalEntry) -> Card<'_> {
     let (host, window_cx) = cx.add_window_view({
         let sent = sent.clone();
         move |_, _| Host {
+            store: std::sync::Arc::new(store::Store::open_in_memory().unwrap()),
             quote: (entry.proposal.subject.is_none())
                 .then(|| "Mara Lindqvist: How did the regression run go?".to_owned()),
             entry,

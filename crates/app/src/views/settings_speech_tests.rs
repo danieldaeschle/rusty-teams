@@ -1,5 +1,7 @@
 //! What the accessibility tree says about the settings.
 
+use std::time::Duration;
+
 use gpui_kit::{AccessibleAction, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 use store::CalendarAccounts;
@@ -217,4 +219,29 @@ fn a_port_that_is_wrong_is_said_after_each_enter(cx: &mut TestAppContext) {
     assert_ne!(first, second);
     visual.simulate_keystrokes("tab");
     assert_eq!(ids_of(&mut visual, wrong), second);
+}
+
+#[gpui_kit::test]
+fn a_copy_button_says_copied_and_keeps_its_name(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, app) = demo(cx);
+    for (page, button) in [
+        (SettingsSection::About, "Copy"),
+        (SettingsSection::Help, "Copy"),
+    ] {
+        show(&mut visual, &app, page);
+        click(&mut visual, button);
+        assert!(visual.read_from_clipboard().is_some(), "{button}");
+        let first = ids_of(&mut visual, "Copied");
+        assert_eq!(first.len(), 1, "{button}");
+        click(&mut visual, button);
+        let second = ids_of(&mut visual, "Copied");
+        assert_eq!(second.len(), 1, "{button}");
+        assert_ne!(first, second, "{button}");
+
+        visual.executor().advance_clock(Duration::from_secs(2));
+        visual.run_until_parked();
+        collect(&mut visual, None);
+        assert!(ids_of(&mut visual, "Copied").is_empty(), "{button}");
+    }
 }

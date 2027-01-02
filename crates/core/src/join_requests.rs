@@ -20,7 +20,7 @@ pub struct JoinCandidate {
     pub sponsors: Vec<String>,
 }
 
-fn user_id(mri: &str) -> &str {
+pub(crate) fn user_id(mri: &str) -> &str {
     mri.strip_prefix(PERSON_PREFIX).unwrap_or(mri)
 }
 

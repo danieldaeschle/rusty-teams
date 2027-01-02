@@ -64,6 +64,7 @@ struct ConversationReceipts {
 
 pub(crate) struct ReceiptCache {
     conversations: Mutex<HashMap<String, Option<ConversationReceipts>>>,
+    opened: Mutex<HashSet<String>>,
     pending: Mutex<HashSet<String>>,
     read_from_store: Mutex<HashSet<String>>,
     pub(crate) member_changes: MemberChanges,
@@ -76,6 +77,7 @@ impl Default for ReceiptCache {
     fn default() -> Self {
         ReceiptCache {
             conversations: Mutex::new(HashMap::new()),
+            opened: Mutex::new(HashSet::new()),
             pending: Mutex::new(HashSet::new()),
             read_from_store: Mutex::new(HashSet::new()),
             member_changes: MemberChanges::default(),
@@ -320,6 +322,7 @@ impl<R: Remote> SyncEngine<R> {
 
     /// Call when a chat opens. Channels are skipped.
     pub async fn refresh_receipts(&self, conversation_id: &str) -> Result<()> {
+        locked(&self.receipts.opened).insert(conversation_id.to_owned());
         if matches!(
             self.resolve(conversation_id).await?,
             Conversation::Channel { .. }
@@ -438,6 +441,10 @@ impl<R: Remote> SyncEngine<R> {
     pub(crate) async fn refresh_receipts_for_new_members(&self, conversation_id: &str) {
         self.recount_opened_chat(conversation_id);
         self.refresh_opened_receipts(conversation_id).await;
+    }
+
+    pub(crate) fn opened_since_start(&self, conversation_id: &str) -> bool {
+        locked(&self.receipts.opened).contains(conversation_id)
     }
 
     pub fn recount_opened_chat(&self, conversation_id: &str) {

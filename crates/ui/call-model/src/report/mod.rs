@@ -232,6 +232,13 @@ impl CallRecorder {
             CallUpdate::Roster(entries) => {
                 for entry in entries {
                     self.remember_person(&entry.mri, &entry.display_name);
+                    // Both names have to be hidden in the report.
+                    if let Some(name) = &entry.renamed {
+                        let person = (entry.mri.clone(), name.clone());
+                        if !self.people.contains(&person) {
+                            self.people.push(person);
+                        }
+                    }
                 }
                 self.others_unmuted = entries
                     .iter()
@@ -328,7 +335,7 @@ fn describe(command: &CallCommand) -> Option<(&'static str, String)> {
         PauseShare(on) => ("share", (if *on { "pause" } else { "resume" }).to_owned()),
         SetShareSound(on) => ("share", format!("sound {}", on_off(*on))),
         SetShareMotion(on) => ("share", format!("motion {}", on_off(*on))),
-        SetShareStandout(on) => ("share", format!("standout {}", on_off(*on))),
+        SetPresenterMode(mode) => ("share", format!("presenter mode {}", mode.name())),
         HoldForSwitch => ("hold", "hold for meeting switch".to_owned()),
         Hold(on) => ("hold", (if *on { "hold" } else { "resume" }).to_owned()),
         Transfer { target, replaces } => {
@@ -368,6 +375,8 @@ fn describe(command: &CallCommand) -> Option<(&'static str, String)> {
         AdmitAll => ("people action", "admit all".to_owned()),
         Deny { mri } => ("people action", format!("deny {mri}")),
         MuteParticipant { mri } => ("people action", format!("mute {mri}")),
+        RenameSelf(_) => ("people action", "change the own name".to_owned()),
+        StartMeeting => ("people action", "start the meeting".to_owned()),
         MuteAll => ("people action", "mute all".to_owned()),
         ChooseTogetherScene(_) => ("layout", "together mode scene".to_owned()),
         TogetherForAll(on) => (
@@ -399,6 +408,9 @@ fn describe(command: &CallCommand) -> Option<(&'static str, String)> {
         ),
         EndMeeting => ("people action", "end meeting for all".to_owned()),
         OpenWhiteboard { .. } => ("whiteboard", "open".to_owned()),
+        ShareBoard { .. } => ("whiteboard", "share".to_owned()),
+        ShareApp(_) => ("app", "share".to_owned()),
+        StopBoard => ("whiteboard", "stop sharing".to_owned()),
         Hangup => ("hangup", "local".to_owned()),
         _ => return None,
     })
