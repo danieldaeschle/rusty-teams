@@ -8,8 +8,8 @@ use calling::camera::CameraStart;
 use calling::meeting::LiveMeeting;
 use calling::{
     AcceptMode, CallCommand, CallHandle, CallSpec, CallState, CallUpdate, Callee, CameraEffects,
-    DeviceChoice, EndReason, EngineEvent, MeetingTarget, MicSettings, MuteCommand, Reaction,
-    RingSignal, ShareKind, ShareSource, VideoKey,
+    DeviceChoice, EndReason, EngineEvent, MeetingTarget, MicSettings, MuteCommand, PresenterMode,
+    Reaction, RingSignal, ShareKind, ShareSource, VideoKey,
 };
 use gpui_kit::*;
 
@@ -692,8 +692,8 @@ impl AppState {
         if self.call_share_motion {
             self.send_call_command(CallCommand::SetShareMotion(true));
         }
-        if self.call_share_standout {
-            self.send_call_command(CallCommand::SetShareStandout(true));
+        if self.call_presenter_mode != PresenterMode::default() {
+            self.send_call_command(CallCommand::SetPresenterMode(self.call_presenter_mode));
         }
         if self.call_mic != MicSettings::default() {
             self.send_call_command(CallCommand::SetMicSettings(self.call_mic));
@@ -946,6 +946,7 @@ impl AppState {
             {
                 if let Some(name) = user_id(entry).and_then(|id| names.get(&id)) {
                     entry.display_name = name.clone();
+                    entry.renamed.take_if(|renamed| renamed == name);
                 }
             }
         }
@@ -1007,6 +1008,11 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let update = self.with_known_names(update);
+        match &update {
+            CallUpdate::OwnBoard(Some(share)) => self.app_got_on_stage(call_id, share),
+            CallUpdate::AppNotShared(app) => return self.app_not_shared(call_id, app),
+            _ => {}
+        }
         if let CallUpdate::Cameras(cameras) = &update {
             self.adopt_camera_list(cameras);
         }
@@ -1116,6 +1122,10 @@ impl AppState {
                 self.tell_together_scene(news, cx);
                 return;
             }
+            CallUpdate::TogetherSeats(seats) => {
+                self.seat_together(seats, cx);
+                return;
+            }
             CallUpdate::InviteFailed(mris)
                 if mris
                     .iter()
@@ -1125,7 +1135,7 @@ impl AppState {
                 return;
             }
             CallUpdate::WhiteboardUrl(url) => {
-                app_base::open_link::open_url(cx, &url);
+                app_base::open_link::open_url(cx, &calling::whiteboard::browser_page(&url));
                 return;
             }
             CallUpdate::BreakoutMove(moved) => {
@@ -1210,6 +1220,7 @@ impl AppState {
         for (modality, off) in turned {
             self.attendee_modality_turned(modality, off, cx);
         }
+        self.look_for_meeting_apps(cx);
         if labelled {
             self.load_sensitivity_labels(cx);
         }
@@ -1262,6 +1273,7 @@ impl AppState {
             call.meeting_info_open = false;
             self.transcript_panel = None;
             self.breakout_panel = None;
+            self.meeting_apps.open = None;
         }
         if call.model.screen_sharer != sharer_before {
             call.pictures.forget(&VideoKey::Screen, cx);
@@ -1353,6 +1365,7 @@ impl AppState {
         self.call = None;
         self.transcript_panel = None;
         self.breakout_panel = None;
+        self.meeting_apps.open = None;
         if back_to_held && let Some(held) = self.held_call.take() {
             self.restore_held_call(held, cx);
         }
@@ -1640,7 +1653,12 @@ impl AppState {
 
     pub fn stop_call_share(&mut self, _cx: &mut Context<Self>) {
         self.diagnostics.record("calls: stop_call_share");
-        self.send_call_command(CallCommand::StopShare);
+        let board = (self.call.as_ref()).is_some_and(|call| call.model.own_board.is_some());
+        self.send_call_command(if board {
+            CallCommand::StopBoard
+        } else {
+            CallCommand::StopShare
+        });
     }
 
     pub fn pause_call_share(&mut self, paused: bool, _cx: &mut Context<Self>) {
@@ -1830,6 +1848,7 @@ impl AppState {
             call.transcript_open = false;
             self.transcript_panel = None;
             self.breakout_panel = None;
+            self.meeting_apps.open = None;
             call.people_open = false;
             call.meeting_info_open = false;
         }
@@ -1915,7 +1934,12 @@ impl AppState {
         let privacy = NoticeAction::new(&tr("calls.capture.privacy"), |_, cx| {
             app_base::open_link::open_url(cx, PRIVACY_URL)
         });
+        // The new one tells the present state, so the one before must not come back after it.
+        if let Some(outdated) = self.capture_notice.take() {
+            self.withdraw_notice(outdated, cx);
+        }
         self.raise_lasting_notice(CAPTURE_NOTICE, text, privacy, cx);
+        self.capture_notice = self.notice.as_ref().map(|notice| notice.id);
     }
 
     fn sync_conversation_start(&mut self) {
@@ -2038,34 +2062,10 @@ impl AppState {
             call.transcript_open = false;
             self.transcript_panel = None;
             self.breakout_panel = None;
+            self.meeting_apps.open = None;
         }
         cx.emit(AppEvent::Call);
         cx.notify();
-    }
-
-    pub fn mark_call_join_info_copied(&mut self, cx: &mut Context<Self>) {
-        let Some(call) = self.call.as_mut() else {
-            return;
-        };
-        let call_id = call.id;
-        let copied_at = Instant::now();
-        call.join_info_copied_at = Some(copied_at);
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(super::meeting_info::JOIN_INFO_COPIED_DURATION)
-                .await;
-            this.update(cx, |state, cx| {
-                if let Some(call) = state.call.as_mut().filter(|call| {
-                    call.id == call_id && call.join_info_copied_at == Some(copied_at)
-                }) {
-                    call.join_info_copied_at = None;
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
     }
 
     pub fn call_chat_target(&self) -> Option<CallChatTarget<'_>> {
@@ -2215,6 +2215,27 @@ impl AppState {
         }
     }
 
+    /// Changes the name this meeting shows for you.
+    pub fn rename_self_in_call(&mut self, name: String, cx: &mut Context<Self>) {
+        if self
+            .call
+            .as_ref()
+            .is_some_and(|call| call.model.can_rename_self())
+        {
+            self.send_call_command(CallCommand::RenameSelf(name));
+        } else {
+            // The organizer can turn it off while the dialog is open.
+            self.raise_notice(tr(calling::notices::RENAME_FAILED_NOTICE), None, cx);
+        }
+    }
+
+    /// Lets the attendees of a meeting with a green room in.
+    pub fn start_meeting_for_all(&mut self) {
+        if (self.call.as_ref()).is_some_and(|call| call.model.can_start_meeting()) {
+            self.send_call_command(CallCommand::StartMeeting);
+        }
+    }
+
     pub fn mute_all_call(&mut self, _cx: &mut Context<Self>) {
         if self
             .call
@@ -2271,7 +2292,7 @@ impl AppState {
         let Some(call) = self
             .call
             .as_ref()
-            .filter(|call| call.model.is_active() && call.model.kind == CallKind::Meeting)
+            .filter(|call| call.model.captions_allowed() || call.model.captions_on())
         else {
             return;
         };
@@ -2874,6 +2895,7 @@ impl AppState {
                             state.save_call_side_panel_width();
                             state.transcript_panel = None;
                             state.breakout_panel = None;
+                            state.meeting_apps.open = None;
                             state.stop_system_mic();
                         }
                         state.begin_call(handle, model, conversation_id, cx);
@@ -3421,6 +3443,31 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn an_app_learns_about_the_running_meeting_of_its_chat_only(cx: &mut TestAppContext) {
+        const CHAT: &str = "19:meeting_standup@thread.v2";
+        let (app, _control) = app_with_commands(cx, live_meeting(false), Some(CHAT));
+        app.update(cx, |state, _| {
+            let call = state.call.as_mut().unwrap();
+            call.meeting_target = Some(calling::MeetingTarget {
+                thread_id: CHAT.into(),
+                message_id: None,
+                tenant_id: "tenant-1".into(),
+                organizer_id: "ada".into(),
+                meeting_data: None,
+            });
+            call.explicit_join_url = Some("https://example.com/join".into());
+            assert_eq!(state.meeting_for_apps("19:other@thread.v2"), None);
+            let told = state.meeting_for_apps(CHAT).unwrap();
+            assert_eq!(told["conversation"]["id"], CHAT);
+            assert_eq!(told["organizer"]["id"], "ada");
+            assert_eq!(told["organizer"]["tenantId"], "tenant-1");
+            assert_eq!(told["details"]["title"], "Standup");
+            assert_eq!(told["details"]["joinUrl"], "https://example.com/join");
+            assert!(told["details"].get("scheduledStartTime").is_none());
+        });
+    }
+
+    #[gpui_kit::test]
     fn the_command_turns_things_off_and_never_on(cx: &mut TestAppContext) {
         use calling::MuteCommand;
 
@@ -3428,15 +3475,27 @@ mod tests {
         app.update(cx, |state, cx| {
             state.apply_call_update(7, CallUpdate::Muted(false), cx);
             assert!(!state.call_summary().unwrap().muted);
-            assert!(state.quiet_call(true, true, cx).unwrap().muted);
+            let mute = super::super::summary::QuietChange {
+                mute: true,
+                ..Default::default()
+            };
+            let both = super::super::summary::QuietChange {
+                camera_off: true,
+                ..mute
+            };
+            assert!(state.quiet_call(both, cx).unwrap().muted);
             assert_eq!(
                 control.try_recv_command(),
                 Some(CallCommand::Mute(MuteCommand::Mute))
             );
             assert!(control.try_recv_command().is_none(), "the camera was off");
             state.apply_call_update(7, CallUpdate::Muted(true), cx);
-            assert!(state.quiet_call(true, false, cx).unwrap().muted);
-            assert!(control.try_recv_command().is_none(), "it is muted already");
+            assert!(state.quiet_call(mute, cx).unwrap().muted);
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::Mute(MuteCommand::Mute)),
+                "an unmute may still be on its way"
+            );
         });
     }
 
@@ -4360,6 +4419,20 @@ mod tests {
         choose(cx, CallLayout::Together);
         assert_eq!(after(cx, 30), CallLayout::Together);
         assert_eq!(after(cx, 20), CallLayout::Gallery);
+
+        // This bot has no wide picture, so the content makes room for the scene.
+        choose(cx, CallLayout::Together);
+        app.update(cx, |state, cx| {
+            let bot = calling::RosterEntry {
+                mri: calling::together::TOGETHER_BOT_MRI.into(),
+                ..Default::default()
+            };
+            state.apply_call_update(7, CallUpdate::Roster(vec![bot]), cx);
+            let sharer = Some("8:orgid:a".to_owned());
+            state.apply_call_update(7, CallUpdate::ScreenShare(sharer), cx);
+        });
+        assert_eq!(after(cx, 1), CallLayout::Gallery);
+        assert_eq!(after(cx, 50), CallLayout::Together);
     }
 
     fn guest(mri: &str, name: &str, in_lobby: bool, spotlit: bool) -> calling::RosterEntry {
@@ -4587,7 +4660,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn captions_toggle_between_on_and_off_and_only_in_meetings(cx: &mut TestAppContext) {
+    fn captions_toggle_between_on_and_off_but_not_in_a_test_call(cx: &mut TestAppContext) {
         let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
         cx.update(|cx| {
             app.update(cx, |state, cx| {
@@ -4606,6 +4679,60 @@ mod tests {
         );
         let app = app_with_call(cx);
         cx.update(|cx| app.update(cx, |state, cx| state.toggle_call_captions(cx)));
+    }
+
+    #[gpui_kit::test]
+    fn captions_in_a_call_follow_the_policy_for_its_kind(cx: &mut TestAppContext) {
+        let person = |name: &str| (format!("8:orgid:{name}"), name.to_owned());
+        let direct = CallModel::people("Mara", &[person("mara")]);
+        let group = CallModel::people("Trip", &[person("mara"), person("jonas")]);
+        for (mut model, kind) in [(direct, CallKind::Direct), (group, CallKind::Group)] {
+            assert_eq!(model.kind, kind);
+            assert!(!model.captions_allowed(), "nobody answered yet");
+            model.apply(CallUpdate::State(CallState::Connected {
+                since: Instant::now(),
+            }));
+            let (app, mut control) = app_with_commands(cx, model, None);
+            app.update(cx, |state, cx| {
+                let policy = |calls, meetings| teams_core::RecordingPolicy {
+                    call_captions: calls,
+                    meeting_captions: meetings,
+                    ..Default::default()
+                };
+                let set = |state: &mut AppState, policy| {
+                    state.call.as_mut().unwrap().model.recording_policy = policy;
+                };
+                let one_to_one = kind == CallKind::Direct;
+                set(state, policy(!one_to_one, one_to_one));
+                state.toggle_call_captions(cx);
+                state.show_call_transcript(cx);
+                state.choose_call_caption_language("de-DE", cx);
+                assert_eq!(control.try_recv_command(), None, "{kind:?}");
+                assert!(!state.call.as_ref().unwrap().transcript_open);
+
+                set(state, policy(one_to_one, !one_to_one));
+                state.toggle_call_captions(cx);
+                state.apply_call_update(7, CallUpdate::Captions(calling::CaptionState::On), cx);
+                state.choose_call_caption_language("fr-FR", cx);
+                state.show_call_transcript(cx);
+                assert!(state.call.as_ref().unwrap().transcript_open);
+                // The organization can take them away while they run.
+                set(state, policy(false, false));
+                state.close_call_transcript(cx);
+                state.show_call_transcript(cx);
+                assert!(state.call.as_ref().unwrap().transcript_open);
+                state.toggle_call_captions(cx);
+            });
+            let sent: Vec<_> = std::iter::from_fn(|| control.try_recv_command()).collect();
+            let expected = [
+                CallCommand::SetCaptions(true),
+                // Picked before there were captions.
+                CallCommand::SetCaptionLanguage("de-DE".into()),
+                CallCommand::SetCaptionLanguage("fr-FR".into()),
+                CallCommand::SetCaptions(false),
+            ];
+            assert_eq!(sent, expected, "{kind:?}");
+        }
     }
 
     #[gpui_kit::test]
@@ -4808,6 +4935,24 @@ mod tests {
             Some(CallCommand::ConsentToRecording)
         );
         assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
+    fn only_the_last_capture_notice_stays(cx: &mut TestAppContext) {
+        let (app, _control) = app_with_commands(cx, live_meeting(true), None);
+        app.update(cx, |state, cx| {
+            for recording in [false, true] {
+                let start = calling::recording::CaptureStart {
+                    recording,
+                    transcription: true,
+                    by: None,
+                };
+                state.tell_capture_started(&start, false, None, cx);
+                assert!(state.notice.is_some());
+            }
+            state.dismiss_notice(cx);
+            assert!(state.notice.is_none());
+        });
     }
 
     #[gpui_kit::test]
@@ -5334,6 +5479,8 @@ mod tests {
                         subject: "Whiteboard".into(),
                         url: Some("https://app.whiteboard.microsoft.com/x".into()),
                         whiteboard: true,
+                        app_id: None,
+                        pass_through: None,
                     })),
                     cx,
                 );
@@ -5347,6 +5494,187 @@ mod tests {
             })
         );
         assert_eq!(control.try_recv_command(), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_shared_board_stands_in_the_window_only_where_a_web_page_can(cx: &mut TestAppContext) {
+        let (app, _control) = app_with_commands(cx, live_meeting(false), None);
+        let share = |url: &str| {
+            CallUpdate::Whiteboard(Some(calling::ContentShare {
+                session_id: "s".into(),
+                presenter: Some("8:orgid:ana".into()),
+                subject: "Whiteboard".into(),
+                url: Some(url.into()),
+                whiteboard: true,
+                app_id: None,
+                pass_through: Some("{}".into()),
+            }))
+        };
+        let board = "https://app.whiteboard.microsoft.com/meeting?embed=1";
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.call.as_mut().unwrap().conversation_id = Some("19:a@thread.v2".into());
+                state.apply_call_update(7, share(board), cx);
+                assert_eq!(state.shared_board(), None);
+                state.web_pages = Some(crate::app_state::WebViewProfile {
+                    user_data_folder: Default::default(),
+                    os_sso: false,
+                });
+                let shown = state.shared_board().unwrap();
+                assert_eq!(
+                    (shown.session_id.as_str(), shown.url.as_str()),
+                    ("s", board)
+                );
+                assert_eq!(shown.pass_through.as_deref(), Some("{}"));
+                state.apply_call_update(7, share("https://whiteboard.example.com/x"), cx);
+                assert_eq!(state.shared_board(), None, "not a page of Microsoft");
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_app_goes_on_the_stage_unless_it_or_the_role_does_not_allow_it(cx: &mut TestAppContext) {
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.mode.demo = true;
+                state.call.as_mut().unwrap().conversation_id = Some("19:a@thread.v2".into());
+                state.refresh_meeting_apps(cx);
+                state.open_meeting_app("demo-app-agenda", cx);
+                assert_eq!(state.app_for_stage(), None, "not made for the stage");
+
+                state.open_meeting_app("demo-app-polls", cx);
+                let polls = state.app_for_stage().unwrap();
+                assert_eq!(polls.name, "Polls");
+                let role = |state: &mut AppState, role| {
+                    state.call.as_mut().unwrap().model.own_role = Some(role);
+                };
+                role(state, calling::MeetingRole::Attendee);
+                assert_eq!(state.app_for_stage(), None);
+                state.share_meeting_app(cx);
+                role(state, calling::MeetingRole::Presenter);
+                state.share_meeting_app(cx);
+                let told = std::iter::from_fn(|| control.try_recv_command());
+                let told: Vec<_> = told
+                    .filter(|command| matches!(command, CallCommand::ShareApp(_)))
+                    .collect();
+                assert_eq!(told, [CallCommand::ShareApp(polls.clone())]);
+
+                let share = calling::ContentShare {
+                    session_id: "s".into(),
+                    presenter: None,
+                    subject: polls.name.clone(),
+                    url: Some(polls.url.clone()),
+                    whiteboard: false,
+                    app_id: Some(polls.app_id.clone()),
+                    pass_through: None,
+                };
+                state.apply_call_update(7, CallUpdate::OwnBoard(Some(share)), cx);
+                assert!(state.is_on_stage(&polls));
+                assert_eq!(state.shared_board(), None);
+                state.web_pages = Some(crate::app_state::WebViewProfile {
+                    user_data_folder: Default::default(),
+                    os_sso: false,
+                });
+                assert!(state.shared_board().unwrap().is_own);
+            })
+        });
+    }
+
+    #[gpui_kit::test]
+    async fn the_page_of_an_app_shares_itself_and_learns_how_it_went(cx: &mut TestAppContext) {
+        use app_base::task_dialog::sdk::{self, Effect};
+        use gpui_kit::{Context, Task};
+        use serde_json::{Value, json};
+
+        fn ask(
+            state: &mut AppState,
+            func: &str,
+            args: Value,
+            cx: &mut Context<AppState>,
+        ) -> Task<Value> {
+            let page = sdk::HostContext {
+                app_id: "demo-app-polls".into(),
+                conversation_id: "19:a@thread.v2".into(),
+                user_id: "me".into(),
+                user_display_name: "Ada".into(),
+                tenant_id: "tenant".into(),
+                session_id: "session".into(),
+                dark: false,
+                web_application_resource: None,
+                page_host: None,
+                tab: Some("polls".into()),
+                sub_entity_id: None,
+                in_meeting: true,
+                on_stage: false,
+                sets_up_tab: false,
+                meeting: sdk::MeetingAccess::None,
+                live_share: false,
+                may_go_on_stage: true,
+            };
+            let message = json!({"id": 1, "uuidAsString": "u", "func": func, "args": args});
+            let raw = json!({"kind": "sdk", "message": message}).to_string();
+            let Some(Effect::Stage(call)) = sdk::handle(&raw, &page).effect else {
+                panic!("{func} is not for the stage");
+            };
+            state.answer_stage_call(&page, call, cx)
+        }
+        const SHARE: &str = "meeting.shareAppContentToStage";
+        const STATE: &str = "meeting.getAppContentStageSharingState";
+        const URL: &str = "https://polls.example.com/together?theme={theme}";
+
+        let (app, mut control) = app_with_commands(cx, live_meeting(false), None);
+        let (shared, again, elsewhere) = app.update(cx, |state, cx| {
+            state.mode.demo = true;
+            state.call.as_mut().unwrap().conversation_id = Some("19:a@thread.v2".into());
+            state.refresh_meeting_apps(cx);
+            for found in &mut state.meeting_apps.found {
+                found.app.valid_domains = vec!["polls.example.com".into()];
+            }
+            state.open_meeting_app("demo-app-polls", cx);
+            let elsewhere = ask(state, SHARE, json!(["https://other.example.com/"]), cx);
+            let shared = ask(state, SHARE, json!([URL]), cx);
+            let again = ask(state, SHARE, json!([URL]), cx);
+            (shared, again, elsewhere)
+        });
+        let error = |answer: &Value| answer["message"]["args"][0]["errorCode"].clone();
+        assert_eq!(error(&elsewhere.await), 501);
+        assert_eq!(error(&again.await), 7000);
+        let told: Vec<_> = std::iter::from_fn(|| control.try_recv_command())
+            .filter_map(|command| match command {
+                CallCommand::ShareApp(app) => Some(app),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].url, URL);
+        let share = calling::ContentShare {
+            session_id: "s".into(),
+            presenter: None,
+            subject: told[0].name.clone(),
+            url: Some(URL.into()),
+            whiteboard: false,
+            app_id: Some(told[0].app_id.clone()),
+            pass_through: None,
+        };
+        let is_shared = app.update(cx, |state, cx| {
+            state.apply_call_update(7, CallUpdate::OwnBoard(Some(share)), cx);
+            ask(state, STATE, json!([]), cx)
+        });
+        let result = |answer: Value| answer["message"]["args"][1].clone();
+        assert_eq!(result(shared.await), true);
+        assert_eq!(
+            result(is_shared.await),
+            json!({"isAppSharing": true, "isShareInitiator": true})
+        );
+
+        let failing = app.update(cx, |state, cx| {
+            state.apply_call_update(7, CallUpdate::OwnBoard(None), cx);
+            let failing = ask(state, SHARE, json!([URL]), cx);
+            state.apply_call_update(7, CallUpdate::AppNotShared(told[0].clone()), cx);
+            failing
+        });
+        assert_eq!(error(&failing.await), 500);
     }
 
     #[gpui_kit::test]
@@ -5364,6 +5692,8 @@ mod tests {
                         subject: "Quarterly slides.pptx".into(),
                         url: Some("https://contoso.sharepoint.com/slides.pptx".into()),
                         whiteboard: false,
+                        app_id: None,
+                        pass_through: None,
                     })),
                     cx,
                 );

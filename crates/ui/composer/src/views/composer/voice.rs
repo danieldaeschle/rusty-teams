@@ -8,7 +8,7 @@ use gpui_kit::component::h_flex;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use state::voice_messages::{VoiceClip, VoiceRecording};
+use state::voice_messages::{Purpose, VoiceClip, VoiceRecording};
 
 use super::{COMPOSER_BUTTON_SIZE, COMPOSER_ICON_SIZE, Composer};
 use crate::i18n::{tr, tr_with};
@@ -85,7 +85,9 @@ impl Composer {
     pub(super) fn press_voice(&mut self, cx: &mut Context<Self>) {
         match self.voice.take() {
             None => {
-                self.voice = Some(Voice::Recording(self.app.read(cx).record_voice()));
+                self.voice = Some(Voice::Recording(
+                    self.app.read(cx).record_voice(Purpose::Message),
+                ));
                 self.follow_recording(cx);
             }
             Some(Voice::Recording(recording)) => self.finish_recording(recording, cx),

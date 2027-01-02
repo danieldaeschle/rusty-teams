@@ -358,14 +358,7 @@ impl MeetingTimerWatcher {
                 continue;
             }
             saw_timer = true;
-            // Teams answers an accepted change with 0, "No Error.".
-            let code = entry
-                .pointer("/transactionEnd/code")
-                .and_then(json_u64)
-                .unwrap_or(0);
-            if code != 0 && !(200..300).contains(&code) {
-                failed = true;
-            }
+            failed |= transaction_failed(entry);
         }
         if !saw_timer {
             return TimerStatusOutcome::Ignored;
@@ -575,6 +568,12 @@ fn json_i64(value: &Value) -> Option<i64> {
             .filter(|number| number.is_finite())
             .map(|number| number.trunc() as i64)
     })
+}
+
+/// Teams answers an accepted change with 0, "No Error.".
+pub(crate) fn transaction_failed(entry: &Value) -> bool {
+    let code = entry.pointer("/transactionEnd/code").and_then(json_u64);
+    code.is_some_and(|code| code != 0 && !(200..300).contains(&code))
 }
 
 fn json_u64(value: &Value) -> Option<u64> {

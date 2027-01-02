@@ -10,16 +10,20 @@ pub mod chat_members;
 pub mod chat_pop_out;
 pub mod chat_tab_dialog;
 pub mod conversation;
+pub mod cross_post;
 pub mod customize_reactions;
+pub mod email_post;
 pub mod find_panel;
 pub mod forward_dialog;
 pub mod group_name;
 pub mod group_picture;
 pub mod jumbo_emoji;
 pub mod jump_highlight;
+pub mod meeting_picker;
 pub mod message_actions;
 pub mod message_appear;
 pub mod message_context_menu;
+pub mod message_keys;
 mod message_picture;
 pub mod message_row;
 pub mod pin_banner;
@@ -31,10 +35,12 @@ pub mod quick_view_pane;
 pub mod reaction_picker;
 pub mod reaction_pills;
 pub mod recap_tab;
-mod reminder_time_dialog;
+pub mod reminder_time_dialog;
+pub mod report_dialog;
 pub mod scheduled_toolbar;
 pub mod shared_tab;
 mod spoken;
+pub mod tab_app_dialog;
 pub mod thread_post;
 pub mod toolbar_placement;
 pub mod translation_line;
@@ -43,7 +49,7 @@ pub mod voice_note;
 pub(crate) use app_cards::views::adaptive_card;
 pub(crate) use app_composer::views::{
     announcement_banner, attachment_tray, composer, drive_entry, emoji_popup, link_preview,
-    skin_tone_choices,
+    org_emoji, skin_tone_choices,
 };
 pub(crate) use app_people::views::{
     add_people_dialog, channel_admin_dialogs, channel_menu, chat_menu, chat_target, new_chat,

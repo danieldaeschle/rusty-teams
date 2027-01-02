@@ -75,6 +75,8 @@ pub enum PopupMenuItem {
         /// Read on every render: the on/off state of a switch row, for
         /// assistive technology.
         toggled: Option<Rc<dyn Fn(&App) -> bool>>,
+        /// What Left (-1) and Right (1) do on a row with a slider.
+        side_keys: Option<Rc<dyn Fn(f32, &mut Window, &mut App)>>,
     },
     /// A submenu item that opens another popup menu.
     Submenu {
@@ -121,6 +123,7 @@ impl PopupMenuItem {
             aria_label: None,
             inactive: None,
             toggled: None,
+            side_keys: None,
         }
     }
 
@@ -302,6 +305,28 @@ impl PopupMenuItem {
             _ => debug_assert!(false, "toggled_when only works on element items"),
         }
         self
+    }
+
+    /// Let Left and Right change what an element item shows, as a slider. `change` gets -1 or 1,
+    /// with the sides swapped in a mirrored interface.
+    pub fn on_side_keys(mut self, change: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
+        match &mut self {
+            PopupMenuItem::ElementItem { side_keys, .. } => *side_keys = Some(Rc::new(change)),
+            _ => debug_assert!(false, "on_side_keys only works on element items"),
+        }
+        self
+    }
+
+    /// What the side keys do on this row right now.
+    fn side_keys(&self, cx: &App) -> Option<Rc<dyn Fn(f32, &mut Window, &mut App)>> {
+        match self {
+            PopupMenuItem::ElementItem {
+                side_keys,
+                disabled: false,
+                ..
+            } if !self.is_inactive(cx) => side_keys.clone(),
+            _ => None,
+        }
     }
 
     /// The on/off state of a switch row right now, see
@@ -1022,6 +1047,7 @@ impl PopupMenu {
                         handler, action, ..
                     }) => {
                         if let Some(handler) = handler {
+                            self.give_focus_back(window, cx);
                             handler(&ClickEvent::default(), window, cx);
                         } else if let Some(action) = action.as_ref() {
                             self.dispatch_confirm_action(action, window, cx);
@@ -1041,6 +1067,9 @@ impl PopupMenu {
                         );
                         let keep_open = *keep_open && handler.is_some();
                         if let Some(handler) = handler {
+                            if !keep_open {
+                                self.give_focus_back(window, cx);
+                            }
                             handler(&ClickEvent::default(), window, cx);
                         } else if let Some(action) = action.as_ref() {
                             self.dispatch_confirm_action(action, window, cx);
@@ -1056,6 +1085,7 @@ impl PopupMenu {
                         handler: Some(handler),
                         ..
                     }) => {
+                        self.give_focus_back(window, cx);
                         handler(&ClickEvent::default(), window, cx);
                         self.dismiss(&Cancel, window, cx)
                     }
@@ -1063,6 +1093,14 @@ impl PopupMenu {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Before an entry runs, so that a dialog it opens can return the focus there later.
+    fn give_focus_back(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.previous_focus_handle.as_ref();
+        if let Some(handle) = handle.or(self.action_context.as_ref()) {
+            window.focus(handle, cx);
         }
     }
 
@@ -1142,7 +1180,20 @@ impl PopupMenu {
         }
     }
 
+    /// Whether the selected row took the side key for itself.
+    fn change_selected_row(&self, by: f32, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let row = self.selected_index.and_then(|ix| self.menu_items.get(ix));
+        let Some(change) = row.and_then(|row| row.side_keys(cx)) else {
+            return false;
+        };
+        change(by, window, cx);
+        true
+    }
+
     fn select_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.change_selected_row(-1., window, cx) {
+            return;
+        }
         let handled = if matches!(self.submenu_anchor.0, Anchor::TopLeft | Anchor::BottomLeft) {
             self._unselect_submenu(window, cx)
         } else {
@@ -1164,6 +1215,9 @@ impl PopupMenu {
     }
 
     fn select_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.change_selected_row(1., window, cx) {
+            return;
+        }
         let handled = if matches!(self.submenu_anchor.0, Anchor::TopLeft | Anchor::BottomLeft) {
             self._select_submenu(window, cx)
         } else {
@@ -1284,13 +1338,7 @@ impl PopupMenu {
         let focus_moved_away =
             window.focused(cx).is_some() && !self.focus_handle.contains_focused(window, cx);
         if !focus_moved_away {
-            if let Some(handle) = self
-                .previous_focus_handle
-                .as_ref()
-                .or(self.action_context.as_ref())
-            {
-                window.focus(handle, cx);
-            }
+            self.give_focus_back(window, cx);
         }
 
         let Some(parent_menu) = self.parent_menu.clone() else {
@@ -1547,6 +1595,7 @@ impl PopupMenu {
                 render,
                 icon,
                 disabled,
+                side_keys,
                 ..
             } => {
                 let inactive = item.is_inactive(cx);
@@ -1555,6 +1604,7 @@ impl PopupMenu {
                     // highlight under the pointer.
                     .selected(selected && (!inactive || window.last_input_was_keyboard()))
                     .inactive(inactive)
+                    .has_slider(side_keys.is_some())
                     .toggled(item.is_toggled(cx).or(item.checked_state()))
                     .when(!disabled, |this| {
                         this.on_click(

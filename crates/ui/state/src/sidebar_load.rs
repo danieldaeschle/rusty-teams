@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::*;
 use store::{ChatRecord, MessageImportance, Sidebar, Store};
@@ -29,6 +29,22 @@ pub struct Unread {
 pub struct LoadedSidebar {
     pub sidebar: Sidebar,
     pub unread: Unread,
+    pub moderated_channels: HashSet<String>,
+    pub warning_channels: HashMap<String, usize>,
+}
+
+pub fn moderated_channels(store: &Store) -> HashSet<String> {
+    (teams_core::teams_about(store).into_values())
+        .flat_map(|team| team.moderated_channels)
+        .collect()
+}
+
+/// The General channels that tell how many people a post reaches, with that number.
+pub fn warning_channels(store: &Store) -> HashMap<String, usize> {
+    (teams_core::teams_about(store).into_values())
+        .filter(|team| team.people > 0)
+        .filter_map(|team| Some((team.warning_channel?, team.people as usize)))
+        .collect()
 }
 
 pub fn unread_of(engine: Option<&Engine>, chats: &[ChatRecord]) -> Unread {
@@ -44,7 +60,12 @@ pub fn unread_of(engine: Option<&Engine>, chats: &[ChatRecord]) -> Unread {
 fn load(store: &Store, engine: Option<&Engine>) -> Option<LoadedSidebar> {
     let sidebar = store.sidebar().ok()?;
     let unread = unread_of(engine, &sidebar.chats);
-    Some(LoadedSidebar { sidebar, unread })
+    Some(LoadedSidebar {
+        sidebar,
+        unread,
+        moderated_channels: moderated_channels(store),
+        warning_channels: warning_channels(store),
+    })
 }
 
 impl AppState {

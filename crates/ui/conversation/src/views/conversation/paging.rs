@@ -23,7 +23,7 @@ impl ConversationView {
             && !self.draft_active
             && !self.shared_active()
             && !self.recap_active()
-            && !self.storyline_active()
+            && !self.web_tab_active()
             && self.notes_space().is_none()
     }
 
@@ -34,6 +34,10 @@ impl ConversationView {
     pub fn scroll_messages(&mut self, scroll: MessageScroll, cx: &mut Context<Self>) {
         if self.shared_active() {
             self.scroll_shared_messages(scroll, PAGE_OVERLAP, cx);
+            return;
+        }
+        if self.shows_recap() {
+            self.scroll_recap(scroll, PAGE_OVERLAP, cx);
             return;
         }
         if !self.shows_messages() {

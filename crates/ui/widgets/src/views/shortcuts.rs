@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use gpui_kit::component::input::Enter;
 use gpui_kit::*;
@@ -70,6 +70,7 @@ actions!(
         OpenAgents,
         OpenChatFilter,
         PopOutSelectedChat,
+        PopOutNewChat,
         FindInChat,
         FilterUnreadChats,
         FilterNonMeetingChats,
@@ -157,6 +158,11 @@ actions!(
 #[action(namespace = teams, no_json)]
 pub struct OpenHeaderTab(pub usize);
 
+/// The app at a place of the app bar, counted from 0.
+#[derive(Action, Clone, PartialEq, Eq)]
+#[action(namespace = teams, no_json)]
+pub struct OpenAppAt(pub usize);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Group {
     General,
@@ -228,6 +234,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(General, Global, "New chat", "ctrl-n", Some("cmd-n"), NewChat),
     shortcut!(General, OutsideTextFields, "Pop out selected chat", "ctrl-enter", Some("cmd-enter"), PopOutSelectedChat),
     shortcut!(General, GlobalOverTextFields, "Open conversation in new window", "ctrl-o", Some("cmd-o"), PopOutSelectedChat),
+    shortcut!(General, GlobalOverTextFields, "Start a chat in a new window", "ctrl-shift-n", Some("cmd-shift-n"), PopOutNewChat),
     shortcut!(General, GlobalOverTextFields, "Show commands", "ctrl-/", Some("cmd-/"), ShowCommands),
     shortcut!(General, GlobalOverTextFields, "Keyboard shortcuts", "ctrl-.", Some("cmd-."), ShowShortcuts),
     shortcut!(General, GlobalOverTextFields, "Open Help", "f1", None, OpenHelp),
@@ -381,13 +388,27 @@ const TAB_LABELS: [&str; 6] = [
     "Show Calls",
     "Open Agents",
 ];
-const TAB_KEYS: [(&str, &str); 6] = [
+const TAB_KEYS: [(&str, &str); 9] = [
     ("ctrl-1", "cmd-1"),
     ("ctrl-2", "cmd-2"),
     ("ctrl-3", "cmd-3"),
     ("ctrl-4", "cmd-4"),
     ("ctrl-5", "cmd-5"),
     ("ctrl-6", "cmd-6"),
+    ("ctrl-7", "cmd-7"),
+    ("ctrl-8", "cmd-8"),
+    ("ctrl-9", "cmd-9"),
+];
+const OPEN_APP: [fn() -> Box<dyn Action>; 9] = [
+    || Box::new(OpenAppAt(0)),
+    || Box::new(OpenAppAt(1)),
+    || Box::new(OpenAppAt(2)),
+    || Box::new(OpenAppAt(3)),
+    || Box::new(OpenAppAt(4)),
+    || Box::new(OpenAppAt(5)),
+    || Box::new(OpenAppAt(6)),
+    || Box::new(OpenAppAt(7)),
+    || Box::new(OpenAppAt(8)),
 ];
 
 /// The symbols a US keyboard types with Shift, in the order of the plain keys. Other English ones
@@ -443,40 +464,39 @@ fn as_sent(keys: &str) -> Option<String> {
 
 thread_local! {
     static ENGLISH_KEYBOARD: Cell<bool> = const { Cell::new(false) };
-    static TAB_PLACES: Cell<[&'static str; 6]> = const { Cell::new(TAB_LABELS) };
+    static TAB_PLACES: RefCell<Vec<Option<&'static str>>> = RefCell::new(tab_places(&[]));
 }
 
-/// `shown` first, then the tabs the bar does not show.
-fn tab_places(shown: &[&'static str]) -> [&'static str; 6] {
-    let mut places = TAB_LABELS;
-    places.sort_by_key(|label| {
-        let place = shown.iter().position(|one| one == label);
-        place.unwrap_or(shown.len())
-    });
-    places
+/// `shown` first, where an app is `None`, then the tabs the bar does not show.
+fn tab_places(shown: &[Option<&'static str>]) -> Vec<Option<&'static str>> {
+    let hidden = TAB_LABELS.into_iter().map(Some);
+    let hidden = hidden.filter(|label| !shown.contains(label));
+    shown.iter().copied().chain(hidden).collect()
+}
+
+/// The number keys of a tab. `None` for other shortcuts.
+fn tab_keys(label: &str) -> Option<(&'static str, &'static str)> {
+    let place =
+        TAB_PLACES.with_borrow(|places| places.iter().position(|one| *one == Some(label)))?;
+    Some(TAB_KEYS.get(place).copied().unwrap_or_default())
 }
 
 /// Gives the tabs of the bar the number keys of their places.
-pub fn number_tabs(shown: &[&'static str], cx: &mut App) {
+pub fn number_tabs(shown: &[Option<&'static str>], cx: &mut App) {
     let places = tab_places(shown);
-    if TAB_PLACES.replace(places) != places {
+    if TAB_PLACES.with_borrow(|known| *known != places) {
+        TAB_PLACES.set(places);
         cx.defer(bind_again);
     }
 }
 
 impl Shortcut {
     pub fn default_keys(&self) -> &'static str {
-        match TAB_PLACES.get().iter().position(|tab| *tab == self.label) {
-            Some(place) => TAB_KEYS[place].0,
-            None => self.keys,
-        }
+        tab_keys(self.label).map_or(self.keys, |(keys, _)| keys)
     }
 
     fn default_mac_keys(&self) -> Option<&'static str> {
-        match TAB_PLACES.get().iter().position(|tab| *tab == self.label) {
-            Some(place) => Some(TAB_KEYS[place].1),
-            None => self.mac_keys,
-        }
+        tab_keys(self.label).map_or(self.mac_keys, |(_, mac_keys)| Some(mac_keys))
     }
 
     pub fn keys_for_platform(&self) -> &'static str {
@@ -491,7 +511,7 @@ impl Shortcut {
         match custom_keys(self.label) {
             Some(keys) => (!keys.is_empty()).then_some(Cow::Owned(keys)),
             None => Some(self.keys_for_platform())
-                .filter(|keys| !super::custom_keys::taken(self, keys))
+                .filter(|keys| !keys.is_empty() && !super::custom_keys::taken(self, keys))
                 .map(Cow::Borrowed),
         }
     }
@@ -560,6 +580,7 @@ impl Shortcut {
         // Keys the user gave to another shortcut stay there, also when a new version has them here.
         self.bound_keys()
             .into_iter()
+            .filter(|keys| !keys.is_empty())
             .filter(|keys| as_pressed || !super::custom_keys::taken(self, keys))
             .flat_map(|keys| {
                 let mac = cfg!(target_os = "macos");
@@ -712,7 +733,33 @@ fn sources_in(scopes: &[Scope]) -> Vec<LayoutBinding> {
         .iter()
         .filter(|shortcut| scopes.contains(&shortcut.scope))
         .flat_map(Shortcut::sources)
+        .chain(app_sources(scopes))
         .collect()
+}
+
+fn app_sources(scopes: &[Scope]) -> Vec<LayoutBinding> {
+    if !scopes.contains(&Scope::GlobalOverTextFields) {
+        return Vec::new();
+    }
+    let places = TAB_PLACES.with_borrow(Vec::clone);
+    let apps = (places.iter().zip(TAB_KEYS).zip(OPEN_APP)).filter(|((tab, _), _)| tab.is_none());
+    apps.flat_map(|((_, (keys, mac_keys)), action)| {
+        let mac = cfg!(target_os = "macos").then_some(mac_keys);
+        [Some(keys), mac]
+            .into_iter()
+            .flatten()
+            .map(move |keys| (keys, action))
+    })
+    .filter(|(keys, _)| !super::custom_keys::given(keys))
+    .flat_map(|(keys, action)| {
+        [None, Some(TEXT_FIELD_CONTEXT)].map(|context| LayoutBinding {
+            keys: keys.into(),
+            context,
+            action,
+            as_pressed: false,
+        })
+    })
+    .collect()
 }
 
 pub fn bind_scopes(cx: &mut App, scopes: &[Scope]) {

@@ -62,6 +62,13 @@ const ACCOUNT_KEYS: &[&str] = &[
 /// People of the org's own directory.
 const ORG_KEYS: &[&str] = &["call_speed_dial"];
 
+/// Where a cache reads and writes the settings of the app.
+pub(crate) struct AppSettings {
+    home: Arc<Store>,
+    /// Another account beside the first one, not a guest org: it has [`ACCOUNT_KEYS`] of its own.
+    other_account: bool,
+}
+
 pub(crate) fn is_app_setting(key: &str) -> bool {
     KEYS.contains(&key) || (key.starts_with(PREFIX) && !ORG_KEYS.contains(&key))
 }
@@ -69,7 +76,19 @@ pub(crate) fn is_app_setting(key: &str) -> bool {
 impl Store {
     /// Makes this guest org's cache read and write the app's settings in `home`.
     pub fn take_app_settings_from(&self, home: Arc<Store>) {
-        let _ = self.app_settings.set(home);
+        let _ = self.app_settings.set(AppSettings {
+            home,
+            other_account: false,
+        });
+    }
+
+    /// Makes this account's cache read and write the app's settings in the one of the `first`
+    /// account. What agents may do stays apart: access to one account opens no other one.
+    pub fn share_app_settings_with(&self, first: Arc<Store>) {
+        let _ = self.app_settings.set(AppSettings {
+            home: first,
+            other_account: true,
+        });
     }
 
     /// Copies the app's settings into `next`, the cache that keeps them once this one is gone.
@@ -95,8 +114,10 @@ impl Store {
     pub(crate) fn app_settings_store(&self, key: &str) -> Option<&Store> {
         self.app_settings
             .get()
-            .filter(|_| is_app_setting(key))
-            .map(Arc::as_ref)
+            .filter(|settings| {
+                is_app_setting(key) && !(settings.other_account && ACCOUNT_KEYS.contains(&key))
+            })
+            .map(|settings| settings.home.as_ref())
     }
 }
 
@@ -126,6 +147,30 @@ mod tests {
         assert_eq!(kept("appearance.settings").as_deref(), Some("dark"));
         assert_eq!(kept("agents.token"), None);
         assert_eq!(kept("me_user_id"), None);
+    }
+
+    #[test]
+    fn another_account_shares_the_app_settings_but_not_what_agents_may_do() {
+        let first = Arc::new(Store::open_in_memory().unwrap());
+        for key in super::ACCOUNT_KEYS {
+            first.set_meta(key, "of the first account").unwrap();
+        }
+        let second = Arc::new(Store::open_in_memory().unwrap());
+        second.share_app_settings_with(first.clone());
+        let guest = Store::open_in_memory().unwrap();
+        guest.take_app_settings_from(second.clone());
+        for key in super::ACCOUNT_KEYS {
+            assert_eq!(second.meta(key).unwrap(), None, "{key}");
+            assert_eq!(guest.meta(key).unwrap(), None, "{key}");
+            guest.set_meta(key, "of the second account").unwrap();
+            let kept = |store: &Store| store.meta(key).unwrap().unwrap();
+            assert_eq!(kept(&second), "of the second account", "{key}");
+            assert_eq!(kept(&first), "of the first account", "{key}");
+        }
+        guest.set_meta("appearance.settings", "dark").unwrap();
+        let theme = |store: &Store| store.meta("appearance.settings").unwrap();
+        assert_eq!(theme(&first).as_deref(), Some("dark"));
+        assert_eq!(theme(&second).as_deref(), Some("dark"));
     }
 
     #[test]

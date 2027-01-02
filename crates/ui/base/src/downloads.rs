@@ -831,11 +831,12 @@ pub struct PartFile {
 }
 
 /// The name the save dialog proposes: the first one in `directory` that is not taken.
+/// A dangling symlink is taken too, just as it is by the final `create_new` claim.
 pub fn free_name(directory: &Path, file_name: &str) -> String {
     let file_name = safe_file_name(file_name);
     (0usize..)
         .map(|number| numbered_name(&file_name, number))
-        .find(|name| !directory.join(name).exists())
+        .find(|name| std::fs::symlink_metadata(directory.join(name)).is_err())
         .expect("the numbering never runs out")
 }
 
@@ -1315,6 +1316,19 @@ mod tests {
         std::fs::write(directory.path().join("plan (1).pdf"), b"").unwrap();
         assert_eq!(free_name(directory.path(), "plan.pdf"), "plan (2).pdf");
         assert_eq!(free_name(directory.path(), "../x.pdf"), "_._x.pdf");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_proposed_name_skips_dangling_symlinks() {
+        let directory = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(
+            directory.path().join("missing-target"),
+            directory.path().join("plan.pdf"),
+        )
+        .unwrap();
+        assert!(!directory.path().join("plan.pdf").exists());
+        assert_eq!(free_name(directory.path(), "plan.pdf"), "plan (1).pdf");
     }
 
     #[test]

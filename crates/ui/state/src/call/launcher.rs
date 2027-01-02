@@ -15,6 +15,7 @@ use calling::{
 };
 use session::{Session, SessionConfig, Transport};
 
+use super::planned_rooms::InvitedPeople;
 use super::schedule::{Invitee, MeetingDraft, attendee_for, invite_once};
 
 const START_RETRY_STEPS: [Duration; 3] = [
@@ -752,6 +753,53 @@ impl CallLauncher {
         calling::meeting_options::save(&session, target, changes)
             .await
             .map_err(|error| error.to_string())
+    }
+
+    pub async fn event_rooms(
+        &self,
+        target: &MeetingTarget,
+        request: &calling::RoomsRequest,
+    ) -> Result<calling::MeetingRooms, String> {
+        let session = self.ready_engine().await?.session();
+        calling::breakout_rooms::run(&session, target, request)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// The people who can get a room, as Teams web finds them: who is invited, their profiles by
+    /// address, and the options for who runs the meeting.
+    pub async fn invited_people(
+        &self,
+        target: &MeetingTarget,
+        event: &calling::breakout_rooms::MeetingEvent,
+    ) -> Result<InvitedPeople, String> {
+        let session = self.ready_engine().await?.session();
+        let (invited, options) = tokio::join!(
+            calling::breakout_rooms::invited(&session, target, event),
+            calling::meeting_options::fetch(&session, target),
+        );
+        let invited = invited.map_err(|error| error.to_string())?;
+        let options = options.map_err(|error| error.to_string())?;
+        let emails: Vec<String> = invited.iter().map(|person| person.email.clone()).collect();
+        let profiles = match emails.is_empty() {
+            true => Ok(Vec::new()),
+            false => {
+                let profiles = chatsvc::UserProfiles::new(&session);
+                profiles.fetch_by_email(&emails).await
+            }
+        };
+        let profiles = match profiles {
+            Ok(profiles) => profiles,
+            // Only the names are missing then: the addresses stand in for them.
+            Err(_) if invited.iter().all(|person| person.mri.is_some()) => Vec::new(),
+            Err(error) => return Err(error.to_string()),
+        };
+        Ok(InvitedPeople::new(
+            &invited,
+            &profiles,
+            &options,
+            &target.organizer_id,
+        ))
     }
 
     /// Sets the picked options of a meeting that was just created. Teams may not know a new

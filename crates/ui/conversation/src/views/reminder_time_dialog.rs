@@ -49,15 +49,15 @@ impl Render for ReminderTimeForm {
                 h_flex()
                     .gap(px(8.))
                     .child(
-                        div()
-                            .w(px(DATE_FIELD_WIDTH))
-                            .child(DatePicker::new(&self.date).cleanable(false)),
+                        div().w(px(DATE_FIELD_WIDTH)).child(
+                            DatePicker::new(&self.date)
+                                .accessibility_label(tr("calls.meeting.date"))
+                                .cleanable(false),
+                        ),
                     )
-                    .child(
-                        div()
-                            .w(px(TIME_FIELD_WIDTH))
-                            .child(TimeField::new(&self.time)),
-                    ),
+                    .child(div().w(px(TIME_FIELD_WIDTH)).child(
+                        TimeField::new(&self.time).accessibility_label(tr("calls.meeting.time")),
+                    )),
             )
             .when_some(self.error.clone(), |form, error| {
                 form.child(

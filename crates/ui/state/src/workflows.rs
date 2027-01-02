@@ -38,7 +38,7 @@ fn page_dialog(app: ChatApp, place: &WorkflowPlace, url: String, title: String) 
         recipient: None,
         app_name: Some(app.name.clone()),
         app_icon: app.icon_url,
-        feedback: None,
+        purpose: Default::default(),
     }
 }
 
@@ -48,6 +48,8 @@ impl AppState {
     pub fn can_set_up_workflows(&self, conversation_id: &str) -> bool {
         if self.mode.read_only
             || self.directory.personal_account
+            || self.personal_session.is_some()
+            || self.mode.context == crate::account_context::TeamsContext::Personal
             || self.orgs.active_guest().is_some()
         {
             return false;
@@ -154,6 +156,7 @@ mod tests {
             web_application_resource: resource.map(str::to_owned),
             valid_domains: vec!["flow.example".into()],
             tabs: Vec::new(),
+            commands: Vec::new(),
         }
     }
 

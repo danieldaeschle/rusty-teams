@@ -22,6 +22,8 @@ pub struct ToolCall {
     pub id: String,
     pub name: String,
     pub arguments: String,
+    /// Goes back to the model as it came: Gemini refuses a call without its thought signature.
+    pub extra_content: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,11 +162,15 @@ fn openai_body(system: &str, messages: &[ChatMessage], tools: &[ToolSpec]) -> Va
                             .tool_calls
                             .iter()
                             .map(|call| {
-                                json!({
+                                let mut row = json!({
                                     "id": call.id,
                                     "type": "function",
                                     "function": { "name": call.name, "arguments": call.arguments },
-                                })
+                                });
+                                if let Some(extra) = &call.extra_content {
+                                    row["extra_content"] = extra.clone();
+                                }
+                                row
                             })
                             .collect(),
                     );
@@ -451,6 +457,10 @@ pub(crate) fn parse_openai(value: &Value) -> Result<ChatReply, String> {
                         id: call["id"].as_str().unwrap_or(name).to_owned(),
                         name: name.to_owned(),
                         arguments: arguments.to_owned(),
+                        extra_content: call
+                            .get("extra_content")
+                            .filter(|extra| !extra.is_null())
+                            .cloned(),
                     })
                 })
                 .collect::<Vec<_>>()
@@ -490,6 +500,7 @@ pub(crate) fn parse_anthropic(value: &Value) -> Result<ChatReply, String> {
                     id: block["id"].as_str().unwrap_or(name).to_owned(),
                     name: name.to_owned(),
                     arguments: input.to_string(),
+                    extra_content: None,
                 });
             }
             _ => {}
@@ -561,9 +572,31 @@ mod tests {
                     id: "c1".to_owned(),
                     name: "propose_message".to_owned(),
                     arguments: "{\"text\":\"hi\"}".to_owned(),
+                    extra_content: None,
                 }],
             }
         );
+    }
+
+    #[test]
+    fn a_thought_signature_goes_back_with_its_tool_call() {
+        let signed = json!({
+            "id": "c1",
+            "type": "function",
+            "function": {"name": "read_messages", "arguments": "{}"},
+            "extra_content": {"google": {"thought_signature": "abc"}},
+        });
+        let plain = json!({
+            "id": "c2",
+            "type": "function",
+            "function": {"name": "list_chats", "arguments": "{}"},
+        });
+        let answer = json!({"choices": [{"message": {"tool_calls": [signed, plain]}}]});
+        let ChatReply::Tools { text, calls } = parse_openai(&answer).unwrap() else {
+            panic!("tool calls expected");
+        };
+        let body = openai_body("", &[ChatMessage::assistant(text, calls)], &[]);
+        assert_eq!(body["messages"][0]["tool_calls"], json!([signed, plain]));
     }
 
     #[test]

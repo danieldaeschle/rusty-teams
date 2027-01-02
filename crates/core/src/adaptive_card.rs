@@ -41,6 +41,15 @@ const SHOW_CARD_ACTION: &str = "Action.ShowCard";
 const TOGGLE_VISIBILITY_ACTION: &str = "Action.ToggleVisibility";
 const RESET_INPUTS_ACTION: &str = "Action.ResetInputs";
 const POPOVER_ACTION: &str = "Action.Popover";
+const ACTION_TYPES: [&str; 7] = [
+    OPEN_URL_ACTION,
+    SUBMIT_ACTION,
+    EXECUTE_ACTION,
+    SHOW_CARD_ACTION,
+    TOGGLE_VISIBILITY_ACTION,
+    RESET_INPUTS_ACTION,
+    POPOVER_ACTION,
+];
 const TEAMS_SETTINGS_KEY: &str = "msteams";
 pub const CARD_THEME: &str = "dark";
 const MESSAGE_BACK_NAME: &str = "messageback";
@@ -272,11 +281,22 @@ pub struct CardColumn {
     /// A column with an id can be shown or hidden by `Action.ToggleVisibility`.
     pub id: Option<String>,
     pub visible: bool,
+    /// A line between this column and the one before it.
+    pub separator: bool,
+    /// The gap to the column before it.
+    pub spacing: CardSpacing,
     pub width: ColumnWidth,
     pub layout: ContainerLayout,
     pub target_width: Option<TargetWidth>,
     pub items: Vec<CardItem>,
     pub select_action: Option<CardAction>,
+}
+
+impl CardColumn {
+    /// Whether the column is more than room between others.
+    pub fn takes_room(&self) -> bool {
+        !self.items.is_empty() || self.layout.takes_room() || self.layout.background_image.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -330,7 +350,8 @@ pub struct SubmitAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecuteAction {
     pub id: Option<String>,
-    pub verb: String,
+    /// Optional in a card. The bot gets a copy of the action, so a missing one stays out.
+    pub verb: Option<String>,
     pub data: Value,
 }
 
@@ -483,7 +504,9 @@ impl ExecuteAction {
         if let Some(id) = &self.id {
             action.insert("id".to_owned(), json!(id));
         }
-        action.insert("verb".to_owned(), json!(self.verb));
+        if let Some(verb) = &self.verb {
+            action.insert("verb".to_owned(), json!(verb));
+        }
         action.insert("data".to_owned(), self.data.clone());
         InvokePayload {
             name: Some(EXECUTE_NAME.to_owned()),
@@ -1174,10 +1197,17 @@ fn parse_column_set(value: &Value) -> Option<CardElement> {
             if !visible && id.is_none() {
                 return None;
             }
+            // A column without items stays: cards use one to push the others apart. One with
+            // items the app does not know goes, so that the card's fallback shows.
             let items = parse_items(column.get("items"));
-            (!items.is_empty()).then(|| CardColumn {
+            if items.is_empty() && !is_empty_column(column) {
+                return None;
+            }
+            Some(CardColumn {
                 id,
                 visible,
+                separator: bool_field(column, "separator"),
+                spacing: parse_spacing(string_field(column, "spacing")),
                 width: parse_column_width(column.get("width")),
                 layout: ContainerLayout::parse(column),
                 target_width: parse_target_width(column),
@@ -1186,10 +1216,30 @@ fn parse_column_set(value: &Value) -> Option<CardElement> {
             })
         })
         .collect();
-    (!columns.is_empty()).then(|| CardElement::Columns {
-        columns,
-        layout: ContainerLayout::parse(value),
-    })
+    let layout = ContainerLayout::parse(value);
+    let takes_room =
+        columns.iter().any(CardColumn::takes_room) || (!columns.is_empty() && layout.takes_room());
+    takes_room.then_some(CardElement::Columns { columns, layout })
+}
+
+/// Whether nothing is missing from a column of which no item is shown: it has none, or only
+/// hidden ones and blank text.
+fn is_empty_column(value: &Value) -> bool {
+    let blank = |item: &Value| {
+        let text = matches!(
+            string_field(item, "type"),
+            Some("TextBlock" | "RichTextBlock")
+        );
+        let dropped = string_field(item, "fallback")
+            .is_some_and(|mode| mode.eq_ignore_ascii_case(FALLBACK_DROP));
+        dropped || !is_visible(item) || text && requirements_met(item)
+    };
+    value.is_object()
+        && string_field(value, "type").is_none_or(|name| name == "Column")
+        && value
+            .get("items")
+            .and_then(Value::as_array)
+            .is_none_or(|items| items.iter().all(blank))
 }
 
 fn parse_container(value: &Value) -> Option<CardElement> {
@@ -1304,6 +1354,7 @@ fn parse_actions(value: Option<&Value>) -> Vec<CardAction> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
+        .filter_map(action_or_fallback)
         .filter_map(parse_action)
         .collect()
 }
@@ -1341,12 +1392,10 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
                 CardActionKind::OpenUrl(url.to_owned())
             }),
         SUBMIT_ACTION => submit_kind(data()),
-        EXECUTE_ACTION => string_field(value, "verb").map_or(CardActionKind::Unsupported, |verb| {
-            CardActionKind::Execute(ExecuteAction {
-                id: id.clone(),
-                verb: verb.to_owned(),
-                data: data(),
-            })
+        EXECUTE_ACTION => CardActionKind::Execute(ExecuteAction {
+            id: id.clone(),
+            verb: string_field(value, "verb").map(str::to_owned),
+            data: data(),
         }),
         SHOW_CARD_ACTION => value
             .get("card")
@@ -1403,6 +1452,20 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
             .filter(|tooltip| !tooltip.is_empty())
             .map(str::to_owned),
     })
+}
+
+/// What the card brings for a button the app does not know or whose requirements it does not
+/// meet. Only the buttons of a card and of an action set have one, as in Microsoft's renderer.
+fn action_or_fallback(value: &Value) -> Option<&Value> {
+    let known = string_field(value, "type").is_some_and(|name| ACTION_TYPES.contains(&name));
+    if known && requirements_met(value) {
+        return Some(value);
+    }
+    match value.get("fallback") {
+        Some(Value::String(mode)) if mode.eq_ignore_ascii_case(FALLBACK_DROP) => None,
+        Some(fallback @ Value::Object(_)) => action_or_fallback(fallback),
+        _ => Some(value),
+    }
 }
 
 fn popover_card(value: &Value) -> Option<AdaptiveCard> {

@@ -16,6 +16,7 @@ mod launch;
 mod pipe;
 mod pipe_transport;
 mod process;
+mod saved_sign_in;
 mod saved_tabs;
 mod sign_in_choice;
 mod sign_in_ready;
@@ -40,6 +41,7 @@ pub use launch::{
 pub use pipe::PipeConnection;
 pub use pipe_transport::PipeTransport;
 pub use process::stop_browsers_holding;
+pub use saved_sign_in::saved_without_keyring;
 pub use session::PersonalSignIn;
 pub use sign_in_choice::{
     BrowserPathError, InstalledBrowser, MAX_USER_AGENT_LEN, SignInBrowser, UserAgentError,

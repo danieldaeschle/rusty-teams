@@ -3,6 +3,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use app_ui_kit::spoken::counted;
 use chatsvc::{
     Attendance, AttendanceReport, Occurrence, Recap, RecordingDetails, TranscriptError,
     TranscriptFormat, TranscriptTurn, days_until_expiry,
@@ -16,11 +17,11 @@ use gpui_kit::*;
 
 use super::ConversationView;
 use super::header::drag_area;
+use super::paging::MessageScroll;
 use super::render_env::recap_share;
 use crate::active_locale::localized_input;
 use crate::app_state::{AppState, Selection, selection_title};
 use crate::attendance_report::attendance_file;
-use crate::channel_files::SharedContent;
 use crate::demo_recap;
 use crate::downloads::{self, DownloadState};
 use crate::i18n::tr;
@@ -31,10 +32,13 @@ use crate::rows::{MeetingInfo, MeetingSlot};
 use crate::runtime;
 use crate::theme;
 use crate::views::call_notice::RecapShare;
-use crate::views::channel_tabs::{ChannelPane, TITLE_TEXT_SIZE, render_chat_bar};
+use crate::views::channel_tabs::{ChannelPane, ChatExtraTabs, TITLE_TEXT_SIZE, render_chat_bar};
 use crate::views::chat_pop_out;
-use crate::views::recap_tab::{RecapCommand, RecapDownload, RecapRun, RecapView, render_recap};
-use crate::views::shared_tab::{SharedCommand, SharedRun};
+use crate::views::meeting_picker::MeetingStops;
+use crate::views::recap_tab::{
+    RecapCommand, RecapDownload, RecapRun, RecapView, download_name, render_recap,
+};
+use crate::views::shared_tab::download_label;
 use state::app_page::RecapLink;
 
 const SEARCH_PLACEHOLDER: &str = "conversation.recap.search_transcript";
@@ -95,16 +99,18 @@ pub(super) struct RecapState {
     /// (the last [`MAX_LISTED_CHATS`] chats listed).
     listed: Listed<(RecordingsKey, Vec<Occurrence>)>,
     selected: usize,
-    details: Load<RecordingDetails>,
+    pub(super) details: Load<RecordingDetails>,
     transcript: Load<Vec<TranscriptTurn>>,
     attendance: Load<Attendance>,
     query: String,
-    downloads: HashMap<RecapDownload, DownloadState>,
+    downloads: HashMap<RecapFileKey, DownloadState>,
     pub(super) access: RecordingAccess,
     pub(super) generation: u64,
     expiry_days: HashMap<String, i64>,
     /// The recap that a click in Activity asked for, until the occurrences are listed.
     asked: Option<RecapLink>,
+    meetings: MeetingStops,
+    scroll: ScrollHandle,
 }
 
 impl Default for RecapState {
@@ -123,6 +129,8 @@ impl Default for RecapState {
             generation: 0,
             expiry_days: HashMap::new(),
             asked: None,
+            meetings: MeetingStops::default(),
+            scroll: ScrollHandle::new(),
         }
     }
 }
@@ -157,6 +165,38 @@ fn occurrence_of(occurrences: &[Occurrence], link: &RecapLink) -> usize {
 enum SaveEvent {
     Progress(u8),
     Finished(Result<PathBuf, String>),
+}
+
+/// The id of the message alone isn't enough, another chat can have the same.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct MeetingKey {
+    conversation_id: String,
+    message_id: String,
+}
+
+type RecapFileKey = (MeetingKey, RecapDownload);
+
+/// What the user asked to save. The file dialog can stay open while the tab moves on to another
+/// meeting, so nothing is read from the tab after it.
+struct RecapFile {
+    key: RecapFileKey,
+    occurrence: Occurrence,
+    /// `None` when they were not loaded at the click.
+    details: Option<RecordingDetails>,
+    report: Option<AttendanceReport>,
+}
+
+impl RecapFile {
+    fn name(&self) -> String {
+        let named = |extension| save_name(&self.occurrence, extension);
+        match self.key.1 {
+            RecapDownload::Recording => named(RECORDING_EXTENSION),
+            RecapDownload::Transcript(format) => named(format.query()),
+            RecapDownload::Attendance => {
+                format!("{} - {}", tr("recap.attendance_report"), named("csv"))
+            }
+        }
+    }
 }
 
 impl ConversationView {
@@ -208,6 +248,11 @@ impl ConversationView {
             .current
             .as_ref()
             .map(|open| selection_title(&self.app.read(cx).sidebar, &open.selection));
+        Self::title_strip(title.unwrap_or_default())
+    }
+
+    /// The title of a window without a chat header. On Linux it moves the window.
+    pub(super) fn title_strip(title: String) -> Div {
         let title = div()
             .flex()
             .items_center()
@@ -216,7 +261,7 @@ impl ConversationView {
             .text_size(px(TITLE_TEXT_SIZE))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme::text())
-            .child(div().truncate().child(title.unwrap_or_default()));
+            .child(div().truncate().child(title));
         let title = match cfg!(target_os = "linux") {
             true => drag_area(title),
             false => title,
@@ -224,8 +269,23 @@ impl ConversationView {
         div().w_full().h(px(TITLE_HEIGHT)).flex_none().child(title)
     }
 
+    fn shown_occurrence(&self) -> Option<&Occurrence> {
+        self.occurrences().get(self.recap.selected)
+    }
+
     pub(super) fn selected_occurrence(&self) -> Option<Occurrence> {
-        self.occurrences().get(self.recap.selected).cloned()
+        self.shown_occurrence().cloned()
+    }
+
+    pub(super) fn shown_meeting(&self) -> Option<MeetingKey> {
+        Some(MeetingKey {
+            conversation_id: self.conversation_id()?,
+            message_id: self.shown_occurrence()?.message_id.clone(),
+        })
+    }
+
+    pub(super) fn shows_meeting(&self, meeting: &MeetingKey) -> bool {
+        self.shown_meeting().as_ref() == Some(meeting)
     }
 
     pub(super) fn recap_active(&self) -> bool {
@@ -258,6 +318,8 @@ impl ConversationView {
         self.recap = RecapState {
             generation: self.recap.generation + 1,
             listed: std::mem::take(&mut self.recap.listed),
+            // A download goes on while another chat is shown.
+            downloads: std::mem::take(&mut self.recap.downloads),
             ..RecapState::default()
         };
         if !self.is_meeting_chat(cx) {
@@ -504,6 +566,8 @@ impl ConversationView {
     }
 
     pub(super) fn open_recap_pane(&mut self, cx: &mut Context<Self>) {
+        self.recap.scroll.set_offset(Point::default());
+        self.recap_cursor.reset();
         self.refresh_shared_items(cx);
         if self.recap.access != RecordingAccess::Open {
             self.select_occurrence(self.recap.selected, cx);
@@ -520,7 +584,6 @@ impl ConversationView {
         self.recap.details = Load::Loading;
         self.recap.transcript = Load::Loading;
         self.recap.attendance = Load::Loading;
-        self.recap.downloads.clear();
         self.recap.access = RecordingAccess::Open;
         self.recap.generation += 1;
         let generation = self.recap.generation;
@@ -578,6 +641,7 @@ impl ConversationView {
                 match loaded {
                     Ok(Err(access)) => this.recap.access = access,
                     Ok(Ok((details, transcript))) => {
+                        this.recap.access = RecordingAccess::Open;
                         this.recap.details = Load::Ready(details);
                         this.recap.transcript = Load::Ready(transcript.unwrap_or_default());
                     }
@@ -624,85 +688,70 @@ impl ConversationView {
         if !self.in_chat() {
             return None;
         }
-        let with_recap = self.has_recap_tab(cx);
-        let with_storyline = self.has_storyline_tab(cx);
+        let extra = ChatExtraTabs {
+            recap: self.has_recap_tab(cx),
+            whiteboard: self.has_board_tab(cx),
+            storyline: self.has_storyline_tab(cx),
+        };
         let available = self.room_for_tabs(window, cx);
         Some(render_chat_bar(
             &self.channel_tabs,
             self.pane,
-            with_recap,
-            with_storyline,
+            extra,
             available,
             self.header_fit.record_tabs(),
             &self.tab_bar_actions(cx),
         ))
     }
 
-    pub(super) fn render_recap(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The keys that scroll the messages.
+    pub(super) fn scroll_recap(
+        &self,
+        scroll: MessageScroll,
+        overlap: Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        let page = &self.recap.scroll;
+        let (shown, end) = (-page.offset().y, page.max_offset().y);
+        let step = page.bounds().size.height - overlap;
+        let to = match scroll {
+            MessageScroll::PageUp => shown - step,
+            MessageScroll::PageDown => shown + step,
+            MessageScroll::Top => px(0.),
+            MessageScroll::Bottom => end,
+        };
+        page.set_offset(point(px(0.), -to.min(end).max(px(0.))));
+        cx.notify();
+    }
+
+    pub(super) fn recap_scroll(&self) -> &ScrollHandle {
+        &self.recap.scroll
+    }
+
+    pub(super) fn shows_recap(&self) -> bool {
+        self.recap_only || self.recap_active()
+    }
+
+    pub(super) fn render_recap(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let occurrences = self.recap.listing.ready().map_or(&[][..], Vec::as_slice);
+        let ids = occurrences
+            .iter()
+            .map(|meeting| meeting.message_id.as_str());
+        self.recap.meetings.follow(ids, cx);
         let view = cx.weak_entity();
         let run: RecapRun = Rc::new(move |command, window, cx| {
             view.update(cx, |this, cx| this.run_recap(command, window, cx))
                 .ok();
         });
-        let initial_items = self.initial_shared_items(cx);
-        let initial_generation = self.initial_shared_generation();
-        let file_indices: Rc<Vec<usize>> = Rc::new(
-            initial_items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| matches!(item.content, SharedContent::File(_)))
-                .map(|(index, _)| index)
-                .collect(),
-        );
-        let state = self.app.read(cx);
-        let file_states = self.item_download_states(&state.downloads);
-        let files = file_indices
-            .iter()
-            .map(|index| initial_items[*index].clone())
-            .collect::<Vec<_>>();
-        let file_labels = file_indices
-            .iter()
-            .map(|index| {
-                crate::views::shared_tab::download_label(
-                    file_states.get(*index).and_then(Option::as_ref),
-                )
-            })
-            .collect();
-        let file_run: SharedRun = {
-            let view = cx.weak_entity();
-            Rc::new(move |command, window, cx| {
-                let command = match command {
-                    SharedCommand::OpenItem(index) => {
-                        let Some(&original) = file_indices.get(index) else {
-                            return;
-                        };
-                        SharedCommand::RecapItem(
-                            original,
-                            initial_generation,
-                            crate::views::shared_tab::MessageItemAction::Open,
-                        )
-                    }
-                    SharedCommand::JumpToPost(index) => {
-                        let Some(&original) = file_indices.get(index) else {
-                            return;
-                        };
-                        SharedCommand::RecapItem(
-                            original,
-                            initial_generation,
-                            crate::views::shared_tab::MessageItemAction::JumpToPost,
-                        )
-                    }
-                    _ => return,
-                };
-                view.update(cx, |this, cx| this.run_shared(command, window, cx))
-                    .ok();
-            })
-        };
+        let files = self.recap_files(window, cx);
         let can_delete = self.can_delete_recording(cx);
         render_recap(
             RecapView {
                 occurrences: self.occurrences(),
                 selected: self.recap.selected,
+                meetings: &self.recap.meetings,
+                scroll: &self.recap.scroll,
+                window,
                 access: self.recap.access,
                 details: &self.recap.details,
                 transcript: &self.recap.transcript,
@@ -711,19 +760,11 @@ impl ConversationView {
                 query: &self.recap.query,
                 can_delete,
                 in_own_window: self.recap_only,
-                recording_state: self.recap.downloads.get(&RecapDownload::Recording),
-                vtt_state: self
-                    .recap
-                    .downloads
-                    .get(&RecapDownload::Transcript(TranscriptFormat::Vtt)),
-                docx_state: self
-                    .recap
-                    .downloads
-                    .get(&RecapDownload::Transcript(TranscriptFormat::Docx)),
-                attendance_state: self.recap.downloads.get(&RecapDownload::Attendance),
-                files: &files,
-                file_labels,
-                file_run,
+                recording_state: self.download_state(RecapDownload::Recording),
+                vtt_state: self.download_state(RecapDownload::Transcript(TranscriptFormat::Vtt)),
+                docx_state: self.download_state(RecapDownload::Transcript(TranscriptFormat::Docx)),
+                attendance_state: self.download_state(RecapDownload::Attendance),
+                files,
                 now: Utc::now(),
             },
             &run,
@@ -770,7 +811,11 @@ impl ConversationView {
                     chat_pop_out::pop_out_recap(&self.app, start, cx);
                 }
             }
-            RecapCommand::Retry => self.select_occurrence(self.recap.selected, cx),
+            RecapCommand::Retry => {
+                let downloads = &mut self.recap.downloads;
+                downloads.retain(|_, state| !matches!(state, DownloadState::Failed(_)));
+                self.select_occurrence(self.recap.selected, cx)
+            }
             RecapCommand::Play => {
                 if let Some(occurrence) = self.selected_occurrence() {
                     app_base::open_link::open_url(cx, &occurrence.recording_url);
@@ -793,10 +838,21 @@ impl ConversationView {
         }
     }
 
+    /// The page can show another meeting before the answer, so the question names it.
     fn confirm_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(occurrence), Some(asked), Some(details)) = (
+            self.shown_occurrence(),
+            self.shown_meeting(),
+            self.recap.details.ready().cloned(),
+        ) else {
+            return;
+        };
+        let now = Local::now();
+        let meeting = occurrence_label(occurrence, now.date_naive(), *now.offset());
         let view = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, _| {
             let view = view.clone();
+            let (asked, details) = (asked.clone(), details.clone());
             let cancel = Button::new("recap-delete-cancel")
                 .label(tr("common.cancel"))
                 .on_click(|_, window, cx| window.close_dialog(cx));
@@ -804,32 +860,34 @@ impl ConversationView {
                 .label(tr("common.delete"))
                 .danger()
                 .on_click(move |_, window, cx| {
-                    view.update(cx, |this, cx| this.delete_recording(cx)).ok();
+                    view.update(cx, |this, cx| this.delete_recording(&asked, &details, cx))
+                        .ok();
                     window.close_dialog(cx);
                 });
             alert
                 .title(delete_question())
+                .description(meeting.clone())
                 .footer(DialogFooter::new().child(cancel).child(delete))
                 .on_ok(|_, _, _| false)
         });
     }
 
-    fn delete_recording(&mut self, cx: &mut Context<Self>) {
-        let (Some(occurrence), Some(details)) = (
-            self.selected_occurrence(),
-            self.recap.details.ready().cloned(),
-        ) else {
-            return;
-        };
+    fn delete_recording(
+        &mut self,
+        meeting: &MeetingKey,
+        details: &RecordingDetails,
+        cx: &mut Context<Self>,
+    ) {
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
         if demo {
-            self.finish_delete(&occurrence, Ok(()), cx);
+            self.finish_delete(meeting, Ok(()), cx);
             return;
         }
         let Some(engine) = engine else {
             return;
         };
+        let (meeting, details) = (meeting.clone(), details.clone());
         let receiver = runtime::spawn(async move {
             Recap::new(engine.remote().session())
                 .delete_recording(&details)
@@ -841,7 +899,7 @@ impl ConversationView {
                 Ok(Err(error)) => Err(short_error(&error)),
                 Err(error) => Err(short_error(&error)),
             };
-            this.update(cx, |this, cx| this.finish_delete(&occurrence, outcome, cx))
+            this.update(cx, |this, cx| this.finish_delete(&meeting, outcome, cx))
                 .ok();
         })
         .detach();
@@ -942,7 +1000,7 @@ impl ConversationView {
 
     fn finish_delete(
         &mut self,
-        occurrence: &Occurrence,
+        meeting: &MeetingKey,
         outcome: Result<(), String>,
         cx: &mut Context<Self>,
     ) {
@@ -954,86 +1012,95 @@ impl ConversationView {
             cx.notify();
             return;
         }
-        let remaining: Vec<Occurrence> = self
-            .occurrences()
-            .iter()
-            .filter(|other| other.message_id != occurrence.message_id)
-            .cloned()
-            .collect();
-        let empty = remaining.is_empty();
-        self.recap.listing = Load::Ready(remaining);
+        // Another chat can be open by now.
+        if self.conversation_id().as_ref() != Some(&meeting.conversation_id) {
+            return;
+        }
+        let Load::Ready(listed) = &mut self.recap.listing else {
+            return;
+        };
+        let is_deleted = |other: &Occurrence| other.message_id == meeting.message_id;
+        let Some(deleted) = listed.iter().position(is_deleted) else {
+            return;
+        };
+        listed.remove(deleted);
+        let empty = listed.is_empty();
+        cx.notify();
         if empty {
             self.select_pane(ChannelPane::Posts, cx);
-            cx.notify();
-        } else {
+        } else if self.recap.selected == deleted {
             self.select_occurrence(0, cx);
+        } else if self.recap.selected > deleted {
+            self.recap.selected -= 1;
         }
     }
 
-    fn pick_save_target(&mut self, download: RecapDownload, cx: &mut Context<Self>) {
-        let Some(occurrence) = self.selected_occurrence() else {
-            return;
+    fn download_state(&self, download: RecapDownload) -> Option<&DownloadState> {
+        self.recap.downloads.get(&(self.shown_meeting()?, download))
+    }
+
+    fn recap_file(&self, download: RecapDownload) -> Option<RecapFile> {
+        let report = match (download, self.recap.attendance.ready()) {
+            (RecapDownload::Attendance, Some(Attendance::Report(report))) => Some(report.clone()),
+            _ => None,
         };
+        Some(RecapFile {
+            key: (self.shown_meeting()?, download),
+            occurrence: self.selected_occurrence()?,
+            details: self.recap.details.ready().cloned(),
+            report,
+        })
+    }
+
+    fn pick_save_target(&mut self, download: RecapDownload, cx: &mut Context<Self>) {
         if matches!(
-            self.recap.downloads.get(&download),
+            self.download_state(download),
             Some(DownloadState::Saving(_))
         ) {
             return;
         }
-        let extension = match download {
-            RecapDownload::Recording => RECORDING_EXTENSION,
-            RecapDownload::Transcript(format) => format.query(),
-            RecapDownload::Attendance => "csv",
+        let Some(file) = self.recap_file(download) else {
+            return;
         };
-        let mut name = save_name(&occurrence, extension);
-        if download == RecapDownload::Attendance {
-            name = format!("{} - {name}", tr("recap.attendance_report"));
-        }
-        // The file dialog can stay open while the tab moves on to another meeting.
-        let report = match self.recap.attendance.ready() {
-            Some(Attendance::Report(report)) if download == RecapDownload::Attendance => {
-                Some(report.clone())
-            }
-            _ => None,
-        };
-        let generation = self.recap.generation;
+        let name = file.name();
         let receiver = cx.prompt_for_new_path(&downloads::downloads_directory(), Some(&name));
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(target))) = receiver.await {
-                this.update(cx, |this, cx| match report {
-                    Some(report) => {
-                        let outcome = write_attendance(&occurrence, &report, target);
-                        if generation == this.recap.generation {
-                            this.recap
-                                .downloads
-                                .insert(download, finished_state(outcome));
-                            cx.notify();
-                        }
-                    }
-                    None => this.save_to(download, occurrence, target, cx),
-                })
-                .ok();
+                this.update(cx, |this, cx| this.save_to(file, target, cx))
+                    .ok();
             }
         })
         .detach();
     }
 
-    fn save_to(
+    fn show_download(&mut self, key: RecapFileKey, state: DownloadState, cx: &mut Context<Self>) {
+        self.recap.downloads.insert(key, state);
+        cx.notify();
+    }
+
+    /// The button shows how it ended, and a screen reader says it while the meeting is shown.
+    fn finish_download(
         &mut self,
-        download: RecapDownload,
-        occurrence: Occurrence,
-        target: PathBuf,
+        key: RecapFileKey,
+        outcome: Result<PathBuf, String>,
         cx: &mut Context<Self>,
     ) {
-        self.recap
-            .downloads
-            .insert(download, DownloadState::Saving(0));
-        cx.notify();
-        let generation = self.recap.generation;
+        let state = finished_state(outcome);
+        if self.shows_meeting(&key.0) {
+            let result = download_label(Some(&state)).unwrap_or_default();
+            self.say(counted(&download_name(key.1), result), cx);
+        }
+        self.show_download(key, state, cx);
+    }
+
+    fn save_to(&mut self, file: RecapFile, target: PathBuf, cx: &mut Context<Self>) {
+        let key = file.key.clone();
         let state = self.app.read(cx);
         let (demo, engine) = (state.mode.demo, state.engine.clone());
-        let details = self.recap.details.ready().cloned();
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<SaveEvent>();
+        if let Some(report) = &file.report {
+            let outcome = write_attendance(&file.occurrence, report, target);
+            return self.finish_download(key, outcome, cx);
+        }
         if demo {
             let outcome = std::fs::write(&target, demo_recap::DEMO_FILE_BYTES)
                 .map(|_| {
@@ -1041,41 +1108,26 @@ impl ConversationView {
                     target
                 })
                 .map_err(|error| short_error(&error));
-            self.recap
-                .downloads
-                .insert(download, finished_state(outcome));
-            return;
+            return self.finish_download(key, outcome, cx);
         }
-        let (Some(engine), Some(details)) = (engine, details) else {
-            self.recap.downloads.insert(
-                download,
-                DownloadState::Failed(crate::i18n::tr("conversation.notice.not_connected")),
-            );
-            return;
+        let Some(engine) = engine else {
+            let reason = tr("conversation.notice.not_connected");
+            return self.finish_download(key, Err(reason), cx);
         };
+        self.show_download(key.clone(), DownloadState::Saving(0), cx);
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<SaveEvent>();
         drop(runtime::spawn(async move {
-            let outcome =
-                save_download(&engine, download, &occurrence, &details, target, &sender).await;
+            let outcome = save_download(&engine, file, target, &sender).await;
             let _ = sender.send(SaveEvent::Finished(outcome));
         }));
         cx.spawn(async move |this, cx| {
             while let Some(event) = receiver.recv().await {
-                let updated = this.update(cx, |this, cx| {
-                    if generation == this.recap.generation {
-                        match event {
-                            SaveEvent::Progress(percent) => {
-                                this.recap
-                                    .downloads
-                                    .insert(download, DownloadState::Saving(percent));
-                            }
-                            SaveEvent::Finished(outcome) => {
-                                this.recap
-                                    .downloads
-                                    .insert(download, finished_state(outcome));
-                            }
-                        }
+                let key = key.clone();
+                let updated = this.update(cx, |this, cx| match event {
+                    SaveEvent::Progress(percent) => {
+                        this.show_download(key, DownloadState::Saving(percent), cx)
                     }
-                    cx.notify();
+                    SaveEvent::Finished(outcome) => this.finish_download(key, outcome, cx),
                 });
                 if updated.is_err() {
                     return;
@@ -1110,38 +1162,42 @@ fn finished_state(outcome: Result<PathBuf, String>) -> DownloadState {
 
 async fn save_download(
     engine: &crate::backend::Engine,
-    download: RecapDownload,
-    occurrence: &Occurrence,
-    details: &RecordingDetails,
+    file: RecapFile,
     target: PathBuf,
     events: &tokio::sync::mpsc::UnboundedSender<SaveEvent>,
 ) -> Result<PathBuf, String> {
-    match download {
+    let occurrence = file.occurrence;
+    match file.key.1 {
         // Written from what the tab shows, without a request.
         RecapDownload::Attendance => {
             return Err(crate::i18n::tr("conversation.notice.not_connected"));
         }
         RecapDownload::Transcript(format) => {
-            let bytes = Recap::new(engine.remote().session())
-                .transcript_file(details, format)
+            let recap = Recap::new(engine.remote().session());
+            let details = match file.details {
+                Some(details) => details,
+                None => (recap.details(&occurrence).await).map_err(|error| short_error(&error))?,
+            };
+            let bytes = recap
+                .transcript_file(&details, format)
                 .await
                 .map_err(|error| short_error(&error))?;
             std::fs::write(&target, bytes).map_err(|error| short_error(&error))?;
         }
         RecapDownload::Recording => {
-            let mut file = std::fs::File::create(&target).map_err(|error| short_error(&error))?;
+            let mut saved = std::fs::File::create(&target).map_err(|error| short_error(&error))?;
             let progress = |percent| {
                 let _ = events.send(SaveEvent::Progress(percent));
             };
             let result = engine
                 .download_file(
                     &occurrence.recording_url,
-                    |bytes: &[u8]| file.write_all(bytes),
+                    |bytes: &[u8]| saved.write_all(bytes),
                     progress,
                 )
                 .await;
             if let Err(error) = result {
-                drop(file);
+                drop(saved);
                 let _ = std::fs::remove_file(&target);
                 return Err(short_error(&error));
             }

@@ -1,7 +1,10 @@
 //! What agents ask in the chat in front has no notification: a screen reader says it.
 
+use std::sync::Arc;
+
 use app_ui_kit::spoken::joined;
 use gpui_kit::*;
+use store::Store;
 
 use super::ConversationView;
 use crate::agent_api::{self, ProposalEntry, ProposalStatus, changes, pending::PendingKind};
@@ -26,7 +29,7 @@ impl ConversationView {
         if !self.says_messages_of(&conversation_id) || !self.draws_agent_cards(cx) {
             return;
         }
-        let asked = asked_in(&conversation_id, cx);
+        let asked = asked_in(&self.store(cx), &conversation_id, cx);
         let keys = asked.iter().map(|asked| asked.key.clone()).collect();
         let heard = std::mem::replace(&mut self.heard_from_agents, keys);
         let news = asked.into_iter().filter(|it| !heard.contains(&it.key));
@@ -47,8 +50,7 @@ impl ConversationView {
     }
 
     fn draws_agent_cards(&self, cx: &App) -> bool {
-        let shows_messages =
-            !self.shared_active() && !self.recap_active() && !self.storyline_active();
+        let shows_messages = !self.shared_active() && !self.shows_recap() && !self.web_tab_active();
         shows_messages
             && !self.draft_active
             && self.chat_request(cx).is_none()
@@ -62,7 +64,7 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         self.say_next_failure(entry);
-        agent_api::fail_proposal(&entry.proposal.conversation_id, reason, cx);
+        agent_api::fail_proposal(&self.store(cx), &entry.proposal.conversation_id, reason, cx);
     }
 
     /// A draft that fails again for the same reason says so again.
@@ -88,14 +90,14 @@ impl ConversationView {
     }
 }
 
-fn asked_in(conversation_id: &str, cx: &App) -> Vec<Asked> {
-    let draft = agent_api::proposal(conversation_id, cx)
+fn asked_in(store: &Arc<Store>, conversation_id: &str, cx: &App) -> Vec<Asked> {
+    let draft = agent_api::proposal(store, conversation_id, cx)
         .filter(|entry| entry.status != ProposalStatus::Uploading)
         .map(|entry| Asked {
             key: draft_key(&entry.proposal.id, &entry.status),
             words: title_words(&entry),
         });
-    let changes = changes::pending_in(conversation_id, cx)
+    let changes = changes::pending_in(store, conversation_id, cx)
         .into_iter()
         .map(|change| Asked {
             words: changes::header(&change),
@@ -103,25 +105,25 @@ fn asked_in(conversation_id: &str, cx: &App) -> Vec<Asked> {
         });
     draft
         .into_iter()
-        .chain(revision_in(conversation_id, cx))
-        .chain(free_writing_in(conversation_id, cx))
+        .chain(revision_in(store, conversation_id, cx))
+        .chain(free_writing_in(store, conversation_id, cx))
         .chain(changes)
-        .chain(asked_of_messages(conversation_id, cx))
+        .chain(asked_of_messages(store, conversation_id, cx))
         .collect()
 }
 
-fn revision_in(conversation_id: &str, cx: &App) -> Option<Asked> {
-    let revision = agent_api::revision(conversation_id, cx)?;
+fn revision_in(store: &Arc<Store>, conversation_id: &str, cx: &App) -> Option<Asked> {
+    let revision = agent_api::revision(store, conversation_id, cx)?;
     let agent = agent_api::agent_label(revision.agent.as_deref());
-    let reaches_agent = agent_api::revision_reaches_agent(&revision, cx);
+    let reaches_agent = agent_api::revision_reaches_agent(store, &revision, cx);
     Some(Asked {
         key: format!("{} revision {reaches_agent}", revision.proposal_id),
         words: revision_words(agent, &revision.feedback, reaches_agent),
     })
 }
 
-fn free_writing_in(conversation_id: &str, cx: &App) -> Option<Asked> {
-    let grant = agent_api::free_writing(conversation_id, cx)?;
+fn free_writing_in(store: &Arc<Store>, conversation_id: &str, cx: &App) -> Option<Asked> {
+    let grant = agent_api::free_writing(store, conversation_id, cx)?;
     let agent = agent_api::agent_label(grant.agent.as_deref());
     Some(Asked {
         key: format!("free writing until {:?}", grant.until),
@@ -130,8 +132,8 @@ fn free_writing_in(conversation_id: &str, cx: &App) -> Option<Asked> {
 }
 
 /// Reactions, edits and deletions, which are drawn under their message.
-fn asked_of_messages(conversation_id: &str, cx: &App) -> Vec<Asked> {
-    agent_api::pending_proposals(cx)
+fn asked_of_messages(store: &Arc<Store>, conversation_id: &str, cx: &App) -> Vec<Asked> {
+    agent_api::pending_proposals(store, cx)
         .into_iter()
         .filter(|pending| pending.conversation_id == conversation_id)
         .filter(|pending| !matches!(pending.kind, PendingKind::Reply { .. }))

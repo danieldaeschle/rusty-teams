@@ -14,12 +14,15 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app_state::{AppEvent, AppState, selection_for, selection_title};
 use crate::backend::Engine;
+use crate::download_news::DownloadNews;
 use crate::folder_archive::{FolderArchiveError, PreparedFolderArchive};
 use crate::notice::short_error;
 use crate::runtime;
 
 const DOWNLOADS_TITLE_LINGER: Duration = Duration::from_secs(10);
 const DOWNLOADS_PEEK_TIME: Duration = Duration::from_secs(3);
+
+const DOWNLOAD_NEWS_TIME: Duration = Duration::from_secs(5);
 
 const DOWNLOADS_META_KEY: &str = "downloads_history";
 const DEMO_DOWNLOAD_STEPS: u8 = 10;
@@ -456,6 +459,7 @@ impl AppState {
         if !self.downloads.begin(&key, &card.name, &source_title) {
             return false;
         }
+        self.tell_downloads(cx, |news| news.begin(&key, &card.name));
         self.show_downloads_in_title(cx);
         let replacement = if replace {
             Replacement::confirm(&target)
@@ -580,6 +584,7 @@ impl AppState {
     ) -> bool {
         let started = self.downloads.begin(&key, name, source);
         if started {
+            self.tell_downloads(cx, |news| news.begin(&key, name));
             self.show_downloads_in_title(cx);
             self.prune_download_requests();
             self.notify_downloads(cx);
@@ -605,6 +610,7 @@ impl AppState {
     ) {
         let saved = outcome.is_ok();
         self.folder_archive_cancellations.remove(key);
+        self.tell_downloads(cx, |news| news.finish(key, &outcome));
         self.downloads.finish(key, outcome);
         if saved {
             self.download_requests.remove(key);
@@ -615,6 +621,29 @@ impl AppState {
         }
         self.hide_downloads_in_title_later(cx);
         self.notify_downloads(cx);
+    }
+
+    /// What a screen reader says about the downloads now.
+    pub fn download_news(&self) -> Option<&DownloadNews> {
+        Some(&self.download_news).filter(|news| !news.words.is_empty())
+    }
+
+    fn tell_downloads(&mut self, cx: &mut Context<Self>, tell: impl FnOnce(&mut DownloadNews)) {
+        let before = self.download_news.number;
+        tell(&mut self.download_news);
+        let number = self.download_news.number;
+        if number == before {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DOWNLOAD_NEWS_TIME).await;
+            this.update(cx, |state, cx| {
+                state.download_news.forget(number);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn show_downloads_in_title(&mut self, cx: &mut Context<Self>) {

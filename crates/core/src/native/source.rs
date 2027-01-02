@@ -192,6 +192,7 @@ impl<'a> NativeChats<'a> {
             .map(|user_id| NativeMember {
                 user_id: user_id.clone(),
                 owner: kind != "oneOnOne",
+                guest: false,
                 name: None,
             })
             .collect();
@@ -287,6 +288,7 @@ impl<'a> NativeChats<'a> {
                 .map(|user_id| NativeMember {
                     user_id,
                     owner: false,
+                    guest: false,
                     name: None,
                 })
                 .collect();
@@ -508,6 +510,7 @@ impl NativeCache {
         let member = |user_id: &&str| NativeMember {
             user_id: (*user_id).into(),
             owner: false,
+            guest: false,
             name: None,
         };
         self.0.rosters.lock().unwrap().insert(
@@ -693,6 +696,11 @@ impl NativeCache {
             }
         }
         people.into_iter().collect()
+    }
+
+    /// Whether a lookup found this person in another organization.
+    pub fn met_outside(&self, user_id: &str) -> bool {
+        self.0.external.lock().unwrap().contains_key(user_id)
     }
 
     /// The people whose sign-in name says that they are guests of the organization.
@@ -1065,6 +1073,8 @@ mod tests {
                 .iter()
                 .any(|(user_id, _)| user_id == "scope-test-colleague")
         };
+        assert!(guest.met_outside("scope-test-colleague"));
+        assert!(!home.met_outside("scope-test-colleague"));
         assert!(met(guest.external_people(Some("guest-org"))));
         assert!(!met(home.external_people(Some("home"))));
         let colleague = ["scope-test-colleague".to_owned()];
@@ -1250,6 +1260,7 @@ mod tests {
                 vec![super::NativeMember {
                     user_id: "cache-test-user".into(),
                     owner: true,
+                    guest: false,
                     name: Some("Ada".into()),
                 }],
             ),

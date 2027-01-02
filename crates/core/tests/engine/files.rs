@@ -473,6 +473,8 @@ async fn send_with_extras_hands_images_and_files_to_the_remote() {
     let extras = MessageExtras {
         new_file_count: 0,
         placed_pictures: Vec::new(),
+        removed_files: Vec::new(),
+        cards: Vec::new(),
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),
@@ -482,6 +484,8 @@ async fn send_with_extras_hands_images_and_files_to_the_remote() {
         importance: None,
         links_json: None,
         share_in_main: false,
+        limit_replies: false,
+        cross_post_channels: Vec::new(),
         client_message_id: None,
     };
 
@@ -512,6 +516,8 @@ async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {
     let extras = MessageExtras {
         new_file_count: 0,
         placed_pictures: Vec::new(),
+        removed_files: Vec::new(),
+        cards: Vec::new(),
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),
@@ -521,6 +527,8 @@ async fn a_sent_image_is_cached_under_the_server_url_without_a_download() {
         importance: None,
         links_json: None,
         share_in_main: false,
+        limit_replies: false,
+        cross_post_channels: Vec::new(),
         client_message_id: None,
     };
     let mut events = engine.subscribe();
@@ -555,6 +563,8 @@ async fn engines_on_one_picture_folder_see_each_others_downloads() {
     let extras = MessageExtras {
         new_file_count: 0,
         placed_pictures: Vec::new(),
+        removed_files: Vec::new(),
+        cards: Vec::new(),
         kept: Vec::new(),
         images: vec![HostedImage {
             content_type: "image/png".into(),
@@ -564,6 +574,8 @@ async fn engines_on_one_picture_folder_see_each_others_downloads() {
         importance: None,
         links_json: None,
         share_in_main: false,
+        limit_replies: false,
+        cross_post_channels: Vec::new(),
         client_message_id: None,
     };
 

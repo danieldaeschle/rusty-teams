@@ -72,8 +72,9 @@ pub mod list_cursor;
 pub(super) mod spoken;
 pub mod sync_line;
 
+use app_ui_kit::list_cursor::RowRing;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
-use list_cursor::{PINNED_GROUP, Place, Row, cursor_ring, team_group};
+use list_cursor::{LIST_CURSOR_TAG, PINNED_GROUP, Place, Row, team_group};
 use spoken::{
     CHANNEL_LEVEL, Fold, ROW_LEVEL, SECTION_LEVEL, SpokenRow as _, channel_label, chat_label,
     group_label, live_words,
@@ -149,6 +150,7 @@ pub enum SidebarTab {
     Activity,
     Chats,
     Channels,
+    Meet,
     Calendar,
     Calls,
     Agents,
@@ -160,6 +162,7 @@ impl SidebarTab {
             SidebarTab::Activity => tr("rail.activity"),
             SidebarTab::Chats => tr("rail.chat"),
             SidebarTab::Channels => tr("rail.teams"),
+            SidebarTab::Meet => tr("meet.title"),
             SidebarTab::Calendar => tr("rail.calendar"),
             SidebarTab::Calls => tr("rail.calls"),
             SidebarTab::Agents => tr("rail.agents"),
@@ -172,6 +175,7 @@ impl SidebarTab {
             SidebarTab::Activity => "activity",
             SidebarTab::Chats => "chats",
             SidebarTab::Channels => "channels",
+            SidebarTab::Meet => "meet",
             SidebarTab::Calendar => "calendar",
             SidebarTab::Calls => "calls",
             SidebarTab::Agents => "agents",
@@ -183,6 +187,7 @@ impl SidebarTab {
             SidebarTab::Activity,
             SidebarTab::Chats,
             SidebarTab::Channels,
+            SidebarTab::Meet,
             SidebarTab::Calendar,
             SidebarTab::Calls,
             SidebarTab::Agents,
@@ -432,6 +437,13 @@ fn shortcut_item(label: String, shortcut: &'static str) -> PopupMenuItem {
     .aria_label(label)
 }
 
+fn all_teams_item(state: &Entity<AppState>) -> PopupMenuItem {
+    let state = state.clone();
+    PopupMenuItem::new(tr("all_teams.title"))
+        .icon(menu_icon(IconName::Users))
+        .on_click(move |_, _, cx| state.update(cx, |state, cx| state.open_all_teams(cx)))
+}
+
 fn mark_all_read_item(sidebar: &WeakEntity<SidebarView>, read_only: bool) -> PopupMenuItem {
     let sidebar = sidebar.clone();
     shortcut_item(tr("sidebar.mark_all_read"), MARK_ALL_READ_LABEL)
@@ -639,10 +651,22 @@ pub enum SidebarEvent {
 
 impl EventEmitter<SidebarEvent> for SidebarView {}
 
+/// The filter of the chat list with everything else it looks at besides the chats.
+#[derive(PartialEq)]
+struct ActiveChatFilter {
+    filter: ChatFilter,
+    mentioned: HashSet<String>,
+    /// The open chat stays in the list even when the filter does not match it.
+    selected_id: Option<String>,
+}
+
 struct CachedChatSections {
+    filter: Option<ActiveChatFilter>,
     minute: i64,
     /// Section titles and previews are built with `tr`, so a language change must rebuild them.
     locale: &'static str,
+    /// The time labels are in this style, and it can change without an event.
+    date_style: Option<app_base::format::DateStyle>,
     sections: Vec<Section>,
     section_menus: Vec<SectionMenuTarget>,
 }
@@ -657,7 +681,9 @@ pub struct SidebarView {
     hidden_teams_open: bool,
     list_focus: FocusHandle,
     cursor: Option<Place>,
-    cursor_unseen: Cell<bool>,
+    cursor_ring: RowRing,
+    /// The list has no row for the cursor any more.
+    cursor_lost: Cell<bool>,
     chats_scroll: ScrollHandle,
     older_chats_trigger_top: Cell<Option<f32>>,
     older_chats_seen: Cell<(bool, bool)>,
@@ -762,7 +788,8 @@ impl SidebarView {
                 AppEvent::Sidebar | AppEvent::Directory | AppEvent::Typing | AppEvent::Refresh => {
                     true
                 }
-                // Only a section that lists unread chats depends on the open chat and the drafts.
+                // Besides the filter, which is compared with the kept one, only a section that
+                // lists unread chats depends on the open chat and the drafts.
                 AppEvent::Selection | AppEvent::LocalPreviews => {
                     let folders = &state.read(cx).directory.folders;
                     folders.iter().any(|folder| folder.unread_only)
@@ -791,8 +818,8 @@ impl SidebarView {
                 cx.notify();
             }
         });
-        let agent_observation =
-            crate::agent_api::handle(cx).map(|api| cx.observe(&api, |_, _, cx| cx.notify()));
+        let agent_observation = crate::agent_api::of_account(state.read(cx), cx)
+            .map(|api| cx.observe(&api, |_, _, cx| cx.notify()));
         let runs_observation = crate::agents::runs_handle(cx).map(|runs| {
             cx.observe(&runs, |view, _, cx| {
                 if view.tab == SidebarTab::Agents && !crate::agents::agents_enabled(cx) {
@@ -829,7 +856,8 @@ impl SidebarView {
             hidden_teams_open: false,
             list_focus: cx.focus_handle(),
             cursor: None,
-            cursor_unseen: Cell::new(false),
+            cursor_ring: RowRing::new(LIST_CURSOR_TAG),
+            cursor_lost: Cell::new(false),
             chats_scroll: ScrollHandle::new(),
             older_chats_trigger_top: Cell::new(None),
             older_chats_seen: Cell::new((false, false)),
@@ -895,6 +923,7 @@ impl SidebarView {
         let state = self.state.read(cx);
         match tab {
             SidebarTab::Agents => crate::agents::agents_enabled(cx),
+            SidebarTab::Meet => state.mode.capabilities().meet_page(),
             SidebarTab::Calendar => state.calendar_available(),
             SidebarTab::Channels => state.mode.capabilities().teams_and_channels,
             SidebarTab::Calls => state.mode.capabilities().calls(),
@@ -921,6 +950,18 @@ impl SidebarView {
         cx.notify();
     }
 
+    /// Closes the pages that stand over the one of the tab.
+    pub fn close_covering_pages(&self, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            state.close_search_page(cx);
+            state.close_organization(cx);
+            state.close_contacts(cx);
+            state.close_all_teams(cx);
+            state.close_document(cx);
+            state.close_app_page(cx);
+        });
+    }
+
     pub fn open_tab(&mut self, tab: SidebarTab, cx: &mut Context<Self>) {
         let tab = if tab == SidebarTab::Channels && self.state.read(cx).combined_chat_view() {
             self.chat_filter.drop_chat_only_pills();
@@ -931,13 +972,7 @@ impl SidebarView {
         if !self.tab_available(tab, cx) {
             return;
         }
-        self.state.update(cx, |state, cx| {
-            state.close_search_page(cx);
-            state.close_organization(cx);
-            state.close_contacts(cx);
-            state.close_document(cx);
-            state.close_app_page(cx);
-        });
+        self.close_covering_pages(cx);
         let changed = self.tab != tab;
         self.tab = tab;
         if changed {
@@ -999,6 +1034,7 @@ impl SidebarView {
             SidebarTab::Chats => self.state.read(cx).adjacent_chat_selection(step),
             SidebarTab::Channels => self.adjacent_channel_id(step, cx).map(Selection::Channel),
             SidebarTab::Activity
+            | SidebarTab::Meet
             | SidebarTab::Calendar
             | SidebarTab::Calls
             | SidebarTab::Agents => None,
@@ -1170,12 +1206,15 @@ impl SidebarView {
         let state = self.state.clone();
         let read_only = self.state.read(cx).mode.read_only;
         let sidebar = cx.entity().downgrade();
+        let lists_teams =
+            state.read(cx).combined_chat_view() && state.read(cx).supports_all_teams();
         list_menu_button("chat-list-more").dropdown_menu(move |menu, _, cx| {
             let all_collapsed = sidebar
                 .read_with(cx, |sidebar, cx| sidebar.all_sections_collapsed(cx))
                 .unwrap_or(false);
             menu.item(mark_all_read_item(&sidebar, read_only))
                 .item(collapse_all_item(&sidebar, all_collapsed))
+                .when(lists_teams, |menu| menu.item(all_teams_item(&state)))
                 .separator()
                 .item(customize_view_item(&state))
         })
@@ -1184,12 +1223,17 @@ impl SidebarView {
     fn channel_list_menu_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let read_only = self.state.read(cx).mode.read_only;
         let sidebar = cx.entity().downgrade();
+        let state = self.state.clone();
+        let lists_teams = state.read(cx).supports_all_teams();
         list_menu_button("channel-list-more").dropdown_menu(move |menu, _, cx| {
             let all_collapsed = sidebar
                 .read_with(cx, |sidebar, cx| sidebar.all_sections_collapsed(cx))
                 .unwrap_or(false);
             menu.item(mark_all_read_item(&sidebar, read_only))
                 .item(collapse_all_item(&sidebar, all_collapsed))
+                .when(lists_teams, |menu| {
+                    menu.separator().item(all_teams_item(&state))
+                })
         })
     }
 
@@ -1440,6 +1484,7 @@ impl SidebarView {
         h_flex()
             .id(SharedString::from(format!("section-{}", section.id)))
             .tree_row(SECTION_LEVEL, label)
+            .cursor_here(self.cursor_on(&section.id, &Row::Section))
             .debug_selector(|| section_header_selector(&section.id))
             .h(px(SECTION_HEIGHT))
             .mt(px(SECTION_GAP))
@@ -1562,15 +1607,18 @@ impl SidebarView {
             None,
             false,
         );
-        let header = header.tree_row(SECTION_LEVEL, label).on_toggle(
-            Fold::new(!collapsed),
-            section_open(&self.state, QUICK_VIEWS_SECTION_ID),
-            cx.listener(|this, _, _, cx| {
-                this.state.update(cx, |state, cx| {
-                    state.toggle_collapsed(QUICK_VIEWS_SECTION_ID, cx)
-                });
-            }),
-        );
+        let header = header
+            .tree_row(SECTION_LEVEL, label)
+            .cursor_here(self.cursor_on(QUICK_VIEWS_SECTION_ID, &Row::Section))
+            .on_toggle(
+                Fold::new(!collapsed),
+                section_open(&self.state, QUICK_VIEWS_SECTION_ID),
+                cx.listener(|this, _, _, cx| {
+                    this.state.update(cx, |state, cx| {
+                        state.toggle_collapsed(QUICK_VIEWS_SECTION_ID, cx)
+                    });
+                }),
+            );
         let mut section = v_flex().w_full().child(header);
         let mut height = SECTION_GAP + SECTION_HEIGHT;
         if !collapsed {
@@ -1630,6 +1678,7 @@ impl SidebarView {
         h_flex()
             .id(quick_view_button_id(view))
             .tree_row(ROW_LEVEL, label)
+            .cursor_here(self.cursor_on(QUICK_VIEWS_SECTION_ID, &Row::Quick(view)))
             .aria_selected(selected)
             .debug_selector(move || quick_view_selector(view))
             .h(px(QUICK_ROW_HEIGHT))
@@ -1675,6 +1724,7 @@ impl SidebarView {
             .id(SharedString::from(format!("see-more-{}", section.id)))
             .role(Role::Button)
             .aria_label(label.clone())
+            .cursor_here(self.cursor_on(&section.id, &Row::More))
             .mx(px(6.))
             .pl(px(10. + AVATAR_SIZE + 12.))
             .h(px(SEE_MORE_HEIGHT))
@@ -1695,6 +1745,7 @@ impl SidebarView {
 
     fn chat_row(
         &self,
+        group: &str,
         item: &ChatItem,
         selected: bool,
         compact: bool,
@@ -1897,6 +1948,7 @@ impl SidebarView {
         h_flex()
             .id(SharedString::from(format!("chat-{}", item.id)))
             .tree_row(ROW_LEVEL, label)
+            .cursor_here(self.cursor_on_conversation(group, &item.id))
             .aria_selected(selected)
             .debug_selector(|| chat_row_selector(&item.id))
             .group(row_group)
@@ -1940,8 +1992,20 @@ impl SidebarView {
             .into_any_element()
     }
 
+    fn active_chat_filter(&self, cx: &App) -> Option<ActiveChatFilter> {
+        self.chat_filter.is_active().then(|| ActiveChatFilter {
+            filter: self.chat_filter.clone(),
+            mentioned: self.mentioned_chats(cx),
+            selected_id: self.selected_chat_id(cx),
+        })
+    }
+
     fn chat_sections(&self, cx: &App) -> Vec<Section> {
-        if self.chat_filter.has(ChatFilterPill::Channels) {
+        self.sections_with(self.active_chat_filter(cx).as_ref(), cx)
+    }
+
+    fn sections_with(&self, filter: Option<&ActiveChatFilter>, cx: &App) -> Vec<Section> {
+        if filter.is_some_and(|active| active.filter.has(ChatFilterPill::Channels)) {
             return Vec::new();
         }
         let state = self.state.read(cx);
@@ -1959,17 +2023,23 @@ impl SidebarView {
             now,
             offset,
         };
-        if self.chat_filter.is_active() {
-            let mentioned = self.mentioned_chats(cx);
-            let selected_id = self.selected_chat_id(cx);
-            filtered_sections(
+        match filter {
+            Some(active) => filtered_sections(
                 &input,
-                &self.chat_filter,
-                &mentioned,
-                selected_id.as_deref(),
-            )
-        } else {
-            build_sections(&input)
+                &active.filter,
+                &active.mentioned,
+                active.selected_id.as_deref(),
+            ),
+            None => build_sections(&input),
+        }
+    }
+
+    fn list_body(&self, window_height: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let cursor = self.shown_cursor(window);
+        match self.tab {
+            SidebarTab::Chats => self.chats_body(window_height, cursor, cx),
+            SidebarTab::Channels => self.channels_body(window_height, cursor, cx),
+            _ => div().into_any_element(),
         }
     }
 
@@ -1979,52 +2049,41 @@ impl SidebarView {
         cursor: Option<&Place>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let proposal_agents = if crate::agent_api::owns_store(&self.state.read(cx).store, cx) {
-            crate::agent_api::pending_agents(cx)
-        } else {
-            Default::default()
-        };
-        let filtered_sections_buf: Option<(Vec<Section>, Vec<SectionMenuTarget>)>;
-        let cached_guard: Option<std::cell::Ref<'_, Option<CachedChatSections>>>;
-        let build = |cx: &App| {
+        // Empty in a guest org, where agents do not write.
+        let proposal_agents = crate::agent_api::pending_agents(&self.state.read(cx).store, cx);
+        let filter = self.active_chat_filter(cx);
+        let minute = Utc::now().timestamp() / 60;
+        let locale = app_base::ui_locale::effective_locale(
+            app_widgets::active_locale::current_preference(cx),
+        );
+        let date_style = app_base::format::current_date_style();
+        let is_current = self.sections_cache.borrow().as_ref().is_some_and(|cached| {
+            cached.minute == minute
+                && cached.locale == locale
+                && cached.date_style == date_style
+                && cached.filter == filter
+        });
+        if !is_current {
             let state = self.state.read(cx);
-            let sections = self.chat_sections(cx);
+            let sections = self.sections_with(filter.as_ref(), cx);
             let section_menus =
                 section_menu_targets(&sections, &state.directory, state.mode.read_only);
             *self.section_ids.borrow_mut() =
                 sections.iter().map(|section| section.id.clone()).collect();
-            (sections, section_menus)
-        };
+            *self.sections_cache.borrow_mut() = Some(CachedChatSections {
+                filter,
+                minute,
+                locale,
+                date_style,
+                sections,
+                section_menus,
+            });
+        }
+        let cached = self.sections_cache.borrow();
         let (sections, section_menus): (&[Section], &[SectionMenuTarget]) =
-            if self.chat_filter.is_active() {
-                self.sections_cache.borrow_mut().take();
-                filtered_sections_buf = Some(build(cx));
-                cached_guard = None;
-                let (sections, section_menus) = filtered_sections_buf.as_ref().unwrap();
-                (sections.as_slice(), section_menus.as_slice())
-            } else {
-                let minute = Utc::now().timestamp() / 60;
-                let locale = app_base::ui_locale::effective_locale(
-                    app_widgets::active_locale::current_preference(cx),
-                );
-                let needs_rebuild = self
-                    .sections_cache
-                    .borrow()
-                    .as_ref()
-                    .is_none_or(|cached| cached.minute != minute || cached.locale != locale);
-                if needs_rebuild {
-                    let (sections, section_menus) = build(cx);
-                    *self.sections_cache.borrow_mut() = Some(CachedChatSections {
-                        minute,
-                        locale,
-                        sections,
-                        section_menus,
-                    });
-                }
-                cached_guard = Some(self.sections_cache.borrow());
-                let cached = cached_guard.as_ref().unwrap().as_ref().unwrap();
-                (cached.sections.as_slice(), cached.section_menus.as_slice())
-            };
+            cached.as_ref().map_or((&[], &[]), |cached| {
+                (&cached.sections, &cached.section_menus)
+            });
 
         let top = -f32::from(scroll_offset(&self.chats_scroll).y);
         let measured: f32 = f32::from(self.chats_scroll.bounds().size.height);
@@ -2034,6 +2093,9 @@ impl SidebarView {
             window_height.max(FALLBACK_VIEWPORT)
         };
         let (visible_from, visible_to) = (top - VIEWPORT_MARGIN, top + height + VIEWPORT_MARGIN);
+        let is_drawn = |y: f32, height: f32, cursor_spot: Option<(f32, f32)>| {
+            (y + height >= visible_from && y <= visible_to) || holds_spot(y, height, cursor_spot)
+        };
 
         let (selected, drafting) = {
             let state = self.state.read(cx);
@@ -2091,7 +2153,7 @@ impl SidebarView {
             if cursor == Some(&Row::Section) {
                 cursor_spot = Some((y + SECTION_GAP, SECTION_HEIGHT));
             }
-            if y + header_height >= visible_from && y <= visible_to {
+            if is_drawn(y, header_height, cursor_spot) {
                 list = with_spacer(list, &mut skipped_height);
                 list = list.child(self.section_header(section, section_menu.clone(), cx));
             } else {
@@ -2107,12 +2169,12 @@ impl SidebarView {
                 cursor_spot = at.map(|at| (y + at as f32 * row_height, row_height));
             }
             let items_height = section.items.len() as f32 * row_height;
-            if y + items_height < visible_from || y > visible_to {
+            if !is_drawn(y, items_height, cursor_spot) {
                 skipped_height += items_height;
                 y += items_height;
             } else {
                 for item in &section.items {
-                    let on_screen = y + row_height >= visible_from && y <= visible_to;
+                    let on_screen = is_drawn(y, row_height, cursor_spot);
                     if on_screen && let Some(team_id) = item.team_id.as_deref() {
                         list = with_spacer(list, &mut skipped_height);
                         let is_selected = matches!(
@@ -2133,6 +2195,7 @@ impl SidebarView {
                                     faces.push(avatar_key);
                                 }
                                 Some(self.channel_row(
+                                    &section.id,
                                     &item.id,
                                     entry,
                                     channel,
@@ -2165,6 +2228,7 @@ impl SidebarView {
                         let local_preview =
                             state.local_previews.get(&item.id).filter(|_| !is_selected);
                         list = list.child(self.chat_row(
+                            &section.id,
                             item,
                             is_selected,
                             compact,
@@ -2189,7 +2253,7 @@ impl SidebarView {
                 if cursor == Some(&Row::More) {
                     cursor_spot = Some((y, SEE_MORE_HEIGHT));
                 }
-                if y + SEE_MORE_HEIGHT >= visible_from && y <= visible_to {
+                if is_drawn(y, SEE_MORE_HEIGHT, cursor_spot) {
                     list = with_spacer(list, &mut skipped_height);
                     list = list.child(self.see_more_row(section, cx));
                 } else {
@@ -2198,7 +2262,7 @@ impl SidebarView {
                 y += SEE_MORE_HEIGHT;
             }
             if section.show_empty_hint {
-                if y + HINT_HEIGHT >= visible_from && y <= visible_to {
+                if is_drawn(y, HINT_HEIGHT, None) {
                     list = with_spacer(list, &mut skipped_height);
                     list = list.child(
                         div()
@@ -2275,9 +2339,10 @@ impl SidebarView {
         {
             list = list.child(self.filter_empty_state(cx));
         }
-        drop(cached_guard);
-        self.reveal_cursor(cursor_spot, &self.chats_scroll, cx);
-        let list = cursor_ring(cursor_spot, list);
+        drop(cached);
+        self.cursor_lost
+            .set(cursor.is_some() && cursor_spot.is_none());
+        let list = self.with_cursor_ring(list, cursor_spot, &self.chats_scroll, cx);
         let scroll_area =
             self.takes_list_keys(cursor.is_some(), cx)
                 .id("chats-scroll")
@@ -2314,6 +2379,7 @@ impl SidebarView {
 
     fn channel_row(
         &self,
+        group: &str,
         channel_id: &str,
         entry: &SidebarTeam,
         channel: &ChannelRecord,
@@ -2346,6 +2412,7 @@ impl SidebarView {
         h_flex()
             .id(SharedString::from(format!("pinned-{channel_id}")))
             .tree_row(ROW_LEVEL, label)
+            .cursor_here(self.cursor_on_conversation(group, channel_id))
             .aria_selected(selected)
             .debug_selector(|| channel_row_selector(channel_id))
             .mx(px(6.))
@@ -2463,6 +2530,7 @@ impl SidebarView {
         let label = group_label(&name, !collapsed, unread, badge, live);
         section_head(TEAMS_SECTION_ID, name, collapsed, color)
             .tree_row(SECTION_LEVEL, label)
+            .cursor_here(self.cursor_on(TEAMS_SECTION_ID, &Row::Section))
             .children(badge.map(mention_badge))
             .when(live, |header| header.child(live_camera()))
             .on_toggle(
@@ -2474,10 +2542,11 @@ impl SidebarView {
             )
     }
 
-    fn plain_header(&self, label: String, live: bool) -> impl IntoElement {
+    fn plain_header(&self, group: &str, label: String, live: bool) -> impl IntoElement {
         div()
             .id(SharedString::from(format!("header-{label}")))
             .tree_row(SECTION_LEVEL, joined([label.clone(), live_words(live)]))
+            .cursor_here(self.cursor_on(group, &Row::Section))
             .h(px(SECTION_HEIGHT))
             .mt(px(SECTION_GAP))
             .px(px(16.))
@@ -2542,19 +2611,14 @@ impl SidebarView {
             let is_open =
                 move |cx: &App| team_expanded(&open_id, &open_view.read(cx).collapsed_teams);
             let (team_menu_state, team_menu_id) = (self.state.clone(), team_id.clone());
-            let team_menu_flags = TeamMenuState {
-                hidden: entry.hidden,
-                can_add_channel: entry.rights.add_channel,
-                can_leave: entry.rights.leave,
-                tags_off: !state.offers_tags(),
-                owner: state.owner_menu(&team_id),
-            };
+            let team_menu_flags = menu_state_of_team(state, entry);
             h_flex()
                 .id(SharedString::from(format!(
                     "{}team-{team_id}",
                     id_prefix(hoisted_only)
                 )))
                 .tree_row(ROW_LEVEL, label)
+                .cursor_here(self.cursor_on(&group, &Row::Team(team_id.clone())))
                 .debug_selector(|| TEAM_ROW_TAG.into())
                 .mx(px(6.))
                 .h(px(TEAM_ROW_HEIGHT))
@@ -2629,6 +2693,7 @@ impl SidebarView {
             band.place_with(CHANNEL_ROW_HEIGHT, || {
                 let selected_row = is_selected(channel);
                 self.team_channel_row(
+                    &group,
                     channel,
                     hoisted_only,
                     state.running_meeting(&channel.id).is_some(),
@@ -2650,6 +2715,7 @@ impl SidebarView {
             band.mark_channel(&group, &channel.id, CHANNEL_ROW_HEIGHT);
             band.place_with(CHANNEL_ROW_HEIGHT, || {
                 self.team_channel_row(
+                    &group,
                     channel,
                     hoisted_only,
                     state.running_meeting(&channel.id).is_some(),
@@ -2668,6 +2734,7 @@ impl SidebarView {
             let toggle_view = view.clone();
             self.see_all_channels_row(
                 SharedString::from(format!("hidden-channels-{team_id}")),
+                self.cursor_on(&group, &Row::AllChannels(team_id.clone())),
                 revealed,
                 move |_, _, cx| {
                     toggle_view.update(cx, |this, cx| {
@@ -2684,6 +2751,7 @@ impl SidebarView {
     fn see_all_channels_row(
         &self,
         id: SharedString,
+        has_cursor: bool,
         open: bool,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
@@ -2697,6 +2765,7 @@ impl SidebarView {
             .debug_selector(|| SEE_ALL_CHANNELS_TAG.into())
             .role(Role::Button)
             .aria_label(label.clone())
+            .cursor_here(has_cursor)
             .mx(px(6.))
             .h(px(CHANNEL_ROW_HEIGHT))
             .flex_none()
@@ -2726,6 +2795,7 @@ impl SidebarView {
         h_flex()
             .id(id)
             .tree_row(ROW_LEVEL, spoken)
+            .cursor_here(self.cursor_on(TEAMS_SECTION_ID, &Row::HiddenTeams))
             .mx(px(6.))
             .h(px(REVEAL_ROW_HEIGHT))
             .flex_none()
@@ -2756,6 +2826,7 @@ impl SidebarView {
 
     fn team_channel_row(
         &self,
+        group: &str,
         channel: &ChannelRecord,
         hoisted: bool,
         live: bool,
@@ -2787,6 +2858,7 @@ impl SidebarView {
                 channel.id
             )))
             .tree_row(CHANNEL_LEVEL, label)
+            .cursor_here(self.cursor_on_conversation(group, &channel.id))
             .aria_selected(is_selected)
             .debug_selector(|| CHANNEL_ROW_TAG.into())
             .mx(px(6.))
@@ -2904,8 +2976,10 @@ impl SidebarView {
             cursor_spot: None,
         };
         self.append_channels(&mut band, false, &self.channel_filter, cx);
-        self.reveal_cursor(band.cursor_spot, &self.channels_scroll, cx);
-        let list = cursor_ring(band.cursor_spot, with_spacer(band.list, &mut band.skipped));
+        self.cursor_lost
+            .set(cursor.is_some() && band.cursor_spot.is_none());
+        let list = with_spacer(band.list, &mut band.skipped);
+        let list = self.with_cursor_ring(list, band.cursor_spot, &self.channels_scroll, cx);
         let scroll_area = self
             .takes_list_keys(cursor.is_some(), cx)
             .id("channels-scroll")
@@ -2980,7 +3054,7 @@ impl SidebarView {
                     if !pinned.is_empty() {
                         band.mark_section(PINNED_GROUP);
                         band.place_with(SECTION_GAP + SECTION_HEIGHT, || {
-                            self.plain_header(tr("sidebar.pinned"), false)
+                            self.plain_header(PINNED_GROUP, tr("sidebar.pinned"), false)
                         });
                         for (entry, channel) in pinned {
                             band.mark_channel(PINNED_GROUP, &channel.id, PINNED_CHANNEL_HEIGHT);
@@ -2995,6 +3069,7 @@ impl SidebarView {
                                     Some(Selection::Channel(id)) if id == &channel.id
                                 );
                                 self.channel_row(
+                                    PINNED_GROUP,
                                     &channel.id,
                                     entry,
                                     channel,
@@ -3020,7 +3095,8 @@ impl SidebarView {
                     self.teams_section_header(teams, live, collapsed)
                         .into_any_element()
                 } else {
-                    self.plain_header(tr("settings.notifications.teams_channels"), live)
+                    let label = tr("settings.notifications.teams_channels");
+                    self.plain_header(TEAMS_SECTION_ID, label, live)
                         .into_any_element()
                 }
             });
@@ -3173,7 +3249,17 @@ fn notification_badge(level: ChannelNotificationLevel) -> Option<impl IntoElemen
     Some(icon(name, NOTIFICATION_ICON_SIZE, theme::text_muted()))
 }
 
-fn team_menu(
+pub(super) fn menu_state_of_team(state: &AppState, entry: &SidebarTeam) -> TeamMenuState {
+    TeamMenuState {
+        hidden: entry.hidden,
+        can_add_channel: entry.rights.add_channel,
+        can_leave: entry.rights.leave,
+        tags_off: !state.offers_tags(),
+        owner: state.owner_menu(&entry.team.id),
+    }
+}
+
+pub(super) fn team_menu(
     popup: PopupMenu,
     state: Entity<AppState>,
     team_id: &str,
@@ -3314,6 +3400,12 @@ fn channel_activity(channel: &ChannelRecord) -> String {
         .unwrap_or_default()
 }
 
+/// The row with the keyboard is drawn wherever it is: a screen reader is on it.
+fn holds_spot(top: f32, height: f32, cursor_spot: Option<(f32, f32)>) -> bool {
+    cursor_spot
+        .is_some_and(|(spot, spot_height)| (top..top + height).contains(&(spot + spot_height / 2.)))
+}
+
 fn with_spacer(list: Div, skipped_height: &mut f32) -> Div {
     let height = std::mem::take(skipped_height);
     if height > 0. {
@@ -3390,15 +3482,15 @@ impl ChannelWindow {
 
     fn mark_channel(&mut self, group: &str, channel_id: &str, height: f32) {
         self.mark(height, |at| {
-            at.group == group
-                && matches!(&at.row, Row::Conversation(shown) if shown.conversation_id() == channel_id)
+            at.group == group && at.shows_conversation(channel_id)
         });
     }
 
     fn place_with<E: IntoElement>(&mut self, height: f32, build: impl FnOnce() -> E) {
         let start = self.y;
         self.y += height;
-        if start < self.to && self.y > self.from {
+        let near = start < self.to && self.y > self.from;
+        if near || holds_spot(start, height, self.cursor_spot) {
             let list = std::mem::replace(&mut self.list, div());
             let list = with_spacer(list, &mut self.skipped);
             self.list = list.child(build());
@@ -3416,16 +3508,19 @@ impl Render for SidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.forget_ended_chat_drop(cx);
         let window_height = f32::from(window.viewport_size().height);
-        let cursor = self.shown_cursor(window).cloned();
+        let mut list = self.list_body(window_height, window, cx);
+        if self.cursor_lost.take() {
+            self.leave_the_row_that_went(cx);
+            list = self.list_body(window_height, window, cx);
+        }
         let body = match self.tab {
             SidebarTab::Activity => self.activity_panel.clone().into_any_element(),
-            SidebarTab::Chats => self.chats_body(window_height, cursor.as_ref(), cx),
-            SidebarTab::Channels => self.channels_body(window_height, cursor.as_ref(), cx),
+            SidebarTab::Chats | SidebarTab::Channels => list,
             SidebarTab::Agents => match &self.agents_panel {
                 Some(panel) => panel.clone().into_any_element(),
                 None => div().into_any_element(),
             },
-            SidebarTab::Calls | SidebarTab::Calendar => div().into_any_element(),
+            SidebarTab::Calls | SidebarTab::Calendar | SidebarTab::Meet => div().into_any_element(),
         };
         let (sync_note, sync_line) = self.sync_parts(cx).unzip();
         let header = match self.tab {
@@ -3459,7 +3554,9 @@ impl Render for SidebarView {
                     .child(self.channel_filter_bar(cx)),
             ),
             SidebarTab::Agents => Some(page_header(&self.tab.title())),
-            SidebarTab::Activity | SidebarTab::Calls | SidebarTab::Calendar => None,
+            SidebarTab::Activity | SidebarTab::Calls | SidebarTab::Calendar | SidebarTab::Meet => {
+                None
+            }
         };
         v_flex()
             .debug_selector(|| "shell/islands/sidebar".into())
@@ -3471,6 +3568,7 @@ impl Render for SidebarView {
             .overflow_hidden()
             .children(header)
             .children(app_widgets::views::change_card::change_cards(
+                &crate::agent_api::account_store(self.state.read(cx), cx),
                 OWN_STATUS,
                 (STATUS_CARD_MARGIN, STATUS_CARD_MARGIN),
                 cx,
@@ -3687,5 +3785,123 @@ mod tests {
             assert!(ids.contains(&quick_view_button_id(view).to_string()));
             assert_eq!(quick_view_selector(view), format!("quick-view/{view:?}"));
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_drawn_list_follows_every_change_of_the_filter(cx: &mut gpui_kit::TestAppContext) {
+        use crate::activity_center::ActivityCenter;
+        use crate::app_state::{AppState, Selection};
+        use crate::chat_filter::ChatFilterPill;
+        use crate::views::activity_panel::ActivityPanel;
+        use gpui_kit::AppContext as _;
+
+        let _guard = crate::i18n::locale_test_lock();
+        cx.update(gpui_kit::init);
+        let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+        let chat = |id: &str, kind: &str, unread| store::ChatRecord {
+            id: id.into(),
+            kind: kind.into(),
+            title: id.into(),
+            unread,
+            last_message_at: Some(chrono::Utc::now() - chrono::Duration::days(20)),
+            ..Default::default()
+        };
+        store
+            .upsert_chats(&[
+                chat("apple", "group", true),
+                chat("banana", "group", false),
+                chat("cherry", "meeting", true),
+            ])
+            .unwrap();
+        let (_, cx) = cx.add_window_view(|_, _| gpui_kit::Empty);
+        let (app, sidebar) = cx.update(|window, cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Default::default()));
+            let activity = cx.new(|cx| ActivityCenter::new(app.clone(), window, cx));
+            let panel = cx.new(|cx| ActivityPanel::new(app.clone(), activity, cx));
+            let sidebar = cx.new(|cx| super::SidebarView::new(app.clone(), panel, None, cx));
+            app.update(cx, |state, cx| state.reload_sidebar(cx));
+            (app, sidebar)
+        });
+        let drawn = |cx: &mut gpui_kit::VisualTestContext| {
+            let mut ids: Vec<String> = cx.update(|window, cx| {
+                sidebar.update(cx, |view, cx| {
+                    drop(view.list_body(900., window, cx));
+                    let cached = view.sections_cache.borrow();
+                    let sections = &cached.as_ref().unwrap().sections;
+                    assert_eq!(sections, &view.chat_sections(cx));
+                    crate::sidebar_model::visible_chat_ids(sections)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                })
+            });
+            ids.sort();
+            ids.join(" ")
+        };
+        macro_rules! change {
+            ($view:ident, $change:expr) => {
+                cx.update(|_, cx| sidebar.update(cx, |$view, _| $change))
+            };
+        }
+        assert_eq!(drawn(cx), "apple banana cherry");
+        change!(view, view.chat_filter.toggle(ChatFilterPill::Unread));
+        assert_eq!(drawn(cx), "apple cherry");
+        change!(view, view.chat_filter.toggle(ChatFilterPill::Chats));
+        assert_eq!(drawn(cx), "apple");
+        cx.update(|_, cx| {
+            app.update(cx, |state, _| {
+                state.selection = Some(Selection::Chat("banana".into()))
+            })
+        });
+        assert_eq!(drawn(cx), "apple banana");
+        cx.update(|_, cx| {
+            store
+                .upsert_chats(&[chat("apricot", "group", true)])
+                .unwrap();
+            app.update(cx, |state, cx| {
+                state.selection = None;
+                state.reload_sidebar(cx);
+            })
+        });
+        assert_eq!(drawn(cx), "apple apricot");
+        change!(view, view.chat_filter.text = "apr".into());
+        assert_eq!(drawn(cx), "apricot");
+        let section = sidebar.read_with(cx, |view, _| view.section_ids.borrow()[0].clone());
+        cx.update(|_, cx| app.update(cx, |state, cx| state.toggle_collapsed(&section, cx)));
+        assert_eq!(drawn(cx), "");
+        cx.update(|_, cx| app.update(cx, |state, cx| state.toggle_collapsed(&section, cx)));
+        change!(view, view.chat_filter.clear());
+        assert_eq!(drawn(cx), "apple apricot banana cherry");
+
+        // The mentions come from the activity feed, not from the state of the chats.
+        change!(view, view.chat_filter.toggle(ChatFilterPill::Mentions));
+        assert_eq!(drawn(cx), "");
+        let mut mention = teams_core::ActivityItem {
+            message_id: "1".into(),
+            activity_type: "mentionInChat".into(),
+            source_thread_id: "banana".into(),
+            timestamp_ms: 1,
+            version_ms: 1,
+            ..Default::default()
+        };
+        for (read, list) in [(false, "banana"), (true, "")] {
+            mention.read_flag = read;
+            let snapshot = teams_core::ActivitySnapshot {
+                items: vec![mention.clone()],
+                ..Default::default()
+            };
+            let feed = serde_json::to_string(&snapshot).unwrap();
+            store.set_meta("activity_feed", &feed).unwrap();
+            cx.update(|_, cx| app.update(cx, |_, cx| cx.emit(AppEvent::Activity)));
+            assert_eq!(drawn(cx), list);
+        }
+        change!(view, view.chat_filter.clear());
+
+        // `drawn` compares the time labels too.
+        for locale in ["de-DE", "en-US"] {
+            app_base::format::set_date_locale(Some(locale));
+            assert_eq!(drawn(cx), "apple apricot banana cherry");
+        }
+        app_base::format::set_date_style(None);
     }
 }

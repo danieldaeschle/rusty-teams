@@ -7,6 +7,7 @@ use teams_core::{GiphyRating, JoinCodeRequest, TeamPermission, TeamSettingChange
 
 use crate::app_state::AppState;
 use crate::manage_team::{ManageTeam, MembersLoad, can_change_team_members};
+use crate::page_news::PageNews;
 use crate::runtime;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -32,6 +33,7 @@ pub enum TeamSettingKey {
     Members(TeamPermission),
     Guests(TeamPermission),
     GiphyRating,
+    GeneralChannelPosting,
 }
 
 impl From<TeamSettingChange> for TeamSettingKey {
@@ -40,6 +42,7 @@ impl From<TeamSettingChange> for TeamSettingKey {
             TeamSettingChange::Members(permission, _) => TeamSettingKey::Members(permission),
             TeamSettingChange::Guests(permission, _) => TeamSettingKey::Guests(permission),
             TeamSettingChange::GiphyRating(_) => TeamSettingKey::GiphyRating,
+            TeamSettingChange::GeneralChannelPosting(_) => TeamSettingKey::GeneralChannelPosting,
         }
     }
 }
@@ -209,7 +212,8 @@ impl AppState {
         }
         if let Some(open) = self.manage_team.as_mut() {
             let code = (request == JoinCodeRequest::New).then(|| "p4w8zt3".to_owned());
-            open.settings.code = JoinCodeLoad::Loaded(code);
+            open.settings.code = JoinCodeLoad::Loaded(code.clone());
+            self.tell_page(PageNews::TeamCode(code), cx);
         }
         self.changed(cx);
     }
@@ -241,8 +245,12 @@ impl AppState {
                 log.record(format!("manage team: team code failed: {error}"));
             }
             this.update(cx, |state, cx| {
+                let mut changed = false;
                 let code = match answer {
-                    Ok(Ok(code)) => JoinCodeLoad::Loaded(code),
+                    Ok(Ok(code)) => {
+                        changed = !read;
+                        JoinCodeLoad::Loaded(code)
+                    }
                     _ if read => JoinCodeLoad::Failed,
                     _ => {
                         let notice = app_base::ui_locale::tr("state.team.change_failed");
@@ -255,8 +263,13 @@ impl AppState {
                     open.team_id == team_id && open.settings.code_changes == changes
                 };
                 if let Some(open) = open.filter(same) {
-                    open.settings.code = code;
+                    open.settings.code = code.clone();
                     open.settings.code_on_the_way = false;
+                    if let JoinCodeLoad::Loaded(code) = code
+                        && changed
+                    {
+                        state.tell_page(PageNews::TeamCode(code), cx);
+                    }
                 }
                 state.changed(cx);
             })

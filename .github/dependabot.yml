@@ -32,6 +32,8 @@ updates:
       - dependency-name: "nokhwa*"
       - dependency-name: "xim-ctext"
       - dependency-name: "deep_filter"
+      # Belongs to the version of the ONNX Runtime in tools/onnxruntime-dll.
+      - dependency-name: "ort*"
     labels: ["dependencies"]
     commit-message:
       prefix: build

@@ -10,17 +10,16 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use state::app_page::{AppPage, HostedPage};
 
-use super::avatar::square_avatar;
 use super::document_page::bar_button;
 use crate::app_state::AppState;
 use crate::i18n::tr;
 use crate::theme;
 use crate::web_embed::Native;
+use app_widgets::views::app_picture::app_picture;
 
 const TITLE_BAR: f32 = 60.;
 const TITLE_PADDING: f32 = 20.;
 const ICON_SIZE: f32 = 32.;
-const ICON_RADIUS: f32 = 6.;
 const NAME_SIZE: f32 = 16.;
 
 struct Shown {
@@ -93,15 +92,20 @@ impl AppPageView {
                             shown.native.post(directive.to_string());
                         }
                     }
-                    if let Some(Effect::OpenLink(link)) = handled.effect {
-                        open_url(cx, &link);
+                    match handled.effect {
+                        Some(Effect::OpenLink(link)) => open_url(cx, &link),
+                        Some(Effect::Failed) => return false,
+                        _ => {}
                     }
+                    true
                 });
-                if alive.is_err() {
-                    return;
+                match alive {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(_) => return,
                 }
             }
-            // The web view is gone although nobody left the page.
+            // The web view is gone although nobody left the page, or the page cannot work here.
             cx.update(|cx| app.update(cx, |state, cx| state.give_app_page_to_browser(id, cx)));
         });
         self.shown = Some(Shown {
@@ -121,7 +125,10 @@ impl AppPageView {
             .px(px(TITLE_PADDING))
             .gap(px(12.))
             .items_center()
-            .children(page.map(|page| self.icon(page, cx)))
+            .children(page.map(|page| {
+                let directory = &self.app.read(cx).directory;
+                app_picture(directory, &page.name, page.icon.as_deref(), ICON_SIZE)
+            }))
             .child(
                 div()
                     .id("app-page-name")
@@ -142,36 +149,6 @@ impl AppPageView {
                 )
                 .on_click(move |_, _, cx| open_url(cx, &link)),
             )
-    }
-
-    fn icon(&self, page: &HostedPage, cx: &App) -> AnyElement {
-        let name = page.name.clone();
-        let initials =
-            move || square_avatar(&name, &name, ICON_SIZE, ICON_RADIUS).into_any_element();
-        let directory = &self.app.read(cx).directory;
-        let source: Option<ImageSource> = page.icon.as_ref().and_then(|url| {
-            if teams_core::is_account_image_url(url) {
-                Some(directory.image(url)?.path.clone().into())
-            } else {
-                Some(url.clone().into())
-            }
-        });
-        let Some(source) = source else {
-            return initials();
-        };
-        div()
-            .size(px(ICON_SIZE))
-            .flex_none()
-            .rounded(px(ICON_RADIUS))
-            .overflow_hidden()
-            .child(
-                img(source)
-                    .size_full()
-                    .object_fit(ObjectFit::Cover)
-                    .with_loading(initials.clone())
-                    .with_fallback(initials),
-            )
-            .into_any_element()
     }
 }
 

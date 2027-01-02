@@ -12,15 +12,35 @@ use super::super::attachment_tray::{
     UploadJob, UploadResult, discard_uploaded, names_of, paste_action, pasted_image_name,
     prepare_fetched_image, prepare_pasted_image, read_attachment,
 };
+use crate::outgoing::OutgoingFile;
 use crate::remote_image::RemoteImage;
 use crate::runtime;
 use gpui_kit::component::input::InlineToken;
 use std::ops::Range;
 use std::path::PathBuf;
 use teams_core::{
-    Edit, FileReference, OBJECT_MARK, PastedHtml, TABLE_MARK, UploadedFile, data_url_image,
-    has_markdown,
+    Edit, FileKind, FileReference, OBJECT_MARK, PastedHtml, TABLE_MARK, UploadedFile,
+    data_url_image, has_markdown,
 };
+
+pub(super) fn done_personal_file(file: chatsvc::personal::PersonalFile) -> UploadResult {
+    UploadResult::Done(DoneFile {
+        reference: FileReference {
+            attachment_id: file.unique_id,
+            content_url: file.url.clone(),
+            name: file.name.clone(),
+        },
+        uploaded: Some(UploadedFile {
+            drive_id: file.drive_id,
+            item_id: file.item_id,
+            name: file.name,
+            web_url: file.url,
+            web_dav_url: None,
+            etag: String::new(),
+            home_drive: false,
+        }),
+    })
+}
 
 #[cfg(not(test))]
 fn clipboard_html() -> Option<String> {
@@ -31,6 +51,9 @@ fn clipboard_html() -> Option<String> {
 thread_local! {
     pub(super) static TEST_CLIPBOARD_HTML: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
+    /// The ids of the files that were deleted from Teams.
+    pub(super) static TEST_DISCARDED: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 use crate::i18n::{tr, tr_with};
@@ -54,8 +77,21 @@ impl Composer {
     pub fn carry_images_into(&mut self, conversation_id: String) {
         self.carry_images_into = Some(conversation_id);
     }
-    pub(super) fn discard_uploaded(&self, files: Vec<UploadedFile>, cx: &App) {
-        discard_uploaded(self.app.read(cx).engine.clone(), files);
+    pub(super) fn discard_uploaded(&self, mut files: Vec<UploadedFile>, cx: &App) {
+        let state = self.app.read(cx);
+        // An edit that went on in another box may have been sent with its files.
+        let gone_on = (self.failed_edit.as_ref())
+            .filter(|(number, _)| !state.failed_edits.is_current(*number))
+            .map_or(&[][..], |(_, edit)| &edit.files);
+        files.retain(|file| {
+            !state.failed_edits.holds_file(&file.item_id)
+                && !(gone_on.iter().filter_map(|known| known.uploaded.as_ref()))
+                    .any(|known| known.item_id == file.item_id)
+        });
+        #[cfg(test)]
+        TEST_DISCARDED
+            .with(|ids| (ids.borrow_mut()).extend(files.iter().map(|file| file.item_id.clone())));
+        discard_uploaded(state.engine.clone(), state.personal_session.clone(), files);
     }
     pub(super) fn live_image_ids(&self, cx: &App) -> Vec<u64> {
         self.input
@@ -177,6 +213,24 @@ impl Composer {
             let state = self.app.read(cx);
             edit.scheduled.is_none() && (state.mode.demo || state.engine.is_some())
         })
+    }
+
+    /// The files of a sent message as chips for its edit. Where the box takes no files they stay
+    /// with the message and are not shown.
+    pub fn files_of_edit(&self, files: &[FileReference], cx: &App) -> Vec<OutgoingFile> {
+        let state = self.app.read(cx);
+        if self.files_refused(cx) || !(state.mode.demo || state.engine.is_some()) {
+            return Vec::new();
+        }
+        let chips = files.iter().map(|file| OutgoingFile {
+            name: file.name.clone(),
+            size: 0,
+            kind: FileKind::from_name(&file.name),
+            reference: file.clone(),
+            uploaded: None,
+            access: None,
+        });
+        chips.collect()
     }
 
     /// The attachments of the draft wait while a sent message is edited.
@@ -618,16 +672,15 @@ impl Composer {
         let (demo, engine, personal) = (
             state.mode.demo,
             state.engine.clone(),
-            state.personal_session.is_some(),
+            state.personal_session.clone(),
         );
         if demo {
             self.simulate_upload(job, cx);
             return;
         }
         let Some(engine) = engine else {
-            if personal {
-                self.tray_of(job.id)
-                    .fail_reading(job.id, tr("attachments.personal_upload_unsupported"));
+            if let Some(session) = personal {
+                self.start_personal_upload(session, job, cx);
             } else {
                 self.tray_of(job.id)
                     .finish_upload(job.id, UploadResult::Failed);
@@ -637,8 +690,7 @@ impl Composer {
         };
         let id = job.id;
         let chat = conversation_id.clone();
-        let (event_sender, mut event_receiver) =
-            tokio::sync::mpsc::unbounded_channel::<UploadEvent>();
+        let (event_sender, event_receiver) = tokio::sync::mpsc::unbounded_channel::<UploadEvent>();
         let finished_sender = event_sender.clone();
         let log = self.app.read(cx).diagnostics.clone();
         let (_, handle) = runtime::spawn_abortable(async move {
@@ -697,6 +749,16 @@ impl Composer {
             let _ = finished_sender.send(UploadEvent::Finished(result));
         });
         self.uploads.insert(id, UploadHandle::Network(handle));
+        self.follow_upload(id, chat, event_receiver, cx);
+    }
+
+    fn follow_upload(
+        &self,
+        id: u64,
+        chat: String,
+        mut event_receiver: tokio::sync::mpsc::UnboundedReceiver<UploadEvent>,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |this, cx| {
             while let Some(event) = event_receiver.recv().await {
                 let updated = this.update(cx, |this, cx| {
@@ -725,6 +787,43 @@ impl Composer {
         })
         .detach();
     }
+
+    /// The file is shared when the message goes out, so an upload is all there is to do.
+    fn start_personal_upload(
+        &mut self,
+        session: session::Session,
+        job: UploadJob,
+        cx: &mut Context<Self>,
+    ) {
+        let id = job.id;
+        // Teams lets the people of the chat edit the file and offers nothing else.
+        self.tray_of(id).set_access(id, None);
+        let (event_sender, event_receiver) = tokio::sync::mpsc::unbounded_channel::<UploadEvent>();
+        let log = self.app.read(cx).diagnostics.clone();
+        let may_stop = !chatsvc::personal::goes_in_one_request(&job.bytes);
+        let (_, handle) = runtime::spawn_abortable(async move {
+            let progress = |percent| {
+                let _ = event_sender.send(UploadEvent::Progress(percent));
+            };
+            let result =
+                match chatsvc::personal::upload_file(&session, &job.name, &job.bytes, progress)
+                    .await
+                {
+                    Ok(file) => done_personal_file(file),
+                    Err(error) => {
+                        log.record(format!("attachments: personal upload failed: {error}"));
+                        UploadResult::Failed
+                    }
+                };
+            let _ = event_sender.send(UploadEvent::Finished(result));
+        });
+        // The end of an upload that cannot stop is awaited, so a file nobody wants is deleted.
+        if may_stop {
+            self.uploads.insert(id, UploadHandle::Network(handle));
+        }
+        self.follow_upload(id, String::new(), event_receiver, cx);
+    }
+
     pub(super) fn simulate_upload(&mut self, job: UploadJob, cx: &mut Context<Self>) {
         let id = job.id;
         let fails = job.name.to_lowercase().contains("fail") && self.demo_failed.insert(id);
@@ -788,7 +887,14 @@ impl Composer {
         if let Some(handle) = self.uploads.remove(&id) {
             handle.cancel();
         }
+        if let Some(edit) = &mut self.editing
+            && let Some(file) = self.tray.file_id(id)
+            && edit.kept.shown_files.contains(&file)
+        {
+            edit.kept.removed_files.push(file);
+        }
         let uploaded = self.tray.remove(id);
+        self.keep_failed_edit(cx);
         self.discard_uploaded(uploaded.into_iter().collect(), cx);
         self.schedule_draft_save(cx);
         cx.notify();

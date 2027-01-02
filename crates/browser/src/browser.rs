@@ -116,8 +116,12 @@ struct Inner {
     owner: std::sync::Mutex<Option<Owner>>,
     /// Counts the app's launches of the browser, so watchers reconnect at once.
     launches: tokio::sync::watch::Sender<u64>,
+    restart_due: tokio::sync::watch::Sender<Option<tokio::time::Instant>>,
+    restart_asked: AtomicBool,
     /// The user name of the account that signs in, when the app knows one.
     login_hint: std::sync::OnceLock<Box<dyn Fn() -> Option<String> + Send + Sync>>,
+    /// Whether a call runs through the page, when the app can tell.
+    page_held: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     /// Work or personal surface(s) this browser session opens and parks.
     apps: &'static [App],
     /// The app's end of the debugging pipe of the browser it started last, for Chromium on
@@ -288,7 +292,10 @@ impl Browser {
                 sign_in_since_ms: AtomicU64::new(0),
                 owner: std::sync::Mutex::new(None),
                 launches: tokio::sync::watch::Sender::new(0),
+                restart_due: tokio::sync::watch::Sender::new(None),
+                restart_asked: AtomicBool::new(false),
                 login_hint: std::sync::OnceLock::new(),
+                page_held: std::sync::OnceLock::new(),
                 apps,
                 pipe: std::sync::Mutex::new(None),
             }),
@@ -305,6 +312,16 @@ impl Browser {
     /// calls are ignored.
     pub fn set_login_hint(&self, hint: impl Fn() -> Option<String> + Send + Sync + 'static) {
         let _ = self.inner.login_hint.set(Box::new(hint));
+    }
+
+    /// Where to read whether a call runs through the page: the watchdog restarts no browser then.
+    /// Set once; later calls are ignored.
+    pub fn set_page_held(&self, held: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.inner.page_held.set(Box::new(held));
+    }
+
+    pub(crate) fn page_held(&self) -> bool {
+        self.inner.page_held.get().is_some_and(|held| held())
     }
 
     /// The app this profile is managing: `Personal` for a browser built with `PERSONAL_APPS`,
@@ -443,14 +460,17 @@ impl Browser {
     }
 
     pub async fn probe_renderer(&self) -> RendererState {
-        let Ok(tabs) = self.tabs().await else {
+        let tabs = match self.tabs().await {
+            Ok(tabs) => tabs,
+            // Firefox keeps the session of a lost connection and refuses every new one until it
+            // ends. A sign-in window stays: a restart would close it while the user types.
+            Err(BrowserError::SessionTaken(_)) if !self.is_visible_managed() => {
+                return RendererState::Hung;
+            }
             // On the pipe `is_running` only sees a live process, so a browser that stopped
             // answering shows up here and nowhere else.
-            return if self.inner.config.uses_pipe() {
-                RendererState::Hung
-            } else {
-                RendererState::NoTab
-            };
+            Err(_) if self.inner.config.uses_pipe() => return RendererState::Hung,
+            Err(_) => return RendererState::NoTab,
         };
         let Some(tab) = targets::app_tab(&tabs, self.primary_app()) else {
             return RendererState::NoTab;
@@ -1339,6 +1359,26 @@ impl Browser {
         self.inner.launches.subscribe()
     }
 
+    /// When the watchdog restarts a browser that does not answer, `None` while it answers.
+    pub fn restart_due(&self) -> tokio::sync::watch::Receiver<Option<tokio::time::Instant>> {
+        self.inner.restart_due.subscribe()
+    }
+
+    pub(crate) fn set_restart_due(&self, due: Option<tokio::time::Instant>) {
+        self.inner
+            .restart_due
+            .send_if_modified(|shown| std::mem::replace(shown, due) != due);
+    }
+
+    /// Lets the watchdog restart a browser that does not answer now, not when the restart is due.
+    pub fn ask_restart(&self) {
+        self.inner.restart_asked.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn take_restart_request(&self) -> bool {
+        self.inner.restart_asked.swap(false, Ordering::SeqCst)
+    }
+
     fn mode(&self) -> Mode {
         std::fs::read_to_string(&self.inner.config.mode_file)
             .map(|content| Mode::from_mode_file(&content))
@@ -1563,7 +1603,7 @@ impl Browser {
             return Ok(());
         };
         match bidi.connect().await {
-            Err(BrowserError::SessionTaken(_)) => {
+            Err(BrowserError::SessionTaken(_)) if !self.page_held() => {
                 self.stop_locked(true).await?;
                 self.launch_locked(true).await
             }

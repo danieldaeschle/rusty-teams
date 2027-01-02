@@ -353,6 +353,7 @@ fn the_prompt_of_an_agent_opens_and_closes_with_a_press(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn two_presses_at_once_start_one_agent(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
+    cx.executor().allow_parking();
     let mut visual = start_dialog(cx, AgentProfile::default());
     let before = number_of_runs(&mut visual);
     visual.update(|window, cx| {

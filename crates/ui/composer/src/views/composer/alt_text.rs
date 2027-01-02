@@ -1,6 +1,5 @@
 //! What a picture shows, for people who cannot see it.
 
-use app_ui_kit::spoken::read_text;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -57,10 +56,11 @@ impl Render for AltTextForm {
             .debug_selector(|| "composer/alt-text".into())
             .gap(px(8.))
             .child(
-                read_text("alt-text-question", tr("composer.alt.question"))
-                    .text_color(theme::text_soft()),
+                div()
+                    .text_color(theme::text_soft())
+                    .child(tr("composer.alt.question")),
             )
-            .child(Textarea::new(&self.text))
+            .child(Textarea::new(&self.text).aria_label(tr("composer.alt.question")))
             .child(
                 div()
                     .text_right()

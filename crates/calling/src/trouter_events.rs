@@ -162,12 +162,17 @@ pub enum CallEvent {
     UpdateMeetingStatesStatus(Value),
     /// The answer to joining or leaving a language group.
     MeetingGroupStatus(Value),
+    MeetingLiveStateStatus(Value),
+    ParticipantPropertiesStatus(Value),
     ConversationEnd(Value),
     Rejection(Value),
     RetargetCompletion(Value),
     Reactions(Vec<ReactionEvent>),
     LocalParticipantUpdate(Value),
     Replacement(Value),
+    /// Teams has started what we asked to share.
+    AddModalitySuccess(Value),
+    AddModalityFailure(Value),
     ContentShareUpdate(Value),
     ContentShareEnd(Value),
     Transfer(TransferEvent),
@@ -196,13 +201,21 @@ impl CallEvent {
             CallEvent::UpdateMeetingStatesStatus(_) => {
                 "conversation/updateMeetingStatesStatus".into()
             }
+            CallEvent::MeetingLiveStateStatus(_) => {
+                "conversation/updateMeetingLiveStateStatus".into()
+            }
             CallEvent::MeetingGroupStatus(_) => "conversation/meetingGroupStatus".into(),
+            CallEvent::ParticipantPropertiesStatus(_) => {
+                "conversation/updateParticipantPropertiesStatus".into()
+            }
             CallEvent::ConversationEnd(_) => "conversation/conversationEnd".into(),
             CallEvent::Rejection(_) => "call/rejection".into(),
             CallEvent::RetargetCompletion(_) => "call/retargetCompletion".into(),
             CallEvent::Reactions(_) => "conversation/receiveMessage".into(),
             CallEvent::LocalParticipantUpdate(_) => "conversation/localParticipantUpdate".into(),
             CallEvent::Replacement(_) => "call/replacement".into(),
+            CallEvent::AddModalitySuccess(_) => "conversation/addModalitySuccess".into(),
+            CallEvent::AddModalityFailure(_) => "conversation/addModalityFailure".into(),
             CallEvent::ContentShareUpdate(_) => "conversation/contentSharingUpdate".into(),
             CallEvent::ContentShareEnd(_) => "conversation/contentSharingEnd".into(),
             CallEvent::Transfer(_) => "call/transfer".into(),
@@ -222,14 +235,20 @@ pub fn classify(path: &str, body: Value) -> Result<(String, CallEvent)> {
         ("conversation", "receiveMessage") => CallEvent::Reactions(parse_reactions(&body)),
         ("conversation", "addParticipantFailure") => CallEvent::AddParticipantFailure(body),
         ("conversation", "admitParticipantFailure") => CallEvent::AdmitFailure(body),
+        ("conversation", "updateMeetingLiveStateStatus") => CallEvent::MeetingLiveStateStatus(body),
         ("conversation", "updateMeetingStatesStatus") => CallEvent::UpdateMeetingStatesStatus(body),
         ("conversation", "joinMeetingGroupStatus" | "leaveMeetingGroupStatus") => {
             CallEvent::MeetingGroupStatus(body)
+        }
+        ("conversation", "updateParticipantPropertiesStatus") => {
+            CallEvent::ParticipantPropertiesStatus(body)
         }
         ("conversation", "conversationEnd") => CallEvent::ConversationEnd(body),
         ("call", "rejection") => CallEvent::Rejection(body),
         ("call", "retargetCompletion") => CallEvent::RetargetCompletion(body),
         ("conversation", "localParticipantUpdate") => CallEvent::LocalParticipantUpdate(body),
+        ("conversation", "addModalitySuccess") => CallEvent::AddModalitySuccess(body),
+        ("conversation", "addModalityFailure") => CallEvent::AddModalityFailure(body),
         ("conversation", "contentSharingUpdate") => CallEvent::ContentShareUpdate(body),
         ("conversation", "contentSharingEnd") => CallEvent::ContentShareEnd(body),
         ("call", "replacement") => CallEvent::Replacement(body),

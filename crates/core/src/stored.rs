@@ -332,6 +332,20 @@ pub fn add_files(record: &mut MessageRecord, files: &[graph::FileReference]) {
     }
 }
 
+/// Takes these files out of a stored message, before Teams answers.
+pub fn remove_files(record: &mut MessageRecord, ids: &[String]) {
+    if ids.is_empty() {
+        return;
+    }
+    let mut listed = attachments(record);
+    listed.retain(|attachment| {
+        !(attachment.is_file() && attachment.id.as_ref().is_some_and(|id| ids.contains(id)))
+    });
+    if let Ok(json) = serde_json::to_string(&listed) {
+        record.attachments_json = json;
+    }
+}
+
 pub fn attachments(record: &MessageRecord) -> Vec<AttachmentInfo> {
     if matches!(record.attachments_json.trim(), "" | "[]") {
         return Vec::new();
@@ -555,6 +569,10 @@ impl EditPreserved {
                     .is_none_or(|picture| !gone.contains(&picture_identity(&picture.url)))
             });
         }
+    }
+
+    pub fn remove_files(&mut self, ids: &[String]) {
+        self.files.retain(|file| !ids.contains(&file.attachment_id));
     }
 
     /// The edited text with the pictures and clips back at their lines.
@@ -1091,12 +1109,7 @@ pub fn linked_message_spans_with(
     forward_header: &dyn Fn(&ForwardInfo) -> ForwardHeader,
 ) -> Vec<Span> {
     let infos = mentions(record);
-    let html = inline_forwards(
-        record,
-        with_inline_quotes(record, quoted_text),
-        forward_header,
-    );
-    let mut spans = html_to_spans(&html);
+    let mut spans = html_to_spans(&message_html(record, quoted_text, forward_header));
     merge_split_mentions(&mut spans, &infos);
     link_user_mentions(&mut spans, &infos);
     spans
@@ -1202,6 +1215,19 @@ fn spans_with_mentions(record: &MessageRecord, infos: &[MentionInfo]) -> Vec<Spa
     let mut spans = html_to_spans(&with_inline_quotes(record, &|_| None));
     merge_split_mentions(&mut spans, infos);
     spans
+}
+
+/// The body with its quotes and forwards in place of their attachment tags.
+pub fn message_html(
+    record: &MessageRecord,
+    quoted_text: &dyn Fn(&str) -> Option<String>,
+    forward_header: &dyn Fn(&ForwardInfo) -> ForwardHeader,
+) -> String {
+    inline_forwards(
+        record,
+        with_inline_quotes(record, quoted_text),
+        forward_header,
+    )
 }
 
 fn has_inline_reply_quote(html: &str, message_id: &str) -> bool {

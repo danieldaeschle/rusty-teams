@@ -24,6 +24,9 @@ use crate::data::Directory;
 use crate::manage_team::{MembersLoad, TeamMember, can_change_team_members, member_groups};
 use crate::theme;
 use app_ui_kit::scroll_edge::with_top_edge;
+use app_ui_kit::spoken::{
+    SpokenControl as _, counted, joined, open_words, read_heading, read_news,
+};
 use state::manage_team_tags::TeamPageTab;
 
 const MANAGE_TEAM_TAG: &str = "shell/islands/main/manage-team";
@@ -39,6 +42,8 @@ const SEARCH_HEIGHT: f32 = 32.;
 const ROLE_WIDTH: f32 = 128.;
 const REMOVE_WIDTH: f32 = 28.;
 const LIST_MAX_WIDTH: f32 = 960.;
+const OWNERS: &str = "manage-team-owners";
+const OTHERS: &str = "manage-team-others";
 
 pub struct ManageTeamPage {
     app: Entity<AppState>,
@@ -99,6 +104,24 @@ impl ManageTeamPage {
         cx.notify();
     }
 
+    fn section_open(&self, id: &str) -> bool {
+        if id == OWNERS {
+            self.owners_open
+        } else {
+            self.others_open
+        }
+    }
+
+    fn toggle_section(&mut self, id: &str, cx: &mut Context<Self>) {
+        let open = if id == OWNERS {
+            &mut self.owners_open
+        } else {
+            &mut self.others_open
+        };
+        *open = !*open;
+        cx.notify();
+    }
+
     fn header(
         &self,
         team_id: &str,
@@ -114,6 +137,9 @@ impl ManageTeamPage {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
+                .role(Role::Tab)
+                .aria_label(tr(label))
+                .aria_selected(current)
                 .h_full()
                 .flex_none()
                 .flex()
@@ -133,7 +159,7 @@ impl ManageTeamPage {
                     theme::text_soft()
                 })
                 .child(tr(label))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     this.app
                         .update(cx, |state, cx| state.show_team_tab(tab, cx));
                 }))
@@ -148,6 +174,7 @@ impl ManageTeamPage {
             .child(
                 div()
                     .id("manage-team-back")
+                    .icon_button_named(tr("title_bar.back"))
                     .size(px(28.))
                     .flex()
                     .items_center()
@@ -156,7 +183,7 @@ impl ManageTeamPage {
                     .cursor_pointer()
                     .hover(|button| button.bg(theme::row_hover()))
                     .child(icon(IconName::ArrowLeft, 16., theme::text_muted()))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_press(cx.listener(|this, _, _, cx| {
                         this.app.update(cx, |state, cx| state.close_manage_team(cx));
                     })),
             )
@@ -168,16 +195,17 @@ impl ManageTeamPage {
                 TEAM_AVATAR_RADIUS,
             ))
             .child(
-                div()
+                read_heading("manage-team-name", team_name.to_owned())
                     .min_w_0()
                     .truncate()
                     .text_size(theme::text_heading())
                     .font_weight(FontWeight::BOLD)
-                    .text_color(theme::text())
-                    .child(team_name.to_owned()),
+                    .text_color(theme::text()),
             )
             .child(
                 h_flex()
+                    .id("manage-team-tabs")
+                    .role(Role::TabList)
                     .ml(px(12.))
                     .h_full()
                     .flex_none()
@@ -216,6 +244,7 @@ impl ManageTeamPage {
             .child(
                 h_flex()
                     .id("manage-team-in-browser")
+                    .button_named(tr("team_page.open_in_browser"))
                     .h(px(28.))
                     .px(px(10.))
                     .gap(px(6.))
@@ -227,7 +256,7 @@ impl ManageTeamPage {
                     .hover(|button| button.bg(theme::row_hover()))
                     .child(icon(IconName::ExternalLink, 14., theme::text_muted()))
                     .child(tr("team_page.open_in_browser"))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_press(cx.listener(|this, _, _, cx| {
                         this.app.update(cx, |state, cx| {
                             if let Some(team_id) =
                                 state.manage_team.as_ref().map(|open| open.team_id.clone())
@@ -267,9 +296,11 @@ impl ManageTeamPage {
         can_change: bool,
         directory: &Directory,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
+        let page = cx.entity();
         let toggle = h_flex()
             .id(id)
+            .button_named(joined([counted(title, members.len()), open_words(open)]))
             .h(px(32.))
             .flex_none()
             .gap(px(6.))
@@ -288,18 +319,16 @@ impl ManageTeamPage {
                 theme::text_muted(),
             ))
             .child(format!("{title} ({})", members.len()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if id == "manage-team-owners" {
-                    this.owners_open = !this.owners_open;
-                } else {
-                    this.others_open = !this.others_open;
-                }
-                cx.notify();
-            }));
-        v_flex().w_full().child(toggle).when(open, |section| {
-            section.children(members.iter().map(|member| {
+            .on_fold(
+                open,
+                move |cx| page.read(cx).section_open(id),
+                cx.listener(move |this, _, _, cx| this.toggle_section(id, cx)),
+            );
+        let section = v_flex().id(SharedString::from(format!("{id}-section")));
+        section.w_full().child(toggle).when(open, |section| {
+            section.children(members.iter().enumerate().map(|(index, member)| {
                 let changes = can_change.then_some(&self.app);
-                member_row(member, changes, directory)
+                member_row(index, member, changes, directory)
             }))
         })
     }
@@ -314,13 +343,19 @@ fn role_label(owner: bool) -> String {
 }
 
 /// Teams lets an owner pick the role of everyone but guests.
-fn role_picker(app: &Entity<AppState>, user_id: &str, owner: bool) -> impl IntoElement + use<> {
+fn role_picker(
+    app: &Entity<AppState>,
+    user_id: &str,
+    name: &str,
+    owner: bool,
+) -> impl IntoElement + use<> {
     let (app, picked_user) = (app.clone(), user_id.to_owned());
     Button::new(SharedString::from(format!("team-role-{user_id}")))
         .ghost()
         .small()
         .dropdown_caret(true)
         .label(role_label(owner))
+        .accessibility_label(counted(name, role_label(owner)))
         .dropdown_menu(move |menu, _, _| {
             [true, false].into_iter().fold(menu, |menu, wanted| {
                 let (app, user_id) = (app.clone(), picked_user.clone());
@@ -366,16 +401,29 @@ fn fixed_role(label: String) -> AnyElement {
 
 /// `changes` is set for an owner of the team.
 fn member_row(
+    index: usize,
     member: &TeamMember,
     changes: Option<&Entity<AppState>>,
     directory: &Directory,
 ) -> Div {
     let changes = changes.zip(member.user_id.as_deref());
     let role = match changes {
-        _ if member.guest => fixed_role(tr("team_page.guest")),
-        Some((app, user_id)) => role_picker(app, user_id, member.owner).into_any_element(),
-        None => fixed_role(role_label(member.owner)),
+        _ if member.guest => Err(tr("team_page.guest")),
+        None => Err(role_label(member.owner)),
+        Some(picked) => Ok(picked),
     };
+    let spoken = joined([
+        member.name.clone(),
+        role.as_ref().err().cloned().unwrap_or_default(),
+        member.email.clone().unwrap_or_default(),
+    ]);
+    let role = match role {
+        Ok((app, user_id)) => {
+            role_picker(app, user_id, &member.name, member.owner).into_any_element()
+        }
+        Err(label) => fixed_role(label),
+    };
+    let key = member.user_id.clone().unwrap_or_else(|| index.to_string());
     // An owner has to become a member first, as in Teams.
     let remove = changes
         .filter(|_| !member.owner)
@@ -402,6 +450,8 @@ fn member_row(
         )
         .child(
             v_flex()
+                .id(SharedString::from(format!("team-member-{key}")))
+                .text_reading(spoken)
                 .flex_1()
                 .min_w_0()
                 .child(
@@ -432,13 +482,25 @@ fn member_row(
         })
 }
 
-pub(super) fn notice(text: String) -> Div {
-    div()
-        .py(px(32.))
+/// A loading text or a reason, said when it appears.
+pub(super) fn notice(text: String) -> Stateful<Div> {
+    centered(read_news("team-page-notice", text))
+}
+
+/// The drawn text repeats the search text, which would be said again at each letter.
+pub(super) fn no_match(text: String) -> Stateful<Div> {
+    let found_nothing = div()
+        .id("team-page-no-match")
+        .text_reading(tr("team_page.no_channel_match"))
+        .aria_live_polite();
+    centered(found_nothing.child(text))
+}
+
+fn centered(text: Stateful<Div>) -> Stateful<Div> {
+    text.py(px(32.))
         .text_center()
         .text_size(theme::text_label())
         .text_color(theme::text_muted())
-        .child(text)
 }
 
 impl Render for ManageTeamPage {
@@ -528,13 +590,13 @@ impl Render for ManageTeamPage {
                 let can_change = can_change_team_members(members, my_user_id);
                 if groups.owners.is_empty() && groups.others.is_empty() {
                     vec![
-                        notice(tr_with("team_page.no_match", &[("query", query.trim())]))
+                        no_match(tr_with("team_page.no_match", &[("query", query.trim())]))
                             .into_any_element(),
                     ]
                 } else {
                     vec![
                         self.section(
-                            "manage-team-owners",
+                            OWNERS,
                             &tr("team_page.owners"),
                             &groups.owners,
                             self.owners_open,
@@ -544,7 +606,7 @@ impl Render for ManageTeamPage {
                         )
                         .into_any_element(),
                         self.section(
-                            "manage-team-others",
+                            OTHERS,
                             &tr("team_page.members_and_guests"),
                             &groups.others,
                             self.others_open,

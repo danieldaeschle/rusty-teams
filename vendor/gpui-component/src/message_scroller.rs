@@ -1,10 +1,10 @@
 use std::{ops::Range, rc::Rc, time::Duration};
 
 use gpui::{
-    AnyElement, App, Axis, Context, ElementId, Entity, FollowMode, Hsla, InteractiveElement as _,
-    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
-    linear_color_stop, linear_gradient, list, prelude::FluentBuilder as _, px, rems,
+    AnyElement, App, Axis, Context, ElementId, Entity, FocusHandle, FollowMode, Hsla,
+    InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
+    Window, div, linear_color_stop, linear_gradient, list, prelude::FluentBuilder as _, px, rems,
 };
 use gpui_base::motion::{Transition, transition};
 
@@ -172,6 +172,24 @@ impl MessageScrollerState {
         true
     }
 
+    /// Scroll up to a row above the viewport: to its start, or to its end when it is taller than
+    /// the `room` for it.
+    pub fn scroll_up_to_item(&mut self, index: usize, room: gpui::Pixels, cx: &mut Context<Self>) {
+        // A row above the viewport has no bounds, but the list knows where it starts.
+        let list_state = &self.list_state;
+        let go_to_start_of = |item_ix| {
+            list_state.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: px(0.),
+            });
+            list_state.scroll_px_offset_for_scrollbar().y
+        };
+        let end = go_to_start_of(index + 1);
+        let height = go_to_start_of(index) - end;
+        list_state.scroll_by((height - room).max(px(0.)) - self.top_inset);
+        cx.notify();
+    }
+
     /// Scroll as little as needed to show the bottom of the row at `index`; a row taller than the viewport keeps its top out of view.
     pub fn reveal_item_bottom(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
         if index >= self.list_state.item_count() {
@@ -188,6 +206,12 @@ impl MessageScrollerState {
         }
         cx.notify();
         true
+    }
+
+    /// Scroll down by `distance`, up when it is negative.
+    pub fn scroll_by(&mut self, distance: gpui::Pixels, cx: &mut Context<Self>) {
+        self.list_state.scroll_by(distance);
+        cx.notify();
     }
 
     /// Scroll one viewport up, keeping `overlap` of the old view in sight.
@@ -283,6 +307,7 @@ pub struct MessageScroller {
     on_jump: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     jump_button_label: SharedString,
     list_label: Option<SharedString>,
+    focus: Option<(FocusHandle, FocusHandle)>,
 }
 
 impl MessageScroller {
@@ -319,6 +344,7 @@ impl MessageScroller {
             on_jump: None,
             jump_button_label: "Jump to latest".into(),
             list_label: None,
+            focus: None,
         }
     }
 
@@ -337,6 +363,13 @@ impl MessageScroller {
     /// The rows are `ListItem`s: the transcript is a list with this name instead of a log.
     pub fn list_label(mut self, label: impl Into<SharedString>) -> Self {
         self.list_label = Some(label.into());
+        self
+    }
+
+    /// The list can have the focus, and one of its rows can be the active one. A click gives the
+    /// focus to `on_click` instead.
+    pub fn keyboard_focus(mut self, focus: &FocusHandle, on_click: &FocusHandle) -> Self {
+        self.focus = Some((focus.clone(), on_click.clone()));
         self
     }
 
@@ -545,6 +578,15 @@ impl RenderOnce for MessageScroller {
             .map(|this| match self.list_label {
                 Some(label) => this.role(Role::List).aria_label(label),
                 None => this.role(Role::Log),
+            })
+            .when_some(self.focus, |this, (focus, on_click)| {
+                this.track_focus(&focus)
+                    .on_any_mouse_down(move |_, window, cx| {
+                        if !window.default_prevented() {
+                            window.focus(&on_click, cx);
+                            window.prevent_default();
+                        }
+                    })
             })
             .size_full()
             .min_h_0()

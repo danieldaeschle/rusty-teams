@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Map, Value};
 use session::Request;
 
 use crate::error::Result;
@@ -19,6 +19,19 @@ pub struct EmotionReaction {
 pub struct MessageEmotions {
     pub message_id: String,
     pub reactions: Vec<EmotionReaction>,
+    /// The properties of a channel post that Graph does not tell.
+    pub post_properties: Map<String, Value>,
+}
+
+const POST_PROPERTIES: [&str; 3] = ["replyPermission", "emaildetails", "crossPostId"];
+
+fn post_properties(message: &Value) -> Map<String, Value> {
+    (POST_PROPERTIES.iter())
+        .filter_map(|key| {
+            let value = message.get("properties")?.get(key)?;
+            Some(((*key).to_owned(), value.clone()))
+        })
+        .collect()
 }
 
 pub fn user_id_from_mri(mri: &str) -> &str {
@@ -69,6 +82,7 @@ pub fn parse_message_emotions(body: &Value) -> Vec<MessageEmotions> {
             Some(MessageEmotions {
                 message_id,
                 reactions: reactions(message.pointer("/properties/emotions")),
+                post_properties: post_properties(message),
             })
         })
         .collect()
@@ -109,7 +123,7 @@ mod tests {
                 ]},
                 {"key": "heart", "users": []}
             ]}},
-            {"id": "2", "properties": {}}
+            {"id": "2", "properties": {"replyPermission": "AuthorAndOwners", "title": ""}}
         ]});
         let parsed = parse_message_emotions(&body);
         assert_eq!(parsed.len(), 2);
@@ -118,6 +132,9 @@ mod tests {
         assert_eq!(parsed[0].reactions[0].user_id.as_deref(), Some("aaa"));
         assert_eq!(parsed[0].reactions[1].time_ms, Some(1792135855900));
         assert!(parsed[1].reactions.is_empty());
+        assert!(parsed[0].post_properties.is_empty());
+        let limited = json!({"replyPermission": "AuthorAndOwners"});
+        assert_eq!(Value::Object(parsed[1].post_properties.clone()), limited);
     }
 
     #[test]

@@ -63,7 +63,7 @@
       }
     },
     "send a message": {
-      "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`; `isSharedInMain` in the worker of teams.cloud.microsoft, set from `shareToL1`",
+      "source": "chunk 129368 `em`, body in r_data-resolvers-chat `skipFanoutToBots`; `isSharedInMain` in the worker of teams.cloud.microsoft, set from `shareToL1`; `replyPermission` of a post in chunks 303984 and 290453",
       "method": "POST",
       "path": "v1/users/ME/conversations/{conversation}/messages",
       "body": {
@@ -89,7 +89,8 @@
           "interopType?": "<string>",
           "skipfanouttobots?": "<string>",
           "qtdMsgs?": "<string>",
-          "isSharedInMain?": true
+          "isSharedInMain?": true,
+          "replyPermission?": "AuthorAndOwners"
         }
       }
     },
@@ -138,7 +139,8 @@
           "mentions?": "<string>",
           "files?": "<string>",
           "qtdMsgs?": "<string>",
-          "isSharedInMain?": true
+          "isSharedInMain?": true,
+          "replyPermission?": "AuthorAndOwners"
         }
       },
       "differs": {
@@ -207,6 +209,18 @@
         "deletetime": "<null>"
       }
     },
+    "report a message": {
+      "source": "chat-app `onSubmitReportV2` (the dialog), services-chat `reportOffensiveMessage`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=userReportedData",
+      "body": {"userReportedData": {"key": "<string>", "value": {"timestamp": "<string>", "messageVersion": "<string>"}}}
+    },
+    "report a wrong warning about a link": {
+      "source": "chat-app `onSubmitReportV2` (the dialog), services-chat `reportOffensiveMessage`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/messages/{message}/properties?name=userReportedData",
+      "body": {"userReportedData": {"key": "<string>", "value": {"timestamp": "<string>", "messageVersion": "<string>", "category": ["<string>"], "comments": "<string>"}}}
+    },
     "react": {
       "source": "chunk 129368 `eh`, body in services-chat `emotions`",
       "method": "PUT",
@@ -246,6 +260,137 @@
       "path": "v1/users/ME/properties?name=callAccessibilitySettings",
       "body": {
         "callAccessibilitySettings": "<string>"
+      }
+    },
+    "post in several channels": {
+   "source": "Teams web, worker chunks `inner~4` `createCrossPost` and `inner~2` `sendMessageInConv`",
+   "service": "chat list service",
+   "method": "POST",
+   "path": "teams/users/me/crossposts",
+   "body": {
+    "message": {
+     "id": "-1",
+     "type": "Message",
+     "conversationid": "19:channel@thread.tacv2",
+     "conversationLink": "blah/19:channel@thread.tacv2",
+     "from": "8:orgid:00000000-0000-0000-0000-0000000000aa",
+     "fromUserId": "8:orgid:00000000-0000-0000-0000-0000000000aa",
+     "composetime": "<string>",
+     "originalarrivaltime": "<string>",
+     "content": "<string>",
+     "messagetype": "RichText/Html",
+     "contenttype": "text",
+     "imdisplayname": "Ada Example",
+     "clientmessageid": "1234567890",
+     "callId": "",
+     "state": 0,
+     "version": "0",
+     "amsreferences": "<array>",
+     "properties": {
+      "subject": "News"
+     }
+    },
+    "parentChannelId": "19:channel@thread.tacv2",
+    "channelIds": [
+     "19:other@thread.tacv2"
+    ],
+    "amsStorageLocations": {}
+   }
+  },
+  "channels of a cross-post": {
+   "source": "Teams web, worker chunk `inner~4`: `getCrossPostChannels`",
+   "service": "chat list service",
+   "method": "GET",
+   "path": "teams/users/me/crossposts/cross-1",
+   "body": null
+  },
+  "edit a cross-post": {
+   "source": "Teams web, worker chunk `inner~4`: `editCrossPost`",
+   "service": "chat list service",
+   "method": "PUT",
+   "path": "teams/users/me/crossposts/cross-1",
+   "body": {
+    "message": {
+     "id": "1767225600000",
+     "type": "Message",
+     "conversationid": "19:channel@thread.tacv2",
+     "conversationLink": "blah/19:channel@thread.tacv2",
+     "from": "8:orgid:00000000-0000-0000-0000-0000000000aa",
+     "fromUserId": "8:orgid:00000000-0000-0000-0000-0000000000aa",
+     "composetime": "<string>",
+     "originalarrivaltime": "<string>",
+     "content": "<string>",
+     "messagetype": "RichText/Html",
+     "contenttype": "text",
+     "imdisplayname": "Ada Example",
+     "clientmessageid": "1234567890",
+     "callId": "",
+     "state": 0,
+     "version": "0",
+     "amsreferences": [
+      "0-weu-d1-a"
+     ],
+     "properties": {
+      "crossPostId": "cross-1",
+      "subject": "News",
+      "edittime": "<string>"
+     }
+    },
+    "originatingChannelId": "19:channel@thread.tacv2",
+    "channelIds": [
+     "<string>"
+    ],
+    "messageId": "1767225600000",
+    "amsStorageLocations": {
+     "0-weu-d1-a": 0
+    },
+    "isAmsResourcesUpdated": true
+   }
+  },
+  "retry a cross-post": {
+   "source": "Teams web, worker chunk `inner~4`: `retryCrossPost`",
+   "service": "chat list service",
+   "method": "POST",
+   "path": "teams/users/me/crossposts/cross-1",
+   "body": null
+  },
+  "delete a cross-post": {
+   "source": "Teams web, worker chunk `inner~4`: `deleteCrossPostAll`",
+   "service": "chat list service",
+   "method": "DELETE",
+   "path": "teams/users/me/crossposts/cross-1",
+   "body": null
+  },
+  "delete a cross-post in one channel": {
+   "source": "Teams web, worker chunk `inner~4`: `deleteCrossPostSingle`",
+   "service": "chat list service",
+   "method": "DELETE",
+   "path": "teams/users/me/crossposts/cross-1/channels/19:channel@thread.tacv2?senderObjectId=00000000-0000-0000-0000-0000000000aa",
+   "body": null
+  },
+  "add an emoji for the organization": {
+      "source": "Teams web, worker chunk `inner~4`: `createMetadata` after the picture went to AMS with the permission `*:tid:{tenant}`",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "customemoji/metadata",
+      "body": {
+        "shortcuts": ["team-party"],
+        "documentId": "0-weu-d1-abc"
+      }
+    },
+    "delete an emoji of the organization": {
+      "source": "Teams web, worker chunk `inner~4`: `deleteMetadata`",
+      "service": "chat list service",
+      "method": "DELETE",
+      "path": "customemoji/metadata/team-party;0-weu-d1-abc",
+      "body": null
+    },
+    "switch suggested replies": {
+      "source": "Teams web, settings-app section General: `updateUserPreferences` with the category `suggestedRepliesSettings` and `{\"suggestionsEnabled\": ...}`",
+      "method": "PUT",
+      "path": "v1/users/ME/properties?name=suggestedRepliesSettings",
+      "body": {
+        "suggestedRepliesSettings": "<string>"
       }
     },
     "choose when to be mailed about missed activity": {
@@ -465,6 +610,132 @@
         "spaceAdminSettings": "{\"userSettings\":{\"giphyRating\":0}}"
       }
     },
+    "live share: servers": {
+      "source": "web chunk 909466 module 478322, body module 110200; path in services-io-browser-collab-cloud `getFluidTenantInfo` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "fluid/tenantInfo/get",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "MeetingJoinUrl",
+        "teamsContext": {
+          "meetingJoinUrl": "https://teams.example/join",
+          "conversationId": "19:chat@thread.v2",
+          "skypeMri": "8:orgid:00000000-0000-0000-0000-0000000000aa"
+        },
+        "expiresAt": 0
+      }
+    },
+    "live share: container": {
+      "source": "web chunk 909466 module 318135, body module 110200; path in services-io-browser-collab-cloud `getFluidContainerId` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "fluid/container/get",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "MeetingJoinUrl",
+        "teamsContext": {
+          "meetingJoinUrl": "https://teams.example/join",
+          "conversationId": "19:chat@thread.v2",
+          "skypeMri": "8:orgid:00000000-0000-0000-0000-0000000000aa"
+        }
+      }
+    },
+    "live share: keep the container": {
+      "source": "web chunk 909466 module 578839, body module 110200; path in services-io-browser-collab-cloud `setFluidContainerId` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "fluid/container/set",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "MeetingJoinUrl",
+        "teamsContext": {
+          "meetingJoinUrl": "https://teams.example/join",
+          "conversationId": "19:chat@thread.v2",
+          "skypeMri": "8:orgid:00000000-0000-0000-0000-0000000000aa"
+        },
+        "containerId": "container"
+      }
+    },
+    "live share: token": {
+      "source": "web chunk 909466 module 524290, body module 110200; path in services-io-browser-collab-cloud `getFluidToken` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "fluid/token/get",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "MeetingJoinUrl",
+        "teamsContext": {
+          "meetingJoinUrl": "https://teams.example/join",
+          "conversationId": "19:chat@thread.v2",
+          "skypeMri": "8:orgid:00000000-0000-0000-0000-0000000000aa"
+        },
+        "containerId": "container",
+        "userId": "8:orgid:00000000-0000-0000-0000-0000000000aa",
+        "userName": "Ada"
+      }
+    },
+    "live share: register a client": {
+      "source": "web chunk 909466 module 31360, body module 110200; path in services-io-browser-collab-cloud `registerClientId` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "client/register",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "MeetingJoinUrl",
+        "teamsContext": {
+          "meetingJoinUrl": "https://teams.example/join",
+          "conversationId": "19:chat@thread.v2",
+          "skypeMri": "8:orgid:00000000-0000-0000-0000-0000000000aa"
+        },
+        "clientId": "client"
+      }
+    },
+    "live share: user of a client": {
+      "source": "web chunk 909466 module 297749, body module 110200; path in services-io-browser-collab-cloud `getClientUserId` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "user/get",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "MeetingJoinUrl",
+        "teamsContext": {
+          "meetingJoinUrl": "https://teams.example/join",
+          "conversationId": "19:chat@thread.v2",
+          "skypeMri": "8:orgid:00000000-0000-0000-0000-0000000000aa"
+        },
+        "clientId": "client"
+      }
+    },
+    "live share: container without a join link": {
+      "source": "web chunk 909466 module 318135, body module 110200; path in services-io-browser-collab-cloud `getFluidContainerId` (static trace)",
+      "service": "live share",
+      "method": "POST",
+      "path": "fluid/container/get",
+      "body": {
+        "appId": "app",
+        "originUri": "https://video.example",
+        "teamsContextType": "GroupChatId",
+        "teamsContext": {
+          "conversationId": "19:chat@thread.v2"
+        }
+      }
+    },
+    "choose who posts in the General channel": {
+      "source": "web chunk channel-dashboard, `useSetGeneralChannelPosting` with the key `GeneralChannelPosting`; web worker inner~4 `updateTeamSettings`, body in inner~2 module 494434; `OwnersPost` is 2",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/teams/19:team@thread.tacv2/teamSettings",
+      "body": {
+        "spaceAdminSettings": "{\"userSettings\":{\"generalChannelSetting\":2}}"
+      }
+    },
     "make a team code": {
       "source": "web worker inner~4 `resetTeamJoinCode`",
       "service": "middle tier",
@@ -478,6 +749,95 @@
       "method": "DELETE",
       "path": "beta/teams/19:team@thread.tacv2/joinCode",
       "body": null
+    },
+    "give a channel an email address": {
+      "source": "web worker inner~2 `CreateChannelEmailSettingsJob`, chunk services-teams-and-channels `createChannelEmailSettingsRequest`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/channels/19:channel@thread.tacv2/email",
+      "body": {"allowedDomains": null, "allowedSenderType": "members"}
+    },
+    "anyone can send email to a channel": {
+      "source": "chunk modal `updateChannelEmailSettings`, services-teams-and-channels `updateChannelEmailSettingsRequest`",
+      "service": "middle tier",
+      "method": "PUT",
+      "path": "beta/channels/19:channel@thread.tacv2/email",
+      "body": {"allowedSenderType": "anyone", "allowedDomains": null}
+    },
+    "some domains can send email to a channel": {
+      "source": "chunk modal `updateChannelEmailSettings`, services-teams-and-channels `updateChannelEmailSettingsRequest`",
+      "service": "middle tier",
+      "method": "PUT",
+      "path": "beta/channels/19:channel@thread.tacv2/email",
+      "body": {"allowedSenderType": "domains", "allowedDomains": ["contoso.com"]}
+    },
+    "remove the email address of a channel": {
+      "source": "chunk services-teams-and-channels `removeChannelEmailSettingsRequest`",
+      "service": "middle tier",
+      "method": "DELETE",
+      "path": "beta/channels/19:channel@thread.tacv2/email",
+      "body": null
+    },
+    "archive a channel": {
+      "source": "web worker inner~2 `archiveChannel`, inner~4 `teams/${group}/channels/${channel}/archive`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "teams/group/channels/19:channel@thread.tacv2/archive",
+      "body": null
+    },
+    "archive a channel and its site": {
+      "source": "web worker inner~2 `archiveChannel`, inner~4 `teams/${group}/channels/${channel}/archive?setSpoSiteReadOnlyForMembers=true`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "teams/group/channels/19:channel@thread.tacv2/archive?setSpoSiteReadOnlyForMembers=true",
+      "body": null
+    },
+    "bring an archived channel back": {
+      "source": "web worker inner~2 `unarchiveChannel`, inner~4 `teams/${group}/channels/${channel}/unarchive`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "teams/group/channels/19:channel@thread.tacv2/unarchive",
+      "body": null
+    },
+    "share a channel with people": {
+      "source": "web worker inner~2 `addChannelMembers`, inner~4 `teams/${group}/channels/${channel}/users?forceSync=false`, role `User` = 1",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "teams/group/channels/OID:shared@tenant/users?forceSync=false",
+      "body": {"users": [{"id": "OID:person@tenant", "role": 1}]}
+    },
+    "invite a team owner to a channel": {
+      "source": "web worker inner~4 `createShareWithTeamInvitations`, `channels/${channel}/invitations`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "channels/OID:shared@tenant/invitations",
+      "body": {"channelGroupId": "OID:shared@tenant", "userPrefixedIds": ["OID:person@tenant"]}
+    },
+    "share a channel with an own team": {
+      "source": "web worker inner~4 `linkChannelWithTeam`, `channels/${channel}/linkedTeams?forceSync=false&allowAllTeams=true`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "channels/OID:shared@tenant/linkedTeams?forceSync=false&allowAllTeams=true",
+      "body": {"teamPrefixedId": "OID:own@tenant", "teamThreadId": "19:own@thread.tacv2"}
+    },
+    "accept an invite to a shared channel": {
+      "source": "web worker inner~4 `acceptInvitationByInvitee`, `users/me/invitations/${id}/accept`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "users/me/invitations/invite/accept",
+      "body": {"targetTeamThreadMri": "19:own@thread.tacv2"}
+    },
+    "decline an invite to a shared channel": {
+      "source": "web worker inner~4 `declineInvitationByInvitee`, `users/me/invitations/${id}/decline`",
+      "service": "provisioning",
+      "method": "POST",
+      "path": "users/me/invitations/invite/decline"
+    },
+    "remove an invite to a shared channel": {
+      "source": "web worker inner~4 `deleteInvitationByInvitee`, `users/me/invitations/${id}`",
+      "service": "provisioning",
+      "method": "DELETE",
+      "path": "users/me/invitations/invite"
     },
     "restore a channel": {
       "source": "web worker inner~2 `RestoreChannelJob`, inner~4 `restoreChannel`",
@@ -507,6 +867,86 @@
       "path": "beta/chats/{conversation}/apps/entitlements/{app}",
       "body": null
     },
+    "remove an app from a chat": {
+      "source": "Teams web worker inner~4, `deleteAppEntitlement`, sent by \"Uninstall\" under \"Manage apps\" of a chat (static trace); same request as the captured removal of an agent",
+      "service": "middle tier",
+      "method": "DELETE",
+      "path": "beta/chats/{conversation}/apps/entitlements/{app}",
+      "body": null
+    },
+    "add an app to a chat": {
+      "source": "Teams web worker inner~4, `createAppEntitlement`, sent by `installApp` of the apps in a meeting with the definition of the app (static trace)",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/chats/{conversation}/apps/entitlements",
+      "body": { "id": "app", "name": "Polls" }
+    },
+    "search in an app": {
+      "source": "Teams web chunk 732464 and message-extension-flyout-popup-container, `composeExtension/query` (static trace)",
+      "method": "POST",
+      "path": "v1/agents/28:bot/invoke",
+      "body": {
+        "name": "composeExtension/query",
+        "appId": "app",
+        "imdisplayname": "<string>",
+        "userAadToken": "<string>",
+        "conversation": { "id": "19:chat@thread.v2" },
+        "value": {
+          "commandId": "find",
+          "parameters": [{ "name": "text", "value": "release" }],
+          "queryOptions": { "skip": 0, "count": 25 }
+        }
+      }
+    },
+    "pick a result of an app": {
+      "source": "Teams web chunk 273485, `composeExtension/selectItem` with the value of the card's tap (static trace)",
+      "method": "POST",
+      "path": "v1/agents/28:bot/invoke",
+      "body": {
+        "name": "composeExtension/selectItem",
+        "appId": "app",
+        "imdisplayname": "<string>",
+        "userAadToken": "<string>",
+        "conversation": { "id": "19:chat@thread.v2" },
+        "value": { "id": 1 }
+      }
+    },
+    "open an app's action on a message": {
+      "source": "Teams web chunk 732464, `composeExtension/fetchTask` with commandContext message (static trace)",
+      "method": "POST",
+      "path": "v1/agents/28:bot/invoke",
+      "body": {
+        "name": "composeExtension/fetchTask",
+        "appId": "app",
+        "imdisplayname": "<string>",
+        "userAadToken": "<string>",
+        "conversation": { "id": "19:chat@thread.v2" },
+        "value": {
+          "commandId": "find",
+          "commandContext": "message",
+          "context": { "theme": "dark" },
+          "messagePayload": { "id": "5" }
+        }
+      }
+    },
+    "submit an app's action": {
+      "source": "Teams web chunk 732464, `composeExtension/submitAction` (static trace)",
+      "method": "POST",
+      "path": "v1/agents/28:bot/invoke",
+      "body": {
+        "name": "composeExtension/submitAction",
+        "appId": "app",
+        "imdisplayname": "<string>",
+        "userAadToken": "<string>",
+        "conversation": { "id": "19:chat@thread.v2" },
+        "value": {
+          "commandId": "find",
+          "commandContext": "compose",
+          "context": { "theme": "default" },
+          "data": { "title": "Plan" }
+        }
+      }
+    },
     "accept the chat of a person": {
       "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `acceptlist/manage`",
       "service": "middle tier",
@@ -519,6 +959,27 @@
       "method": "PUT",
       "path": "v1/threads/{conversation}/members/{person}",
       "body": { "relationshipState": "Accepted" }
+    },
+    "pin apps to the app bar": {
+      "source": "web worker inner~0 `beta/users/apps/pinned`, with all pinned apps each time",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/users/apps/pinned",
+      "body": { "appBarPinnedApps": [{ "appId": "<string>", "appBarOrder": "<number>" }] }
+    },
+    "note the use of an app": {
+      "source": "web worker inner~4 `beta/users/apps/usage`, all lists each time; inner~0 `AppsUsageManager.recordAppUsage`",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/users/apps/usage",
+      "body": {
+        "apps": ["<string>"],
+        "appActions": "<array>",
+        "appScenes": "<array>",
+        "appsMru": [{ "appId": "<string>", "lastUsedTimeStamp": "<string>" }],
+        "appsMfu?": "<array>",
+        "appCommands": "<array>"
+      }
     },
     "block a person": {
       "source": "web worker inner~2 `contactAcceptOrBlockExtended`, inner~4 `blocklist/manage`; the report to Microsoft is left out",
@@ -583,6 +1044,77 @@
         "systemTags": [{ "displayName": "Tagged" }]
       }
     },
+    "add a contact": {
+      "source": "web worker inner~2 `performContactCreation`, inner~4 `addContact` (`beta/contactsv3/`), tried live 2027-01-01",
+      "service": "middle tier",
+      "method": "POST",
+      "path": "beta/contactsv3/",
+      "body": {
+        "mri?": "<string>",
+        "defaultEmail?": "<string>",
+        "names": [{ "displayName": "<string>", "first": "<string>", "last": "<string>" }],
+        "emails": [{ "address": "<string>", "type": "<string>" }],
+        "phones": [{ "number": "<string>", "type": "<string>" }],
+        "positions": [{ "detail": "<object>" }],
+        "notes": [{ "detail": { "content": "<string>", "contentType": "text" } }],
+        "webAccounts": [
+          {
+            "userId": "<string>",
+            "service": { "name": "Profile" },
+            "source": { "type": "Profile" }
+          }
+        ]
+      }
+    },
+    "change a contact": {
+      "source": "web worker inner~2 `PersonUpdateContact`, inner~4 `updateContact`, tried live 2027-01-01",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/contactsv3/contact?isConcatenatedId=false",
+      "body": {
+        "id": "<string>",
+        "emails": [
+          {
+            "address": "<string>",
+            "type": "<string>",
+            "source": { "type": "UserProvided" },
+            "action": "Post"
+          }
+        ]
+      }
+    },
+    "delete a contact": {
+      "source": "web worker inner~4 `deleteContact`, tried live 2027-01-01",
+      "service": "middle tier",
+      "method": "DELETE",
+      "path": "beta/contactsv3/contact"
+    },
+    "make a contact a favorite": {
+      "source": "web worker inner~2 `PersonAddToFavoritesMutation`, tried live 2027-01-01",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/contactsv3/contact?isConcatenatedId=false",
+      "body": {
+        "id": "<string>",
+        "systemTags": [{ "displayName": "SfbFavorites", "action": "Post" }]
+      }
+    },
+    "put a contact into a category": {
+      "source": "chunk 668183 (category menu), web worker inner~4 `updateContact`, tried live 2027-01-01",
+      "service": "middle tier",
+      "method": "PATCH",
+      "path": "beta/contactsv3/contact?isConcatenatedId=false",
+      "body": {
+        "id": "<string>",
+        "tags": [
+          {
+            "displayName": "<string>",
+            "color": { "backgroundColor": "RedDark", "textColor": "RED_DARK" },
+            "action": "Post"
+          }
+        ]
+      }
+    },
     "rename a chat": {
       "source": "chunk 129368 `e$`, services-chat `setConversationTitle`",
       "method": "PUT",
@@ -631,6 +1163,57 @@
         "consumptionHorizonBookmark": "<string>"
       }
     },
+    "mark a chat as unread on a personal account": {
+      "source": "captured from teams.live.com/v2/ in 48:notes on 2027-01-02",
+      "service": "personal",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=consumptionHorizonBookmark",
+      "body": {
+        "consumptionHorizonBookmark": "<string>"
+      }
+    },
+    "clear the unread mark on a personal account": {
+      "source": "captured from teams.live.com/v2/ in 48:notes on 2027-01-02",
+      "service": "personal",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=consumptionHorizonBookmark",
+      "body": {
+        "consumptionHorizonBookmark": "<string>"
+      }
+    },
+    "mark the replies of a thread as read": {
+      "source": "Teams web in a Threads channel: sent after a reply you wrote and when newer replies are shown (worker `setReplyChainConsumptionHorizons`), the answer holds `ch` `chb` `chbv` `f` `lu` `sl2` (`f` is kept)",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/rcmetadata/{message}",
+      "body": {
+        "ch": "<number>"
+      }
+    },
+    "clear the unread mark of a thread": {
+      "source": "Teams web in a Threads channel: opening a thread that was marked unread and has nothing newer sends the bookmark alone, no `ch`",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/rcmetadata/{message}",
+      "body": {
+        "chb": "<number>"
+      }
+    },
+    "mark the new replies of a thread marked unread as read": {
+      "source": "Teams web, worker `setReplyChainConsumptionHorizons` with update type `L2andL2Bookmark`: one body with both",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/rcmetadata/{message}",
+      "body": {
+        "ch": "<number>",
+        "chb": "<number>"
+      }
+    },
+    "move the reply chain horizon of a channel": {
+      "source": "Teams web in a Threads channel: written after `ch` of a reply you sent; \"N;N;N\" with the arrival time of the reply, the time now and the clientmessageid of the reply",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=rclch",
+      "body": {
+        "rclch": "<string>"
+      }
+    },
     "hide a chat, time": {
       "source": "chunk 129368 `z`, property names in async-entry `HiddenTime`",
       "method": "PUT",
@@ -645,6 +1228,14 @@
       "path": "v1/users/ME/conversations/{conversation}/properties?name=historyHiddenTime",
       "body": {
         "historyHiddenTime": "<string>"
+      }
+    },
+    "no suggested send time for a while": {
+      "source": "web worker inner~2 `tl` (chatScheduleSuggestionSuppress), `setConversationProperty` with the suggested time as ISO text (static trace)",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=chatScheduleSuggestionSuppressUntil",
+      "body": {
+        "chatScheduleSuggestionSuppressUntil": "<string>"
       }
     },
     "mute a chat": {
@@ -773,7 +1364,7 @@
       "body": null
     },
     "set the status message": {
-      "source": "presence-service `j`; it passes the body through, the field names are the ones the script reads from `statusNote`",
+      "source": "presence-service `j`; it passes the body through, the field names are the ones the script reads from `statusNote`. A mentioned name is a span in the message, captured from Teams web with a work account 2026-12-31: <span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"0\" data-itemprops=\"{&quot;mri&quot;:&quot;8:orgid:{guid}&quot;,&quot;mentionType&quot;:&quot;person&quot;}\">Name</span>",
       "service": "presence",
       "method": "PUT",
       "path": "v1/me/publishnote",
@@ -995,6 +1586,27 @@
         }
       }
     },
+    "add an app as a tab": {
+      "source": "Teams web worker inner~0 `createChatPinbarItem`, with the configuration that inner~2 builds for an ExtensionTab (static trace, 2027-01-01)",
+      "service": "chat list service",
+      "method": "POST",
+      "path": "chats/{conversation}/pinbar",
+      "body": {
+        "pinbarId": "19:chat@thread.v2",
+        "pinbarItemType": "tab",
+        "pinbarItemName": "Budget%2050%25",
+        "pinbarParentItemId": "",
+        "pinbarItemPosition": 1,
+        "pinbarOperation": "add",
+        "pinbarTabAppId": "app",
+        "tabProperties": {
+          "name": "Budget%2050%25",
+          "appId": "app",
+          "configuration": { "entityId": "poll-1", "contentUrl": "https://app.example/poll", "websiteUrl": "https://app.example/" },
+          "directive": "extension-tab"
+        }
+      }
+    },
     "rename a tab": {
       "source": "Teams web worker, `updatePinbarItemCSA` with createChatPinbarItem (static trace, 2026-12-30)",
       "service": "chat list service",
@@ -1023,6 +1635,116 @@
         "pinbarParentItemId": "",
         "pinbarItemPosition": 0,
         "pinbarOperation": "remove"
+      }
+    },
+    "change my pronouns": {
+      "source": "Microsoft's profile card script in Teams (livepersonacard, postExtendeduserinfopronouns), static trace, 2027-01-01",
+      "service": "profile card",
+      "method": "POST",
+      "path": "api/v2/extendeduserinfo/pronouns",
+      "body": {
+        "entitiesToAdd": [
+          {
+            "id": "2",
+            "displayName": "they / them",
+            "allowedAudiences": "organization"
+          }
+        ]
+      }
+    },
+    "add my pronouns": {
+      "source": "Microsoft's profile card script in Teams (livepersonacard, postExtendeduserinfopronouns), static trace, 2027-01-01",
+      "service": "profile card",
+      "method": "POST",
+      "path": "api/v2/extendeduserinfo/pronouns",
+      "body": {
+        "entitiesToAdd": [
+          {
+            "displayName": "She/Her",
+            "allowedAudiences": "organization"
+          }
+        ]
+      }
+    },
+    "remove my pronouns": {
+      "source": "Microsoft's profile card script in Teams (livepersonacard, postExtendeduserinfopronouns), static trace, 2027-01-01",
+      "service": "profile card",
+      "method": "POST",
+      "path": "api/v2/extendeduserinfo/pronouns",
+      "body": {
+        "entitiesToDelete": [
+          {
+            "id": "2"
+          }
+        ]
+      }
+    },
+    "record my name": {
+      "source": "Microsoft's profile card script in Teams (livepersonacard, post_namepronunciation), static trace, 2027-01-01",
+      "service": "profile card",
+      "method": "POST",
+      "path": "api/v1/namepronunciation",
+      "body": {
+        "AudioBlob": "UklGRg==",
+        "Id": "AadSource",
+        "AllowedAudiences": "organization"
+      }
+    },
+    "remove my recorded name": {
+      "source": "Microsoft's profile card script in Teams (livepersonacard, delete_namepronunciation), static trace, 2027-01-01",
+      "service": "profile card",
+      "method": "DELETE",
+      "path": "api/v1/namepronunciation",
+      "body": null
+    },
+    "update channel settings": {
+      "source": "Teams web worker, `setThreadPropertyChannelSettings` and `serializeChannelSettings`",
+      "method": "PUT",
+      "path": "v1/threads/{channel}/properties?name=channelSettings",
+      "body": {
+        "channelSettings": "{\"allowBotsPost\":1,\"allowConnectorsPost\":0,\"allowPinPosts\":0,\"allowReplies\":1,\"postPermissions\":1}"
+      }
+    },
+    "add standard channel moderators": {
+      "source": "Teams web (`channel-dashboard.js` ~137900, worker `inner~4` ~1003800)",
+      "method": "PUT",
+      "path": "v1/threads/{channel}/members",
+      "body": {
+        "members": [
+          {
+            "id": "<string>",
+            "isModerator": true,
+            "expiration": 0
+          }
+        ]
+      }
+    },
+    "remove standard channel moderators": {
+      "source": "Teams web (`channel-dashboard.js` ~137900, worker `inner~4` ~1003800)",
+      "method": "PUT",
+      "path": "v1/threads/{channel}/members",
+      "body": {
+        "members": [
+          {
+            "id": "<string>",
+            "isModerator": false
+          }
+        ]
+      }
+    },
+    "update shared or private channel moderators": {
+      "source": "Teams web (`channel-dashboard.js` ~137900, worker `inner~4` ~2510449)",
+      "service": "provisioning",
+      "method": "PUT",
+      "path": "channels/{channel}/members",
+      "body": {
+        "users": [
+          {
+            "id": "<string>",
+            "isModerator": "<boolean>",
+            "tenantId?": "<string>"
+          }
+        ]
       }
     }
   }

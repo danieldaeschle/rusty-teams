@@ -189,7 +189,7 @@ pub(super) async fn escalate(
         links,
         media_leg_id,
         acceptance_links,
-        false,
+        options.data_channel,
     )
     .await
     {
@@ -239,7 +239,8 @@ pub(super) async fn answer_on_new_peer(
     camera_on: bool,
     camera: Option<&RtcVideoTrack>,
 ) -> Result<(PeerSession, AnsweredMedia)> {
-    let session = open_peer(factory, grant, &options.relay_host, false)?;
+    let data_channel = options.data_channel && offers_data(teams_offer);
+    let session = open_peer(factory, grant, &options.relay_host, data_channel)?;
     // Keep every video mid from the mixer offer (camera, gallery, share).
     // Reject would stop them and leave set_track InvalidState after the new
     // peer replaces the old one. When the camera is already on, answer sendrecv

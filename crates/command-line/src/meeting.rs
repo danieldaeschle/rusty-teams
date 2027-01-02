@@ -164,8 +164,14 @@ pub enum CallVerb {
     },
     /// The call that runs now.
     Get,
-    /// Hangs up.
-    Leave,
+    /// Hangs up. With --for-everyone, ends the meeting for all participants.
+    Leave {
+        /// End the meeting for everyone (organizers only). You confirm it in the app.
+        #[arg(long)]
+        for_everyone: bool,
+        #[command(flatten)]
+        review: Review,
+    },
     /// Refuses the call that rings.
     Decline,
     /// Answers the call that rings. You confirm it in the app.
@@ -587,7 +593,15 @@ pub async fn call(verb: CallVerb, printer: &mut Printer) -> Result<(), Failure> 
             return calls(&client, missed, &extents, printer).await;
         }
         CallVerb::Get => ("get", json!({})),
-        CallVerb::Leave => ("leave", json!({})),
+        CallVerb::Leave {
+            for_everyone,
+            review,
+        } => {
+            if for_everyone {
+                return write::run(&client, ["call", "end"], &json!({}), &review, printer).await;
+            }
+            ("leave", json!({}))
+        }
         CallVerb::Decline => ("decline", json!({})),
         CallVerb::Accept { video, review } => {
             let asked = json!({"video": video});

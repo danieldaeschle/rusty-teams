@@ -20,14 +20,16 @@ mod layout_guard;
 mod linux_browser;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod linux_park;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod linux_park_personal;
 mod loaded_accounts;
 mod loaded_orgs;
 #[cfg(any(target_os = "macos", test))]
 mod mac_open_browser;
 #[cfg(any(target_os = "macos", test))]
 mod mac_terminate;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod park_landing;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod park_personal;
 mod quit;
 mod sign_out;
 mod views;
@@ -346,7 +348,9 @@ fn main() {
         {
             let _ = store::account::select(&first);
         }
-        std::process::exit(command_line::run(std::env::args_os()));
+        std::process::exit(command_line::run(std::env::args_os(), || {
+            state::account_context::AccountContext::saved_database(store::account::process())
+        }));
     }
     let arguments = match parse_arguments(words) {
         Ok(arguments) => arguments,
@@ -717,8 +721,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             app_menu::install(state.clone(), cx);
             if mode.capabilities().mcp_agents {
-                agent_api::init(state.read(cx).store.clone(), arguments.demo, cx);
-                agent_api::follow_state(&state, cx);
+                agent_api::install(&state, cx);
                 agents::install(state.clone(), cx);
                 agent_direct::install(state.clone(), cx);
             }

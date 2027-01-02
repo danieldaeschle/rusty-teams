@@ -34,8 +34,7 @@ pub struct TaskDialogState {
     pub height: chatsvc::DialogLength,
     /// The app and bot that opened the dialog; its actions go to them.
     pub recipient: Option<(teams_core::ChatApp, String)>,
-    /// The dialog rates the answer of a bot.
-    pub feedback: Option<teams_core::BotReaction>,
+    pub purpose: crate::card_actions::DialogPurpose,
 }
 
 #[derive(Debug, Clone, PartialEq)]

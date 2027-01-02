@@ -2,9 +2,11 @@ use chrono::{DateTime, Utc};
 use std::time::{Duration, Instant};
 
 use app_desktop::notify::wake::Waker;
+use gpui_kit::Entity;
 
 use super::calendar_alerts::{CalendarAlert, EventTarget};
 use super::rules::{ChatKind, Incoming, Preview, Stay};
+use crate::app_state::AppState;
 
 pub const MAX_VISIBLE: usize = 3;
 pub const MESSAGE_DURATION: Duration = Duration::from_secs(6);
@@ -295,7 +297,9 @@ pub struct ToastModel {
     /// Set for a message of an org the window does not show; clicking switches to that org.
     pub org: Option<app_base::orgs::Org>,
     /// The loaded org whose state the message came from, when the window does not show it.
-    pub source: Option<gpui_kit::Entity<crate::app_state::AppState>>,
+    pub source: Option<Entity<AppState>>,
+    /// The account of a message from an org that is not open. Such a message has no `source`.
+    pub watched_by: Option<Entity<AppState>>,
 }
 
 impl ToastModel {
@@ -342,6 +346,10 @@ impl ToastModel {
 
     pub fn fade_back_in(&mut self, now: Instant, duration: Duration) {
         self.fade = Fade::new(self.opacity(now), 1., now, duration, Curve::Linear);
+    }
+
+    fn is_of_chat(&self, source: Option<&Entity<AppState>>, conversation_id: &str) -> bool {
+        self.conversation_id == conversation_id && self.source.as_ref() == source
     }
 
     pub fn takes_new_messages(&self) -> bool {
@@ -396,10 +404,10 @@ impl ToastStack {
         }
     }
 
-    pub fn note_newer_post(&mut self, incoming: &Incoming) {
+    pub fn note_newer_post(&mut self, source: Option<&Entity<AppState>>, incoming: &Incoming) {
         self.toasts
             .iter_mut()
-            .filter(|toast| toast.conversation_id == incoming.conversation_id)
+            .filter(|toast| toast.is_of_chat(source, &incoming.conversation_id))
             // A tag mention is told late: it can be older than the post that is answered.
             .filter(|toast| {
                 toast
@@ -410,11 +418,23 @@ impl ToastStack {
             .for_each(|answering| answering.newer_posts = true);
     }
 
-    pub fn push(&mut self, incoming: &Incoming, now: Instant) -> PushOutcome {
-        self.note_newer_post(incoming);
+    #[cfg(test)]
+    fn push(&mut self, incoming: &Incoming, now: Instant) -> PushOutcome {
+        self.push_from(None, incoming, now)
+    }
+
+    /// Two accounts can be in the same chat. Each has a card of its own, as a reply goes out from
+    /// the account of the card.
+    pub fn push_from(
+        &mut self,
+        source: Option<&Entity<AppState>>,
+        incoming: &Incoming,
+        now: Instant,
+    ) -> PushOutcome {
+        self.note_newer_post(source, incoming);
         // The newest card: an older one of the same channel may have been kept for a reply.
         if let Some(existing) = self.toasts.iter_mut().rfind(|toast| {
-            toast.takes_new_messages() && toast.conversation_id == incoming.conversation_id
+            toast.takes_new_messages() && toast.is_of_chat(source, &incoming.conversation_id)
         }) {
             let became_mention = incoming.mentions_me && !existing.mentions_me;
             existing.count += 1;
@@ -443,8 +463,12 @@ impl ToastStack {
                 became_mention,
             };
         }
+        let id = self.push_card(incoming, now);
+        if let Some(card) = self.get_mut(id) {
+            card.source = source.cloned();
+        }
         PushOutcome {
-            id: self.push_card(incoming, now),
+            id,
             bundled: false,
             became_mention: false,
         }
@@ -589,6 +613,7 @@ impl ToastStack {
             os_sound: false,
             org: None,
             source: None,
+            watched_by: None,
         });
         self.next_id
     }
@@ -636,6 +661,7 @@ impl ToastStack {
             os_sound: false,
             org: None,
             source: None,
+            watched_by: None,
         });
         self.next_id
     }
@@ -684,6 +710,7 @@ impl ToastStack {
             os_sound: false,
             org: None,
             source: None,
+            watched_by: None,
         });
         self.next_id
     }
@@ -737,6 +764,7 @@ impl ToastStack {
             os_sound: false,
             org: None,
             source: None,
+            watched_by: None,
         });
         self.next_id
     }
@@ -787,6 +815,7 @@ impl ToastStack {
             os_sound: false,
             org: Some(message.org.clone()),
             source: None,
+            watched_by: None,
         });
         self.next_id
     }
@@ -963,7 +992,7 @@ mod tests {
         let newer_posts = |stack: &mut ToastStack, seconds: i64| {
             let mut post = incoming("channel", false);
             post.created_at = answered.created_at + chrono::TimeDelta::seconds(seconds);
-            stack.note_newer_post(&post);
+            stack.note_newer_post(None, &post);
             let toast = stack.get_mut(id).unwrap();
             toast.answering.as_ref().unwrap().newer_posts
         };

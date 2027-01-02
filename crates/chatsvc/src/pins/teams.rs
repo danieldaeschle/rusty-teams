@@ -1,4 +1,5 @@
 use percent_encoding::percent_decode_str;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use session::Request;
 
@@ -13,7 +14,9 @@ const WIKI_DEFINITION_ID: &str = "com.microsoft.teamspace.tab.wiki";
 const TAB_URL_KEYS: [&str; 3] = ["websiteUrl", "componentUrl", "url"];
 const OWNER_ROLE: i64 = 2;
 const GUEST_ROLE: i64 = 3;
+const PUBLIC_TEAM: i64 = 3;
 const PRIVATE_CHANNEL: i64 = 1;
+const ANYONE_WITH_WARNING: i64 = 1;
 const OWNERS_POST: i64 = 2;
 const MODERATORS_POST: i64 = 1;
 const ALL_BUT_GUESTS_POST: i64 = 2;
@@ -61,6 +64,36 @@ pub struct ChannelAccess {
     pub reply_lock: Option<ChannelLock>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TeamRole {
+    #[default]
+    Member,
+    Owner,
+    Guest,
+}
+
+/// What Teams' list of all teams shows about one.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TeamAbout {
+    pub description: String,
+    /// None when the answer does not tell.
+    pub private: Option<bool>,
+    pub people: u32,
+    pub role: TeamRole,
+    pub archived: bool,
+    /// The team has a mailbox, so its channels can have an email address.
+    pub mailbox: bool,
+    /// May say who can send email to the channels.
+    pub change_email: bool,
+    /// The shared channels under the team that the user owns.
+    pub owned_shared_channels: Vec<String>,
+    /// The channels where the user answers posts whose replies are limited.
+    pub moderated_channels: Vec<String>,
+    /// The General channel, when the team tells how many people a post there reaches.
+    pub warning_channel: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TeamRights {
     pub owner: bool,
@@ -95,6 +128,57 @@ pub struct ListedChannel {
     pub membership_type: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i64)]
+pub enum ChannelPostPermission {
+    Everyone = 0,
+    Moderators = 1,
+    EveryoneExceptGuests = 2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i64)]
+pub enum ChannelModerationChoice {
+    Everyone = 0,
+    Moderators = 1,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelModerationSettings {
+    pub post_permissions: ChannelPostPermission,
+    pub allow_replies: ChannelModerationChoice,
+    pub allow_pin_posts: ChannelModerationChoice,
+    pub allow_bots_post: bool,
+    pub allow_connectors_post: bool,
+}
+
+impl ChannelModerationSettings {
+    pub fn to_json_text(&self) -> String {
+        // BTreeMap keeps key order deterministic regardless of serde_json's preserve_order feature.
+        let fields = std::collections::BTreeMap::from([
+            ("postPermissions", self.post_permissions as i64),
+            ("allowReplies", self.allow_replies as i64),
+            ("allowPinPosts", self.allow_pin_posts as i64),
+            ("allowBotsPost", i64::from(self.allow_bots_post)),
+            ("allowConnectorsPost", i64::from(self.allow_connectors_post)),
+        ]);
+        serde_json::to_string(&fields).expect("a map of strings to numbers serializes")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChannelManageSettings {
+    Standard(ChannelModerationSettings),
+    General(crate::GeneralChannelPosting),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelSettingsSnapshot {
+    pub settings: ChannelManageSettings,
+    pub can_manage: bool,
+    pub is_general: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamLayout {
     pub team_id: String,
@@ -102,6 +186,7 @@ pub struct TeamLayout {
     pub hidden: bool,
     pub copy_blocked: bool,
     pub rights: TeamRights,
+    pub about: TeamAbout,
     pub channels: Vec<ChannelLayout>,
 }
 
@@ -141,6 +226,13 @@ impl<T: CsaTransport> Pins<T> {
             .await?;
         ensure_success(&answer)?;
         parse_team_listing(&answer.body)
+    }
+
+    pub async fn channel_settings(&self, channel_id: &str) -> Result<ChannelSettingsSnapshot> {
+        let body = self.teams_body().await?;
+        parse_channel_settings_snapshot(&body, channel_id).ok_or_else(|| {
+            Error::UnexpectedAnswer("channel settings are missing from the team list".into())
+        })
     }
 }
 
@@ -333,19 +425,31 @@ pub fn parse_team_rights(team: &Value) -> TeamRights {
     }
 }
 
+/// Whether it is a shared channel, and whether it is a private one.
+fn has_own_members(channel: &Value) -> (bool, bool) {
+    let shared = flag(channel, "isShared") == Some(true);
+    let private = channel["channelType"].as_i64() == Some(PRIVATE_CHANNEL);
+    (shared, !shared && private)
+}
+
+fn owns(team: &Value, channel: &Value) -> bool {
+    let (shared, private) = has_own_members(channel);
+    let members = if shared || private { channel } else { team };
+    members["memberRole"].as_i64() == Some(OWNER_ROLE)
+}
+
+fn moderates(team: &Value, channel: &Value) -> bool {
+    owns(team, channel) || flag(channel, "isModerator") == Some(true)
+}
+
 /// As Teams web reads the same answer: `memberRole`, `isModerator`, `isUserMuted`, `isArchived`,
 /// `channelSettings` and, for General, `teamSettings.generalChannelPosting`.
 fn parse_access(team: &Value, channel: &Value, general: bool) -> ChannelAccess {
     let number = |value: &Value, key: &str| value.get(key).and_then(Value::as_i64);
-    let shared = flag(channel, "isShared") == Some(true);
-    let private = !shared && number(channel, "channelType") == Some(PRIVATE_CHANNEL);
+    let (shared, private) = has_own_members(channel);
     let owns_channel = number(channel, "memberRole") == Some(OWNER_ROLE);
-    let owns = if shared || private {
-        owns_channel
-    } else {
-        number(team, "memberRole") == Some(OWNER_ROLE)
-    };
-    let moderator = owns || flag(channel, "isModerator") == Some(true);
+    let owns = owns(team, channel);
+    let moderator = moderates(team, channel);
     let guest =
         number(channel, "memberRole").or_else(|| number(team, "memberRole")) == Some(GUEST_ROLE);
     let allows_tabs = if shared || private {
@@ -388,6 +492,180 @@ fn parse_access(team: &Value, channel: &Value, general: bool) -> ChannelAccess {
         post_lock: lock.or(posts_moderated.then_some(ChannelLock::Moderated)),
         reply_lock: lock.or(replies_moderated.then_some(ChannelLock::Moderated)),
     }
+}
+
+fn parse_about(team: &Value) -> TeamAbout {
+    let count = |key: &str| {
+        let count = team["membershipSummary"][key].as_u64().unwrap_or(0);
+        u32::try_from(count).unwrap_or(u32::MAX)
+    };
+    let everybody = ["adminRoleCount", "userRoleCount", "guestRoleCount"]
+        .into_iter()
+        .fold(0, |sum: u32, key| sum.saturating_add(count(key)));
+    let channel_only = flag(team, "channelOnlyMember") == Some(true);
+    TeamAbout {
+        description: text(team, "description").unwrap_or_default(),
+        private: team["accessType"]
+            .as_i64()
+            .filter(|access| *access > 0)
+            .map(|access| access != PUBLIC_TEAM),
+        people: everybody.saturating_sub(count("botCount")),
+        role: match team["memberRole"].as_i64() {
+            Some(OWNER_ROLE) if !channel_only => TeamRole::Owner,
+            Some(GUEST_ROLE) => TeamRole::Guest,
+            _ => TeamRole::Member,
+        },
+        archived: flag(team, "isArchived") == Some(true),
+        mailbox: text(team, "smtpAddress").is_some_and(|address| !address.is_empty()),
+        change_email: team["memberRole"].as_i64() == Some(OWNER_ROLE)
+            || team["teamSettings"]["updateConnectors"] == true,
+        owned_shared_channels: (team["channels"].as_array().into_iter().flatten())
+            .filter(|channel| flag(channel, "isShared") == Some(true))
+            .filter(|channel| channel["memberRole"].as_i64() == Some(OWNER_ROLE))
+            .filter_map(|channel| text(channel, "id"))
+            .collect(),
+        moderated_channels: (team["channels"].as_array().into_iter().flatten())
+            .filter(|channel| moderates(team, channel))
+            .filter_map(|channel| text(channel, "id"))
+            .collect(),
+        warning_channel: (team["teamSettings"]["generalChannelPosting"] == ANYONE_WITH_WARNING)
+            .then(|| text(team, "id"))
+            .flatten(),
+    }
+}
+
+fn bool_or_int_flag(value: &Value) -> Option<bool> {
+    value.as_bool().or_else(|| value.as_i64().map(|n| n != 0))
+}
+
+fn parse_channel_settings_snapshot(
+    body: &Value,
+    channel_id: &str,
+) -> Option<ChannelSettingsSnapshot> {
+    let teams = body.get("teams").and_then(Value::as_array)?;
+    for team in teams {
+        if flag(team, "isDeleted") == Some(true) {
+            continue;
+        }
+        let Some(channels) = team.get("channels").and_then(Value::as_array) else {
+            continue;
+        };
+        for channel in channels {
+            if flag(channel, "isDeleted") == Some(true) {
+                continue;
+            }
+            if channel.get("id").and_then(Value::as_str) != Some(channel_id) {
+                continue;
+            }
+            let general = flag(channel, "isGeneral").unwrap_or_else(|| {
+                team["id"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty() && channel["id"] == id)
+            });
+            let archived =
+                flag(team, "isArchived") == Some(true) || flag(channel, "isArchived") == Some(true);
+            let owns_team = team.get("memberRole").and_then(Value::as_i64) == Some(OWNER_ROLE);
+
+            if general {
+                let raw_general = team
+                    .get("teamSettings")
+                    .and_then(|ts| ts.get("generalChannelPosting"));
+                let posting = match raw_general {
+                    None | Some(Value::Null) => crate::GeneralChannelPosting::AnyonePost,
+                    Some(value) => match value.as_i64()? {
+                        0 => crate::GeneralChannelPosting::AnyonePost,
+                        ANYONE_WITH_WARNING => crate::GeneralChannelPosting::AnyoneWithWarning,
+                        OWNERS_POST => crate::GeneralChannelPosting::OwnersPost,
+                        _ => return None,
+                    },
+                };
+                return Some(ChannelSettingsSnapshot {
+                    settings: ChannelManageSettings::General(posting),
+                    can_manage: !archived && owns_team,
+                    is_general: true,
+                });
+            }
+
+            let settings = match channel.get("channelSettings") {
+                None | Some(Value::Null) => ChannelModerationSettings {
+                    post_permissions: ChannelPostPermission::Everyone,
+                    allow_replies: ChannelModerationChoice::Everyone,
+                    allow_pin_posts: ChannelModerationChoice::Everyone,
+                    allow_bots_post: true,
+                    allow_connectors_post: true,
+                },
+                Some(raw) => {
+                    let obj = raw.as_object()?;
+                    let raw_post = obj
+                        .get("channelPostPermissions")
+                        .or_else(|| obj.get("postPermissions"));
+                    let post_permissions = match raw_post {
+                        None | Some(Value::Null) => ChannelPostPermission::Everyone,
+                        Some(value) => match value.as_i64()? {
+                            0 => ChannelPostPermission::Everyone,
+                            MODERATORS_POST => ChannelPostPermission::Moderators,
+                            ALL_BUT_GUESTS_POST => ChannelPostPermission::EveryoneExceptGuests,
+                            _ => return None,
+                        },
+                    };
+                    let allow_replies = match obj
+                        .get("channelReplyPermissions")
+                        .or_else(|| obj.get("allowReplies"))
+                        .and_then(Value::as_i64)
+                    {
+                        Some(MODERATORS_REPLY) => ChannelModerationChoice::Moderators,
+                        _ => ChannelModerationChoice::Everyone,
+                    };
+                    let allow_pin_posts = match obj
+                        .get("channelPinPostPermissions")
+                        .or_else(|| obj.get("allowPinPosts"))
+                        .and_then(Value::as_i64)
+                    {
+                        Some(MODERATORS_REPLY) => ChannelModerationChoice::Moderators,
+                        _ => ChannelModerationChoice::Everyone,
+                    };
+                    let allow_bots_post = obj
+                        .get("channelBotsPostPermissions")
+                        .and_then(bool_or_int_flag)
+                        .unwrap_or(false);
+                    let allow_connectors_post = obj
+                        .get("channelConnectorsPostPermissions")
+                        .and_then(bool_or_int_flag)
+                        .unwrap_or(false);
+                    ChannelModerationSettings {
+                        post_permissions,
+                        allow_replies,
+                        allow_pin_posts,
+                        allow_bots_post,
+                        allow_connectors_post,
+                    }
+                }
+            };
+
+            let shared = flag(channel, "isShared") == Some(true);
+            let private = !shared
+                && channel.get("channelType").and_then(Value::as_i64) == Some(PRIVATE_CHANNEL);
+            let owns_channel =
+                channel.get("memberRole").and_then(Value::as_i64) == Some(OWNER_ROLE);
+            let owns = if shared || private {
+                owns_channel
+            } else {
+                owns_team
+            };
+            let moderator = flag(channel, "isModerator") == Some(true);
+            let can_manage = !archived
+                && (owns
+                    || (moderator
+                        && settings.post_permissions == ChannelPostPermission::Moderators));
+
+            return Some(ChannelSettingsSnapshot {
+                settings: ChannelManageSettings::Standard(settings),
+                can_manage,
+                is_general: false,
+            });
+        }
+    }
+    None
 }
 
 fn parse_team(team: &Value) -> Option<TeamLayout> {
@@ -452,6 +730,7 @@ fn parse_team(team: &Value) -> Option<TeamLayout> {
         hidden: flag(team, "isFavorite") == Some(false),
         copy_blocked: crate::copy_restriction::copy_blocked(team),
         rights: parse_team_rights(team),
+        about: parse_about(team),
         channels,
     })
 }
@@ -863,7 +1142,182 @@ mod tests {
     }
 
     #[test]
+    fn a_team_tells_who_is_in_it_and_who_can_join() {
+        let about = parse_about(&json!({
+            "id": "19:general",
+            "teamSettings": {"generalChannelPosting": 1},
+            "description": "Rides",
+            "smtpAddress": "rides@contoso.com",
+            "accessType": 3,
+            "memberRole": 2,
+            "membershipSummary": {
+                "adminRoleCount": 2, "userRoleCount": 10, "guestRoleCount": 1, "botCount": 3
+            },
+            "channels": [
+                {"id": "19:general", "memberRole": 2},
+                {"id": "19:theirs", "isShared": true, "memberRole": 1},
+                {"id": "19:mine", "isShared": true, "memberRole": 2},
+            ],
+        }));
+        let expected = TeamAbout {
+            description: "Rides".into(),
+            private: Some(false),
+            people: 10,
+            role: TeamRole::Owner,
+            archived: false,
+            mailbox: true,
+            change_email: true,
+            owned_shared_channels: vec!["19:mine".into()],
+            moderated_channels: vec!["19:general".into(), "19:mine".into()],
+            warning_channel: Some("19:general".into()),
+        };
+        assert_eq!(about, expected);
+        let private = parse_about(&json!({"accessType": 1, "memberRole": 3, "isArchived": true}));
+        assert_eq!(private.private, Some(true));
+        assert_eq!(private.role, TeamRole::Guest);
+        assert!(private.archived);
+        assert!(!private.mailbox && !private.change_email);
+        let member = json!({"memberRole": 1, "teamSettings": {"updateConnectors": true}});
+        assert!(parse_about(&member).change_email);
+        assert_eq!(parse_about(&json!({})), TeamAbout::default());
+        for posting in [0, 2] {
+            let settings = json!({"generalChannelPosting": posting});
+            let team = json!({"id": "19:general", "teamSettings": settings});
+            assert_eq!(parse_about(&team).warning_channel, None);
+        }
+    }
+
+    #[test]
     fn rejects_an_answer_without_teams() {
         assert!(parse_team_layout(&json!({"chats": []})).is_err());
+    }
+
+    #[test]
+    fn channel_settings_reads_all_five_team_list_fields() {
+        let body = json!({"teams": [
+            {
+                "id": "19:team@thread.tacv2",
+                "memberRole": 1,
+                "channels": [
+                    {
+                        "id": "19:chan@thread.tacv2",
+                        "isModerator": true,
+                        "channelSettings": {
+                            "channelPostPermissions": 1,
+                            "channelReplyPermissions": 1,
+                            "channelPinPostPermissions": 1,
+                            "channelBotsPostPermissions": false,
+                            "channelConnectorsPostPermissions": false
+                        }
+                    }
+                ]
+            }
+        ]});
+        let snapshot = parse_channel_settings_snapshot(&body, "19:chan@thread.tacv2").unwrap();
+        assert_eq!(
+            snapshot.settings,
+            super::ChannelManageSettings::Standard(ChannelModerationSettings {
+                post_permissions: ChannelPostPermission::Moderators,
+                allow_replies: ChannelModerationChoice::Moderators,
+                allow_pin_posts: ChannelModerationChoice::Moderators,
+                allow_bots_post: false,
+                allow_connectors_post: false,
+            })
+        );
+        assert!(snapshot.can_manage);
+    }
+
+    #[test]
+    fn channel_settings_defaults_when_missing_and_rejects_unknown_post_permission() {
+        let missing = json!({"teams": [
+            {
+                "id": "19:team@thread.tacv2",
+                "memberRole": 2,
+                "channels": [{"id": "19:chan@thread.tacv2"}]
+            }
+        ]});
+        let snapshot = parse_channel_settings_snapshot(&missing, "19:chan@thread.tacv2").unwrap();
+        assert_eq!(
+            snapshot.settings,
+            super::ChannelManageSettings::Standard(ChannelModerationSettings {
+                post_permissions: ChannelPostPermission::Everyone,
+                allow_replies: ChannelModerationChoice::Everyone,
+                allow_pin_posts: ChannelModerationChoice::Everyone,
+                allow_bots_post: true,
+                allow_connectors_post: true,
+            })
+        );
+        assert!(snapshot.can_manage);
+
+        let omitted_bots = json!({"teams": [
+            {
+                "id": "19:team@thread.tacv2",
+                "memberRole": 1,
+                "channels": [{
+                    "id": "19:chan@thread.tacv2",
+                    "isShared": true,
+                    "memberRole": 1,
+                    "channelSettings": {"channelPostPermissions": 2}
+                }]
+            }
+        ]});
+        let shared =
+            parse_channel_settings_snapshot(&omitted_bots, "19:chan@thread.tacv2").unwrap();
+        let super::ChannelManageSettings::Standard(shared_settings) = shared.settings else {
+            panic!("expected standard channel settings");
+        };
+        assert_eq!(
+            shared_settings.post_permissions,
+            ChannelPostPermission::EveryoneExceptGuests
+        );
+        assert!(!shared_settings.allow_bots_post);
+        assert!(!shared_settings.allow_connectors_post);
+        // Shared channel ownership requires channel owner role, not host team owner role.
+        assert!(!shared.can_manage);
+
+        let unknown = json!({"teams": [
+            {
+                "id": "19:team@thread.tacv2",
+                "channels": [{
+                    "id": "19:chan@thread.tacv2",
+                    "channelSettings": {"channelPostPermissions": 99}
+                }]
+            }
+        ]});
+        assert!(parse_channel_settings_snapshot(&unknown, "19:chan@thread.tacv2").is_none());
+    }
+
+    #[test]
+    fn general_channel_reads_posting_setting_and_owner_rights() {
+        let body = json!({"teams": [
+            {
+                "id": "19:general@thread.tacv2",
+                "memberRole": 2,
+                "teamSettings": {"generalChannelPosting": 2},
+                "channels": [{"id": "19:general@thread.tacv2", "isGeneral": true}]
+            }
+        ]});
+        let owner = parse_channel_settings_snapshot(&body, "19:general@thread.tacv2").unwrap();
+        assert_eq!(
+            owner.settings,
+            super::ChannelManageSettings::General(crate::GeneralChannelPosting::OwnersPost)
+        );
+        assert!(owner.is_general);
+        assert!(owner.can_manage);
+
+        let member_body = json!({"teams": [
+            {
+                "id": "19:general@thread.tacv2",
+                "memberRole": 1,
+                "channels": [{"id": "19:general@thread.tacv2", "isGeneral": true}]
+            }
+        ]});
+        let member =
+            parse_channel_settings_snapshot(&member_body, "19:general@thread.tacv2").unwrap();
+        assert_eq!(
+            member.settings,
+            super::ChannelManageSettings::General(crate::GeneralChannelPosting::AnyonePost)
+        );
+        assert!(!member.can_manage);
     }
 }

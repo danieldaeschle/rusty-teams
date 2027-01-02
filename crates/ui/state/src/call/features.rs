@@ -68,23 +68,24 @@ impl AppState {
     pub fn open_call_transcript(&mut self, panel: AnyView, cx: &mut Context<Self>) {
         self.transcript_panel = Some(panel);
         self.breakout_panel = None;
+        self.meeting_apps.open = None;
         self.show_call_transcript(cx);
     }
 
     pub(super) fn show_call_transcript(&mut self, cx: &mut Context<Self>) {
-        let Some(call) = self
-            .call
-            .as_mut()
-            .filter(|call| call.model.kind == CallKind::Meeting)
-        else {
+        let Some(call) = self.call.as_mut().filter(|call| {
+            call.model.kind == CallKind::Meeting
+                || call.model.captions_allowed()
+                || call.model.captions_on()
+        }) else {
             return;
         };
         call.chat_open = false;
         call.people_open = false;
         call.meeting_info_open = false;
         call.transcript_open = true;
-        let captions_off = !call.model.captions_on();
-        if captions_off {
+        let start_captions = call.model.captions_allowed() && !call.model.captions_on();
+        if start_captions {
             self.send_call_command(CallCommand::SetCaptions(true));
         }
         cx.emit(AppEvent::Call);
@@ -104,14 +105,15 @@ impl AppState {
         let Some(call) = self
             .call
             .as_mut()
-            .filter(|call| call.model.is_active() && call.model.kind == CallKind::Meeting)
+            .filter(|call| call.model.is_active() && call.model.kind != CallKind::Test)
         else {
             return;
         };
         call.model.choose_caption_language(tag);
-        let unused = !call.model.captions_on() && !call.model.transcribing;
+        let start_captions =
+            call.model.captions_allowed() && !call.model.captions_on() && !call.model.transcribing;
         self.keep_spoken_language(tag);
-        if unused {
+        if start_captions {
             self.send_call_command(CallCommand::SetCaptions(true));
         }
         self.send_ready_caption_language();
@@ -281,7 +283,7 @@ impl AppState {
         else {
             return;
         };
-        app_base::open_link::open_url(cx, url);
+        app_base::open_link::open_url(cx, &calling::whiteboard::browser_page(url));
     }
 
     pub fn open_call_whiteboard(&mut self, cx: &mut Context<Self>) {
@@ -293,7 +295,7 @@ impl AppState {
             return;
         };
         if let Some(url) = call.model.whiteboard_url() {
-            app_base::open_link::open_url(cx, url);
+            app_base::open_link::open_url(cx, &calling::whiteboard::browser_page(url));
             return;
         }
         let title = call.model.title.clone();
@@ -412,6 +414,7 @@ impl AppState {
                 model.hand_alert.is_shown(),
                 model.spotlight_alert.shown(),
                 model.role_alert.shown(),
+                model.rename_alert.shown(),
                 model.lobby_mute.is_shown(),
             )
         };
@@ -427,6 +430,9 @@ impl AppState {
         model.spotlight_alert.step(spotlit, now);
         let role = model.own_role.filter(|_| model.is_live() && !model.lobby);
         model.role_alert.step(role, now);
+        let can_rename = model.is_live() && model.can_rename_self();
+        let renamed = model.own_renamed.is_some() || model.tiles.iter().any(|tile| tile.renamed);
+        model.rename_alert.step(can_rename, renamed, now);
         model.lobby_mute.step(now);
         if shown(model) != before {
             cx.notify();
@@ -449,6 +455,13 @@ impl AppState {
         let muted = !self.call_notifications_muted();
         if let Some(call) = self.call.as_mut() {
             call.notifications_muted = Some(muted);
+            cx.notify();
+        }
+    }
+
+    pub fn close_call_rename_alert(&mut self, cx: &mut Context<Self>) {
+        if let Some(call) = self.call.as_mut() {
+            call.model.rename_alert.close();
             cx.notify();
         }
     }

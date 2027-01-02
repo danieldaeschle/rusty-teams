@@ -55,32 +55,42 @@ fn badge_svg(text: &str, size: u32) -> String {
     )
 }
 
+/// The Dock draws icons at up to 128 points, which is this many pixels on a Retina display.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const DOCK_ICON_PIXELS: u32 = 256;
+
+/// The icon in the size the Dock needs.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn dock_icon(icon_png: &[u8]) -> Option<image::RgbaImage> {
+    let icon = image::load_from_memory(icon_png).ok()?;
+    let filter = image::imageops::FilterType::Triangle;
+    Some(
+        icon.resize_exact(DOCK_ICON_PIXELS, DOCK_ICON_PIXELS, filter)
+            .to_rgba8(),
+    )
+}
+
 /// The app icon with the count in its top right corner, as PNG. For a Dock that does not draw the
 /// count itself.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn icon_with_count(icon_png: &[u8], text: &str) -> Option<Vec<u8>> {
-    use image::imageops::FilterType;
-
-    const SIZE: u32 = 512;
-    let height = SIZE as f32 * 0.36;
+pub fn icon_with_count(icon: &image::RgbaImage, text: &str) -> Option<Vec<u8>> {
+    let size = icon.width();
+    let height = size as f32 * 0.36;
     let font_size = height * 0.66;
     // One digit gives a circle, each further one makes it wider.
     let width = height + font_size * 0.6 * (text.chars().count().max(1) - 1) as f32;
-    let (left, radius) = (SIZE as f32 - width, height / 2.);
+    let (left, radius) = (size as f32 - width, height / 2.);
     let middle = left + width / 2.;
     let baseline = radius + font_size * BASELINE_SHIFT;
     let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}"><rect x="{left}" y="0" width="{width}" height="{height}" rx="{radius}" fill="{FILL}"/><text x="{middle}" y="{baseline}" text-anchor="middle" font-family="{FONT_FAMILY}" font-weight="700" font-size="{font_size}" fill="{INK}">{text}</text></svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}"><rect x="{left}" y="0" width="{width}" height="{height}" rx="{radius}" fill="{FILL}"/><text x="{middle}" y="{baseline}" text-anchor="middle" font-family="{FONT_FAMILY}" font-weight="700" font-size="{font_size}" fill="{INK}">{text}</text></svg>"#
     );
     let tree = usvg::Tree::from_str(&svg, options()).ok()?;
-    let mut count = tiny_skia::Pixmap::new(SIZE, SIZE)?;
+    let mut count = tiny_skia::Pixmap::new(size, size)?;
     let still = tiny_skia::Transform::identity();
     resvg::render(&tree, still, &mut count.as_mut());
     let count = image::load_from_memory(&count.encode_png().ok()?).ok()?;
-    let mut icon = image::load_from_memory(icon_png)
-        .ok()?
-        .resize_exact(SIZE, SIZE, FilterType::Triangle)
-        .to_rgba8();
+    let mut icon = icon.clone();
     image::imageops::overlay(&mut icon, &count, 0, 0);
     let mut png = std::io::Cursor::new(Vec::new());
     icon.write_to(&mut png, image::ImageFormat::Png).ok()?;
@@ -148,24 +158,21 @@ mod tests {
     #[test]
     fn the_dock_icon_gets_the_count_in_its_corner_and_stays_as_it_is_elsewhere() {
         const ICON: &[u8] = include_bytes!("../../../../app/assets/icon/teams-rust-macos-1024.png");
-        let plain = image::load_from_memory(ICON).unwrap();
-        let plain = plain.resize_exact(512, 512, image::imageops::FilterType::Triangle);
+        let plain = dock_icon(ICON).unwrap();
         let red = |text: &str| {
-            let png = icon_with_count(ICON, text).unwrap();
+            let png = icon_with_count(&plain, text).unwrap();
             if let Ok(folder) = std::env::var("BADGE_PICTURES") {
                 std::fs::write(format!("{folder}/dock-{text}.png"), &png).unwrap();
             }
             let icon = image::load_from_memory(&png).unwrap().to_rgba8();
-            assert_eq!(
-                icon.get_pixel(100, 400),
-                plain.to_rgba8().get_pixel(100, 400)
-            );
+            assert_eq!(icon.dimensions(), (DOCK_ICON_PIXELS, DOCK_ICON_PIXELS));
+            assert_eq!(icon.get_pixel(50, 200), plain.get_pixel(50, 200));
             icon.pixels()
                 .filter(|pixel| pixel.0 == [0xc4, 0x2b, 0x1c, 0xff])
                 .count()
         };
         let (one, many) = (red("7"), red("99+"));
-        assert!(one > 10_000 && many > one, "{one} {many}");
+        assert!(one > 2_500 && many > one, "{one} {many}");
     }
 
     #[test]

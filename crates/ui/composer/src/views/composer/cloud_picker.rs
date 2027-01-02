@@ -1,4 +1,10 @@
+use app_ui_kit::key_stops::StopScroll;
+use app_ui_kit::list_cursor::{
+    ListCursor, ListKey, ListMarks, RING_WIDTH, TabStop as _, with_mouse_press,
+};
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_heading, read_news, read_text};
 use chrono::{DateTime, Utc};
+use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -16,6 +22,7 @@ use crate::views::widgets::symbol;
 use crate::window_corners::WindowCorners as _;
 
 pub const CLOUD_PICKER_TAG: &str = "composer/cloud-picker";
+const CLOUD_CURSOR_TAG: &str = "composer/cloud-picker/cursor";
 const PANEL_WIDTH: f32 = 1052.;
 const PANEL_HEIGHT: f32 = 742.;
 const PANEL_MARGIN: f32 = 32.;
@@ -26,6 +33,7 @@ const WHEN_WIDTH: f32 = 150.;
 const WHO_WIDTH: f32 = 170.;
 const CHECK_WIDTH: f32 = 32.;
 const PADDING: f32 = 24.;
+const NAV_PADDING: f32 = 10.;
 const BACKDROP_OPACITY: f32 = 0.55;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +80,10 @@ pub struct CloudPicker {
     selected: Vec<DriveEntry>,
     generation: u64,
     focus_handle: FocusHandle,
+    crumbs_focus: FocusHandle,
+    cursor: ListCursor,
+    scroll: ScrollHandle,
+    sites_scroll: StopScroll,
 }
 
 impl EventEmitter<CloudPickerEvent> for CloudPicker {}
@@ -99,26 +111,48 @@ fn recent_row((file, owner): (CloudFile, Option<String>)) -> Option<DriveEntry> 
     })
 }
 
+const DEMO_ROOT: &str = "demo-root";
+const DEMO_FOLDER: &str = "demo-projects";
+
+fn demo_entry(id: &str, name: &str, hours_ago: i64, child_count: Option<u64>) -> DriveEntry {
+    DriveEntry {
+        drive_id: "demo-drive".into(),
+        id: id.into(),
+        name: name.into(),
+        web_url: format!("https://example.com/demo/{id}"),
+        size: 20_000,
+        modified_at: Some(Utc::now() - chrono::Duration::hours(hours_ago)),
+        modified_by: Some("Megan Bowen".into()),
+        child_count,
+        download_url: None,
+        parent_item_id: None,
+        e_tag: None,
+        folder_color: None,
+    }
+}
+
 fn demo_rows() -> Vec<DriveEntry> {
-    let now = Utc::now();
-    ["Q4 planning.pptx", "Budget 2027.xlsx", "Release notes.docx"]
-        .iter()
-        .enumerate()
-        .map(|(index, name)| DriveEntry {
-            drive_id: "demo-drive".into(),
-            id: format!("demo-{index}"),
-            name: (*name).into(),
-            web_url: format!("https://example.com/demo/{index}"),
-            size: 20_000,
-            modified_at: Some(now - chrono::Duration::hours(3 * index as i64 + 1)),
-            modified_by: Some("Megan Bowen".into()),
-            child_count: None,
-            download_url: None,
-            parent_item_id: None,
-            e_tag: None,
-            folder_color: None,
-        })
-        .collect()
+    vec![
+        demo_entry("demo-0", "Q4 planning.pptx", 1, None),
+        demo_entry("demo-1", "Budget 2027.xlsx", 4, None),
+        demo_entry("demo-2", "Release notes.docx", 7, None),
+    ]
+}
+
+fn demo_folder_rows(folder: &DriveFolder) -> Vec<DriveEntry> {
+    match folder.item_id.as_str() {
+        DEMO_ROOT => vec![
+            demo_entry(DEMO_FOLDER, "Projects", 2, Some(1)),
+            demo_entry("demo-3", "Travel notes.docx", 5, None),
+        ],
+        DEMO_FOLDER => vec![demo_entry("demo-4", "Roadmap.xlsx", 3, None)],
+        _ => Vec::new(),
+    }
+}
+
+/// Recent files can lie in several drives.
+fn row_key(entry: &DriveEntry) -> SharedString {
+    format!("{}/{}", entry.drive_id, entry.id).into()
 }
 
 pub fn opened_ago(time: DateTime<Utc>, now: DateTime<Utc>) -> Option<String> {
@@ -148,6 +182,10 @@ impl CloudPicker {
             selected: Vec::new(),
             generation: 0,
             focus_handle: cx.focus_handle(),
+            crumbs_focus: cx.focus_handle(),
+            cursor: ListCursor::new(CLOUD_CURSOR_TAG, cx),
+            scroll: ScrollHandle::new(),
+            sites_scroll: StopScroll::default(),
         };
         picker.load_sites(cx);
         picker.open_place(Place::Home, cx);
@@ -174,17 +212,9 @@ impl CloudPicker {
     fn open_place(&mut self, place: Place, cx: &mut Context<Self>) {
         self.place = place;
         self.crumbs.clear();
-        self.generation += 1;
-        let generation = self.generation;
-        self.rows = Rows::Loading;
-        cx.notify();
+        let generation = self.wait_for_rows(cx);
         if self.app.read(cx).mode.demo {
-            self.rows = Rows::Ready(if place == Place::Home {
-                demo_rows()
-            } else {
-                Vec::new()
-            });
-            return;
+            return self.open_demo_place(cx);
         }
         let Some(engine) = self.app.read(cx).engine.clone() else {
             self.rows = Rows::Failed;
@@ -262,11 +292,36 @@ impl CloudPicker {
         }
     }
 
-    fn list_folder(&mut self, folder: DriveFolder, cx: &mut Context<Self>) {
+    fn open_demo_place(&mut self, cx: &mut Context<Self>) {
+        match self.place {
+            Place::Home => self.rows = Rows::Ready(demo_rows()),
+            Place::MyFiles => {
+                let root = DriveFolder {
+                    drive_id: "demo-drive".into(),
+                    item_id: DEMO_ROOT.into(),
+                };
+                self.open_folder(self.root_name(), root, cx);
+            }
+            Place::Shared | Place::Site(_) => self.rows = Rows::Ready(Vec::new()),
+        }
+    }
+
+    /// Gives the generation of the rows that come next.
+    fn wait_for_rows(&mut self, cx: &mut Context<Self>) -> u64 {
         self.generation += 1;
-        let generation = self.generation;
         self.rows = Rows::Loading;
+        self.cursor.reset();
+        self.scroll.set_offset(Point::default());
         cx.notify();
+        self.generation
+    }
+
+    fn list_folder(&mut self, folder: DriveFolder, cx: &mut Context<Self>) {
+        let generation = self.wait_for_rows(cx);
+        if self.app.read(cx).mode.demo {
+            self.rows = Rows::Ready(demo_folder_rows(&folder));
+            return;
+        }
         let Some(engine) = self.app.read(cx).engine.clone() else {
             self.rows = Rows::Failed;
             return;
@@ -306,6 +361,40 @@ impl CloudPicker {
         cx.notify();
     }
 
+    fn keyed_rows(&self) -> Vec<(SharedString, usize)> {
+        let Rows::Ready(entries) = &self.rows else {
+            return Vec::new();
+        };
+        let entries = entries.iter().enumerate();
+        entries
+            .map(|(index, entry)| (row_key(entry), index))
+            .collect()
+    }
+
+    fn on_row_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.keyed_rows();
+        let Some(key) = self.cursor.key(event, &rows, window) else {
+            return;
+        };
+        cx.stop_propagation();
+        cx.notify();
+        if let ListKey::Press(pressed) = key
+            && let Rows::Ready(entries) = &self.rows
+            && let Some(entry) = entries.iter().find(|entry| row_key(entry) == pressed)
+        {
+            self.click_row(entry.clone(), cx);
+        }
+    }
+
+    /// What was pressed goes. After a key the keyboard goes on in the files that come now.
+    fn focus_rows(&self, press: &ClickEvent, window: &mut Window, cx: &mut App) {
+        if press.is_keyboard() || window.is_a11y_active() {
+            self.cursor.focus(window, cx);
+        } else if !self.cursor.has_focus(window) {
+            window.focus(&self.focus_handle, cx);
+        }
+    }
+
     fn attach(&mut self, cx: &mut Context<Self>) {
         let files = self
             .selected
@@ -339,9 +428,13 @@ impl CloudPicker {
         let active = self.place == place;
         h_flex()
             .id(id)
+            .role(Role::Tab)
+            .aria_label(label.clone())
+            .aria_selected(active)
+            .tab_stop_with_ring()
             .h(px(NAV_ROW_HEIGHT))
             .flex_none()
-            .px(px(10.))
+            .px(px(NAV_PADDING - RING_WIDTH))
             .gap(px(10.))
             .items_center()
             .rounded(px(6.))
@@ -366,19 +459,23 @@ impl CloudPicker {
                 },
             ))
             .child(div().flex_1().min_w_0().truncate().child(label))
-            .on_click(cx.listener(move |this, _, _, cx| this.open_place(place, cx)))
+            .on_press(cx.listener(move |this, _, window, cx| {
+                if this.crumbs_focus.contains_focused(window, cx) {
+                    window.focus(&this.focus_handle, cx);
+                }
+                this.open_place(place, cx);
+            }))
     }
 
-    fn navigation(&self, cx: &mut Context<Self>) -> Div {
+    fn navigation(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let section = |label: String| {
-            div()
+            read_heading("cloud-picker-sites-title", label)
                 .pt(px(20.))
                 .pb(px(6.))
-                .px(px(10.))
+                .px(px(NAV_PADDING))
                 .text_size(theme::text_label())
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
-                .child(label)
         };
         let mut sites = Vec::with_capacity(self.sites.len());
         for (index, site) in self.sites.iter().enumerate() {
@@ -391,6 +488,9 @@ impl CloudPicker {
             ));
         }
         v_flex()
+            .id("cloud-picker-places")
+            .role(Role::TabList)
+            .aria_label("OneDrive")
             .w(px(NAV_WIDTH))
             .flex_none()
             .h_full()
@@ -398,27 +498,33 @@ impl CloudPicker {
             .py(px(PADDING))
             .child(
                 div()
-                    .px(px(10.))
+                    .px(px(NAV_PADDING))
                     .pb(px(16.))
                     .text_size(theme::text_title())
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::text_strong())
                     .child("OneDrive"),
             )
-            .child(self.nav_row(
-                "cloud-picker-home",
-                "home",
-                tr("composer.cloud.home"),
-                Place::Home,
-                cx,
-            ))
-            .child(self.nav_row(
-                "cloud-picker-mine",
-                "folder",
-                tr("composer.cloud.my_files"),
-                Place::MyFiles,
-                cx,
-            ))
+            .child(
+                self.nav_row(
+                    "cloud-picker-home",
+                    "home",
+                    tr("composer.cloud.home"),
+                    Place::Home,
+                    cx,
+                )
+                .debug_selector(|| "composer/cloud-picker/home".into()),
+            )
+            .child(
+                self.nav_row(
+                    "cloud-picker-mine",
+                    "folder",
+                    tr("composer.cloud.my_files"),
+                    Place::MyFiles,
+                    cx,
+                )
+                .debug_selector(|| "composer/cloud-picker/mine".into()),
+            )
             .child(self.nav_row(
                 "cloud-picker-shared",
                 "group",
@@ -433,44 +539,53 @@ impl CloudPicker {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scrollbar()
-                        .children(sites),
+                        .track_scroll(&self.sites_scroll.handle)
+                        .child(self.sites_scroll.content(v_flex().children(sites))),
                 )
             })
     }
 
-    fn breadcrumb(&self, cx: &mut Context<Self>) -> Div {
+    fn breadcrumb(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let last = self.crumbs.len().saturating_sub(1);
-        let mut trail = h_flex().gap(px(4.)).items_center().min_w_0();
+        let mut trail = h_flex()
+            .id("cloud-picker-trail")
+            .track_focus(&self.crumbs_focus)
+            .gap(px(4.))
+            .items_center()
+            .min_w_0();
         for (depth, crumb) in self.crumbs.iter().enumerate() {
             if depth > 0 {
                 trail = trail.child(symbol("chevron_right", 16., theme::text_soft()));
             }
-            let current = depth == last;
-            trail = trail.child(
-                div()
-                    .id(("cloud-picker-crumb", depth))
+            trail = trail.child(match depth == last {
+                true => read_heading("cloud-picker-title", crumb.name.clone())
                     .truncate()
-                    .text_size(px(if current { 20. } else { 14. }))
-                    .font_weight(if current {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::NORMAL
-                    })
-                    .text_color(if current {
-                        theme::text_strong()
-                    } else {
-                        theme::text_soft()
-                    })
-                    .when(!current, |crumb| {
-                        crumb
-                            .cursor_pointer()
-                            .hover(|crumb| crumb.text_color(theme::text()))
-                            .on_click(cx.listener(move |this, _, _, cx| this.back_to(depth, cx)))
-                    })
-                    .child(crumb.name.clone()),
-            );
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text_strong()),
+                false => self.crumb_button(depth, crumb, cx),
+            });
         }
         trail
+    }
+
+    fn crumb_button(&self, depth: usize, crumb: &Crumb, cx: &Context<Self>) -> Stateful<Div> {
+        div()
+            .id(("cloud-picker-crumb", depth))
+            .debug_selector(move || format!("composer/cloud-picker/crumb-{depth}"))
+            .button_named(crumb.name.clone())
+            .tab_stop_with_ring()
+            .rounded(px(4.))
+            .truncate()
+            .cursor_pointer()
+            .text_size(px(14.))
+            .text_color(theme::text_soft())
+            .hover(|crumb| crumb.text_color(theme::text()))
+            .child(crumb.name.clone())
+            .on_press(cx.listener(move |this, press: &ClickEvent, window, cx| {
+                this.focus_rows(press, window, cx);
+                this.back_to(depth, cx);
+            }))
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
@@ -481,21 +596,19 @@ impl CloudPicker {
         let title = if self.crumbs.len() > 1 {
             self.breadcrumb(cx)
         } else {
-            h_flex().child(
-                div()
+            h_flex().id("cloud-picker-trail").child(
+                read_heading("cloud-picker-title", self.title())
                     .text_size(theme::text_title())
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_strong())
-                    .child(self.title()),
+                    .text_color(theme::text_strong()),
             )
         };
         v_flex()
             .gap(px(2.))
             .children(site.map(|name| {
-                div()
+                read_text("cloud-picker-site-name", name)
                     .text_size(theme::text_label())
                     .text_color(theme::text_soft())
-                    .child(name)
             }))
             .child(title)
     }
@@ -528,18 +641,42 @@ impl CloudPicker {
         }
     }
 
+    fn row_words(&self, entry: &DriveEntry, when: &str) -> String {
+        let [_, when_title, who_title] = self.place.columns();
+        let detail = |title: String, text: &str| match text.is_empty() {
+            true => String::new(),
+            false => counted(&title, text),
+        };
+        let folder = entry.is_folder().then(|| tr("shared_tab.upload_folder"));
+        joined([
+            entry.name.clone(),
+            folder.unwrap_or_default(),
+            detail(when_title, when),
+            detail(who_title, entry.modified_by.as_deref().unwrap_or_default()),
+        ])
+    }
+
     fn row(
         &self,
         index: usize,
         entry: &DriveEntry,
         now: DateTime<Utc>,
+        marks: &ListMarks,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> AnyElement {
         let picked = self.selected.iter().any(|selected| selected.id == entry.id);
         let folder = entry.is_folder();
         let clicked = entry.clone();
-        h_flex()
+        let when = self.when_text(entry, now);
+        let key = row_key(entry);
+        let row = h_flex()
             .id(("cloud-picker-row", index))
+            .aria_label(self.row_words(entry, &when))
+            .map(|row| match folder {
+                true => row.role(Role::Button),
+                false => row.role(Role::CheckBox).aria_toggled(picked.into()),
+            })
+            .when(marks.is_on(&key), |row| row.aria_active_descendant())
             .h(px(ROW_HEIGHT))
             .flex_none()
             .px(px(12.))
@@ -553,7 +690,11 @@ impl CloudPicker {
             .when(picked, |row| row.bg(theme::selection()))
             .hover(|row| row.bg(theme::row_hover()))
             .child(div().w(px(CHECK_WIDTH)).flex_none().when(!folder, |cell| {
-                cell.child(Checkbox::new(("cloud-picker-check", index)).checked(picked))
+                // The row is the control.
+                let drawn = Checkbox::new(("cloud-picker-check", index))
+                    .role(None::<Role>)
+                    .tab_stop(false);
+                cell.child(drawn.checked(picked))
             }))
             .child(
                 h_flex()
@@ -569,13 +710,7 @@ impl CloudPicker {
                             .child(entry.name.clone()),
                     ),
             )
-            .child(
-                div()
-                    .w(px(WHEN_WIDTH))
-                    .flex_none()
-                    .truncate()
-                    .child(self.when_text(entry, now)),
-            )
+            .child(div().w(px(WHEN_WIDTH)).flex_none().truncate().child(when))
             .child(
                 div()
                     .w(px(WHO_WIDTH))
@@ -583,29 +718,69 @@ impl CloudPicker {
                     .truncate()
                     .child(entry.modified_by.clone().unwrap_or_default()),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.click_row(clicked.clone(), cx)))
+            .on_press(cx.listener(move |this, press, window, cx| {
+                if folder {
+                    this.focus_rows(press, window, cx);
+                }
+                this.click_row(clicked.clone(), cx);
+            }));
+        let marked = marks.mark(&key, row.into_any_element());
+        with_mouse_press(
+            marked.into_any_element(),
+            cx.listener(move |this, _, _, _| this.cursor.go_to(key.clone())),
+        )
     }
 
-    fn table(&self, cx: &mut Context<Self>) -> AnyElement {
-        let note = |text: String| {
-            div()
-                .p(px(16.))
+    /// What the table says instead of files.
+    fn rows_note(&self) -> Option<Stateful<Div>> {
+        let note = match &self.rows {
+            Rows::Loading => read_text("cloud-picker-loading", tr("composer.attach.loading")),
+            Rows::Failed => read_news("cloud-picker-failed", tr("composer.attach.failed")),
+            Rows::Ready(entries) if entries.is_empty() => {
+                read_news("cloud-picker-empty", tr("composer.cloud.empty"))
+            }
+            Rows::Ready(_) => return None,
+        };
+        Some(
+            note.p(px(16.))
                 .text_size(theme::text_label())
-                .text_color(theme::text_soft())
-                .child(text)
-                .into_any_element()
-        };
+                .text_color(theme::text_soft()),
+        )
+    }
+
+    fn row_marks(&mut self, rows: &[(SharedString, usize)], window: &Window) -> ListMarks {
+        let has_to_scroll = self.cursor.follow_row(rows, window).is_some();
+        let marks = self.cursor.marks(rows, window);
+        match has_to_scroll {
+            true => marks.reveal_in(&self.scroll),
+            false => marks,
+        }
+    }
+
+    fn row_list(&mut self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let rows = self.keyed_rows();
+        let marks = self.row_marks(&rows, window);
         let now = Utc::now();
-        let body: Vec<AnyElement> = match &self.rows {
-            Rows::Loading => vec![note(tr("composer.attach.loading"))],
-            Rows::Failed => vec![note(tr("composer.attach.failed"))],
-            Rows::Ready(entries) if entries.is_empty() => vec![note(tr("composer.cloud.empty"))],
-            Rows::Ready(entries) => entries
-                .iter()
-                .enumerate()
-                .map(|(index, entry)| self.row(index, entry, now, cx).into_any_element())
-                .collect(),
+        let entries = match &self.rows {
+            Rows::Ready(entries) => entries.as_slice(),
+            _ => &[],
         };
+        let drawn: Vec<AnyElement> = (entries.iter().enumerate())
+            .map(|(index, entry)| self.row(index, entry, now, &marks, cx))
+            .collect();
+        let name = ("cloud-picker-files", self.title());
+        // Also while they load, so that Tab doesn't go past them.
+        let has_rows = matches!(self.rows, Rows::Loading) || !rows.is_empty();
+        marks
+            .hold(v_flex(), name, has_rows)
+            .on_key_down(cx.listener(Self::on_row_key))
+            .w_full()
+            .children(self.rows_note())
+            .children(drawn)
+    }
+
+    fn table(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self.row_list(window, cx);
         v_flex()
             .flex_1()
             .min_h_0()
@@ -619,7 +794,8 @@ impl CloudPicker {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scrollbar()
-                    .children(body),
+                    .track_scroll(&self.scroll)
+                    .child(rows),
             )
             .into_any_element()
     }
@@ -634,6 +810,8 @@ impl Render for CloudPicker {
         let panel = h_flex()
             .id(CLOUD_PICKER_TAG)
             .debug_selector(|| CLOUD_PICKER_TAG.into())
+            .role(Role::Dialog)
+            .aria_label(tr("composer.attach.cloud_files"))
             .w(width)
             .h(height)
             .rounded(px(12.))
@@ -650,7 +828,7 @@ impl Render for CloudPicker {
                     .p(px(PADDING))
                     .gap(px(16.))
                     .child(self.header(cx))
-                    .child(self.table(cx))
+                    .child(self.table(window, cx))
                     .child(
                         h_flex()
                             .justify_end()
@@ -670,13 +848,13 @@ impl Render for CloudPicker {
                                     ),
                             ),
                     ),
-            );
+            )
+            .focus_trap("cloud-picker-trap", &self.focus_handle);
         deferred(
             anchored().position(point(px(0.), px(0.))).child(
                 div()
                     .id("cloud-picker-backdrop")
                     .window_corners(window, cx)
-                    .track_focus(&self.focus_handle)
                     .w(viewport.width)
                     .h(viewport.height)
                     .flex()

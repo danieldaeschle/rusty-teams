@@ -189,10 +189,6 @@ pub fn with_work_location(
     }
 }
 
-pub fn clamp_note(text: &str) -> String {
-    text.chars().take(NOTE_LIMIT).collect()
-}
-
 pub fn demo_status() -> PresenceStatus {
     PresenceStatus {
         availability: "Available".to_owned(),
@@ -530,9 +526,8 @@ mod tests {
     };
 
     use super::{
-        NOTE_LIMIT, NoteDuration, STATUS_CHOICES, StateSummary, StatusDuration, choice_label,
-        clamp_note, duration_target, end_of_day, end_of_week, state_summary, until_label,
-        with_forced, work_location_label,
+        NoteDuration, STATUS_CHOICES, StateSummary, StatusDuration, choice_label, duration_target,
+        end_of_day, end_of_week, state_summary, until_label, with_forced, work_location_label,
     };
     use crate::data::PresenceKind;
 
@@ -690,13 +685,6 @@ mod tests {
         let reset = with_forced(&status, None);
         assert_eq!(reset.availability, "Busy");
         assert_eq!(reset.forced, None);
-    }
-
-    #[test]
-    fn note_text_is_cut_at_the_limit_by_characters() {
-        let long = "ä".repeat(NOTE_LIMIT + 20);
-        assert_eq!(clamp_note(&long).chars().count(), NOTE_LIMIT);
-        assert_eq!(clamp_note("short"), "short");
     }
 
     #[test]

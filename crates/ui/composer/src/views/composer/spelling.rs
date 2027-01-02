@@ -437,7 +437,7 @@ fn run_macos_typing_aid(
         spellcheck.enabled,
         settings,
         replacements,
-        macos::correction,
+        |text, word| macos::correction(text, word, spellcheck),
     )
 }
 

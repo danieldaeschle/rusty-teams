@@ -60,6 +60,9 @@ fn is_app_url(app: App, url: &str) -> bool {
 }
 
 fn no_browser(error: BrowserError) -> Error {
+    if matches!(error, BrowserError::SessionTaken(_)) {
+        return Error::BrowserStuck;
+    }
     Error::NoBrowser {
         endpoint: ENDPOINT_NAME.into(),
         reason: error.to_string(),
@@ -520,6 +523,18 @@ mod tests {
     use super::*;
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
+
+    #[test]
+    fn a_taken_session_is_a_stuck_browser_not_a_missing_one() {
+        assert!(matches!(
+            no_browser(BrowserError::SessionTaken(9222)),
+            Error::BrowserStuck
+        ));
+        assert!(matches!(
+            no_browser(BrowserError::NoBrowser("gone".into())),
+            Error::NoBrowser { .. }
+        ));
+    }
 
     /// A BiDi endpoint that records every method and answers `browser.close` as `close_answers`.
     async fn fake_firefox(close_answers: bool) -> (u16, Arc<Mutex<Vec<String>>>) {

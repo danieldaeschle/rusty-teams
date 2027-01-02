@@ -72,15 +72,21 @@ impl Default for ThemeWatcher {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use futures_util::FutureExt;
 
     use super::*;
 
-    fn wait_for_change(watcher: &mut ThemeWatcher) -> bool {
-        for _ in 0..50 {
-            std::thread::sleep(Duration::from_millis(100));
+    /// As long as a change may take on a busy computer.
+    const LATEST: Duration = Duration::from_secs(5);
+    /// When a change is expected not to come.
+    const SOON: Duration = Duration::from_secs(1);
+
+    fn wait_for_change(watcher: &mut ThemeWatcher, at_most: Duration) -> bool {
+        let started = Instant::now();
+        while started.elapsed() < at_most {
+            std::thread::sleep(Duration::from_millis(20));
             if watcher.changed().now_or_never() == Some(true) {
                 return true;
             }
@@ -88,19 +94,25 @@ mod tests {
         false
     }
 
+    /// macOS can still report that the watched folder itself was just made.
+    fn wait_until_quiet(watcher: &mut ThemeWatcher) {
+        while wait_for_change(watcher, SOON) {}
+    }
+
     #[test]
     fn a_new_or_replaced_file_in_the_watched_folder_is_reported() {
         let dir = tempfile::tempdir().unwrap();
         let mut watcher = ThemeWatcher::new();
         watcher.retarget(vec![dir.path().to_owned()]);
+        wait_until_quiet(&mut watcher);
         std::fs::write(dir.path().join("a.toml"), "x").unwrap();
-        assert!(wait_for_change(&mut watcher));
+        assert!(wait_for_change(&mut watcher, LATEST));
         watcher.settle();
 
         let replacement = dir.path().join("a.toml.tmp");
         std::fs::write(&replacement, "y").unwrap();
         std::fs::rename(&replacement, dir.path().join("a.toml")).unwrap();
-        assert!(wait_for_change(&mut watcher));
+        assert!(wait_for_change(&mut watcher, LATEST));
     }
 
     #[test]
@@ -113,7 +125,7 @@ mod tests {
         watcher.settle();
         std::fs::remove_dir_all(dir.path().join("theme")).unwrap();
         std::fs::rename(dir.path().join("next"), dir.path().join("theme")).unwrap();
-        assert!(wait_for_change(&mut watcher));
+        assert!(wait_for_change(&mut watcher, LATEST));
     }
 
     #[test]
@@ -135,9 +147,10 @@ mod tests {
         let mut watcher = ThemeWatcher::new();
         watcher.retarget(vec![first.path().to_owned()]);
         watcher.retarget(vec![second.path().to_owned()]);
+        wait_until_quiet(&mut watcher);
         std::fs::write(first.path().join("a.toml"), "x").unwrap();
-        assert!(!wait_for_change(&mut watcher));
+        assert!(!wait_for_change(&mut watcher, SOON));
         std::fs::write(second.path().join("a.toml"), "x").unwrap();
-        assert!(wait_for_change(&mut watcher));
+        assert!(wait_for_change(&mut watcher, LATEST));
     }
 }

@@ -2,9 +2,16 @@ use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
 use chatsvc::ams::ClipUpload;
+use chatsvc::cards::{PanelApp, TabApp};
 use chatsvc::compose_copilot::{ComposeCopilot, ComposeRewrite};
 use chatsvc::copilot::{Copilot, CopilotAsk};
-use chatsvc::pins::{TagChange, TagMember, TagOutcome, TagPolicy, TeamTagSettings, TeamTags};
+use chatsvc::cross_posts::{CrossPost, CrossPosts, FailedChannels, NewCrossPost};
+use chatsvc::live_share::{LiveShare, LiveSharePlace, LiveShareRequest};
+use chatsvc::message_extensions::ExtensionAnswer;
+use chatsvc::message_report::ReportReason;
+use chatsvc::pins::{
+    AppTabPage, TagChange, TagMember, TagOutcome, TagPolicy, TeamTagSettings, TeamTags,
+};
 use chatsvc::policy_case::{PolicyCase, PolicyDecision};
 use chatsvc::sound_settings::{SoundSettings, SoundSettingsClient};
 use chatsvc::substrate_search::{
@@ -14,19 +21,20 @@ use chatsvc::workplace::WorkplacePolicy;
 use chatsvc::{
     ActivityFeed, ActivitySnapshot, AppBarClient, AppConsumptionHorizon, ChatNotificationMode,
     ChatNotificationWrite, ChatSettingChange, ChatSettingsClient, ChatSettingsDocument,
-    DesktopNotifications, PinnedApp, UserSettings, parse_app_consumption_horizon,
+    DesktopNotifications, PersonalApp, PinnedApp, UserSettings, parse_app_consumption_horizon,
 };
 use chatsvc::{
-    BotProfile, BotProfiles, CallLogEntry, CardActions, ChatApp, ChatPinbar, ChatRequests,
-    ConversationRef, ConversationState, Conversations, DraftList, EditChanges, ForcedAvailability,
-    ForwardResult, Gif, Gifs, HistoryShare, InvokeRequest, InvokeResponse, Language,
-    LanguageSettings, LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions,
-    MessageLanguage, MessageLinks, MessageReminder, MessageWindow, Messages, MessagingPolicy,
-    NewTab, PinnedMessage, Pins, PresenceLookup, PresenceService, PresenceStatus, Receipts,
-    RecordingPolicy, ReminderChange, SafeLinksClient, SafeLinksPolicy, SavedMessage,
-    ScheduledDraft, ScheduledDrafts, StatusNote, StorylinePolicy, ThreadActivity, ThreadMembers,
-    TranslateRequest, Translation, TranslationTrigger, Translator, WindowDirection,
-    WorkLocationKind, WorkflowPlace, WorkflowTemplates,
+    BotProfile, BotProfiles, CallLogEntry, CardActions, ChannelModerationSettings,
+    ChannelSettingsSnapshot, ChatApp, ChatPinbar, ChatRequests, ConversationRef, ConversationState,
+    Conversations, DraftList, EditChanges, ForcedAvailability, ForwardResult, Gif, Gifs,
+    HistoryShare, InvokeRequest, InvokeResponse, Language, LanguageSettings,
+    LanguageSettingsClient, LinkInfo, MemberHorizon, MessageEmotions, MessageLanguage,
+    MessageLinks, MessageReminder, MessageWindow, Messages, MessagingPolicy, NewTab, PinnedMessage,
+    Pins, PresenceLookup, PresenceService, PresenceStatus, Receipts, RecordingPolicy,
+    ReminderChange, SafeLinksClient, SafeLinksPolicy, SavedMessage, ScheduledDraft,
+    ScheduledDrafts, StatusNote, StorylinePolicy, ThreadActivity, ThreadMembers, TranslateRequest,
+    Translation, TranslationTrigger, Translator, WindowDirection, WorkLocationKind, WorkflowPlace,
+    WorkflowTemplates,
 };
 use chrono::{DateTime, Utc};
 use graph::{
@@ -40,6 +48,8 @@ use crate::error::{Error, Result};
 use crate::library::FolderDownloadApiError;
 use crate::native::{NativeCache, NativeChats};
 use crate::profile::PersonProfile;
+use crate::send_suggestion::SendSuggestionAnswer;
+use chatsvc::NameAnswers;
 
 pub const CHATSVC_CHAT_WRITES: bool = true;
 const URGENT_ACK_EMOTION: &str = "acks";
@@ -170,6 +180,35 @@ pub trait Remote {
         display_name: &str,
         properties: &serde_json::Value,
     ) -> Result<String>;
+    async fn create_cross_post(&self, _post: &NewCrossPost<'_>) -> Result<CrossPost> {
+        Err(Error::Unsupported("posting in several channels"))
+    }
+    async fn cross_post_channels(&self, _id: &str) -> Result<Vec<String>> {
+        Err(Error::Unsupported("posting in several channels"))
+    }
+    async fn retry_cross_post(&self, _id: &str) -> Result<FailedChannels> {
+        Err(Error::Unsupported("posting in several channels"))
+    }
+    /// Writes the post as it is now into all of its channels once more.
+    async fn repeat_cross_post_edit(
+        &self,
+        _id: &str,
+        _channel_id: &str,
+        _message_id: &str,
+    ) -> Result<FailedChannels> {
+        Err(Error::Unsupported("posting in several channels"))
+    }
+    async fn delete_cross_post(&self, _id: &str) -> Result<FailedChannels> {
+        Err(Error::Unsupported("posting in several channels"))
+    }
+    async fn delete_cross_post_in(
+        &self,
+        _id: &str,
+        _channel_id: &str,
+        _user_id: &str,
+    ) -> Result<()> {
+        Err(Error::Unsupported("posting in several channels"))
+    }
     /// The id of the chat message that was posted with `client_message_id`.
     async fn find_posted(
         &self,
@@ -257,7 +296,7 @@ pub trait Remote {
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
         subject: Option<&str>,
-    ) -> Result<()>;
+    ) -> Result<FailedChannels>;
     /// What the sender may do about a message that a rule stopped; `None` is nothing.
     async fn policy_case(&self, _target: &MessageTarget) -> Result<Option<PolicyCase>> {
         Err(Error::Unsupported("the rule of a message"))
@@ -269,6 +308,15 @@ pub trait Remote {
         _decision: &PolicyDecision,
     ) -> Result<()> {
         Err(Error::Unsupported("the rule of a message"))
+    }
+    /// Goes to the administrators of the organization, and to Microsoft.
+    async fn report_message(
+        &self,
+        _target: &MessageTarget,
+        _reason: ReportReason,
+        _explanation: &str,
+    ) -> Result<()> {
+        Err(Error::Unsupported("reporting a message"))
     }
     async fn soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
     async fn undo_soft_delete_message(&self, user_id: &str, target: &MessageTarget) -> Result<()>;
@@ -318,6 +366,33 @@ pub trait Remote {
 
     async fn channel_description(&self, _team_id: &str, _channel_id: &str) -> Result<String> {
         Err(Error::Unsupported("channel description"))
+    }
+
+    async fn channel_settings(&self, _channel_id: &str) -> Result<ChannelSettingsSnapshot> {
+        Err(Error::Unsupported("channel settings"))
+    }
+
+    async fn update_channel_settings(
+        &self,
+        _channel_id: &str,
+        _settings: &ChannelModerationSettings,
+    ) -> Result<()> {
+        Err(Error::Unsupported("updating channel settings"))
+    }
+
+    async fn channel_moderator_ids(
+        &self,
+        _channel_id: &str,
+    ) -> Result<std::collections::HashSet<String>> {
+        Err(Error::Unsupported("channel moderators"))
+    }
+
+    async fn set_standard_channel_moderators(
+        &self,
+        _channel_id: &str,
+        _updates: &[chatsvc::ModeratorUpdate],
+    ) -> Result<()> {
+        Err(Error::Unsupported("updating channel moderators"))
     }
 
     async fn channel_files_folder(&self, _team_id: &str, _channel_id: &str) -> Result<DriveFolder> {
@@ -650,6 +725,35 @@ pub trait Remote {
         Err(Error::Unsupported("profile cards"))
     }
 
+    async fn name_details(&self, _user_id: &str) -> Result<NameAnswers> {
+        Err(Error::Unsupported("pronouns"))
+    }
+
+    async fn save_pronouns(&self, _my_id: &str, _pronouns: &str) -> Result<()> {
+        Err(Error::Unsupported("pronouns"))
+    }
+
+    async fn save_recorded_name(&self, _recording: Option<&[u8]>) -> Result<()> {
+        Err(Error::Unsupported("recorded names"))
+    }
+
+    async fn send_suggestion(
+        &self,
+        _chat_id: &str,
+        _user_id: &str,
+    ) -> Result<SendSuggestionAnswer> {
+        Err(Error::Unsupported("suggested send times"))
+    }
+
+    async fn quiet_send_suggestion(&self, _chat_id: &str, _until: DateTime<Utc>) -> Result<()> {
+        Err(Error::Unsupported("suggested send times"))
+    }
+
+    /// The text of the chat's `quickReplyAugmentation`.
+    async fn suggested_replies(&self, _chat_id: &str) -> Result<Option<String>> {
+        Err(Error::Unsupported("suggested replies"))
+    }
+
     async fn bot_profiles(&self, _bot_ids: &[String]) -> Result<Vec<BotProfile>> {
         Err(Error::Unsupported("bot profiles"))
     }
@@ -733,6 +837,21 @@ pub trait Remote {
         _followed: bool,
     ) -> Result<Option<String>> {
         Err(Error::Unsupported("following posts"))
+    }
+
+    /// The read marker of one thread of a channel (`rcmetadata` of its root).
+    async fn set_thread_read(
+        &self,
+        _channel_id: &str,
+        _root_id: &str,
+        _mark: chatsvc::ThreadReadMark,
+    ) -> Result<()> {
+        Err(Error::Unsupported("marking a thread as read"))
+    }
+
+    /// `rclch`, the channel property that Teams web writes after a reply is sent.
+    async fn set_reply_chain_horizon(&self, _channel_id: &str, _horizon: &str) -> Result<()> {
+        Err(Error::Unsupported("the reply chain horizon of a channel"))
     }
 
     async fn list_call_logs(&self) -> Result<Vec<CallLogEntry>> {
@@ -873,6 +992,49 @@ pub trait Remote {
         Err(Error::Unsupported("chat apps"))
     }
 
+    /// The chat's apps with a page for the side panel of its meeting.
+    async fn panel_apps(&self, _chat_id: &str) -> Result<Vec<PanelApp>> {
+        Err(Error::Unsupported("meeting apps"))
+    }
+
+    /// Every app of the organization that can be added for the side panel of a meeting.
+    async fn meeting_catalog(&self) -> Result<Vec<TabApp>> {
+        Err(Error::Unsupported("the apps for meetings"))
+    }
+
+    async fn tab_apps(&self, _chat_id: &str) -> Result<Vec<TabApp>> {
+        Err(Error::Unsupported("apps for a tab"))
+    }
+
+    async fn add_app(&self, _chat_id: &str, _definition: &serde_json::Value) -> Result<()> {
+        Err(Error::Unsupported("adding an app"))
+    }
+
+    async fn installed_apps(&self, _chat_id: &str) -> Result<Vec<ChatApp>> {
+        Err(Error::Unsupported("apps of a chat"))
+    }
+
+    /// Whether the chat gave the app this permission.
+    async fn app_has_permission(&self, _chat_id: &str, _app_id: &str, _name: &str) -> Result<bool> {
+        Err(Error::Unsupported("permissions of an app"))
+    }
+
+    async fn live_share(
+        &self,
+        _place: &LiveSharePlace,
+        _request: &LiveShareRequest,
+    ) -> Result<serde_json::Value> {
+        Err(Error::Unsupported("Live Share"))
+    }
+
+    async fn remove_app(&self, _chat_id: &str, _app_id: &str) -> Result<()> {
+        Err(Error::Unsupported("removing an app"))
+    }
+
+    async fn app_tabs(&self, _chat_id: &str) -> Result<Vec<AppTabPage>> {
+        Err(Error::Unsupported("tabs of apps"))
+    }
+
     async fn remove_chat_agent(&self, _chat_id: &str, _bot_id: &str) -> Result<()> {
         Err(Error::Unsupported("removing an agent"))
     }
@@ -891,6 +1053,10 @@ pub trait Remote {
 
     async fn invoke_card(&self, _invoke: InvokeRequest) -> Result<InvokeResponse> {
         Err(Error::Unsupported("card actions"))
+    }
+
+    async fn ask_extension(&self, _invoke: InvokeRequest) -> Result<ExtensionAnswer> {
+        Err(Error::Unsupported("app commands"))
     }
 
     async fn message_links(
@@ -1066,6 +1232,23 @@ pub trait Remote {
 
     async fn app_bar_pinned_strict(&self) -> Result<Vec<PinnedApp>> {
         self.app_bar_pinned().await
+    }
+
+    /// Ids, the last used one first.
+    async fn last_used_apps(&self) -> Result<Vec<String>> {
+        Err(Error::Unsupported("last used apps"))
+    }
+
+    async fn note_app_use(&self, _app_id: &str) -> Result<()> {
+        Err(Error::Unsupported("last used apps"))
+    }
+
+    async fn personal_apps(&self) -> Result<(Vec<PersonalApp>, Vec<PinnedApp>)> {
+        Err(Error::Unsupported("personal apps"))
+    }
+
+    async fn can_pin_apps(&self) -> Result<bool> {
+        Ok(false)
     }
 
     async fn save_app_bar_pinned(&self, _apps: &[PinnedApp]) -> Result<()> {
@@ -1373,6 +1556,44 @@ impl Remote for Graph {
             .await?)
     }
 
+    async fn create_cross_post(&self, post: &NewCrossPost<'_>) -> Result<CrossPost> {
+        Ok(CrossPosts::new(self.session()).create(post).await?)
+    }
+
+    async fn cross_post_channels(&self, id: &str) -> Result<Vec<String>> {
+        Ok(CrossPosts::new(self.session()).channels(id).await?)
+    }
+
+    async fn retry_cross_post(&self, id: &str) -> Result<FailedChannels> {
+        Ok(CrossPosts::new(self.session()).retry(id).await?)
+    }
+
+    async fn repeat_cross_post_edit(
+        &self,
+        id: &str,
+        channel_id: &str,
+        message_id: &str,
+    ) -> Result<FailedChannels> {
+        let post = ConversationRef::channel_root(channel_id);
+        let messages = Messages::new(self.session());
+        let edited = messages.unchanged(&post, message_id).await?;
+        let posts = CrossPosts::new(self.session());
+        let channels = posts.channels(id).await?;
+        Ok(posts.edit(id, channel_id, &channels, &edited).await?)
+    }
+
+    async fn delete_cross_post(&self, id: &str) -> Result<FailedChannels> {
+        Ok(CrossPosts::new(self.session())
+            .delete_everywhere(id)
+            .await?)
+    }
+
+    async fn delete_cross_post_in(&self, id: &str, channel_id: &str, user_id: &str) -> Result<()> {
+        Ok(CrossPosts::new(self.session())
+            .delete_in(id, channel_id, user_id)
+            .await?)
+    }
+
     async fn find_posted(
         &self,
         conversation_id: &str,
@@ -1571,16 +1792,15 @@ impl Remote for Graph {
         mentions: &[OutgoingMention],
         extras: &MessageExtras,
         subject: Option<&str>,
-    ) -> Result<()> {
+    ) -> Result<FailedChannels> {
         match chatsvc_conversation(target) {
             Some(conversation) => {
                 let Some(entries) = crate::teams_quote::mention_entries(mentions) else {
                     if matches!(conversation, ConversationRef::Chat { .. }) {
                         return Err(Error::Unsupported("editing in a team or tag mention"));
                     }
-                    return Ok(
-                        Graph::edit_message(self, target, html, mentions, extras, subject).await?,
-                    );
+                    Graph::edit_message(self, target, html, mentions, extras, subject).await?;
+                    return Ok(FailedChannels::default());
                 };
                 let converted;
                 let html = if entries.is_empty() {
@@ -1598,8 +1818,9 @@ impl Remote for Graph {
                 );
                 content.push_str(&extras.files_html());
                 let new_files = crate::chat_send::files_property(extras.new_files());
-                Ok(Messages::new(self.session())
-                    .edit_message_with(
+                let messages = Messages::new(self.session());
+                let edited = messages
+                    .edited(
                         &conversation,
                         target.message_id(),
                         &content,
@@ -1612,11 +1833,26 @@ impl Remote for Graph {
                                 marked => marked,
                             }),
                             new_files: new_files.as_array().map_or(&[], |files| files.as_slice()),
+                            removed_files: &extras.removed_files,
                         },
                     )
-                    .await?)
+                    .await?;
+                if let Some(id) = edited.cross_post_id() {
+                    let posts = CrossPosts::new(self.session());
+                    let channels = posts.channels(&id).await?;
+                    return Ok(posts
+                        .edit(&id, &conversation.conversation_id(), &channels, &edited)
+                        .await?);
+                }
+                messages
+                    .write_edited(&conversation, target.message_id(), &edited)
+                    .await?;
+                Ok(FailedChannels::default())
             }
-            None => Ok(Graph::edit_message(self, target, html, mentions, extras, subject).await?),
+            None => {
+                Graph::edit_message(self, target, html, mentions, extras, subject).await?;
+                Ok(FailedChannels::default())
+            }
         }
     }
 
@@ -1639,6 +1875,19 @@ impl Remote for Graph {
             chatsvc_conversation(target).ok_or(Error::Unsupported("the rule of a message here"))?;
         Ok(Messages::new(self.session())
             .decide_policy(&conversation, target.message_id(), case, decision)
+            .await?)
+    }
+
+    async fn report_message(
+        &self,
+        target: &MessageTarget,
+        reason: ReportReason,
+        explanation: &str,
+    ) -> Result<()> {
+        let conversation =
+            chatsvc_conversation(target).ok_or(Error::Unsupported("reporting a message here"))?;
+        Ok(Messages::new(self.session())
+            .report_message(&conversation, target.message_id(), reason, explanation)
             .await?)
     }
 
@@ -1788,6 +2037,41 @@ impl Remote for Graph {
         Ok(Graph::channel_description(self, team_id, channel_id).await?)
     }
 
+    async fn channel_settings(&self, channel_id: &str) -> Result<ChannelSettingsSnapshot> {
+        Ok(Pins::new(self.session())
+            .channel_settings(channel_id)
+            .await?)
+    }
+
+    async fn update_channel_settings(
+        &self,
+        channel_id: &str,
+        settings: &ChannelModerationSettings,
+    ) -> Result<()> {
+        Ok(ThreadMembers::new(self.session())
+            .set_channel_settings(channel_id, settings)
+            .await?)
+    }
+
+    async fn channel_moderator_ids(
+        &self,
+        channel_id: &str,
+    ) -> Result<std::collections::HashSet<String>> {
+        Ok(chatsvc::ChatListing::new(self.session())
+            .channel_moderator_ids(channel_id)
+            .await?)
+    }
+
+    async fn set_standard_channel_moderators(
+        &self,
+        channel_id: &str,
+        updates: &[chatsvc::ModeratorUpdate],
+    ) -> Result<()> {
+        Ok(ThreadMembers::new(self.session())
+            .set_channel_moderators(channel_id, updates)
+            .await?)
+    }
+
     async fn channel_files_folder(&self, team_id: &str, channel_id: &str) -> Result<DriveFolder> {
         Ok(Graph::channel_files_folder(self, team_id, channel_id).await?)
     }
@@ -1815,7 +2099,7 @@ impl Remote for Graph {
 
     async fn people_profiles(&self, user_ids: &[String]) -> Result<Vec<chatsvc::UserProfile>> {
         Ok(chatsvc::UserProfiles::new(self.session())
-            .fetch(user_ids)
+            .fetch_with_external(user_ids)
             .await?)
     }
 
@@ -2172,6 +2456,34 @@ impl Remote for Graph {
         crate::profile::load_profile(self, user_id).await
     }
 
+    async fn name_details(&self, user_id: &str) -> Result<NameAnswers> {
+        Ok(chatsvc::name_details::name_details(self.session(), user_id).await?)
+    }
+
+    async fn save_pronouns(&self, my_id: &str, pronouns: &str) -> Result<()> {
+        Ok(chatsvc::name_details::save_pronouns(self.session(), my_id, pronouns).await?)
+    }
+
+    async fn save_recorded_name(&self, recording: Option<&[u8]>) -> Result<()> {
+        Ok(chatsvc::name_details::save_recording(self.session(), recording).await?)
+    }
+
+    async fn send_suggestion(&self, chat_id: &str, user_id: &str) -> Result<SendSuggestionAnswer> {
+        crate::send_suggestion::load(self, chat_id, user_id).await
+    }
+
+    async fn quiet_send_suggestion(&self, chat_id: &str, until: DateTime<Utc>) -> Result<()> {
+        Ok(Conversations::new(self.session())
+            .quiet_send_suggestion(chat_id, until)
+            .await?)
+    }
+
+    async fn suggested_replies(&self, chat_id: &str) -> Result<Option<String>> {
+        let listing = chatsvc::ChatListing::new(self.session());
+        let chat = listing.conversation(chat_id).await?;
+        Ok(chatsvc::suggested_replies_of(&chat).map(str::to_owned))
+    }
+
     async fn bot_profiles(&self, bot_ids: &[String]) -> Result<Vec<BotProfile>> {
         Ok(BotProfiles::new(self.session()).fetch(bot_ids).await?)
     }
@@ -2277,6 +2589,23 @@ impl Remote for Graph {
     ) -> Result<Option<String>> {
         Ok(Messages::new(self.session())
             .set_post_followed(user_id, channel_id, root_id, followed)
+            .await?)
+    }
+
+    async fn set_thread_read(
+        &self,
+        channel_id: &str,
+        root_id: &str,
+        mark: chatsvc::ThreadReadMark,
+    ) -> Result<()> {
+        Ok(Messages::new(self.session())
+            .set_thread_read(channel_id, root_id, mark)
+            .await?)
+    }
+
+    async fn set_reply_chain_horizon(&self, channel_id: &str, horizon: &str) -> Result<()> {
+        Ok(Conversations::new(self.session())
+            .set_reply_chain_horizon(channel_id, horizon)
             .await?)
     }
 
@@ -2458,6 +2787,54 @@ impl Remote for Graph {
         Ok(CardActions::new(self.session()).chat_apps(chat_id).await?)
     }
 
+    async fn panel_apps(&self, chat_id: &str) -> Result<Vec<PanelApp>> {
+        Ok(CardActions::new(self.session()).panel_apps(chat_id).await?)
+    }
+
+    async fn meeting_catalog(&self) -> Result<Vec<TabApp>> {
+        Ok(CardActions::new(self.session()).meeting_catalog().await?)
+    }
+
+    async fn tab_apps(&self, chat_id: &str) -> Result<Vec<TabApp>> {
+        Ok(CardActions::new(self.session()).tab_apps(chat_id).await?)
+    }
+
+    async fn add_app(&self, chat_id: &str, definition: &serde_json::Value) -> Result<()> {
+        Ok(CardActions::new(self.session())
+            .add_app(chat_id, definition)
+            .await?)
+    }
+
+    async fn installed_apps(&self, chat_id: &str) -> Result<Vec<ChatApp>> {
+        Ok(CardActions::new(self.session())
+            .installed_apps(chat_id)
+            .await?)
+    }
+
+    async fn app_has_permission(&self, chat_id: &str, app_id: &str, name: &str) -> Result<bool> {
+        Ok(CardActions::new(self.session())
+            .has_permission(chat_id, app_id, name)
+            .await?)
+    }
+
+    async fn live_share(
+        &self,
+        place: &LiveSharePlace,
+        request: &LiveShareRequest,
+    ) -> Result<serde_json::Value> {
+        Ok(LiveShare::new(self.session()).ask(place, request).await?)
+    }
+
+    async fn remove_app(&self, chat_id: &str, app_id: &str) -> Result<()> {
+        Ok(CardActions::new(self.session())
+            .remove_app(chat_id, app_id)
+            .await?)
+    }
+
+    async fn app_tabs(&self, chat_id: &str) -> Result<Vec<AppTabPage>> {
+        Ok(Pins::new(self.session()).app_tabs(chat_id).await?)
+    }
+
     async fn remove_chat_agent(&self, chat_id: &str, bot_id: &str) -> Result<()> {
         Ok(CardActions::new(self.session())
             .remove_bot_app(chat_id, bot_id)
@@ -2482,6 +2859,12 @@ impl Remote for Graph {
 
     async fn invoke_card(&self, invoke: InvokeRequest) -> Result<InvokeResponse> {
         Ok(CardActions::new(self.session()).invoke(invoke).await?)
+    }
+
+    async fn ask_extension(&self, invoke: InvokeRequest) -> Result<ExtensionAnswer> {
+        Ok(CardActions::new(self.session())
+            .ask_extension(invoke)
+            .await?)
     }
 
     async fn message_links(
@@ -2701,6 +3084,26 @@ impl Remote for Graph {
         Ok(AppBarClient::new(self.session())
             .pinned_apps_strict()
             .await?)
+    }
+
+    async fn last_used_apps(&self) -> Result<Vec<String>> {
+        let usage = AppBarClient::new(self.session()).app_usage().await?;
+        Ok(usage.last_used())
+    }
+
+    async fn note_app_use(&self, app_id: &str) -> Result<()> {
+        AppBarClient::new(self.session())
+            .note_app_use(app_id, Utc::now())
+            .await?;
+        Ok(())
+    }
+
+    async fn personal_apps(&self) -> Result<(Vec<PersonalApp>, Vec<PinnedApp>)> {
+        Ok(AppBarClient::new(self.session()).personal_apps().await?)
+    }
+
+    async fn can_pin_apps(&self) -> Result<bool> {
+        Ok(AppBarClient::new(self.session()).can_pin_apps().await?)
     }
 
     async fn save_app_bar_pinned(&self, apps: &[PinnedApp]) -> Result<()> {

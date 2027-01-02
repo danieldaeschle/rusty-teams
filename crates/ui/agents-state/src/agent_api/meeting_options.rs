@@ -75,7 +75,10 @@ pub fn detail(changes: &BTreeMap<String, String>) -> Vec<String> {
     let choice = |key: &str| tr(&format!("calls.options.choice.{key}"));
     changes
         .iter()
-        .map(|(name, value)| {
+        .flat_map(|(name, value)| {
+            // Teams has no green room then, see `MeetingOptions::has_green_room`.
+            let no_green_room = (name == "present" && value != "me")
+                .then(|| format!("{}: {}", tr("calls.options.green_room"), choice("off")));
             let label = tr(match name.as_str() {
                 "lobby" => "calls.options.bypass_lobby",
                 "present" => "calls.options.presenters",
@@ -96,7 +99,9 @@ pub fn detail(changes: &BTreeMap<String, String>) -> Vec<String> {
                 "on" => "on",
                 _ => "off",
             });
-            format!("{label}: {value}")
+            [format!("{label}: {value}")]
+                .into_iter()
+                .chain(no_green_room)
         })
         .collect()
 }
@@ -142,6 +147,13 @@ mod tests {
         let writes = before.changes(&edited(before.clone(), &one("lobby", "me")));
         assert_eq!(writes.len(), 1);
         assert_eq!(writes[0].value, json!("OrganizerOnly"));
+    }
+
+    #[test]
+    fn the_card_says_that_open_presenters_end_the_green_room() {
+        assert_eq!(detail(&one("present", "everyone")).len(), 2);
+        assert_eq!(detail(&one("present", "me")).len(), 1);
+        assert_eq!(detail(&one("chat", "on")).len(), 1);
     }
 
     #[test]

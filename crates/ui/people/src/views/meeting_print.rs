@@ -1,13 +1,14 @@
 //! The print preview of the meeting form.
 
 use app_base::print_page::PrintRow;
+use app_ui_kit::form_field::under_label;
 use chatsvc::ShowAs;
 use chatsvc::ical::TimeZoneChoice;
 use chrono::NaiveDateTime;
 use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
-use super::new_meeting_dialog::{labeled, show_as_label};
+use super::new_meeting_dialog::show_as_label;
 use crate::format::{clock_label, weekday_date_year_label};
 use crate::i18n::{tr, tr_with};
 use crate::theme;
@@ -95,7 +96,7 @@ impl MeetingPrint {
                     .child(self.title.clone()),
             )
             .children(self.rows(all_people).into_iter().map(|row| {
-                labeled(
+                under_label(
                     &row.label,
                     v_flex().children(row.values.into_iter().map(|value| div().child(value))),
                 )

@@ -3,11 +3,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chatsvc::ams::AmsImage;
+use chatsvc::personal::PersonalShareLink;
 use chrono::{DateTime, SubsecRound, Utc};
 use gpui_kit::Context;
 use serde_json::{Value, json};
 use store::{MessageRecord, OutboxRecord, OutboxState, OutboxTarget, Store, plain_text};
-use teams_core::{HostedImage, LinkPreview, QuoteInfo, quote_html};
+use teams_core::{FileReference, HostedImage, LinkPreview, QuoteInfo, quote_html};
 use uuid::Uuid;
 
 use crate::app_state::{AppEvent, AppState};
@@ -143,6 +144,19 @@ pub async fn deliver(
         .iter()
         .map(|reply| reply.message_id.as_str())
         .collect();
+    let others = &outgoing.cross_post_channels;
+    if !others.is_empty() {
+        let files: Vec<_> = (outgoing.files.iter())
+            .filter_map(|file| file.uploaded.clone())
+            .collect();
+        // As in Teams, the post goes out all the same.
+        if let Err(error) = engine
+            .share_with_teams(conversation_id, others, &files)
+            .await
+        {
+            log::warn!("files not shared with the other teams of a post: {error}");
+        }
+    }
     let record = match (target, quoted.is_empty()) {
         (_, false) => {
             engine
@@ -201,7 +215,10 @@ pub async fn deliver(
                 .await
         }
     }?;
-    if let Some(preview) = outgoing.link_preview.clone() {
+    // A post for several channels took its preview along.
+    let preview =
+        (outgoing.link_preview.clone()).filter(|_| outgoing.cross_post_channels.is_empty());
+    if let Some(preview) = preview {
         let (engine, conversation_id, message_id) = (
             engine.clone(),
             record.conversation_id,
@@ -312,6 +329,24 @@ fn sent_files_match(
     true
 }
 
+fn files_already_sent(
+    recent: &[MessageRecord],
+    my_user_id: &str,
+    record: &OutboxRecord,
+    outgoing: &Outgoing,
+    claimed: &Claimed,
+) -> bool {
+    let since = record.created_at - chrono::Duration::seconds(DUPLICATE_WINDOW_SECONDS);
+    let sent = recent.iter().find(|message| {
+        !message.deleted
+            && message.sender_id.as_deref() == Some(my_user_id)
+            && message.created_at >= since
+            && !locked(claimed).contains(&message.message_id)
+            && sent_files_match(message, outgoing, record.thread_root_id.as_deref())
+    });
+    sent.is_some_and(|sent| locked(claimed).insert(sent.message_id.clone()))
+}
+
 /// Personal replay has no client message id. A row left behind after a successful post is
 /// treated as delivered when the same text is already in the chat.
 async fn personal_already_sent(
@@ -333,6 +368,9 @@ async fn personal_already_sent(
     let Ok(recent) = store.messages(&record.conversation_id, None, RECENT_MESSAGES) else {
         return false;
     };
+    if !outgoing.files.is_empty() {
+        return files_already_sent(&recent, &me, record, outgoing, claimed);
+    }
     let sent = sent_with_same_text(&recent, &me, record.created_at, &outgoing.text(), claimed);
     sent.is_some_and(|id| locked(claimed).insert(id))
 }
@@ -386,15 +424,13 @@ async fn already_sent(
         );
     }
     if !outgoing.files.is_empty() {
-        let since = record.created_at - chrono::Duration::seconds(DUPLICATE_WINDOW_SECONDS);
-        let sent = recent.iter().find(|message| {
-            !message.deleted
-                && message.sender_id.as_deref() == Some(&me.user_id)
-                && message.created_at >= since
-                && !locked(claimed).contains(&message.message_id)
-                && sent_files_match(message, outgoing, record.thread_root_id.as_deref())
-        });
-        return Ok(sent.is_some_and(|sent| locked(claimed).insert(sent.message_id.clone())));
+        return Ok(files_already_sent(
+            &recent,
+            &me.user_id,
+            record,
+            outgoing,
+            claimed,
+        ));
     }
     let text = outgoing.text();
     let sent = sent_with_same_text(&recent, &me.user_id, record.created_at, &text, claimed);
@@ -541,19 +577,73 @@ fn settle_resend(
     (conversation_id, posted)
 }
 
-/// Files have no personal upload yet, so they are refused instead of being left out silently.
+/// A file that is not in the sender's OneDrive is refused instead of being left out silently.
 fn ensure_personal_sendable(target: OutboxTarget, outgoing: &Outgoing) -> teams_core::Result<()> {
     if !matches!(target, OutboxTarget::Flat) {
         return Err(teams_core::Error::Unsupported(
             "personal Teams Free only sends chat messages and quote replies",
         ));
     }
-    if !outgoing.files.is_empty() {
+    if outgoing.files.iter().any(|file| file.uploaded.is_none()) {
         return Err(teams_core::Error::Unsupported(
-            "sending files with a personal account",
+            "sending this file with a personal account",
         ));
     }
     Ok(())
+}
+
+/// Shares each file as Teams does, when the message goes out. Asking again answers the same link.
+/// The result is the message's `files` property.
+async fn share_personal_files<Share>(
+    outgoing: &Outgoing,
+    share: impl Fn(String) -> Share,
+) -> teams_core::Result<Value>
+where
+    Share: Future<Output = chatsvc::Result<PersonalShareLink>>,
+{
+    let mut files = Vec::new();
+    for file in &outgoing.files {
+        let Some(uploaded) = &file.uploaded else {
+            continue;
+        };
+        let link = share(uploaded.item_id.clone()).await?;
+        files.push(personal_file(&file.reference, &uploaded.item_id, &link));
+    }
+    Ok(Value::Array(files))
+}
+
+fn personal_file(file: &FileReference, item_id: &str, link: &PersonalShareLink) -> Value {
+    let extension = file
+        .name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    let site = file
+        .content_url
+        .split_once("/Documents/")
+        .map_or("", |(site, _)| site);
+    json!({
+        "@type": "http://schema.skype.com/File",
+        "version": 2,
+        "id": file.attachment_id,
+        "itemid": file.attachment_id,
+        "baseUrl": site,
+        "type": extension,
+        "fileType": extension,
+        "title": file.name,
+        "fileName": file.name,
+        "state": "active",
+        "objectUrl": file.content_url,
+        "fileInfo": {
+            "itemId": item_id,
+            "fileUrl": file.content_url,
+            "siteUrl": site,
+            "serverRelativeUrl": "",
+            "shareUrl": link.url,
+            "shareId": link.id,
+        },
+        "fileChicletState": {"serviceName": "p2p", "state": "active"},
+    })
 }
 
 /// The message body with each inline image uploaded and linked the way Teams does. `uploaded`
@@ -587,6 +677,13 @@ async fn upload_personal_image(
     )
     .await
     .map_err(teams_core::Error::from)
+}
+
+async fn share_personal_file(
+    session: &session::Session,
+    item_id: String,
+) -> chatsvc::Result<PersonalShareLink> {
+    chatsvc::personal::share_file(session, &item_id).await
 }
 
 fn with_personal_quote(
@@ -631,6 +728,7 @@ fn personal_message_properties(
     record: &OutboxRecord,
     outgoing: &Outgoing,
     mentions: &str,
+    files: &Value,
 ) -> Value {
     let quoted: Vec<Value> = outgoing
         .replies
@@ -656,14 +754,14 @@ fn personal_message_properties(
             .map_or_else(|| "[]".to_owned(), LinkPreview::links_json),
         "mentions": mentions,
         "onbehalfof": null,
-        "files": "[]",
+        "files": files.to_string(),
         "qtdMsgs": Value::Array(quoted).to_string(),
         "formatVariant": "TEAMS",
     })
 }
 
 /// Sends through the personal page-fetch session (ADR 0031): plain chat messages and
-/// quote replies with inline images on `teams.live.com`, with no channels, banners or files.
+/// quote replies with inline images on `teams.live.com`, with no channels or banners.
 async fn personal_attempt(
     session: &session::Session,
     messages: &chatsvc::personal::PersonalMessages,
@@ -684,7 +782,9 @@ async fn personal_attempt(
     })
     .await?;
     let html = with_personal_quote(store, record, outgoing, body);
-    let properties = personal_message_properties(store, record, outgoing, &mentions);
+    let files =
+        share_personal_files(outgoing, |item_id| share_personal_file(session, item_id)).await?;
+    let properties = personal_message_properties(store, record, outgoing, &mentions, &files);
     let message_id = chatsvc::personal::post_html_message_with_properties(
         messages,
         &record.conversation_id,
@@ -700,14 +800,15 @@ async fn personal_attempt(
     })
 }
 
-/// The body and mentions the cache keeps for a posted message, as the next read brings them.
+/// The body, mentions and attachments the cache keeps for a posted message, as the next read
+/// brings them.
 fn stored_personal_body(
     conversation_id: &str,
     message_id: &str,
     created_at: DateTime<Utc>,
     html: String,
     properties: &Value,
-) -> (String, String) {
+) -> (String, String, String) {
     let native = json!({
         "id": message_id,
         "messagetype": "RichText/Html",
@@ -718,8 +819,14 @@ fn stored_personal_body(
     teams_core::native::graph_message(conversation_id, &native)
         .and_then(|message| teams_core::message_record(conversation_id, &message))
         .map_or_else(
-            || (html, "[]".to_owned()),
-            |record| (record.body_html, record.mentions_json),
+            || (html, "[]".to_owned(), "[]".to_owned()),
+            |record| {
+                (
+                    record.body_html,
+                    record.mentions_json,
+                    record.attachments_json,
+                )
+            },
         )
 }
 
@@ -759,7 +866,9 @@ pub async fn deliver_personal(
     })
     .await?;
     let html = with_personal_quote(store, &record, outgoing, body);
-    let properties = personal_message_properties(store, &record, outgoing, &mentions);
+    let files =
+        share_personal_files(outgoing, |item_id| share_personal_file(session, item_id)).await?;
+    let properties = personal_message_properties(store, &record, outgoing, &mentions, &files);
     let message_id = chatsvc::personal::post_html_message_with_properties(
         &messages,
         conversation_id,
@@ -775,7 +884,7 @@ pub async fn deliver_personal(
         .ok()
         .and_then(chrono::DateTime::<Utc>::from_timestamp_millis)
         .unwrap_or_else(Utc::now);
-    let (body_html, mentions_json) =
+    let (body_html, mentions_json, attachments_json) =
         stored_personal_body(conversation_id, &message_id, created_at, html, &properties);
     let record = store::MessageRecord {
         conversation_id: conversation_id.to_owned(),
@@ -785,6 +894,7 @@ pub async fn deliver_personal(
         created_at,
         body_html,
         mentions_json,
+        attachments_json,
         links_json: outgoing
             .link_preview
             .as_ref()
@@ -1297,6 +1407,9 @@ mod tests {
             importance: Default::default(),
             banner: None,
             share_in_main: false,
+            limit_replies: false,
+            cross_post_channels: Vec::new(),
+            cards: Vec::new(),
         }
     }
 
@@ -1308,7 +1421,7 @@ mod tests {
     }
 
     #[test]
-    fn a_personal_reply_carries_images_but_no_files() {
+    fn a_personal_reply_carries_images_and_files_that_were_uploaded() {
         let mut outgoing = reply_with_images();
         assert!(ensure_personal_sendable(OutboxTarget::Flat, &outgoing).is_ok());
         assert!(ensure_personal_sendable(OutboxTarget::Thread, &outgoing).is_err());
@@ -1325,6 +1438,87 @@ mod tests {
             access: None,
         });
         assert!(ensure_personal_sendable(OutboxTarget::Flat, &outgoing).is_err());
+        outgoing.files[0].uploaded = Some(uploaded_plan());
+        assert!(ensure_personal_sendable(OutboxTarget::Flat, &outgoing).is_ok());
+    }
+
+    fn uploaded_plan() -> teams_core::UploadedFile {
+        teams_core::UploadedFile {
+            drive_id: "drive".into(),
+            item_id: "ITEM!1".into(),
+            name: "plan.pdf".into(),
+            web_url: String::new(),
+            web_dav_url: None,
+            etag: String::new(),
+            home_drive: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_of_a_personal_account_goes_out_with_its_link() {
+        const GUID: &str = "11111111-2222-3333-4444-555555555555";
+        let site = "https://example.com/personal/0123456789abcdef";
+        let url = format!("{site}/Documents/Microsoft Teams Chat Files/plan.pdf");
+        let mut outgoing = reply_with_images();
+        outgoing.images.clear();
+        outgoing.replies.clear();
+        outgoing.files.push(OutgoingFile {
+            name: "plan.pdf".to_owned(),
+            size: 1,
+            kind: teams_core::FileKind::Pdf,
+            reference: teams_core::FileReference {
+                attachment_id: GUID.to_owned(),
+                content_url: url.clone(),
+                name: "plan.pdf".to_owned(),
+            },
+            uploaded: Some(uploaded_plan()),
+            access: None,
+        });
+        let files = share_personal_files(&outgoing, |item_id| async move {
+            assert_eq!(item_id, "ITEM!1");
+            Ok(PersonalShareLink {
+                url: "https://example.com/share".into(),
+                id: Some("share-1".into()),
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(files[0]["itemid"], GUID);
+        assert_eq!(files[0]["baseUrl"], site);
+        assert_eq!(files[0]["fileType"], "pdf");
+        assert_eq!(
+            files[0]["fileInfo"],
+            json!({
+                "itemId": "ITEM!1",
+                "fileUrl": url,
+                "siteUrl": site,
+                "serverRelativeUrl": "",
+                "shareUrl": "https://example.com/share",
+                "shareId": "share-1",
+            })
+        );
+
+        let store = Store::open_in_memory().unwrap();
+        let record = sending("a", "19:family@thread.v2", 30);
+        let properties = personal_message_properties(&store, &record, &outgoing, "[]", &files);
+        let html = String::new();
+        let (_, _, attachments) =
+            stored_personal_body("19:family@thread.v2", "1", sent_at(31), html, &properties);
+        let mut sent = message("me", 31, "");
+        sent.attachments_json = attachments;
+        assert!(sent_files_match(&sent, &outgoing, None));
+        let claimed = Claimed::default();
+        assert!(files_already_sent(
+            std::slice::from_ref(&sent),
+            "me",
+            &record,
+            &outgoing,
+            &claimed
+        ));
+        assert!(
+            !files_already_sent(&[sent], "me", &record, &outgoing, &claimed),
+            "one message stands for one send"
+        );
     }
 
     #[tokio::test]
@@ -1369,10 +1563,11 @@ mod tests {
         .unwrap();
         let store = Store::open_in_memory().unwrap();
         let record = sending("a", "19:family@thread.v2", 0);
-        let properties = personal_message_properties(&store, &record, &outgoing, &mentions);
+        let properties =
+            personal_message_properties(&store, &record, &outgoing, &mentions, &json!([]));
         let sent = properties["mentions"].as_str().unwrap();
         assert!(sent.contains("\"mri\":\"8:live:ada-live\""), "{sent}");
-        let (body, kept) =
+        let (body, kept, _) =
             stored_personal_body("19:family@thread.v2", "1", sent_at(1), html, &properties);
         assert!(body.contains("<at id=\"0\">Ada Sample</at>"), "{body}");
         assert!(kept.contains("ada-live"), "{kept}");

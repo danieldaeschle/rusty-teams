@@ -1,8 +1,12 @@
+mod row_focus;
+
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Instant;
 
 use app_base::format::Zone;
 use app_ui_kit::render::elements::emoji_text;
+use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_heading, read_news, read_text};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -12,6 +16,7 @@ use gpui_kit::*;
 use store::{ReminderRecord, Sidebar};
 use teams_core::{SavedMessage, team_avatar_key};
 
+use self::row_focus::{RowFocus, RowHandles};
 use super::avatar::{
     collect_missing_faces, person_avatar, spec_avatar, team_avatar, with_presence,
 };
@@ -26,9 +31,10 @@ use crate::i18n::tr;
 use crate::app_state::{
     AppEvent, AppState, QuickView, selection_for, selection_for_or_store, selection_title,
 };
-use crate::data::Person;
+use crate::data::{Person, PresenceKind};
 use crate::format;
 use crate::local_previews::LocalPreview;
+use crate::notice::truncated;
 use crate::reminders::ReminderSet;
 use crate::scheduled::{conversation_of, thread_root_of};
 use crate::sidebar_model::{AvatarSpec, avatar_for, chat_is_group, chat_presence_user};
@@ -41,9 +47,15 @@ const HEADER_PADDING: f32 = 20.;
 const AVATAR_SIZE: f32 = 32.;
 const SENDER_AVATAR_SIZE: f32 = 16.;
 const BUTTON_SIZE: f32 = 24.;
+const BUTTON_INSET: f32 = 8.;
+const ROW_PADDING: f32 = 12.;
+const RING_WIDTH: f32 = 2.;
 const PREVIEW_LINES: usize = 2;
+const LIST_PADDING: f32 = 8.;
 const LIST_MAX_WIDTH: f32 = 860.;
 const SAVED_LIST_WIDTH: f32 = 500.;
+const SPOKEN_PREVIEW_LIMIT: usize = 120;
+const SPOKEN_ROW_LIMIT: usize = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuickRow {
@@ -64,6 +76,144 @@ pub struct QuickRow {
     pub reminder: bool,
     /// The time shows as due, in Teams' alert colour.
     pub due: bool,
+}
+
+/// What the button in a row does.
+struct RowAction {
+    name: String,
+    /// The words of the row, for a screen reader.
+    row: String,
+    icon: IconName,
+    run: Rc<dyn Fn(&mut App)>,
+}
+
+impl QuickRow {
+    fn words(&self) -> String {
+        joined([
+            self.author.clone(),
+            truncated(&self.preview, SPOKEN_PREVIEW_LIMIT),
+            self.place.clone(),
+            self.time.clone(),
+        ])
+    }
+
+    /// A saved message is listed under its chat, and names its author only in a group.
+    fn saved_words(&self, presence: Option<PresenceKind>) -> String {
+        let author = self.is_group.then(|| self.author.clone());
+        joined([
+            self.place.clone(),
+            presence.map(PresenceKind::label).unwrap_or_default(),
+            author.unwrap_or_default(),
+            truncated(&self.preview, SPOKEN_PREVIEW_LIMIT),
+            self.time.clone(),
+        ])
+    }
+
+    fn key(&self) -> String {
+        let message = self.message_id.as_deref().unwrap_or_default();
+        format!("quick-row-{}-{message}", self.conversation_id)
+    }
+}
+
+/// Rows come and go, so an id does not count them. One message can be listed twice: the lower row
+/// is older and has the first id, so it keeps it when a newer one comes.
+fn row_ids(rows: &[QuickRow]) -> Vec<SharedString> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let id = |row: &QuickRow| {
+        let key = row.key();
+        let times = seen.entry(key.clone()).or_default();
+        *times += 1;
+        SharedString::from(format!("{key}-{times}"))
+    };
+    let mut ids: Vec<_> = rows.iter().rev().map(id).collect();
+    ids.reverse();
+    ids
+}
+
+/// The button in a row reacts only while the mouse shows it, so the keyboard and a screen reader
+/// have one of their own. It lies beside the row: macOS leaves out what is inside a button.
+fn spoken_row(
+    id: SharedString,
+    row: Stateful<Div>,
+    action: Option<&RowAction>,
+    handles: &RowHandles,
+) -> AnyElement {
+    let spoken_action = action.map(|action| {
+        let (run, pressed) = (action.run.clone(), action.run.clone());
+        action_spot("spoken-action", BUTTON_INSET)
+            .button_named(joined([
+                action.name.clone(),
+                truncated(&action.row, SPOKEN_ROW_LIMIT),
+            ]))
+            .track_focus(&handles.button)
+            // A click leaves the keyboard where it is, such as in the reply field.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .border(px(RING_WIDTH))
+            .focus_visible(|button| button.border_color(theme::accent()))
+            .on_a11y_action(AccessibleAction::Click, move |_, _, cx| pressed(cx))
+            .on_click(move |event, _, cx| {
+                if event.is_keyboard() {
+                    run(cx)
+                }
+            })
+    });
+    let tag = id.clone();
+    div()
+        .id(id)
+        .debug_selector(move || tag.to_string())
+        .relative()
+        .w_full()
+        .child(row)
+        .children(spoken_action)
+        .into_any_element()
+}
+
+fn action_spot(id: &'static str, inset: f32) -> Stateful<Div> {
+    div()
+        .id(id)
+        .absolute()
+        .right(px(inset))
+        .top(px(inset))
+        .size(px(BUTTON_SIZE))
+        .rounded(px(6.))
+}
+
+fn row_frame(words: String, group: SharedString, handles: &RowHandles) -> Stateful<Div> {
+    h_flex()
+        .id("quick-row")
+        .button_named(words)
+        .group(group)
+        .track_focus(&handles.row)
+        .relative()
+        .w_full()
+        .p(px(ROW_PADDING - RING_WIDTH))
+        .gap(px(12.))
+        .items_start()
+        .rounded(px(8.))
+        .border(px(RING_WIDTH))
+        .focus_visible(|row| row.border_color(theme::accent()))
+        .cursor_pointer()
+}
+
+/// `shown`: also without the mouse over the row.
+fn action_button(action: &RowAction, group: SharedString, shown: bool) -> Stateful<Div> {
+    let (name, run) = (action.name.clone(), action.run.clone());
+    // Its place counts from inside the border of the row.
+    action_spot("quick-row-action", BUTTON_INSET - RING_WIDTH)
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .when(!shown, |button| {
+            (button.invisible()).group_hover(group, |button| button.visible())
+        })
+        .hover(|button| button.bg(theme::popup_hover()))
+        .child(icon(action.icon, 14., theme::text_muted()))
+        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            run(cx)
+        })
 }
 
 fn place_of(sidebar: &Sidebar, conversation_id: &str) -> Option<String> {
@@ -328,6 +478,8 @@ pub struct QuickViewPane {
     app: Entity<AppState>,
     activity: Entity<ActivityCenter>,
     scroll: ScrollHandle,
+    focus: FocusHandle,
+    row_focus: RowFocus,
     selected_saved: Option<(String, String)>,
     detail_conversation: Option<Entity<ConversationView>>,
     covered: bool,
@@ -384,6 +536,8 @@ impl QuickViewPane {
             app,
             activity,
             scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            row_focus: RowFocus::default(),
             selected_saved: None,
             detail_conversation: None,
             covered: false,
@@ -414,6 +568,48 @@ impl QuickViewPane {
         if let Some(detail) = &self.detail_conversation {
             detail.update(cx, |view, cx| view.set_covered(covered, cx));
         }
+    }
+
+    /// Puts the keyboard on the row that had it last, or on the first one.
+    pub fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self.row_focus.current().unwrap_or(&self.focus);
+        window.focus(target, cx);
+        self.row_focus.reveal_soon();
+        cx.notify();
+    }
+
+    fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        if let Some(target) = self.row_focus.target(&event.keystroke.key, window) {
+            window.focus(target, cx);
+            self.row_focus.reveal_soon();
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    /// Keeps the keyboard in the list when its row goes, as after "Complete".
+    fn follow_rows(
+        &mut self,
+        rows: &[QuickRow],
+        ids: &[SharedString],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<RowHandles> {
+        let has_button = |row: &QuickRow| row.saved.is_some() || row.reminder;
+        let rows: Vec<_> = (ids.iter().cloned())
+            .zip(rows.iter().map(has_button))
+            .collect();
+        let had_focus = self.row_focus.has_focus(window);
+        if let Some(next) = self.row_focus.follow(&rows, window, cx) {
+            window.focus(&next, cx);
+        } else if had_focus && rows.is_empty() {
+            window.focus(&self.focus, cx);
+        }
+        self.row_focus.note_focused(window, cx);
+        self.row_focus.handles(window)
     }
 
     fn rows(&self, view: QuickView, cx: &App) -> Vec<QuickRow> {
@@ -502,11 +698,13 @@ impl QuickViewPane {
         self.cover_detail(cx);
         detail.update(cx, |view, cx| {
             view.show_saved_message(selection, message_id, root_id, window, cx);
+            view.take_focus(window, cx);
         });
         cx.notify();
     }
 
     fn header(&self, view: QuickView, count: usize) -> Div {
+        let shows_count = view != QuickView::Saved && count > 0;
         h_flex()
             .h(px(HEADER_HEIGHT))
             .flex_none()
@@ -514,13 +712,15 @@ impl QuickViewPane {
             .gap(px(8.))
             .items_center()
             .child(
-                div()
+                read_heading("quick-view-title", view.title())
+                    .when(shows_count, |title| {
+                        title.heading_reading(counted(&view.title(), count))
+                    })
                     .text_size(theme::text_heading())
                     .font_weight(FontWeight::BOLD)
-                    .text_color(theme::text())
-                    .child(view.title()),
+                    .text_color(theme::text()),
             )
-            .when(view != QuickView::Saved && count > 0, |header| {
+            .when(shows_count, |header| {
                 header.child(
                     div()
                         .text_size(theme::text_small())
@@ -543,7 +743,7 @@ impl QuickViewPane {
                     filter.label(),
                     active,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     if active {
                         this.reminder_filters.retain(|chosen| *chosen != filter);
                     } else {
@@ -568,92 +768,60 @@ impl QuickViewPane {
                     filter.label(),
                     active,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     this.saved_filter = (!active).then_some(filter);
                     cx.notify();
                 }))
             }))
     }
 
-    fn unsave_button(
-        &self,
-        item: SavedMessage,
-        index: usize,
-        group: SharedString,
-    ) -> Stateful<Div> {
+    fn row_action(&self, row: &QuickRow) -> Option<RowAction> {
         let app = self.app.clone();
-        div()
-            .id(ElementId::Name(format!("quick-unsave-{index}").into()))
-            .absolute()
-            .right(px(8.))
-            .top(px(8.))
-            .size(px(BUTTON_SIZE))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .invisible()
-            .group_hover(group, |button| button.visible())
-            .hover(|button| button.bg(theme::popup_hover()))
-            .child(icon(IconName::BookmarkOff, 14., theme::text_muted()))
-            .tooltip(|window, cx| Tooltip::new(tr("quick_view.unsave")).build(window, cx))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let entry = item.clone();
-                app.update(cx, |state, cx| state.set_saved(entry, false, cx));
-            })
+        if let Some(item) = row.saved.clone() {
+            return Some(RowAction {
+                name: tr("quick_view.unsave"),
+                row: row.saved_words(None),
+                icon: IconName::BookmarkOff,
+                run: Rc::new(move |cx| {
+                    let entry = item.clone();
+                    app.update(cx, |state, cx| state.set_saved(entry, false, cx));
+                }),
+            });
+        }
+        let conversation_id = row.conversation_id.clone();
+        let message_id = row.message_id.clone().unwrap_or_default();
+        row.reminder.then(|| RowAction {
+            name: tr("quick_view.complete"),
+            row: row.words(),
+            icon: IconName::Check,
+            run: Rc::new(move |cx| {
+                app.update(cx, |state, cx| {
+                    state.complete_reminder(&conversation_id, &message_id, cx)
+                })
+            }),
+        })
     }
 
-    fn row(&self, row: &QuickRow, index: usize, cx: &Context<Self>) -> AnyElement {
-        let group = SharedString::from(format!("quick-row-group-{index}"));
+    fn row(
+        &self,
+        id: SharedString,
+        row: &QuickRow,
+        handles: &RowHandles,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let group = SharedString::from(format!("{id}-group"));
         let (conversation_id, message_id) = (row.conversation_id.clone(), row.message_id.clone());
-        let unsave = row
-            .saved
-            .clone()
-            .map(|item| self.unsave_button(item, index, group.clone()));
-        let complete = row.reminder.then(|| {
-            let (app, conversation_id) = (self.app.clone(), row.conversation_id.clone());
-            let message_id = row.message_id.clone().unwrap_or_default();
-            div()
-                .id(ElementId::Name(format!("quick-complete-{index}").into()))
-                .absolute()
-                .right(px(8.))
-                .top(px(8.))
-                .size(px(BUTTON_SIZE))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .invisible()
-                .group_hover(group.clone(), |button| button.visible())
-                .hover(|button| button.bg(theme::popup_hover()))
-                .child(icon(IconName::Check, 14., theme::text_muted()))
-                .tooltip(|window, cx| Tooltip::new(tr("quick_view.complete")).build(window, cx))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    app.update(cx, |state, cx| {
-                        state.complete_reminder(&conversation_id, &message_id, cx)
-                    });
-                })
-        });
+        let action = self.row_action(row);
         let time_color = if row.due {
             theme::red()
         } else {
             theme::text_muted()
         };
         let directory = &self.app.read(cx).directory;
-        h_flex()
-            .id(ElementId::Name(format!("quick-row-{index}").into()))
-            .group(group)
-            .relative()
-            .w_full()
-            .p(px(12.))
-            .gap(px(12.))
-            .items_start()
-            .rounded(px(8.))
-            .cursor_pointer()
+        let button = action
+            .as_ref()
+            .map(|action| action_button(action, group.clone(), handles.button_shown));
+        let drawn = row_frame(row.words(), group, handles)
             .hover(|row| row.bg(theme::row_hover()))
             .child(div().flex_none().size(px(AVATAR_SIZE)).child(person_avatar(
                 directory,
@@ -706,15 +874,14 @@ impl QuickViewPane {
                             .child(emoji_text(row.preview.clone())),
                     ),
             )
-            .children(unsave)
-            .children(complete)
-            .on_click(cx.listener(move |_, _, _, cx| {
+            .children(button)
+            .on_press(cx.listener(move |_, _, _, cx| {
                 cx.emit(QuickViewEvent::Open {
                     conversation_id: conversation_id.clone(),
                     message_id: message_id.clone(),
                 });
-            }))
-            .into_any_element()
+            }));
+        spoken_row(id, drawn, action.as_ref(), handles)
     }
 
     fn saved_avatar(&self, row: &QuickRow, ring: Hsla, cx: &App) -> AnyElement {
@@ -786,8 +953,14 @@ impl QuickViewPane {
             .into_any_element()
     }
 
-    fn saved_row(&self, row: &QuickRow, index: usize, cx: &Context<Self>) -> AnyElement {
-        let group = SharedString::from(format!("quick-saved-group-{index}"));
+    fn saved_row(
+        &self,
+        id: SharedString,
+        row: &QuickRow,
+        handles: &RowHandles,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let group = SharedString::from(format!("{id}-group"));
         let selected = self
             .selected_saved
             .as_ref()
@@ -802,23 +975,18 @@ impl QuickViewPane {
         };
         let avatar = self.saved_avatar(row, ring, cx);
         let message_line = self.saved_message_line(row, cx);
-        let unsave = row
-            .saved
-            .clone()
-            .map(|item| self.unsave_button(item, index, group.clone()));
+        let presence = (row.presence_user.as_deref())
+            .map(|user_id| self.app.read(cx).directory.presence_of(user_id).kind())
+            .filter(|kind| *kind != PresenceKind::Unknown);
+        let action = self.row_action(row);
+        let button = action
+            .as_ref()
+            .map(|action| action_button(action, group.clone(), handles.button_shown));
         let conversation_id = row.conversation_id.clone();
         let message_id = row.message_id.clone();
         let root_id = row.root_id.clone();
-        h_flex()
-            .id(ElementId::Name(format!("quick-row-{index}").into()))
-            .group(group.clone())
-            .relative()
-            .w_full()
-            .p(px(12.))
-            .gap(px(12.))
-            .items_start()
-            .rounded(px(8.))
-            .cursor_pointer()
+        let drawn = row_frame(row.saved_words(presence), group.clone(), handles)
+            .aria_toggled(selected.into())
             .when(selected, |row| {
                 row.bg(theme::surface_raised()).contrast_outline()
             })
@@ -849,13 +1017,14 @@ impl QuickViewPane {
                                     .text_size(theme::text_small())
                                     .text_color(theme::text_muted())
                                     .group_hover(group, |time| time.invisible())
+                                    .when(handles.button_shown, |time| time.invisible())
                                     .child(row.time.clone()),
                             ),
                     )
                     .child(message_line),
             )
-            .children(unsave)
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .children(button)
+            .on_press(cx.listener(move |this, _, window, cx| {
                 this.select_saved(
                     &conversation_id,
                     message_id.as_deref().unwrap_or_default(),
@@ -863,8 +1032,8 @@ impl QuickViewPane {
                     window,
                     cx,
                 );
-            }))
-            .into_any_element()
+            }));
+        spoken_row(id, drawn, action.as_ref(), handles)
     }
 
     fn saved_detail_pane(&self, cx: &App) -> AnyElement {
@@ -897,7 +1066,10 @@ impl QuickViewPane {
                     .text_size(theme::text_body())
                     .line_height(relative(1.45))
                     .text_color(theme::text_muted())
-                    .child(tr("quick_view.saved_detail_empty")),
+                    .child(read_text(
+                        "saved-detail-empty",
+                        tr("quick_view.saved_detail_empty"),
+                    )),
             )
             .into_any_element()
     }
@@ -909,7 +1081,8 @@ impl QuickViewPane {
         count: usize,
         mut max_row_width: Option<f32>,
         filters: Option<Div>,
-    ) -> Div {
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         if list.is_empty() {
             max_row_width = None;
             list.push(
@@ -920,16 +1093,23 @@ impl QuickViewPane {
                     .text_center()
                     .text_size(theme::text_label())
                     .text_color(theme::text_muted())
-                    .child(match self.saved_filter {
-                        Some(filter) if view == QuickView::Saved && filters.is_some() => {
-                            filter.empty_text()
-                        }
-                        _ => view.empty_text(),
-                    })
+                    .child(read_news(
+                        "quick-view-empty",
+                        match self.saved_filter {
+                            Some(filter) if view == QuickView::Saved && filters.is_some() => {
+                                filter.empty_text()
+                            }
+                            _ => view.empty_text(),
+                        },
+                    ))
                     .into_any_element(),
             );
         }
         v_flex()
+            .id("quick-view-column")
+            .group_named(view.title())
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_list_key))
             .child(self.header(view, count))
             .child(div().w_full().h(px(1.)).flex_none().bg(theme::border()))
             .children(filters)
@@ -939,11 +1119,16 @@ impl QuickViewPane {
                     .flex_1()
                     .min_h_0()
                     .px(px(HEADER_PADDING - 12.))
-                    .py(px(8.))
+                    .py(px(LIST_PADDING))
                     .overflow_y_scrollbar()
                     .track_scroll(&self.scroll)
                     .child(
                         v_flex()
+                            .on_children_prepainted(self.row_focus.reveal(
+                                LIST_PADDING,
+                                &self.scroll,
+                                cx.entity_id(),
+                            ))
                             .w_full()
                             .when_some(max_row_width, |column, max_w| column.max_w(px(max_w)))
                             .children(list),
@@ -955,9 +1140,11 @@ impl QuickViewPane {
 }
 
 impl Render for QuickViewPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = self.app.read(cx).quick_view.unwrap_or(QuickView::Saved);
         let rows = self.rows(view, cx);
+        let ids = row_ids(&rows);
+        let handles = self.follow_rows(&rows, &ids, window, cx);
         if view == QuickView::Saved {
             let mut faces = Vec::new();
             let mut presence_users = Vec::new();
@@ -996,8 +1183,9 @@ impl Render for QuickViewPane {
 
             let list: Vec<AnyElement> = rows
                 .iter()
-                .enumerate()
-                .map(|(index, row)| self.saved_row(row, index, cx))
+                .zip(ids)
+                .zip(&handles)
+                .map(|((row, id), handles)| self.saved_row(id, row, handles, cx))
                 .collect();
             let any_saved = !self.app.read(cx).saved.items().is_empty();
             let filters = any_saved.then(|| self.saved_filter_bar(cx));
@@ -1011,7 +1199,7 @@ impl Render for QuickViewPane {
                 .bg(theme::surface())
                 .overflow_hidden()
                 .child(
-                    self.list_column(view, list, rows.len(), None, filters)
+                    self.list_column(view, list, rows.len(), None, filters, cx)
                         .w(px(SAVED_LIST_WIDTH))
                         .max_w(relative(0.55))
                         .flex_none()
@@ -1029,11 +1217,12 @@ impl Render for QuickViewPane {
         }
         let list: Vec<AnyElement> = rows
             .iter()
-            .enumerate()
-            .map(|(index, row)| self.row(row, index, cx))
+            .zip(ids)
+            .zip(&handles)
+            .map(|((row, id), handles)| self.row(id, row, handles, cx))
             .collect();
         let filters = (view == QuickView::Reminders).then(|| self.reminder_filter_bar(cx));
-        self.list_column(view, list, rows.len(), Some(LIST_MAX_WIDTH), filters)
+        self.list_column(view, list, rows.len(), Some(LIST_MAX_WIDTH), filters, cx)
             .debug_selector(|| "shell/islands/main".into())
             .flex_1()
             .w_full()
@@ -1048,7 +1237,7 @@ impl Render for QuickViewPane {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     use chrono::{FixedOffset, NaiveDate, TimeZone, Utc};
     use store::{ChatRecord, MemberRecord, Sidebar};
@@ -1074,6 +1263,24 @@ mod tests {
             updated_at: Utc.with_ymd_and_hms(2026, 11, 8, 9, minute, 0).unwrap(),
             ..Entry::default()
         }
+    }
+
+    /// Two rows with one id can't both be in the accessibility tree.
+    #[test]
+    fn a_message_listed_twice_has_two_ids() {
+        let entries = [
+            entry("a", Kind::Mention, 1),
+            entry("a", Kind::Mention, 2),
+            entry("b", Kind::Mention, 3),
+        ];
+        let offset = FixedOffset::east_opt(0).unwrap().into();
+        let today = NaiveDate::from_ymd_opt(2026, 11, 8).unwrap();
+        let rows = mention_rows(&entries, &Sidebar::default(), today, offset);
+        let ids = super::row_ids(&rows);
+        let distinct: HashSet<_> = ids.iter().collect();
+        assert_eq!(distinct.len(), 3, "{ids:?}");
+        let before = super::row_ids(&rows[2..]);
+        assert_eq!(before[0], ids[2], "a row keeps its id under a newer one");
     }
 
     #[test]

@@ -511,7 +511,9 @@ impl CallWindows {
                 stage.update(cx, |_, window, _| window.remove_window()).ok();
             }
             (true, Some(stage)) => {
-                if stage.update(cx, |_, _, _| ()).is_err() {
+                // Checking `windows()` instead of `stage.update(...)` avoids treating a
+                // temporarily borrowed window as closed.
+                if !cx.windows().contains(&stage) {
                     self.forget_stage();
                     // Closing the window leaves the call. A window that went away by itself comes
                     // back: the call goes on without a way to hang up.
@@ -892,7 +894,7 @@ impl CallWindows {
                     .ok();
             }
             (true, Some(handle)) => {
-                if handle.update(cx, |_, _, _| ()).is_err() {
+                if !cx.windows().contains(&handle) {
                     self.pop_out = None;
                     self.app
                         .update(cx, |state, cx| state.return_stage_from_pop_out(cx));
@@ -1242,6 +1244,114 @@ mod tests {
         close(second, visual);
         sync(visual);
         assert_eq!(sync(visual), None, "the user hung up with the X");
+    }
+
+    #[gpui_kit::test]
+    fn a_temporarily_borrowed_call_window_is_not_recreated(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let visual = cx.add_empty_window();
+        let (_app, windows) = visual.update(|window, cx| {
+            let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+            let mode = crate::app_state::Mode {
+                demo: true,
+                ..Default::default()
+            };
+            let app = cx.new(|_| AppState::new(store, mode));
+            app.update(cx, |state, cx| state.start_test_call(cx));
+            let windows = cx.new(|cx| CallWindows::new(app.clone(), window, cx));
+            (app, windows)
+        });
+        let sync = |cx: &mut gpui_kit::VisualTestContext| {
+            windows.update(cx, |windows, cx| windows.sync_stage(cx));
+            windows.read_with(cx, |windows, _| windows.stage)
+        };
+        sync(visual);
+        let first = sync(visual).expect("the call window");
+
+        first
+            .update(visual, |_, _, cx| {
+                windows.update(cx, |windows, cx| {
+                    windows.sync_stage(cx);
+                    assert_eq!(windows.stage, Some(first));
+                    assert!(!windows.stage_opening);
+                });
+            })
+            .unwrap();
+        assert_eq!(sync(visual), Some(first));
+    }
+
+    #[gpui_kit::test]
+    fn incoming_screen_share_keeps_the_call_window_and_recovers_if_lost(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.executor().allow_parking();
+        let visual = cx.add_empty_window();
+        let (app, windows) = visual.update(|window, cx| {
+            let store = std::sync::Arc::new(store::Store::open_in_memory().unwrap());
+            let mode = crate::app_state::Mode {
+                demo: true,
+                ..Default::default()
+            };
+            let app = cx.new(|_| AppState::new(store, mode));
+            app.update(cx, |state, cx| state.start_test_call(cx));
+            let windows = cx.new(|cx| CallWindows::new(app.clone(), window, cx));
+            (app, windows)
+        });
+        let sync = |cx: &mut gpui_kit::VisualTestContext| {
+            windows.update(cx, |windows, cx| windows.sync_stage(cx));
+            windows.read_with(cx, |windows, _| windows.stage)
+        };
+        sync(visual);
+        let first = sync(visual).expect("the call window");
+        let call_id = app.read_with(visual, |state, _| state.call.as_ref().unwrap().id);
+
+        app.update(visual, |state, cx| {
+            state
+                .call
+                .as_mut()
+                .unwrap()
+                .model
+                .apply(calling::CallUpdate::ScreenShare(Some(
+                    "8:orgid:peer".into(),
+                )));
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert_eq!(sync(visual), Some(first));
+        app.read_with(visual, |state, _| {
+            let call = state.call.as_ref().unwrap();
+            assert_eq!(call.id, call_id);
+            assert_eq!(call.model.screen_sharer.as_deref(), Some("8:orgid:peer"));
+        });
+
+        first
+            .update(visual, |_, window, _| window.remove_window())
+            .unwrap();
+        sync(visual);
+        let second = sync(visual).expect("replacement call window");
+        assert_ne!(first, second);
+        app.read_with(visual, |state, _| {
+            let call = state.call.as_ref().unwrap();
+            assert_eq!(call.id, call_id);
+            assert_eq!(call.model.screen_sharer.as_deref(), Some("8:orgid:peer"));
+        });
+
+        app.update(visual, |state, cx| {
+            state
+                .call
+                .as_mut()
+                .unwrap()
+                .model
+                .apply(calling::CallUpdate::ScreenShare(None));
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert_eq!(sync(visual), Some(second));
+        app.read_with(visual, |state, _| {
+            let call = state.call.as_ref().unwrap();
+            assert_eq!(call.id, call_id);
+            assert_eq!(call.model.screen_sharer, None);
+        });
     }
 
     #[gpui_kit::test]

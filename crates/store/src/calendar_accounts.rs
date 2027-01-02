@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::deleted_text::clear_free_pages;
 use crate::error::{Error, Result};
 use crate::keyring_entry::{KeyringEntry, KeyringError, keyring_entry};
 use crate::store::Store;
@@ -546,28 +547,7 @@ pub fn finish_google_token_cleanup(store: &Store) -> Result<()> {
         return Ok(());
     }
     let connection = store.lock()?;
-    if phase == "vacuum" {
-        // Rebuild once to eliminate historical copies in freelist pages.
-        connection.execute_batch("VACUUM;")?;
-        connection.execute(
-            "UPDATE meta SET value = 'checkpoint' WHERE key = ?1",
-            [TOKEN_CLEANUP_KEY],
-        )?;
-    }
-    let busy: i64 =
-        connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-    if busy != 0 {
-        return Err(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-            Some("Google credential WAL cleanup is busy".to_owned()),
-        )
-        .into());
-    }
-    connection.execute(
-        "UPDATE meta SET value = '' WHERE key = ?1",
-        [TOKEN_CLEANUP_KEY],
-    )?;
-    Ok(())
+    clear_free_pages(&connection, TOKEN_CLEANUP_KEY, &phase)
 }
 
 /// Replaces everything that is stored, and signs out of each Google account that `accounts` does

@@ -70,6 +70,8 @@ pub struct HostConfig {
     pub log: Arc<dyn Fn(&str) + Send + Sync>,
     /// Work or personal surface(s) this host opens and parks (ADR 0031).
     pub apps: &'static [App],
+    /// Set for a personal account: the app moves the page to its park page itself, by this clock.
+    pub park_clock: Option<Arc<session::ParkClock>>,
     /// Runs the tasks that pass page commands to the main thread.
     pub runtime: tokio::runtime::Handle,
 }
@@ -104,6 +106,8 @@ struct Host {
     /// The run each timer waits for: one that was set again or stopped finds another number.
     timers: RefCell<HashMap<(App, Timer), u64>>,
     next_number: Cell<u64>,
+    /// `Page.navigate` calls that wait until the new page is there or will not come.
+    navigating: RefCell<HashMap<App, (Retained<WKNavigation>, TabCommand)>>,
 }
 
 thread_local! {
@@ -127,6 +131,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
     let (requests_sender, requests) = mpsc::channel();
     let (state, state_receiver) = watch::channel(HostState::default());
     let expected_user = config.expected_user.clone();
+    let park_clock = config.park_clock.clone();
     let runtime = config.runtime.clone();
     on_main(move |main_thread| {
         let host = Rc::new(Host {
@@ -141,6 +146,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
             login_prompted: Cell::new(false),
             timers: RefCell::default(),
             next_number: Cell::new(0),
+            navigating: RefCell::default(),
         });
         HOSTS.with_borrow_mut(|hosts| hosts.insert(id, host.clone()));
         host.load(main_thread);
@@ -159,6 +165,7 @@ pub fn start(config: HostConfig) -> Arc<WebViewTransport> {
         state_receiver,
         false,
         expected_user,
+        park_clock,
         runtime,
     ))
 }
@@ -248,15 +255,23 @@ impl Host {
             .unwrap_or_default()
     }
 
-    fn navigate(&self, app: App, url: &str) -> bool {
-        let (Some(webview), Some(request)) = (self.webview(app), url_request(url)) else {
-            return false;
-        };
-        unsafe { webview.loadRequest(&request) };
+    fn navigate(&self, app: App, url: &str) -> Option<Retained<WKNavigation>> {
+        let (webview, request) = (self.webview(app)?, url_request(url)?);
+        let navigation = unsafe { webview.loadRequest(&request) };
         if !app.is_park_url(url) {
             self.with_gate(app, |gate| gate.note_navigation_started(Instant::now()));
         }
-        true
+        navigation
+    }
+
+    /// Answers the `Page.navigate` that started `navigation`, if one did.
+    fn navigated(&self, app: App, navigation: Option<&WKNavigation>, answer: Value) {
+        let mut navigating = self.navigating.borrow_mut();
+        let waits = (navigating.get(&app).zip(navigation))
+            .is_some_and(|((started, _), navigation)| std::ptr::eq(&**started, navigation));
+        if waits && let Some((_, command)) = navigating.remove(&app) {
+            command.respond(Ok(answer));
+        }
     }
 
     fn reload(&self, app: App, webview: &WKWebView) {
@@ -342,6 +357,9 @@ impl Host {
 
     /// A visible window is the sign-in on the Teams page itself, which has to stay.
     fn park_timer(&self, app: App) {
+        if self.config.park_clock.is_some() {
+            return;
+        }
         let decision = if self.visible(app) {
             ParkDecision::Wait
         } else {
@@ -415,11 +433,18 @@ impl Host {
                 command.respond(Ok(json!({})));
             }
             "Page.navigate" => {
-                command.respond(if self.navigate(app, text("url")) {
-                    Ok(json!({}))
-                } else {
-                    Err(Error::Cdp("Page.navigate: no such address".into()))
-                });
+                let Some(navigation) = self.navigate(app, text("url")) else {
+                    let reason = "Page.navigate: no such address";
+                    return command.respond(Err(Error::Cdp(reason.into())));
+                };
+                let replaced = (self.navigating.borrow_mut()).insert(app, (navigation, command));
+                if let Some((_, command)) = replaced {
+                    command.respond(Ok(json!({"errorText": "another navigation came"})));
+                }
+            }
+            "Page.stopLoading" => {
+                unsafe { webview.stopLoading() };
+                command.respond(Ok(json!({})));
             }
             "Page.reload" => {
                 self.reload(app, &webview);
@@ -643,6 +668,7 @@ impl Host {
             };
         });
         self.timers.borrow_mut().clear();
+        self.navigating.borrow_mut().clear();
         self.sign_in.borrow_mut().clear();
         self.subscribers.borrow_mut().clear();
         self.park_gate.borrow_mut().forget_commands();
@@ -929,12 +955,13 @@ define_class!(
 
     unsafe impl WKNavigationDelegate for PageDelegate {
         #[unsafe(method(webView:didCommitNavigation:))]
-        fn committed(&self, webview: &WKWebView, _navigation: Option<&WKNavigation>) {
+        fn committed(&self, webview: &WKWebView, navigation: Option<&WKNavigation>) {
             let url = shown_url(webview);
             if let Some(host) = self.host() {
                 let event = navigated_event(&url);
                 host.url_changed(self.ivars().app, url);
                 (host.subscribers.borrow_mut()).publish(self.ivars().app, &event);
+                host.navigated(self.ivars().app, navigation, json!({}));
             }
         }
 
@@ -951,12 +978,11 @@ define_class!(
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
-        fn failed(
-            &self,
-            webview: &WKWebView,
-            _navigation: Option<&WKNavigation>,
-            _error: &NSError,
-        ) {
+        fn failed(&self, webview: &WKWebView, navigation: Option<&WKNavigation>, error: &NSError) {
+            if let Some(host) = self.host() {
+                let reason = error.localizedDescription().to_string();
+                host.navigated(self.ivars().app, navigation, json!({"errorText": reason}));
+            }
             // The page before it stays. Without one there is nothing to run a script in.
             let blank = matches!(shown_url(webview).as_str(), "" | "about:blank");
             if blank && let Some(host) = self.host() {

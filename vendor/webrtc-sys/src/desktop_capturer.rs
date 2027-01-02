@@ -77,6 +77,7 @@ pub mod ffi {
         fn left(self: &DesktopFrame) -> i32;
         fn top(self: &DesktopFrame) -> i32;
         fn data(self: &DesktopFrame) -> *const u8;
+        fn changed(self: &DesktopFrame) -> bool;
     }
 
     extern "Rust" {

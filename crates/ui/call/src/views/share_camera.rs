@@ -409,9 +409,28 @@ impl Render for ShareCameraPage {
 /// The entry in the share panel.
 pub fn content_camera_row(app: &Entity<AppState>) -> impl IntoElement {
     let app = app.clone();
+    more_row(
+        "call-share-content-camera",
+        "call-share-panel/content-camera",
+        IconName::Camera,
+        tr("calls.share.camera"),
+        Some(tr("calls.share.camera_detail")),
+        move |cx| open_page(&app, cx),
+    )
+}
+
+/// An entry under "More" in the share panel.
+pub fn more_row(
+    id: &'static str,
+    tag: &'static str,
+    glyph: IconName,
+    name: String,
+    detail: Option<String>,
+    act: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
     h_flex()
-        .id("call-share-content-camera")
-        .debug_selector(|| "call-share-panel/content-camera".into())
+        .id(id)
+        .debug_selector(move || tag.into())
         .w_full()
         .flex_none()
         .p(px(12.))
@@ -421,23 +440,23 @@ pub fn content_camera_row(app: &Entity<AppState>) -> impl IntoElement {
         .bg(theme::surface_raised())
         .hover(|row| row.bg(theme::popup_hover()))
         .cursor_pointer()
-        .button_named(tr("calls.share.camera"))
+        .button_named(name.clone())
         .on_press(move |_, _, cx| {
             cx.stop_propagation();
-            open_page(&app, cx)
+            act(cx)
         })
-        .child(icon(IconName::Camera, 20., theme::text_soft()))
+        .child(icon(glyph, 20., theme::text_soft()))
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .text_size(theme::text_label())
-                .child(tr("calls.share.camera"))
-                .child(
-                    read_text("call-share-camera-detail", tr("calls.share.camera_detail"))
+                .child(name)
+                .children(detail.map(|detail| {
+                    read_text("call-share-more-detail", detail)
                         .text_size(theme::text_caption())
-                        .text_color(theme::text_muted()),
-                ),
+                        .text_color(theme::text_muted())
+                })),
         )
 }
 

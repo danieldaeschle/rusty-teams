@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use chatsvc::outlook_contacts::Contact;
+use app_people::views::contact_categories::open_contact_categories;
+use chatsvc::contact_book::Contact;
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 
 use crate::app_state::{AppEvent, AppState};
@@ -11,7 +12,7 @@ use crate::layout_guard::frames::{collect, mount};
 const FORM: &str = "contact-form";
 const PAGE: &str = "shell/islands/main/contacts-view";
 
-fn contacts_page(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
+pub(super) fn contacts_page(cx: &mut TestAppContext) -> (VisualTestContext, Entity<AppState>) {
     // Demo profiles load on their own thread.
     cx.executor().allow_parking();
     cx.update(|cx| cx.set_reduce_motion(true));
@@ -178,4 +179,90 @@ fn a_contact_that_is_not_saved_stays_in_the_form(cx: &mut TestAppContext) {
     click(&mut visual, "contact-save");
     assert!(visual.debug_bounds(FORM).is_none());
     assert!(contact(&visual, &app, "Zoe").is_some());
+}
+
+fn is_listed(visual: &mut VisualTestContext, name: &'static str) -> bool {
+    visual.debug_bounds(name).is_some()
+}
+
+#[gpui_kit::test]
+fn the_star_puts_a_contact_into_the_favorites(cx: &mut TestAppContext) {
+    let (mut visual, app) = contacts_page(cx);
+    click(&mut visual, "contacts-folder/favorites");
+    assert!(is_listed(&mut visual, "contact/Mara Lindqvist"));
+    assert!(!is_listed(&mut visual, "contact/Amelia Stone"));
+    let amelia = contact(&visual, &app, "Amelia Stone").unwrap().id;
+    app.update(&mut visual, |state, cx| {
+        state.set_contact_favorite(&amelia, true, cx)
+    });
+    collect(&mut visual, None);
+    assert!(is_listed(&mut visual, "contact/Amelia Stone"));
+    app.update(&mut visual, |state, cx| {
+        for contact in state.contacts.list.clone() {
+            state.set_contact_favorite(&contact.id, false, cx);
+        }
+    });
+    collect(&mut visual, None);
+    click(&mut visual, "contacts-go-to-all");
+    assert!(is_listed(&mut visual, "contact/Samir Haddad"));
+}
+
+#[gpui_kit::test]
+fn a_new_category_is_made_by_name_and_goes_with_its_last_contact(cx: &mut TestAppContext) {
+    let (mut visual, app) = contacts_page(cx);
+    let samir = contact(&visual, &app, "Samir Haddad").unwrap().id;
+    visual.update(|window, cx| open_contact_categories(&app, &samir, window, cx));
+    collect(&mut visual, None);
+    visual.simulate_input("Advisors");
+    collect(&mut visual, None);
+    click(&mut visual, "category-color/teal_dark");
+    click(&mut visual, "category-create");
+    assert!(visual.debug_bounds("contact-categories").is_none());
+    let own = app.read_with(&visual, |state, _| {
+        state.contacts.categories_of(&samir).to_vec()
+    });
+    assert_eq!((own[0].name.as_str(), own[0].color), ("Advisors", Some(20)));
+    click(&mut visual, "contacts-folder/category/Advisors");
+    assert!(is_listed(&mut visual, "contact/Samir Haddad"));
+    assert!(!is_listed(&mut visual, "contact/Amelia Stone"));
+
+    visual.update(|window, cx| open_contact_categories(&app, &samir, window, cx));
+    collect(&mut visual, None);
+    click(&mut visual, "categories-clear");
+    assert!(
+        visual
+            .debug_bounds("contacts-folder/category/Advisors")
+            .is_none()
+    );
+    assert!(
+        is_listed(&mut visual, "contact/Amelia Stone"),
+        "all contacts again"
+    );
+}
+
+#[gpui_kit::test]
+fn a_narrow_window_has_a_menu_in_place_of_the_folders(cx: &mut TestAppContext) {
+    let (mut visual, _app) = contacts_page(cx);
+    assert!(visual.debug_bounds("contacts-folder-menu").is_none());
+    visual.simulate_resize(size(px(800.), px(700.)));
+    collect(&mut visual, None);
+    assert!(visual.debug_bounds("contacts-folder/all").is_none());
+    assert!(visual.debug_bounds("contacts-folder-menu").is_some());
+}
+
+#[gpui_kit::test]
+fn only_people_of_other_organizations_can_be_blocked(cx: &mut TestAppContext) {
+    let (visual, app) = contacts_page(cx);
+    let person = |tenant: &str| Contact {
+        user_id: "ada".into(),
+        tenant_id: tenant.into(),
+        ..Contact::default()
+    };
+    app.read_with(&visual, |state, _| {
+        let can_block = |contact: &Contact| state.contacts.can_block(contact, false);
+        assert!(can_block(&person("fabrikam")));
+        assert!(!can_block(&person("contoso")) && !can_block(&person("")));
+        assert!(!can_block(&Contact::default()));
+        assert!(state.contacts.can_block(&person("contoso"), true));
+    });
 }

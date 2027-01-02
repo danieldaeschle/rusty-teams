@@ -21,6 +21,11 @@ use crate::time::{from_millis, optional_from_millis, optional_to_millis, to_mill
 const UNNAMED_SENDER: &str = "sender_id IS NOT NULL AND sender_application_id IS NULL
     AND call_event_json IS NULL
     AND (sender_name IS NULL OR sender_name = '' OR substr(sender_name, 1, 6) = 'orgid:')";
+/// Answered by the index `messages_by_unread` alone, without reading the messages.
+const COUNT_MESSAGES_AFTER: &str = "SELECT COUNT(*) FROM messages
+     WHERE conversation_id = ?1 AND deleted = 0 AND created_at > ?2
+       AND call_event_json IS NULL
+       AND (sender_id IS NULL OR sender_id != ?3)";
 const MESSAGE_COLUMNS: &str = "conversation_id, message_id, reply_to_id, sender_id, sender_name, created_at, \
      edited_at, deleted, body_html, attachments_json, reactions_json, mentions_json, sender_application_id, links_json, subject, call_event_json, importance";
 
@@ -303,6 +308,7 @@ impl Store {
                         .get::<_, Option<i64>>(4)?
                         .and_then(|seconds| u64::try_from(seconds).ok()),
                     began_at: row.get::<_, Option<i64>>(5)?.map(from_millis),
+                    organizer_id: row.get(6)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -327,12 +333,7 @@ impl Store {
         not_from_user_id: &str,
     ) -> Result<usize> {
         let connection = self.read()?;
-        let mut statement = connection.prepare_cached(
-            "SELECT COUNT(*) FROM messages
-             WHERE conversation_id = ?1 AND deleted = 0 AND created_at > ?2
-               AND call_event_json IS NULL
-               AND (sender_id IS NULL OR sender_id != ?3)",
-        )?;
+        let mut statement = connection.prepare_cached(COUNT_MESSAGES_AFTER)?;
         let count: i64 = statement.query_row(
             params![
                 conversation_id,
@@ -581,6 +582,64 @@ impl Store {
             .query_map(params![conversation_id, root_id], message_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(messages)
+    }
+
+    /// A post and its newest `replies`, oldest first.
+    pub fn latest_thread_messages(
+        &self,
+        conversation_id: &str,
+        root_id: &str,
+        replies: usize,
+    ) -> Result<Vec<MessageRecord>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages
+             WHERE conversation_id = ?1 AND message_id = ?2
+             UNION ALL
+             SELECT * FROM (
+                 SELECT {MESSAGE_COLUMNS} FROM messages
+                 WHERE conversation_id = ?1 AND reply_to_id = ?2 AND message_id != ?2
+                 ORDER BY created_at DESC, message_id DESC LIMIT ?3
+             )
+             ORDER BY created_at ASC, message_id ASC"
+        ))?;
+        let limit = i64::try_from(replies).unwrap_or(i64::MAX);
+        let messages = statement
+            .query_map(params![conversation_id, root_id, limit], message_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(messages)
+    }
+
+    /// The notices of the calls in a thread, such as the one that a meeting ended.
+    pub fn thread_call_notices(
+        &self,
+        conversation_id: &str,
+        root_id: &str,
+    ) -> Result<Vec<MessageRecord>> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(&format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages
+             WHERE conversation_id = ?1 AND reply_to_id = ?2 AND message_id != ?2
+               AND call_event_json IS NOT NULL
+             ORDER BY created_at ASC, message_id ASC"
+        ))?;
+        let notices = statement
+            .query_map(params![conversation_id, root_id], message_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(notices)
+    }
+
+    /// The replies people wrote to a post, without the deleted ones.
+    pub fn reply_count(&self, conversation_id: &str, root_id: &str) -> Result<usize> {
+        let connection = self.read()?;
+        let mut statement = connection.prepare_cached(
+            "SELECT COUNT(*) FROM messages
+             WHERE conversation_id = ?1 AND reply_to_id = ?2 AND message_id != ?2
+               AND deleted = 0 AND call_event_json IS NULL",
+        )?;
+        let count: i64 =
+            statement.query_row(params![conversation_id, root_id], |row| row.get(0))?;
+        Ok(usize::try_from(count).unwrap_or_default())
     }
 
     /// Deleted messages that have replies, which keep the way into their thread.
@@ -842,7 +901,7 @@ impl Store {
                   WHERE sender_id = value AND sender_name NOT IN ('', '?', ?2)
                     AND sender_name NOT LIKE 'orgid:%'
                   ORDER BY created_at DESC LIMIT 1))
-             FROM json_each(?1)",
+             FROM (SELECT DISTINCT value FROM json_each(?1))",
         )?;
         let ids = serde_json::to_string(user_ids).unwrap_or_else(|_| "[]".to_owned());
         let rows = statement.query_map(params![ids, UNKNOWN_USER_NAME], |row| {
@@ -1129,7 +1188,8 @@ fn saved_recordings_sql(filter: &str) -> String {
                    AND json_valid(began.call_event_json)
                    AND json_extract(began.call_event_json, '$.phase') = 'RecordingStarted'
                    AND json_extract(began.call_event_json, '$.call_id')
-                       = json_extract(ready.call_event_json, '$.call_id'))
+                       = json_extract(ready.call_event_json, '$.call_id')),
+                json_extract(call_event_json, '$.recording.organizer_id')
          FROM messages ready
          WHERE conversation_id = ?1 AND deleted = 0 AND {filter}
            AND call_event_json IS NOT NULL AND json_valid(call_event_json)
@@ -1207,6 +1267,16 @@ mod tests {
             let plan = explain_plan(&store, sql);
             assert!(plan.iter().any(|line| line.contains(index)), "{plan:?}");
         }
+    }
+
+    #[test]
+    fn unread_messages_are_counted_without_reading_them() {
+        let store = Store::open_in_memory().unwrap();
+        let plan = explain_plan(&store, super::COUNT_MESSAGES_AFTER);
+        assert!(
+            plan[0].contains("USING COVERING INDEX messages_by_unread"),
+            "{plan:?}"
+        );
     }
 
     fn explain_plan(store: &Store, sql: &str) -> Vec<String> {

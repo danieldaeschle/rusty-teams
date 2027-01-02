@@ -159,7 +159,11 @@ pub fn open_interpretation_dialog(app: &Entity<AppState>, window: &mut Window, c
                             .text_color(theme::text_muted())
                             .child(tr("calls.interpretation.listen_in")),
                     )
-                    .child(Select::new(&select).w_full()),
+                    .child(
+                        Select::new(&select)
+                            .accessibility_label(tr("calls.interpretation.listen_in"))
+                            .w_full(),
+                    ),
             )
             .footer(DialogFooter::new().child(cancel).child(save))
     });

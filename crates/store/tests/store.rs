@@ -656,6 +656,41 @@ fn deleted_flag_and_json_columns_round_trip() {
 }
 
 #[test]
+fn latest_thread_messages_return_the_root_and_the_newest_replies() {
+    let store = Store::open_in_memory().unwrap();
+    let message = |id: &str, reply_to: Option<&str>, minute: i64| MessageRecord {
+        conversation_id: "ch".into(),
+        message_id: id.into(),
+        reply_to_id: reply_to.map(str::to_owned),
+        created_at: chrono::DateTime::UNIX_EPOCH + chrono::Duration::minutes(minute),
+        ..Default::default()
+    };
+    store
+        .upsert_messages(&[
+            message("root", None, 0),
+            message("a", Some("root"), 1),
+            MessageRecord {
+                call_event_json: Some("{}".into()),
+                ..message("ended", Some("root"), 1)
+            },
+            message("other", None, 2),
+            message("b", Some("root"), 3),
+            message("c", Some("root"), 4),
+        ])
+        .unwrap();
+    let ids = |limit| -> Vec<String> {
+        let found = store.latest_thread_messages("ch", "root", limit).unwrap();
+        found.into_iter().map(|record| record.message_id).collect()
+    };
+    assert_eq!(ids(2), ["root", "b", "c"]);
+    let notices = store.thread_call_notices("ch", "root").unwrap();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].message_id, "ended");
+    assert_eq!(ids(10), ["root", "a", "ended", "b", "c"]);
+    assert_eq!(store.reply_count("ch", "root").unwrap(), 3);
+}
+
+#[test]
 fn thread_has_sender_checks_root_and_replies() {
     let store = Store::open_in_memory().unwrap();
     let mut reply = message("c", "r1", 2);
@@ -945,7 +980,7 @@ fn additive_indexes_keep_the_previous_schema_version_and_stored_data() {
     }
     let connection = rusqlite_open(&path);
     connection
-        .execute_batch("DROP INDEX messages_by_thread; DROP INDEX messages_by_call_event")
+        .execute_batch("DROP INDEX messages_by_thread; DROP INDEX messages_by_call_event; DROP INDEX messages_by_unread")
         .unwrap();
     drop(connection);
     let reopened = Store::open(&path).unwrap();
@@ -955,12 +990,12 @@ fn additive_indexes_keep_the_previous_schema_version_and_stored_data() {
     let connection = rusqlite_open(&path);
     let indexes: i64 = connection
         .query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN ('messages_by_thread', 'messages_by_call_event')",
+            "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN ('messages_by_thread', 'messages_by_call_event', 'messages_by_unread')",
             [],
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(indexes, 2);
+    assert_eq!(indexes, 3);
 }
 
 #[test]
@@ -1073,6 +1108,7 @@ fn migration_to_v13_clears_channel_delta_links_only() {
                  ALTER TABLE messages DROP COLUMN subject;
                  DROP INDEX IF EXISTS messages_by_call_event;
                  DROP INDEX IF EXISTS messages_by_unnamed_sender;
+                 DROP INDEX IF EXISTS messages_by_unread;
                  ALTER TABLE messages DROP COLUMN call_event_json;
                  ALTER TABLE messages DROP COLUMN importance;
                  ALTER TABLE folders DROP COLUMN expanded;
@@ -1620,6 +1656,27 @@ fn counts_messages_after_a_time_from_others() {
 }
 
 #[test]
+fn a_message_leaves_the_unread_count_when_it_is_deleted() {
+    let store = Store::open_in_memory().unwrap();
+    let count = || store.count_messages_after("c", Some(at(1)), "me").unwrap();
+    let mut unnamed = message("c", "m2", 2);
+    unnamed.sender_id = None;
+    let mut call = message("c", "m3", 3);
+    call.call_event_json = Some("{}".into());
+    let other_chat = message("other", "m4", 4);
+    store
+        .upsert_messages(&[message("c", "m1", 1), unnamed, call, other_chat])
+        .unwrap();
+    assert_eq!(count(), 1, "only the message without a sender is new");
+    let mut late = message("c", "m5", 5);
+    store.upsert_messages(std::slice::from_ref(&late)).unwrap();
+    assert_eq!(count(), 2);
+    late.deleted = true;
+    store.upsert_messages(&[late]).unwrap();
+    assert_eq!(count(), 1);
+}
+
+#[test]
 fn messages_back_to_counts_the_page_that_reaches_a_message() {
     let store = Store::open_in_memory().unwrap();
     // Break timestamp ties by message ID.
@@ -2026,6 +2083,7 @@ fn migration_indexes_rows_that_predate_search() {
                  ALTER TABLE messages DROP COLUMN links_json;
                  ALTER TABLE messages DROP COLUMN subject;
                  DROP INDEX IF EXISTS messages_by_call_event;
+                 DROP INDEX IF EXISTS messages_by_unread;
                  ALTER TABLE messages DROP COLUMN call_event_json;
                  ALTER TABLE messages DROP COLUMN importance;
                  ALTER TABLE chats DROP COLUMN muted;
@@ -2443,9 +2501,15 @@ fn display_names_prefer_members_then_latest_sender_name() {
             sent_by("m6", 6, "user-sam", Some("orgid:user-sam")),
         ])
         .unwrap();
-    let wanted: Vec<String> = ["user-ada", "user-sam", "user-blank", "user-none"]
-        .map(str::to_owned)
-        .to_vec();
+    let wanted: Vec<String> = [
+        "user-ada",
+        "user-sam",
+        "user-sam",
+        "user-blank",
+        "user-none",
+    ]
+    .map(str::to_owned)
+    .to_vec();
     let names = store.display_names(&wanted).unwrap();
     assert_eq!(names.len(), 2);
     assert_eq!(names["user-ada"], "Ada Example");
@@ -2843,7 +2907,7 @@ fn migration_to_v20_adds_the_call_event_column() {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE team_layout DROP COLUMN add_workflow; ALTER TABLE team_layout DROP COLUMN add_shared_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channel_layout DROP COLUMN threaded; ALTER TABLE channels DROP COLUMN read_until; DROP INDEX IF EXISTS messages_by_call_event; DROP INDEX IF EXISTS messages_by_unnamed_sender; ALTER TABLE messages DROP COLUMN call_event_json; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE team_layout DROP COLUMN leave; ALTER TABLE folders DROP COLUMN unread_only; ALTER TABLE folders DROP COLUMN sort_type; ALTER TABLE folders DROP COLUMN emoji; ALTER TABLE agent_proposals DROP COLUMN send_at; ALTER TABLE agent_proposals DROP COLUMN forward; ALTER TABLE agent_proposals DROP COLUMN messages; ALTER TABLE agent_proposals DROP COLUMN importance; ALTER TABLE agent_proposals DROP COLUMN gif; ALTER TABLE chats DROP COLUMN threaded; ALTER TABLE channels DROP COLUMN host_team_id; DROP TABLE channel_shares; ALTER TABLE chats DROP COLUMN request; ALTER TABLE chats DROP COLUMN writing; ALTER TABLE chats DROP COLUMN meeting_answer; DROP TABLE guests; ALTER TABLE channel_layout DROP COLUMN external_members; ALTER TABLE channel_layout DROP COLUMN can_leave; ALTER TABLE channel_layout DROP COLUMN post_lock; ALTER TABLE channel_layout DROP COLUMN reply_lock; ALTER TABLE channel_layout DROP COLUMN change_tabs; ALTER TABLE teams DROP COLUMN thread_id; ALTER TABLE discarded_uploads DROP COLUMN agent_outbox_id; PRAGMA user_version = 19",
+                "ALTER TABLE team_layout DROP COLUMN owner; ALTER TABLE team_layout DROP COLUMN add_channel; ALTER TABLE team_layout DROP COLUMN add_private_channel; ALTER TABLE team_layout DROP COLUMN edit_channel; ALTER TABLE team_layout DROP COLUMN delete_channel; ALTER TABLE team_layout DROP COLUMN add_workflow; ALTER TABLE team_layout DROP COLUMN add_shared_channel; ALTER TABLE channel_layout DROP COLUMN substrate_group_id; ALTER TABLE channel_layout DROP COLUMN threaded; ALTER TABLE channels DROP COLUMN read_until; DROP INDEX IF EXISTS messages_by_call_event; DROP INDEX IF EXISTS messages_by_unnamed_sender; DROP INDEX IF EXISTS messages_by_unread; ALTER TABLE messages DROP COLUMN call_event_json; ALTER TABLE messages DROP COLUMN importance; ALTER TABLE chats DROP COLUMN preview_at; ALTER TABLE chats DROP COLUMN picture_url; ALTER TABLE agent_proposals DROP COLUMN subject; ALTER TABLE agent_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN writer; ALTER TABLE agent_reaction_proposals DROP COLUMN action; ALTER TABLE agent_reaction_proposals DROP COLUMN text; ALTER TABLE agent_reaction_proposals DROP COLUMN mentions; ALTER TABLE chats DROP COLUMN listed_departure_at; ALTER TABLE chats DROP COLUMN departure_checked_at; ALTER TABLE team_layout DROP COLUMN leave; ALTER TABLE folders DROP COLUMN unread_only; ALTER TABLE folders DROP COLUMN sort_type; ALTER TABLE folders DROP COLUMN emoji; ALTER TABLE agent_proposals DROP COLUMN send_at; ALTER TABLE agent_proposals DROP COLUMN forward; ALTER TABLE agent_proposals DROP COLUMN messages; ALTER TABLE agent_proposals DROP COLUMN importance; ALTER TABLE agent_proposals DROP COLUMN gif; ALTER TABLE chats DROP COLUMN threaded; ALTER TABLE channels DROP COLUMN host_team_id; DROP TABLE channel_shares; ALTER TABLE chats DROP COLUMN request; ALTER TABLE chats DROP COLUMN writing; ALTER TABLE chats DROP COLUMN meeting_answer; DROP TABLE guests; ALTER TABLE channel_layout DROP COLUMN external_members; ALTER TABLE channel_layout DROP COLUMN can_leave; ALTER TABLE channel_layout DROP COLUMN post_lock; ALTER TABLE channel_layout DROP COLUMN reply_lock; ALTER TABLE channel_layout DROP COLUMN change_tabs; ALTER TABLE teams DROP COLUMN thread_id; ALTER TABLE discarded_uploads DROP COLUMN agent_outbox_id; PRAGMA user_version = 19",
             )
             .unwrap();
     }

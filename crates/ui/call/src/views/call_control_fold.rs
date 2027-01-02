@@ -4,6 +4,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::*;
 
+use super::call_apps::apps_submenu;
 use super::call_breakout::toggle_breakout_panel;
 use super::call_toolbar::{
     GROUP_DIVIDER_WIDTH, GROUP_GAP, SPLIT_CHEVRON_WIDTH, TOOL_GAP, TOOL_WIDTH, tool_width,
@@ -20,6 +21,7 @@ const LEAVE_WIDTH: f32 = 96.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Foldable {
     Rooms,
+    Apps,
     View,
     Reactions,
     RaiseHand,
@@ -106,6 +108,7 @@ pub fn in_more_menu(folded: Vec<Foldable>) -> Vec<Foldable> {
 fn foldable_width(control: Foldable) -> f32 {
     match control {
         Foldable::Rooms => tool_width(&tr("calls.breakout.tool")),
+        Foldable::Apps => tool_width(&tr("composer.apps.title")),
         Foldable::Reactions => tool_width(&tr("calls.chrome.reactions")),
         Foldable::People => tool_width(&tr("calls.people.title")),
         Foldable::Chat => tool_width(&tr("common.chat")),
@@ -145,6 +148,7 @@ pub fn folded_items(
             Foldable::Reactions => reactions_submenu(popup, window, cx, app, model),
             Foldable::RaiseHand => hand_item(popup, app, model),
             Foldable::Rooms => rooms_item(popup, app, folded.rooms_open),
+            Foldable::Apps => apps_submenu(popup, window, cx, app),
             Foldable::People => people_item(popup, app, folded.people_open),
             Foldable::Chat => chat_item(popup, app, folded),
             Foldable::PopOut => pop_out_item(popup, app),

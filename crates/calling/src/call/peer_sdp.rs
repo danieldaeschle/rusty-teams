@@ -382,6 +382,14 @@ pub(super) fn open_peer(
     })
 }
 
+/// Teams sends the captions on a data channel, so a peer that answers this offer needs one.
+pub(super) fn offers_data(offer: &str) -> bool {
+    crate::sdp::parse(offer).is_ok_and(|offer| {
+        (offer.media.iter())
+            .any(|line| line.port != "0" && matches!(line.kind.as_str(), "x-data" | "application"))
+    })
+}
+
 pub(super) fn open_data_channel(
     peer: &PeerConnection,
     sender: mpsc::UnboundedSender<PeerEvent>,
@@ -1687,7 +1695,7 @@ pub(super) fn mask_address(token: &str) -> String {
 }
 
 #[cfg(test)]
-mod re_offer_tests {
+pub(super) mod re_offer_tests {
     use super::*;
     use libwebrtc::audio_source::native::NativeAudioSource;
     use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
@@ -1707,6 +1715,42 @@ mod re_offer_tests {
         let newline = if offer.contains("\r\n") { "\r\n" } else { "\n" };
         let section = section.replace("\r\n", newline);
         format!("{}{newline}{section}", offer.trim_end())
+    }
+
+    #[tokio::test]
+    async fn a_call_that_moves_to_the_mixer_opens_the_channel_for_captions() {
+        let refused = DATA_LINE.replace("m=x-data 3480", "m=x-data 0");
+        assert!(!offers_data(&with_line(OFFER, "data_2", &refused)));
+        let factory = devices::shared_factory();
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100);
+        let mic = factory.create_audio_track("microphone", source);
+        let options = CallOptions {
+            relay_host: "127.0.0.1".into(),
+            data_channel: true,
+            ..Default::default()
+        };
+        let grant = RelayGrant {
+            credentials: crate::relay::RelayCredentials {
+                realm: String::new(),
+                username: "test".into(),
+                password: "test".into(),
+            },
+            expires_in_seconds: 60,
+        };
+        for (offer, expected) in [
+            (with_line(OFFER, "data_2", DATA_LINE), true),
+            (OFFER.to_owned(), false),
+        ] {
+            let (session, answered) =
+                answer_on_new_peer(&factory, &grant, &options, &mic, &offer, false, false, None)
+                    .await
+                    .unwrap();
+            assert_eq!(session.data_channel.is_some(), expected);
+            let answer = crate::sdp::parse(&answered.answer_sdp).unwrap();
+            let data = answer.media.iter().find(|line| line.kind == "x-data");
+            assert_eq!(data.and_then(|line| line.direction()).is_some(), expected);
+            session.peer.close();
+        }
     }
 
     /// The fixture's video line again, as a second (screen share) video line.
@@ -2123,8 +2167,9 @@ mod re_offer_tests {
         );
     }
 
-    /// The caller's sharing line, on and then off (synthetic values).
-    const REMOTE_SHARE: &str = "m=video 1234 RTP/SAVP 107 99\r\nc=IN IP4 192.0.2.1\r\na=mid:video_2\r\na=sendonly\r\na=label:applicationsharing-video\r\na=rtpmap:107 H264/90000\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=107\r\na=ssrc:99001 cname:remote-share\r\n";
+    /// The caller's sharing line (synthetic values). WebRTC on macOS rejects H264 without the
+    /// `packetization-mode=1` Teams sends.
+    pub(in crate::call) const REMOTE_SHARE: &str = "m=video 1234 RTP/SAVP 107 99\r\nc=IN IP4 192.0.2.1\r\na=mid:video_2\r\na=sendonly\r\na=label:applicationsharing-video\r\na=rtpmap:107 H264/90000\r\na=fmtp:107 profile-level-id=42C02A;packetization-mode=1\r\na=rtpmap:99 rtx/90000\r\na=fmtp:99 apt=107\r\na=ssrc:99001 cname:remote-share\r\n";
 
     #[tokio::test]
     async fn a_ranged_screen_reoffer_keeps_the_negotiated_carrier_and_data_line() {
