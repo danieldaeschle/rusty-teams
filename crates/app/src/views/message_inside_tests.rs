@@ -449,16 +449,19 @@ fn another_tab_leaves_the_keyboard_on_the_page(cx: &mut TestAppContext) {
         let meeting = Selection::Chat(MEETING.into());
         let (mut visual, _) = messages_of(cx, meeting, 700.);
         take_lost_keyboard_as_the_main_window(&mut visual);
-        enter(&mut visual, "Meeting ended");
+        let ended = enter(&mut visual, "Meeting ended");
         press(&mut visual, "tab");
         assert_eq!(focused_name(&mut visual), "View recap");
         match opens_recap {
             true => press_key(&mut visual, "enter"),
             false => press(&mut visual, "alt-2"),
         }
-        assert!(nodes(&mut visual, "ListItem", "Wednesday").is_empty());
+        assert!(nodes(&mut visual, "ListItem", &ended).is_empty());
         press(&mut visual, "alt-1");
-        assert!(!nodes(&mut visual, "ListItem", "Wednesday").is_empty());
+        assert!(
+            !nodes(&mut visual, "ListItem", &ended).is_empty(),
+            "{ended}"
+        );
     }
 }
 

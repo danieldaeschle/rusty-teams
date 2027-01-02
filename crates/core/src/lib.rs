@@ -133,8 +133,8 @@ pub use announcement::{
 pub use app_bar_sync::{BarApp, META_RAIL_ORDER, merge_rail_order};
 pub use app_commands::{CommandOrigin, CommandStep, apps_with_commands};
 pub use avatars::{
-    Avatar, GroupPicture, MAX_GROUP_PICTURE_BYTES, avatar_cutoff, chat_picture_key,
-    prepare_group_picture, team_avatar_key,
+    Avatar, GROUP_PICTURE_BACKDROP, GroupPicture, MAX_GROUP_PICTURE_BYTES, avatar_cutoff,
+    chat_picture_key, prepare_group_picture, prepare_preset_picture, team_avatar_key,
 };
 pub use bot_notes::{
     BOT_NOTES_TYPE, BotNotes, BotReaction, BotSensitivity, CITATION_LINK_PREFIX, Citation,

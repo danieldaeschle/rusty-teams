@@ -853,13 +853,6 @@
       "path": "teams/group/channels/OID:private@tenant/restore",
       "body": null
     },
-    "choose a preset picture for a chat": {
-      "source": "captured in Teams web with a work account and a test chat, 2027-01-01: choosing a ready-made picture uploads its PNG as the body; documentation only, not sent by this app, which re-encodes the picture and sends it through its existing picture upload instead",
-      "service": "middle tier",
-      "method": "PUT",
-      "path": "beta/threads/{conversation}/properties/picture?size=HR120X120&imageBgColor=0xF0F0F0",
-      "body": null
-    },
     "remove the picture of a chat": {
       "source": "captured in Teams web with a work account and a test chat, 2026-12-31",
       "service": "middle tier",

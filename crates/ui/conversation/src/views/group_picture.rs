@@ -2,7 +2,7 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use app_ui_kit::spoken::{SpokenControl as _, read_news};
+use app_ui_kit::spoken::read_news;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::Dialog;
@@ -11,6 +11,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{GroupPicture, MAX_GROUP_PICTURE_BYTES, team_avatar_key};
 
+mod presets;
+
+use self::presets::Presets;
 use super::avatar::{photo_avatar, spec_avatar, team_avatar};
 use crate::app_state::AppState;
 use crate::avatar_image::AvatarPhoto;
@@ -39,137 +42,6 @@ const PREVIEW_TOP: f32 = 28.;
 const TEAM_RADIUS: f32 = 24.;
 const BODY_GAP: f32 = 24.;
 const MESSAGE_SIZE: f32 = 12.;
-const PRESET_SIZE: f32 = 48.;
-/// The ready-made pictures Teams web offers for a group chat, by file name. The pictures
-/// themselves are Microsoft's and are loaded from Teams' own address, never shipped here.
-const PRESETS: [&str; 35] = [
-    "Balloon",
-    "Beetle",
-    "Bonding",
-    "Boombox",
-    "BuoyTheBeachGuard",
-    "Calendar",
-    "Camera",
-    "Celebration",
-    "Cup",
-    "DogFace",
-    "FosteringInnovation",
-    "GlobeShowingEuropeAfrica",
-    "Growth",
-    "HandsFormingHeartShape",
-    "Health",
-    "Heart",
-    "HoldingMagic",
-    "Instrument",
-    "MagicBunny",
-    "MultitaskingOctopus",
-    "Notification",
-    "NurtureGrowth",
-    "Partnership",
-    "Reel",
-    "Rejuvenation",
-    "Research",
-    "Rocket",
-    "ScreamingMegaphone",
-    "Solidarity",
-    "Teamwork",
-    "ThingsGoneWrong",
-    "ThinkingFace",
-    "Unicorn",
-    "Video",
-    "WebBrowser",
-];
-
-fn preset_url(name: &str) -> String {
-    format!(
-        "{}/{name}.png",
-        chatsvc::teams_cdn::GROUP_PICTURE_PRESET_BASE_URL
-    )
-}
-
-/// A plain picture of our own for the demo, which must not load Microsoft's.
-fn demo_preset(index: usize) -> Vec<u8> {
-    const COLORS: [[u8; 3]; 6] = [
-        [0x4f, 0x83, 0xcc],
-        [0xe0, 0x7a, 0x5f],
-        [0x81, 0xb2, 0x9a],
-        [0xf2, 0xcc, 0x8f],
-        [0x9b, 0x5d, 0xe5],
-        [0x00, 0xbb, 0xf9],
-    ];
-    plain_png(COLORS[index % COLORS.len()])
-}
-
-/// A 120x120 solid PNG, written by hand so the demo needs no picture files.
-fn plain_png([red, green, blue]: [u8; 3]) -> Vec<u8> {
-    fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-        png.extend_from_slice(&(data.len() as u32).to_be_bytes());
-        png.extend_from_slice(kind);
-        png.extend_from_slice(data);
-        let mut crc = 0xffff_ffffu32;
-        for byte in kind.iter().chain(data) {
-            crc ^= u32::from(*byte);
-            for _ in 0..8 {
-                crc = if crc & 1 == 1 {
-                    (crc >> 1) ^ 0xedb8_8320
-                } else {
-                    crc >> 1
-                };
-            }
-        }
-        png.extend_from_slice(&(!crc).to_be_bytes());
-    }
-    let mut raw = Vec::new();
-    for _ in 0..120 {
-        raw.push(0);
-        for _ in 0..120 {
-            raw.extend_from_slice(&[red, green, blue]);
-        }
-    }
-    // Stored (uncompressed) deflate blocks inside a zlib stream.
-    let mut idat = vec![0x78, 0x01];
-    let mut blocks = raw.chunks(65_535).peekable();
-    while let Some(block) = blocks.next() {
-        idat.push(u8::from(blocks.peek().is_none()));
-        idat.extend_from_slice(&(block.len() as u16).to_le_bytes());
-        idat.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
-        idat.extend_from_slice(block);
-    }
-    let (mut a, mut b) = (1u32, 0u32);
-    for byte in &raw {
-        a = (a + u32::from(*byte)) % 65_521;
-        b = (b + a) % 65_521;
-    }
-    idat.extend_from_slice(&((b << 16) | a).to_be_bytes());
-    let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-    let mut ihdr = Vec::new();
-    ihdr.extend_from_slice(&120u32.to_be_bytes());
-    ihdr.extend_from_slice(&120u32.to_be_bytes());
-    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
-    chunk(&mut png, b"IHDR", &ihdr);
-    chunk(&mut png, b"IDAT", &idat);
-    chunk(&mut png, b"IEND", &[]);
-    png
-}
-
-async fn download_preset(
-    client: Arc<dyn gpui_kit::http_client::HttpClient>,
-    name: &'static str,
-) -> Option<Vec<u8>> {
-    use futures_util::AsyncReadExt as _;
-    let mut response = client.get(&preset_url(name), ().into(), true).await.ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let mut body = Vec::new();
-    response
-        .body_mut()
-        .take(MAX_GROUP_PICTURE_BYTES as u64 + 1)
-        .read_to_end(&mut body)
-        .await
-        .ok()?;
-    (body.len() <= MAX_GROUP_PICTURE_BYTES).then_some(body)
-}
 
 /// Why a chosen file is not taken: the locale key of what the dialog shows.
 fn refusal(path: &Path, size: u64) -> Option<&'static str> {
@@ -228,16 +100,18 @@ struct GroupPictureForm {
     /// Counts the files chosen; only the last one read is kept, and Save waits for it.
     reads: u64,
     reading: bool,
-    /// The ready-made pictures, once they are all there; empty while loading or if none came.
-    presets: Vec<(&'static str, Vec<u8>, Arc<AvatarPhoto>)>,
-    selected_preset: Option<&'static str>,
+    presets: Presets,
+    chosen_preset: Option<usize>,
+    preset_scroll: ScrollHandle,
     _app_changes: Subscription,
 }
 
 impl GroupPictureForm {
     fn new(app: Entity<AppState>, of: PictureOf, cx: &mut Context<Self>) -> Self {
         let app_changes = cx.observe(&app, |_, _, cx| cx.notify());
-        let demo = app.read(cx).mode.demo;
+        // Teams offers its pictures to work accounts.
+        let has_presets = matches!(of, PictureOf::Chat(_))
+            && app.read(cx).mode.context != state::account_context::TeamsContext::Personal;
         let mut form = GroupPictureForm {
             app,
             of,
@@ -245,68 +119,34 @@ impl GroupPictureForm {
             problem: None,
             reads: 0,
             reading: false,
-            presets: Vec::new(),
-            selected_preset: None,
+            presets: Presets::None,
+            chosen_preset: None,
+            preset_scroll: ScrollHandle::new(),
             _app_changes: app_changes,
         };
-        // Teams offers the ready-made pictures for a group chat.
-        if matches!(form.of, PictureOf::Chat(_)) {
-            if demo {
-                form.presets = PRESETS
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, name)| {
-                        let bytes = demo_preset(index);
-                        let preview = AvatarPhoto::from_bytes(bytes.clone())?;
-                        Some((*name, bytes, Arc::new(preview)))
-                    })
-                    .collect();
-            } else {
-                let client = cx.http_client();
-                cx.spawn(async move |this, cx| {
-                    let mut loaded = Vec::new();
-                    for name in PRESETS {
-                        if let Some(bytes) = cx
-                            .background_spawn(download_preset(client.clone(), name))
-                            .await
-                            && let Some(preview) = AvatarPhoto::from_bytes(bytes.clone())
-                        {
-                            loaded.push((name, bytes, Arc::new(preview)));
-                        }
-                    }
-                    this.update(cx, |this, cx| {
-                        this.presets = loaded;
-                        cx.notify();
-                    })
-                    .ok();
-                })
-                .detach();
-            }
+        if has_presets {
+            form.load_presets(cx);
         }
         form
     }
 
     fn choose_preset(&mut self, index: usize, cx: &mut Context<Self>) {
-        // The last choice wins: a file still being read must not overwrite this.
-        self.reads += 1;
-        self.reading = false;
-        let Some((name, bytes, _)) = self.presets.get(index) else {
+        let Presets::Ready(presets) = &self.presets else {
             return;
         };
-        match teams_core::prepare_group_picture(bytes) {
-            Ok(picture) => match AvatarPhoto::from_bytes(picture.jpeg.clone()) {
-                Some(preview) => {
-                    self.chosen = Some(Chosen {
-                        picture,
-                        preview: Arc::new(preview),
-                    });
-                    self.problem = None;
-                    self.selected_preset = Some(name);
-                }
-                None => self.problem = Some(UNREADABLE),
-            },
-            Err(_) => self.problem = Some(UNREADABLE),
-        }
+        let Some(preset) = presets.get(index) else {
+            return;
+        };
+        // A file that is still being read must not replace it.
+        self.reads += 1;
+        self.reading = false;
+        let prepared = teams_core::prepare_preset_picture(preset.bytes()).ok();
+        self.chosen = prepared.and_then(|picture| {
+            let preview = Arc::new(AvatarPhoto::from_bytes(picture.jpeg.clone())?);
+            Some(Chosen { picture, preview })
+        });
+        self.chosen_preset = self.chosen.is_some().then_some(index);
+        self.problem = self.chosen.is_none().then_some(UNREADABLE);
         cx.notify();
     }
 
@@ -334,6 +174,7 @@ impl GroupPictureForm {
         self.reads += 1;
         let read_number = self.reads;
         self.reading = true;
+        self.chosen_preset = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let read = cx
@@ -429,7 +270,7 @@ impl GroupPictureForm {
 }
 
 impl Render for GroupPictureForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = match &self.chosen {
             Some(chosen) => photo_avatar(&chosen.preview, PREVIEW_SIZE),
             None => self.current_picture(cx),
@@ -459,32 +300,7 @@ impl Render for GroupPictureForm {
                         )
                     }),
             )
-            .when(!self.presets.is_empty(), |column| {
-                column.child(
-                    h_flex().w_full().flex_wrap().gap(px(8.)).children(
-                        self.presets
-                            .iter()
-                            .enumerate()
-                            .map(|(index, (name, _, preview))| {
-                                let selected = self.selected_preset == Some(*name);
-                                div()
-                                    .id(("group-picture-preset", index))
-                                    .size(px(PRESET_SIZE))
-                                    .flex_none()
-                                    .cursor_pointer()
-                                    .button_named(*name)
-                                    .aria_toggled(selected.into())
-                                    .when(selected, |choice| {
-                                        choice.bg(theme::accent_soft()).rounded_full()
-                                    })
-                                    .on_click(cx.listener(move |form, _, _, cx| {
-                                        form.choose_preset(index, cx)
-                                    }))
-                                    .child(photo_avatar(preview, PRESET_SIZE))
-                            }),
-                    ),
-                )
-            })
+            .children(self.preset_grid(window, cx))
             .child(
                 h_flex()
                     .w_full()
@@ -540,10 +356,7 @@ pub fn open_group_picture_dialog(
 mod tests {
     use std::path::Path;
 
-    use super::{
-        BUTTON_TOOLTIP, PRESETS, REMOVE_PICTURE, TOO_LARGE, UNREADABLE, WRONG_TYPE, demo_preset,
-        preset_url, refusal,
-    };
+    use super::{BUTTON_TOOLTIP, REMOVE_PICTURE, TOO_LARGE, UNREADABLE, WRONG_TYPE, refusal};
     use app_base::ui_locale::{apply_locale, tr};
 
     #[test]
@@ -567,23 +380,6 @@ mod tests {
         }
         assert_eq!(tr(BUTTON_TOOLTIP), "Bild ändern");
         apply_locale("en");
-    }
-
-    #[test]
-    fn the_presets_are_loaded_from_teams_and_the_demo_makes_its_own() {
-        assert_eq!(PRESETS.len(), 35);
-        let mut names = PRESETS.to_vec();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), PRESETS.len());
-        assert_eq!(
-            preset_url("Calendar"),
-            "https://teams.public.onecdn.static.microsoft/evergreen-assets/illustrations/tfw/groupchatavatar/120/Calendar.png"
-        );
-        for index in 0..PRESETS.len() {
-            let bytes = demo_preset(index);
-            assert!(teams_core::prepare_group_picture(&bytes).is_ok());
-        }
     }
 
     #[test]

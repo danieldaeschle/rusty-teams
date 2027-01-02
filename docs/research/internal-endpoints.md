@@ -313,6 +313,7 @@ Teams on the web links (opened in a window, not requested by us): `crates/ui/sta
 | `/evergreen-assets/funstuff/stickers/en-us/assets/{category}/Preview/{file}?v=5`, `/evergreen-assets/funstuff/meme/assets/Preview/{file}?v=5` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/state/src/stickers.rs` | sticker previews in the picker | R | no |
 | `/evergreen-assets/personal-expressions/v2/assets/emoticons/{id}/default/{size}_anim_f{tone}.png` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/ui-kit/src/emoticons/mod.rs` | emoticon images | R | no |
 | `/evergreen-assets/backgroundimages/config.json?v=7` + images from it | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/calling/src/background.rs` | call background catalog | R | no |
+| `teams.public.onecdn.static.microsoft/evergreen-assets/illustrations/tfw/groupchatavatar/120/{name}.png` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/conversation/src/views/group_picture/presets.rs` | pictures that Teams offers for a group chat | R | no - static asset |
 | `/evergreen-assets/togethermodescenes/{file}.png`, `/evergreen-assets/apps/scenes/{scene}/{id}_file.json?v=1.0` | GET | `crates/chatsvc/src/teams_cdn.rs`, `crates/ui/call-model/src/together.rs` | pictures of the scenes of together mode. The second address is only sent to the bot that draws the scene. | R | no |
 
 ## Workflows (`api.flow.microsoft.com`, token `https://service.flow.microsoft.com//.default`)
