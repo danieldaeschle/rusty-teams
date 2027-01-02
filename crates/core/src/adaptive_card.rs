@@ -78,6 +78,7 @@ pub struct AdaptiveCard {
     pub layout: ContainerLayout,
     pub source: Option<Value>,
     pub data: Value,
+    pub has_own_data: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -610,17 +611,23 @@ impl AdaptiveCard {
         if let Some(converted) = crate::legacy_card::as_adaptive_card(root) {
             return Self::from_value(&converted);
         }
-        let data = root
-            .get("$data")
-            .or_else(|| root.get("data"))
+        let own_data = root.get("$data").or_else(|| root.get("data"));
+        let has_own_data = own_data.is_some();
+        let data = own_data
+            .or_else(|| root.get("$inheritedData"))
             .cloned()
             .unwrap_or_else(|| json!({}));
-        Self::from_source_with_data(root, data)
+        Self::from_source_with_data(root, data, has_own_data)
     }
 
-    fn from_source_with_data(source: &Value, data: Value) -> Option<AdaptiveCard> {
+    fn from_source_with_data(
+        source: &Value,
+        data: Value,
+        has_own_data: bool,
+    ) -> Option<AdaptiveCard> {
         let expanded_storage;
         let root = if source.get("$data").is_some()
+            || source.get("$inheritedData").is_some()
             || !data.as_object().is_none_or(|m| m.is_empty())
             || source.to_string().contains("${")
         {
@@ -657,6 +664,7 @@ impl AdaptiveCard {
             layout: ContainerLayout::parse(root),
             source: Some(source.clone()),
             data,
+            has_own_data,
         })
     }
 
@@ -671,40 +679,26 @@ impl AdaptiveCard {
             .source
             .as_ref()
             .ok_or_else(|| "card has no template source".to_owned())?;
-        let mut next = Self::from_source_with_data(source, data)
+        let mut next = Self::from_source_with_data(source, data, self.has_own_data)
             .ok_or_else(|| "card could not be rebuilt".to_owned())?;
         next.teams_app_id = self.teams_app_id.clone();
+        preserve_child_card_state(self, &mut next);
         Ok(next)
     }
 
-    /// Runs `action` against the card at `depth` (`0` for the root card, `1+` for nested
-    /// `ShowCard`/`Popover` cards), updating only that card in place.
-    pub fn run_commands_at_depth(
+    /// Runs `action` against the card at `path` (action indices into `all_actions()`),
+    /// updating only that card in place.
+    pub fn run_commands_at_path(
         &self,
-        depth: usize,
+        path: &[usize],
         action: &crate::card_expressions::RunCommandsAction,
     ) -> std::result::Result<AdaptiveCard, String> {
-        if depth == 0 {
+        if path.is_empty() {
             return self.run_commands(action);
         }
         let mut root = self.clone();
-        if try_run_commands_nested(&mut root, depth, action)? {
-            Ok(root)
-        } else {
-            self.run_commands(action)
-        }
-    }
-
-    fn has_run_commands(&self, action: &crate::card_expressions::RunCommandsAction) -> bool {
-        if matches!(
-            self.select_action.as_ref().map(|a| &a.kind),
-            Some(CardActionKind::RunCommands(run)) if run == action
-        ) {
-            return true;
-        }
-        self.all_actions()
-            .into_iter()
-            .any(|a| matches!(&a.kind, CardActionKind::RunCommands(run) if run == action))
+        run_commands_along_path(&mut root, path, action)?;
+        Ok(root)
     }
 
     /// Initial visibility of every element and action that has an id, nested cards included.
@@ -730,7 +724,7 @@ impl AdaptiveCard {
         inputs
     }
 
-    fn all_actions(&self) -> Vec<&CardAction> {
+    pub fn all_actions(&self) -> Vec<&CardAction> {
         let mut actions: Vec<&CardAction> = self.actions.iter().collect();
         collect_item_actions(&self.items, &mut actions);
         actions
@@ -958,51 +952,80 @@ impl CardElement {
     }
 }
 
-fn try_run_commands_nested(
+fn run_commands_along_path(
     card: &mut AdaptiveCard,
-    depth: usize,
+    path: &[usize],
     action: &crate::card_expressions::RunCommandsAction,
-) -> std::result::Result<bool, String> {
-    for act in &mut card.actions {
-        if let Some(child) = act.opened_card_mut() {
-            if depth == 1 && child.has_run_commands(action) {
-                *child = child.run_commands(action)?;
-                return Ok(true);
-            }
-            if depth > 1 && try_run_commands_nested(child, depth - 1, action)? {
-                return Ok(true);
-            }
-        }
-    }
-    try_run_commands_in_items(&mut card.items, depth, action)
+) -> std::result::Result<(), String> {
+    let Some((&index, rest)) = path.split_first() else {
+        *card = card.run_commands(action)?;
+        return Ok(());
+    };
+    let Some(target) = action_at_mut(card, index).and_then(CardAction::opened_card_mut) else {
+        return Err("nested card target not found".into());
+    };
+    run_commands_along_path(target, rest, action)
 }
 
-fn try_run_commands_in_items(
-    items: &mut [CardItem],
-    depth: usize,
-    action: &crate::card_expressions::RunCommandsAction,
-) -> std::result::Result<bool, String> {
+fn action_at_mut<'a>(card: &'a mut AdaptiveCard, target: usize) -> Option<&'a mut CardAction> {
+    let mut current = 0usize;
+    for act in &mut card.actions {
+        if current == target {
+            return Some(act);
+        }
+        current += 1;
+    }
+    action_in_items_mut(&mut card.items, target, &mut current)
+}
+
+fn action_in_items_mut<'a>(
+    items: &'a mut [CardItem],
+    target: usize,
+    current: &mut usize,
+) -> Option<&'a mut CardAction> {
     for item in items {
-        if let CardElement::Actions(set) = &mut item.element {
-            for act in set {
-                if let Some(child) = act.opened_card_mut() {
-                    if depth == 1 && child.has_run_commands(action) {
-                        *child = child.run_commands(action)?;
-                        return Ok(true);
+        match &mut item.element {
+            CardElement::Actions(set) => {
+                for act in set {
+                    if *current == target {
+                        return Some(act);
                     }
-                    if depth > 1 && try_run_commands_nested(child, depth - 1, action)? {
-                        return Ok(true);
+                    *current += 1;
+                }
+            }
+            other => {
+                for nested in other.nested_items_mut() {
+                    if let Some(found) = action_in_items_mut(nested, target, current) {
+                        return Some(found);
                     }
                 }
             }
         }
-        for nested in item.element.nested_items_mut() {
-            if try_run_commands_in_items(nested, depth, action)? {
-                return Ok(true);
+    }
+    None
+}
+
+fn preserve_child_card_state(prev: &AdaptiveCard, next: &mut AdaptiveCard) {
+    let prev_actions = prev.all_actions();
+    let mut next_idx = 0usize;
+    while let Some(next_act) = action_at_mut(next, next_idx) {
+        if let Some(old_child) = prev_actions.get(next_idx).and_then(|a| a.opened_card())
+            && let Some(new_child) = next_act.opened_card_mut()
+        {
+            if old_child.has_own_data
+                && let Some(source) = new_child.source.as_ref()
+                && let Some(mut rebuilt) =
+                    AdaptiveCard::from_source_with_data(source, old_child.data.clone(), true)
+            {
+                rebuilt.teams_app_id = new_child.teams_app_id.clone();
+                preserve_child_card_state(old_child, &mut rebuilt);
+                *new_child = rebuilt;
+            } else {
+                preserve_child_card_state(old_child, new_child);
             }
         }
+        next_idx += 1;
     }
-    Ok(false)
 }
 
 pub fn card_content_text(content: &str) -> Option<String> {

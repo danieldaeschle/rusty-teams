@@ -93,7 +93,8 @@ pub(super) struct CardContext<'a> {
     pub(super) lines: Rc<RefCell<Vec<String>>>,
     /// The elements built so far that have something to press or to fill in.
     pub(super) controls: Rc<Cell<usize>>,
-    pub(super) nested_depth: usize,
+    pub(super) card: &'a AdaptiveCard,
+    pub(super) card_path: Vec<usize>,
 }
 
 /// What was drawn, for a screen reader.
@@ -104,7 +105,7 @@ pub(super) struct Told {
 
 impl<'a> CardContext<'a> {
     fn new(
-        card: &AdaptiveCard,
+        card: &'a AdaptiveCard,
         scope: &'a CardScope,
         share: Option<ImageShare>,
         cx: &'a App,
@@ -127,11 +128,46 @@ impl<'a> CardContext<'a> {
                 .card_source_name(&scope.conversation_id, card),
             lines: Rc::default(),
             controls: Rc::default(),
-            nested_depth: 0,
+            card,
+            card_path: Vec::new(),
         }
     }
 
-    pub(super) fn nested(&self, card: &AdaptiveCard) -> CardContext<'a> {
+    pub(super) fn nested(
+        &self,
+        card: &'a AdaptiveCard,
+        owner_action: &CardAction,
+    ) -> CardContext<'a> {
+        let mut inputs = self.inputs.clone();
+        inputs.extend(card.own_inputs());
+        let mut card_path = self.card_path.clone();
+        if let Some(index) = self
+            .card
+            .all_actions()
+            .iter()
+            .position(|&a| std::ptr::eq(a, owner_action))
+        {
+            card_path.push(index);
+        }
+        CardContext {
+            cx: self.cx,
+            scope: self.scope,
+            state: self.state,
+            share: self.share.clone(),
+            root_key: self.root_key.clone(),
+            initial_visibility: self.initial_visibility.clone(),
+            inputs,
+            width_class: self.width_class,
+            content_width: self.content_width,
+            source_name: self.source_name.clone(),
+            lines: Rc::clone(&self.lines),
+            controls: Rc::clone(&self.controls),
+            card,
+            card_path,
+        }
+    }
+
+    pub(super) fn nested_popover(&self, card: &'a AdaptiveCard) -> CardContext<'a> {
         let mut inputs = self.inputs.clone();
         inputs.extend(card.own_inputs());
         CardContext {
@@ -147,7 +183,8 @@ impl<'a> CardContext<'a> {
             source_name: self.source_name.clone(),
             lines: Rc::clone(&self.lines),
             controls: Rc::clone(&self.controls),
-            nested_depth: self.nested_depth + 1,
+            card,
+            card_path: self.card_path.clone(),
         }
     }
 
@@ -1266,7 +1303,7 @@ fn actions_view(actions: &[CardAction], id: &str, context: &CardContext) -> Div 
         .open_card(id)
         .and_then(|index| actions.get(index))
         .and_then(|action| match &action.kind {
-            CardActionKind::ShowCard(card) => Some(card),
+            CardActionKind::ShowCard(card) => Some((action, card.as_ref())),
             _ => None,
         });
     let split = split_overflow(actions, |action| {
@@ -1309,9 +1346,9 @@ fn actions_view(actions: &[CardAction], id: &str, context: &CardContext) -> Div 
                     ),
             )
         })
-        .when_some(open_card, |column, card| {
+        .when_some(open_card, |column, (action, card)| {
             let nested_id = format!("{id}-show");
-            let nested_context = context.nested(card);
+            let nested_context = context.nested(card, action);
             column.child(
                 v_flex()
                     .w_full()
@@ -1540,16 +1577,21 @@ fn click_handler(
             }))
         }
         CardActionKind::RunCommands(run) => {
-            let (scope, action_key, nested_depth, run) = (
+            let (scope, action_key, card_path, run) = (
                 scope.clone(),
                 action_key.to_string(),
-                context.nested_depth,
+                context.card_path.clone(),
                 run.clone(),
             );
             Some(Rc::new(move |cx| {
-                let (scope, action_key, run) = (scope.clone(), action_key.clone(), run.clone());
+                let (scope, action_key, card_path, run) = (
+                    scope.clone(),
+                    action_key.clone(),
+                    card_path.clone(),
+                    run.clone(),
+                );
                 cx.global::<AppHandle>().0.clone().update(cx, |state, cx| {
-                    state.run_card_commands(&scope, &action_key, nested_depth, &run, cx)
+                    state.run_card_commands(&scope, &action_key, &card_path, &run, cx)
                 });
             }))
         }

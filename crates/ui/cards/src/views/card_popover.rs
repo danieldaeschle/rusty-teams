@@ -38,12 +38,12 @@ pub(super) fn popover_button(
     let id = panel_id.clone();
     let card = card.clone();
     let width = max_width.unwrap_or(PANEL_WIDTH).min(context.content_width);
-    let nested = context.nested(&card);
+    let nested = context.nested_popover(&card);
     let scope = nested.scope.clone();
     let (share, root_key) = (nested.share, nested.root_key);
     let (visibility, inputs) = (nested.initial_visibility, nested.inputs);
-    let (width_class, source_name, nested_depth) =
-        (nested.width_class, nested.source_name, nested.nested_depth);
+    let (width_class, source_name, card_path) =
+        (nested.width_class, nested.source_name, nested.card_path);
     let is_open = Rc::new(Cell::new(false));
     let is_key_stop = key_stops_wanted();
     Popover::new(ElementId::Name(panel_id.into()))
@@ -78,7 +78,8 @@ pub(super) fn popover_button(
                 source_name: source_name.clone(),
                 lines: Rc::default(),
                 controls: Rc::default(),
-                nested_depth,
+                card: &card,
+                card_path: card_path.clone(),
             };
             let (items, told) = with_key_stops(is_key_stop, || {
                 context.told_by(|| items_view(&card.items, &id, &context, false))

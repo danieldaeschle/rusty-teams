@@ -967,11 +967,110 @@ fn show_card_preserves_own_data_and_runs_nested_commands() {
     let CardActionKind::RunCommands(run) = &child.actions[0].kind else {
         panic!("expected RunCommands action in child");
     };
-    let updated = card.run_commands_at_depth(1, run).unwrap();
+    let updated = card.run_commands_at_path(&[0], run).unwrap();
     let updated_child = updated.actions[0].opened_card().expect("updated ShowCard");
     assert_eq!(updated_child.data["count"], json!(2));
     let CardElement::Text(tb) = &updated_child.items[0].element else {
         panic!("expected updated text block in child");
     };
     assert_eq!(tb.spans, vec![Span::Text("Count: 2".to_owned())]);
+}
+
+#[test]
+fn two_show_cards_target_exact_path_and_preserve_child_data_on_parent_update() {
+    let raw = json!({
+        "type": "AdaptiveCard",
+        "data": { "label": "A" },
+        "body": [{ "type": "TextBlock", "text": "Root: ${label}" }],
+        "actions": [
+            {
+                "type": "Action.ShowCard",
+                "title": "First",
+                "card": {
+                    "type": "AdaptiveCard",
+                    "data": { "count": 1 },
+                    "body": [{ "type": "TextBlock", "text": "First: ${count}" }],
+                    "actions": [{
+                        "type": "Action.RunCommands",
+                        "title": "Inc",
+                        "commands": ["count = count + 1"]
+                    }]
+                }
+            },
+            {
+                "type": "Action.ShowCard",
+                "title": "Second",
+                "card": {
+                    "type": "AdaptiveCard",
+                    "data": { "count": 1 },
+                    "body": [{ "type": "TextBlock", "text": "Second: ${count}" }],
+                    "actions": [{
+                        "type": "Action.RunCommands",
+                        "title": "Inc",
+                        "commands": ["count = count + 1"]
+                    }]
+                }
+            },
+            {
+                "type": "Action.RunCommands",
+                "title": "Rename Root",
+                "commands": ["label = 'B'"]
+            }
+        ]
+    })
+    .to_string();
+
+    let card = AdaptiveCard::parse(&raw).unwrap();
+    let second = card.actions[1].opened_card().unwrap();
+    let CardActionKind::RunCommands(child_run) = &second.actions[0].kind else {
+        panic!("expected RunCommands");
+    };
+    let after_child = card.run_commands_at_path(&[1], child_run).unwrap();
+    assert_eq!(
+        after_child.actions[0].opened_card().unwrap().data["count"],
+        json!(1)
+    );
+    assert_eq!(
+        after_child.actions[1].opened_card().unwrap().data["count"],
+        json!(2)
+    );
+
+    let CardActionKind::RunCommands(root_run) = &after_child.actions[2].kind else {
+        panic!("expected root RunCommands");
+    };
+    let after_root = after_child.run_commands_at_path(&[], root_run).unwrap();
+    assert_eq!(after_root.data["label"], json!("B"));
+    assert_eq!(
+        after_root.actions[0].opened_card().unwrap().data["count"],
+        json!(1)
+    );
+    assert_eq!(
+        after_root.actions[1].opened_card().unwrap().data["count"],
+        json!(2)
+    );
+}
+
+#[test]
+fn show_card_without_own_data_inherits_parent_data() {
+    let raw = json!({
+        "type": "AdaptiveCard",
+        "data": { "count": 5 },
+        "body": [{ "type": "TextBlock", "text": "Parent" }],
+        "actions": [{
+            "type": "Action.ShowCard",
+            "title": "Open",
+            "card": {
+                "type": "AdaptiveCard",
+                "body": [{ "type": "TextBlock", "text": "Count: ${count}" }]
+            }
+        }]
+    })
+    .to_string();
+
+    let card = AdaptiveCard::parse(&raw).unwrap();
+    let child = card.actions[0].opened_card().unwrap();
+    let CardElement::Text(tb) = &child.items[0].element else {
+        panic!("expected TextBlock");
+    };
+    assert_eq!(tb.spans, vec![Span::Text("Count: 5".to_owned())]);
 }

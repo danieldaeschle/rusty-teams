@@ -52,21 +52,31 @@ pub fn expand_card_value(raw: &Value, data: &Value) -> Value {
             let obj_type = map.get("type").and_then(Value::as_str);
             let is_run_commands = obj_type == Some("Action.RunCommands");
             let is_show_card = obj_type == Some("Action.ShowCard");
-            let is_string_value_input = obj_type.is_some_and(|t| {
+            let is_numeric_or_bool_value = obj_type.is_some_and(|t| {
                 matches!(
                     t,
-                    "Input.Text" | "Input.Date" | "Input.Time" | "Input.ChoiceSet"
+                    "ProgressBar" | "Input.Number" | "Input.Toggle" | "Rating" | "Gauge"
                 )
             });
             let mut out = Map::new();
             for (k, v) in map {
-                if (is_run_commands && (k == "commands" || k == "onFailure"))
-                    || (is_show_card && k == "card")
-                {
+                if is_run_commands && (k == "commands" || k == "onFailure") {
                     out.insert(k.clone(), v.clone());
                     continue;
                 }
-                if k == "$data" || k == "$when" {
+                if is_show_card && k == "card" {
+                    let mut child = v.clone();
+                    if let Some(child_map) = child.as_object_mut()
+                        && !child_map.contains_key("data")
+                        && !child_map.contains_key("$data")
+                        && !data.as_object().is_none_or(|m| m.is_empty())
+                    {
+                        child_map.insert("$inheritedData".to_owned(), data.clone());
+                    }
+                    out.insert(k.clone(), child);
+                    continue;
+                }
+                if k == "$data" || k == "$when" || k == "$inheritedData" {
                     continue;
                 }
                 if (k == "isVisible" || k == "isEnabled")
@@ -79,20 +89,43 @@ pub fn expand_card_value(raw: &Value, data: &Value) -> Value {
                         continue;
                     }
                 }
-                let force_string = matches!(
-                    k.as_str(),
-                    "text"
-                        | "title"
-                        | "altText"
-                        | "placeholder"
-                        | "label"
-                        | "url"
-                        | "fallbackText"
-                        | "speak"
-                        | "id"
-                        | "verb"
-                        | "tooltip"
-                ) || (k == "value" && is_string_value_input);
+                let force_string =
+                    matches!(
+                        k.as_str(),
+                        "text"
+                            | "title"
+                            | "altText"
+                            | "placeholder"
+                            | "label"
+                            | "url"
+                            | "fallbackText"
+                            | "speak"
+                            | "id"
+                            | "verb"
+                            | "tooltip"
+                            | "code"
+                            | "description"
+                            | "popoverTitle"
+                            | "errorMessage"
+                            | "name"
+                            | "style"
+                            | "size"
+                            | "color"
+                            | "weight"
+                            | "horizontalAlignment"
+                            | "backgroundColor"
+                            | "iconUrl"
+                            | "poster"
+                            | "associatedInputs"
+                            | "mode"
+                            | "elementId"
+                            | "grid.area"
+                            | "targetWidth"
+                            | "spacing"
+                            | "fontType"
+                            | "websiteUrl"
+                            | "contentUrl"
+                    ) || (k == "value" && !is_numeric_or_bool_value && obj_type != Some("msteams"));
                 if force_string && let Some(s) = v.as_str() {
                     out.insert(k.clone(), Value::String(expand_string(s, data)));
                     continue;
@@ -491,7 +524,10 @@ impl<'a> Parser<'a> {
     fn parse_assign(&mut self) -> Result<Expr, String> {
         let lhs = self.parse_or()?;
         if self.eat(&Token::Assign) {
-            let rhs = self.parse_assign()?;
+            self.enter_depth()?;
+            let res = self.parse_assign();
+            self.depth -= 1;
+            let rhs = res?;
             Ok(Expr::Assign(Box::new(lhs), Box::new(rhs)))
         } else {
             Ok(lhs)
@@ -1325,6 +1361,9 @@ mod tests {
         let deep_add = std::iter::repeat_n("1", 80).collect::<Vec<_>>().join(" + ");
         assert!(eval_expression(&deep_add, &mut data).is_err());
 
+        let deep_assign = format!("{}1", "x = ".repeat(80));
+        assert!(eval_expression(&deep_assign, &mut data).is_err());
+
         assert!(eval_expression("items[1099511627776] = 0", &mut data).is_err());
     }
 
@@ -1335,7 +1374,9 @@ mod tests {
             "data": {"count": 2},
             "body": [
                 {"type": "TextBlock", "text": "${count}"},
-                {"type": "ProgressBar", "value": "${count}", "max": 5}
+                {"type": "ProgressBar", "value": "${count}", "max": 5},
+                {"type": "FactSet", "facts": [{"title": "N", "value": "${count}"}]},
+                {"type": "CodeBlock", "code": "${count}"}
             ],
             "actions": [
                 {"type": "Action.Submit", "title": "Send", "data": {"count": "${count}"}}
@@ -1344,6 +1385,8 @@ mod tests {
         let expanded = expand_card_value(&raw, &raw["data"]);
         assert_eq!(expanded["body"][0]["text"], json!("2"));
         assert_eq!(expanded["body"][1]["value"], json!(2));
+        assert_eq!(expanded["body"][2]["facts"][0]["value"], json!("2"));
+        assert_eq!(expanded["body"][3]["code"], json!("2"));
         assert_eq!(expanded["actions"][0]["data"]["count"], json!(2));
     }
 }
