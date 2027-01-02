@@ -10,8 +10,9 @@ use super::call_end_view::render_call_end;
 use super::call_people::PeopleSearch;
 use super::call_pop_out::on_share_view_keys;
 use super::call_stage::{StageMode, render_stage_overlay, share_stage_size_changed};
-use super::call_view::render_call_view;
+use super::call_view::{CallParts, render_call_view};
 use super::conversation::{CallChat, ConversationView, hosted_conversation};
+use super::covers::Covers;
 use super::image_viewer_host::ImageViewerHost;
 use super::prejoin_view::PrejoinView;
 use super::shortcuts::{
@@ -63,6 +64,11 @@ pub struct CallWindowView {
     _app_subscription: Subscription,
     _media_subscription: Option<Subscription>,
     _activation_subscription: Subscription,
+    _tab_subscription: Subscription,
+    covers: Covers,
+    last_focused: Option<FocusHandle>,
+    /// A key moved the keyboard to a control, and it is still there.
+    went_to_control: bool,
 }
 
 impl CallWindowView {
@@ -92,8 +98,17 @@ impl CallWindowView {
         // A focused call button can vanish; the call shortcuts then still need the window.
         cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx))
             .detach();
+        let tab_subscription = show_toolbar_on_tab(&app, window, cx);
         let viewer_app = app.clone();
         let viewer_focus = Some(focus.clone());
+        let covers = Covers::new(focus.clone(), cx);
+        for cover in covers.all() {
+            // The next draw gives the keyboard back to the cover, if it is still there.
+            cx.on_focus_out(cover, window, |_, _, window, cx| {
+                cx.defer_in(window, |_, _, cx| cx.notify());
+            })
+            .detach();
+        }
         let image_viewer =
             cx.new(|cx| ImageViewerHost::new(viewer_app, viewer_focus, true, window, cx));
         CallWindowView {
@@ -113,7 +128,38 @@ impl CallWindowView {
             _app_subscription: app_subscription,
             _media_subscription: media_subscription,
             _activation_subscription: activation_subscription,
+            _tab_subscription: tab_subscription,
+            covers,
+            last_focused: None,
+            went_to_control: false,
         }
+    }
+
+    /// The toolbar of a full screen hides by itself, but not while the keyboard is on a control. A
+    /// clicked control has the keyboard too, so it has to get there by a key.
+    fn sync_toolbar_keyboard(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let focused = window.focused(cx);
+        let moved = self.last_focused != focused;
+        let on_control = focused
+            .as_ref()
+            .is_some_and(|focused| *focused != self.focus);
+        self.went_to_control = on_control
+            && (moved || self.went_to_control)
+            && window.last_input_was_keyboard()
+            && window.is_window_active();
+        self.last_focused = focused;
+        let has_keyboard = self.went_to_control;
+        self.app.update(cx, |state, cx| {
+            state.set_call_chrome_has_keyboard(has_keyboard, cx)
+        });
+    }
+
+    fn sync_covers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let viewer_is_open = self.image_viewer.read(cx).is_open();
+        let app = self.app.clone();
+        app.update(cx, |state, cx| {
+            self.covers.sync(state, viewer_is_open, window, cx)
+        });
     }
 
     fn sync_call_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -388,6 +434,17 @@ fn leave_or_dismiss(app: &Entity<AppState>, pending_id: Option<u64>, cx: &mut Ap
     })
 }
 
+/// The Tab key shows the toolbar that a full screen has hidden, to get to its tools.
+fn show_toolbar_on_tab(app: &Entity<AppState>, window: &Window, cx: &mut App) -> Subscription {
+    let app = app.clone();
+    let this_window = window.window_handle();
+    cx.intercept_keystrokes(move |event, window, cx| {
+        if event.keystroke.key == "tab" && window.window_handle() == this_window {
+            app.update(cx, |state, cx| state.touch_call_chrome(cx));
+        }
+    })
+}
+
 impl Focusable for CallWindowView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -397,6 +454,8 @@ impl Focusable for CallWindowView {
 impl Render for CallWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refit_share_stage_for_layout(window, cx);
+        self.sync_covers(window, cx);
+        self.sync_toolbar_keyboard(window, cx);
         self.sync_call_chat(window, cx);
         self.sync_prejoin(window, cx);
         self.sync_people_search(window, cx);
@@ -445,11 +504,14 @@ impl Render for CallWindowView {
         let stage = render_call_view(
             &self.app,
             state,
-            chat_panel,
             fullscreen,
             call_width,
-            people_search.as_ref(),
-            board.map(|board| board.into_any_element()),
+            CallParts {
+                chat: chat_panel,
+                people_search: people_search.as_ref(),
+                board: board.map(|board| board.into_any_element()),
+                covers: &self.covers,
+            },
         )
         .or_else(|| render_call_end(&self.app, state))
         .or_else(|| {
@@ -460,6 +522,7 @@ impl Render for CallWindowView {
         let stage_overlay = render_stage_overlay(
             &self.app,
             state,
+            &self.covers,
             gpui_kit::component::window_corner_radii(window, cx),
         );
         elevation::set_app_modal_layers(window, open_dialogs, cx);

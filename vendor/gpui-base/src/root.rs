@@ -11,6 +11,9 @@ use std::{any::TypeId, rc::Rc};
 actions!(root, [Tab, TabPrev]);
 const CONTEXT: &str = "Root";
 
+/// How many tab stops outside a focus trap are passed on the way back into it.
+const MAX_ATTEMPTS: usize = 2000;
+
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", Tab, Some(CONTEXT)),
@@ -220,7 +223,6 @@ impl Root {
                 // We jumped out of the trap - need to cycle back to the beginning
                 // Find the first focusable element in the trap by continuing to focus_next
                 let mut attempts = 0;
-                const MAX_ATTEMPTS: usize = 100; // Prevent infinite loop
 
                 while !container_focus_handle.contains_focused(window, cx)
                     && attempts < MAX_ATTEMPTS
@@ -255,7 +257,6 @@ impl Root {
                 // We jumped out of the trap - need to cycle back to the end
                 // Find the last focusable element in the trap by continuing to focus_prev
                 let mut attempts = 0;
-                const MAX_ATTEMPTS: usize = 100; // Prevent infinite loop
 
                 while !container_focus_handle.contains_focused(window, cx)
                     && attempts < MAX_ATTEMPTS

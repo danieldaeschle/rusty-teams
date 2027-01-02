@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -18,10 +19,11 @@ use gpui_kit::*;
 use super::avatar::person_avatar;
 use super::call_banner::{banner_text, call_banner};
 use super::call_extras::open_invite_picker;
-use super::call_organizer::{pill, tile_menu};
-use super::call_toolbar::{counted_tool_face, more_for, on_tool_click};
+use super::call_organizer::tile_menu;
+use super::call_toolbar::{counted_tool_face, more_for, on_tool_click, reached_by_tab};
 use super::camera_menu::MENU_WIDTH;
 use super::confirm_meeting_action::{MeetingAction, confirm_meeting_action};
+use super::covers::Covers;
 use super::label_reason_dialog::ask_label_reason;
 use super::meeting_options::{EditOptions, meeting_options_body};
 use super::rename_self::{edited_mark, own_name, rename_item, spoken_name};
@@ -89,7 +91,7 @@ pub fn people_button(app: &Entity<AppState>, model: &CallModel, open: bool) -> S
         hands_words(raised_hands),
     ]);
     let button = button.aria_toggled(Toggled::from(open));
-    on_tool_click(button, name.into(), move |_, _, cx| {
+    on_tool_click(reached_by_tab(button), name.into(), move |_, _, cx| {
         app.update(cx, |state, cx| state.toggle_call_people(cx))
     })
 }
@@ -134,9 +136,11 @@ pub fn lock_banner(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEleme
         call_banner("call-lock-banner", theme::surface_raised(), theme::text())
             .child(banner_text(tr("calls.people.locked_detail")))
             .child(
-                pill("call-lock-unlock", tr("calls.people.unlock"), false).on_press(
-                    move |_, _, cx| app.update(cx, |state, cx| state.set_call_lock(false, cx)),
-                ),
+                Button::new("call-lock-unlock")
+                    .label(tr("calls.people.unlock"))
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |state, cx| state.set_call_lock(false, cx))
+                    }),
             )
             .into_any_element(),
     )
@@ -290,6 +294,7 @@ fn panel_header(app: &Entity<AppState>, state: &AppState, model: &CallModel, cou
                 .rounded(px(7.))
                 .cursor_pointer()
                 .hover(|button| button.bg(theme::row_hover()))
+                .tab_stop_with_ring_inside()
                 .button_named(tr("calls.people.close_list"))
                 .tooltip(|window, cx| Tooltip::new(tr("calls.people.close_list")).build(window, cx))
                 .child(icon(IconName::Close, 14., theme::text_muted()))
@@ -795,7 +800,11 @@ pub fn people_panel(
     )
 }
 
-pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyElement> {
+pub fn options_dialog(
+    app: &Entity<AppState>,
+    call: &ActiveCall,
+    covers: &Covers,
+) -> Option<AnyElement> {
     let dialog = call.options_dialog.as_ref()?;
     let (close_app, cancel_app, save_app) = (app.clone(), app.clone(), app.clone());
     let edit_app = app.clone();
@@ -823,6 +832,48 @@ pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEl
                 app.update(cx, |state, cx| state.save_with_label_reason(reason, cx))
             });
         });
+    let card = v_flex()
+        .id("options-card")
+        .role(Role::Dialog)
+        .aria_label(tr("calls.options.title"))
+        .w(px(DIALOG_WIDTH))
+        .max_w(relative(1.))
+        .max_h(relative(0.95))
+        .p(px(16.))
+        .gap(px(12.))
+        .rounded(px(12.))
+        .dialog_surface()
+        .text_color(theme::text())
+        .occlude()
+        .child(
+            div()
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr("calls.options.title")),
+        )
+        .child(
+            div()
+                .id("options-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(meeting_options_body(&edit_options, dialog)),
+        )
+        .child(
+            h_flex()
+                .w_full()
+                .justify_end()
+                .gap(px(8.))
+                .child(
+                    Button::new("options-cancel")
+                        .label(tr("common.cancel"))
+                        .ghost()
+                        .on_click(move |_, _, cx| {
+                            cancel_app.update(cx, |state, cx| state.close_meeting_options(cx))
+                        }),
+                )
+                .child(save),
+        );
     Some(
         div()
             .id("options-layer")
@@ -846,51 +897,7 @@ pub fn options_dialog(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyEl
                         close_app.update(cx, |state, cx| state.close_meeting_options(cx))
                     }),
             )
-            .child(
-                v_flex()
-                    .id("options-card")
-                    .role(Role::Dialog)
-                    .aria_label(tr("calls.options.title"))
-                    .w(px(DIALOG_WIDTH))
-                    .max_w(relative(1.))
-                    .max_h(relative(0.95))
-                    .p(px(16.))
-                    .gap(px(12.))
-                    .rounded(px(12.))
-                    .dialog_surface()
-                    .text_color(theme::text())
-                    .occlude()
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr("calls.options.title")),
-                    )
-                    .child(
-                        div()
-                            .id("options-scroll")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .child(meeting_options_body(&edit_options, dialog)),
-                    )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(
-                                Button::new("options-cancel")
-                                    .label(tr("common.cancel"))
-                                    .ghost()
-                                    .on_click(move |_, _, cx| {
-                                        cancel_app
-                                            .update(cx, |state, cx| state.close_meeting_options(cx))
-                                    }),
-                            )
-                            .child(save),
-                    ),
-            )
+            .child(covers.meeting_options(card))
             .into_any_element(),
     )
 }

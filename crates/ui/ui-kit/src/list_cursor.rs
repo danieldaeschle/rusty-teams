@@ -8,6 +8,7 @@ use std::rc::Rc;
 use gpui_kit::component::ElementExt;
 use gpui_kit::*;
 
+use crate::key_stops::key_stop;
 use crate::long_press::right_click_at;
 use crate::theme;
 
@@ -543,6 +544,29 @@ pub trait TabStop: StatefulInteractiveElement + Styled + ParentElement {
             .focus_visible(|control| control.border_color(theme::text()))
     }
 
+    /// A click leaves the keyboard where it is. For a control without room for a ring of its own.
+    fn tab_stop_with_ring_inside(self) -> Self {
+        key_stop(self)
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .ring_inside()
+    }
+
+    /// A ring over the edge of the control while the keyboard is on it. It moves nothing and has the
+    /// colour of the control's text, which shows on its fill. For a control without a border, after
+    /// its corners are set.
+    fn ring_inside(mut self) -> Self {
+        let corners = self.style().corner_radii.clone();
+        let ring = canvas(
+            |bounds, window, _| window.last_input_was_keyboard() && is_drawn_around(bounds, window),
+            move |bounds, shown, window, _| {
+                if shown {
+                    paint_ring_inside(bounds, &corners, window);
+                }
+            },
+        );
+        self.child(ring.absolute().inset_0())
+    }
+
     /// The ring of a chosen control, which is filled with the accent colour.
     fn ring_on_accent(self) -> Self {
         self.focus_visible(|control| control.border_color(theme::on_accent()))
@@ -578,6 +602,39 @@ pub trait TabStop: StatefulInteractiveElement + Styled + ParentElement {
 }
 
 impl TabStop for Stateful<Div> {}
+
+fn is_drawn_around(control: Bounds<Pixels>, window: &Window) -> bool {
+    let is_near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
+    window.focused_bounds().is_some_and(|focused| {
+        is_near(focused.left(), control.left())
+            && is_near(focused.top(), control.top())
+            && is_near(focused.right(), control.right())
+            && is_near(focused.bottom(), control.bottom())
+    })
+}
+
+fn paint_ring_inside(
+    control: Bounds<Pixels>,
+    corners: &CornersRefinement<AbsoluteLength>,
+    window: &mut Window,
+) {
+    let roundest = control.size.width.min(control.size.height) / 2.;
+    let radius = |corner: Option<AbsoluteLength>| {
+        corner.map_or(px(0.), |corner| {
+            corner.to_pixels(window.rem_size()).min(roundest)
+        })
+    };
+    let corners = Corners {
+        top_left: radius(corners.top_left),
+        top_right: radius(corners.top_right),
+        bottom_right: radius(corners.bottom_right),
+        bottom_left: radius(corners.bottom_left),
+    };
+    let ring = outline(control, window.text_style().color, BorderStyle::Solid)
+        .border_widths(px(RING_WIDTH))
+        .corner_radii(corners);
+    window.paint_quad(ring);
+}
 
 #[cfg(test)]
 mod tests {

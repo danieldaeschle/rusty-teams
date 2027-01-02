@@ -1,3 +1,5 @@
+use app_ui_kit::key_stops::key_stop;
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::{SpokenControl as _, joined};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -113,6 +115,11 @@ pub(super) fn counted_tool_face(
         )
 }
 
+/// A face that the Tab key stops at, also when the tool can't be used: its description says why.
+pub(super) fn reached_by_tab(face: Stateful<Div>) -> Stateful<Div> {
+    key_stop(face).ring_inside()
+}
+
 /// A click focuses the tool, so Space presses it again, as in Teams.
 pub(super) fn on_tool_click(
     tool: Stateful<Div>,
@@ -141,6 +148,7 @@ pub(super) fn dimmed_tool(tool: Stateful<Div>, label: impl Into<SharedString>) -
         .cursor_default()
         .button_named(label)
         .aria_disabled(true)
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
 }
 
 /// Names the button that opens more choices for `name`.

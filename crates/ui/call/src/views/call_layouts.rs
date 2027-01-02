@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::render::elements::emoji_text;
 use app_ui_kit::spoken::{SpokenControl as _, counted, joined, read_text};
 use calling::VideoKey;
@@ -116,6 +117,7 @@ fn without_video_chip(app: &Entity<AppState>, model: &CallModel) -> Option<AnyEl
                     .tooltip(|window, cx| {
                         Tooltip::new(tr("calls.layout.show_without_video")).build(window, cx)
                     })
+                    .tab_stop_with_ring_inside()
                     .button_named(without_video.clone())
                     .aria_description(tr("calls.layout.show_without_video"))
                     .child(icon(IconName::VideoOff, 15., theme::white()))
@@ -147,6 +149,7 @@ fn show_me_pill(app: &Entity<AppState>, model: &CallModel, bottom: f32) -> Optio
                         Tooltip::new(tr("calls.layout.show_me")).build(window, cx)
                     })
                     .child(icon(IconName::Eye, 15., theme::white()))
+                    .tab_stop_with_ring_inside()
                     .button_named(tr("calls.layout.show_me"))
                     .child(tr("common.you"))
                     .on_press(move |_, _, cx| {
@@ -346,6 +349,7 @@ fn overflow_tile(
                         .gap(px(10.))
                         .items_center()
                         .rounded(px(8.))
+                        .tab_stop_with_ring_inside()
                         .cursor_pointer()
                         .hover(|row| row.bg(theme::row_hover()))
                         .child(person_avatar(
@@ -412,6 +416,9 @@ fn pager_button(
         .items_center()
         .justify_center()
         .rounded_full()
+        .tab_stop_with_ring_inside()
+        // At the last page the button keeps the keyboard it has.
+        .tab_stop(enabled)
         .button_named(tooltip.clone())
         .aria_disabled(!enabled)
         .child(icon(glyph, PAGER_ICON, color))
@@ -698,10 +705,12 @@ fn content_aside_body(
                     .child(
                         div()
                             .id("call-content-back")
+                            .text_color(theme::accent())
                             .absolute()
                             .inset_0()
                             .occlude()
                             .cursor_pointer()
+                            .tab_stop_with_ring_inside()
                             .button_named(tr("calls.stage.shared_content"))
                             .on_press(move |_, _, cx| {
                                 app.update(cx, |state, cx| state.set_call_content_aside(false, cx))

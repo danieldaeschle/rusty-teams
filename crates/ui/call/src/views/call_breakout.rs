@@ -27,7 +27,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
-use super::call_toolbar::{more_for, on_tool_click, tool_face};
+use super::call_toolbar::{more_for, on_tool_click, reached_by_tab, tool_face};
 use super::call_view::side_panel;
 use super::camera_menu::MENU_WIDTH;
 use super::scroll_edge::with_top_edge;
@@ -102,9 +102,11 @@ pub fn breakout_button(app: &Entity<AppState>, open: bool) -> Stateful<Div> {
         open,
     );
     let button = button.aria_toggled(Toggled::from(open));
-    on_tool_click(button, title.into(), move |_, window, cx| {
-        toggle_breakout_panel(&app, window, cx)
-    })
+    on_tool_click(
+        reached_by_tab(button),
+        title.into(),
+        move |_, window, cx| toggle_breakout_panel(&app, window, cx),
+    )
 }
 
 pub fn toggle_breakout_panel(app: &Entity<AppState>, window: &mut Window, cx: &mut App) {

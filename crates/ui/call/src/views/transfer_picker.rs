@@ -1,7 +1,9 @@
+use app_ui_kit::list_cursor::TabStop as _;
 use app_ui_kit::spoken::SpokenControl as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
+    FocusTrapElement as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -49,6 +51,7 @@ pub struct TransferPicker {
     mode: PickerMode,
     candidates: Vec<(String, TransferCandidate)>,
     search: Entity<InputState>,
+    focus: FocusHandle,
     results: Vec<TransferCandidate>,
     highlighted: usize,
     target: Option<TransferCandidate>,
@@ -77,6 +80,7 @@ impl TransferPicker {
             mode,
             candidates,
             search,
+            focus: cx.focus_handle(),
             results,
             highlighted: 0,
             target: None,
@@ -321,6 +325,7 @@ impl Render for TransferPicker {
                                     .items_center()
                                     .justify_center()
                                     .rounded_full()
+                                    .tab_stop_with_ring_inside()
                                     .cursor_pointer()
                                     .hover(|button| button.bg(theme::row_hover()))
                                     .button_named(tr("common.close"))
@@ -330,7 +335,8 @@ impl Render for TransferPicker {
                     )
                     .child(field)
                     .child(self.list(cx))
-                    .child(actions),
+                    .child(actions)
+                    .focus_trap("transfer-keyboard", &self.focus),
             )
     }
 }
