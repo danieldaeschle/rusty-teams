@@ -7023,12 +7023,24 @@ impl Window {
         action: accesskit::Action,
         cx: &mut App,
     ) {
+        self.request_a11y_action_with_for_test(label, action, None, cx);
+    }
+
+    /// Like [`Self::request_a11y_action_for_test`], with the value or the place that it names.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn request_a11y_action_with_for_test(
+        &mut self,
+        label: &str,
+        action: accesskit::Action,
+        data: Option<accesskit::ActionData>,
+        cx: &mut App,
+    ) {
         let target_node = self.a11y.node_labelled(label).expect("one node");
         let request = accesskit::ActionRequest {
             action,
             target_tree: accesskit::TreeId::ROOT,
             target_node,
-            data: None,
+            data,
         };
         self.handle_a11y_action(request, cx);
     }

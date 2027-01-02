@@ -22,9 +22,10 @@ pub(crate) struct MenuItemElement {
     toggled: Option<bool>,
     selected: bool,
     silent: bool,
-    on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
+    on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     on_hover: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
     submenu: Option<(bool, FoldRequest)>,
+    has_slider: bool,
     children: SmallVec<[AnyElement; 2]>,
 }
 
@@ -45,6 +46,7 @@ impl MenuItemElement {
             on_click: None,
             on_hover: None,
             submenu: None,
+            has_slider: false,
             children: SmallVec::new(),
         }
     }
@@ -100,6 +102,13 @@ impl MenuItemElement {
         self
     }
 
+    /// A screen reader presses the middle of a row, which would move the slider there. This runs
+    /// the click handler instead.
+    pub(crate) fn has_slider(mut self, has_slider: bool) -> Self {
+        self.has_slider = has_slider;
+        self
+    }
+
     /// Leave the MenuItem out of what a screen reader reads.
     pub(crate) fn silent(mut self) -> Self {
         self.silent = true;
@@ -111,7 +120,7 @@ impl MenuItemElement {
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_click = Some(Box::new(handler));
+        self.on_click = Some(Rc::new(handler));
         self
     }
 
@@ -215,10 +224,16 @@ impl RenderOnce for MenuItemElement {
                         .text_color(cx.theme().sidebar_accent_foreground)
                 })
                 .when_some(self.on_click, |this, on_click| {
+                    let pressed = on_click.clone();
                     this.on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                     })
-                    .on_click(on_click)
+                    .when(self.has_slider, |this| {
+                        this.on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                            pressed(&ClickEvent::default(), window, cx)
+                        })
+                    })
+                    .on_click(move |event, window, cx| on_click(event, window, cx))
                 })
             })
             .when(self.disabled, |this| {

@@ -124,6 +124,8 @@ pub mod shell;
 pub mod shortcuts_dialog;
 #[cfg(test)]
 mod shortcuts_tests;
+#[cfg(test)]
+mod slider_key_tests;
 pub mod splash;
 #[cfg(test)]
 mod status_mention_tests;

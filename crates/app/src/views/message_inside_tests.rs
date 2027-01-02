@@ -113,7 +113,7 @@ fn enter_controls(visual: &mut VisualTestContext, words: &str, expected: &[&str]
 }
 
 /// The main window takes the keyboard when the control with it goes. A chat's own window doesn't.
-fn take_lost_keyboard_as_the_main_window(visual: &mut VisualTestContext) {
+pub(super) fn take_lost_keyboard_as_the_main_window(visual: &mut VisualTestContext) {
     visual.update(|window, cx| {
         let root = window.root::<Root>().flatten().expect("a mounted window");
         let shell = root.read(cx).view().clone().downcast::<AppShell>().unwrap();
