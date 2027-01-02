@@ -315,6 +315,11 @@ Want to help? Start with [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.
     <source media="(prefers-color-scheme: dark)" srcset="site/assets/img/maintainers-d0dg3r-dark.svg">
     <img src="site/assets/img/maintainers-d0dg3r-light.svg" width="200" alt="Joe Mild, maintainer">
   </picture>
+</a><a href="https://github.com/Riccardo-Vecchi">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/assets/img/maintainers-Riccardo-Vecchi-dark.svg">
+    <img src="site/assets/img/maintainers-Riccardo-Vecchi-light.svg" width="200" alt="Riccardo Vecchi, maintainer">
+  </picture>
 </a>
 
 ### Everyone who contributed

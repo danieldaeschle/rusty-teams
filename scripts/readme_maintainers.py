@@ -10,6 +10,7 @@ import urllib.request
 MAINTAINERS = [
     ("danieldaeschle", "Daniel Däschle", "Creator, maintainer"),
     ("d0dg3r", "Joe Mild", "Maintainer"),
+    ("Riccardo-Vecchi", "Riccardo Vecchi", "Maintainer"),
 ]
 THEMES = {
     "light": ("#1f2328", "#59636e"),
