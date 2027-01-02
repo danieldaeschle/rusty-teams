@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use super::*;
 
 use super::super::chat_pop_out;
@@ -42,6 +44,17 @@ pub(super) struct KeptNewChat {
     pub(super) text: Option<Outgoing>,
     /// The first message that is still on its way, with the key of its row.
     pub(super) sending: Option<(String, Outgoing)>,
+}
+
+/// The people of a new chat in any order, and its group name.
+pub(super) type NewChatFor = (BTreeSet<String>, String);
+
+pub(super) fn new_chat_for(
+    people: &[super::super::new_chat::Pick],
+    group_name: &str,
+) -> NewChatFor {
+    let ids = people.iter().map(|pick| pick.user_id.clone());
+    (ids.collect(), group_name.to_owned())
 }
 
 impl KeptNewChat {
@@ -796,15 +809,20 @@ impl ConversationView {
         self.pending_outgoing.insert(key, outgoing.clone());
     }
     /// Why the first message cannot go out now.
-    fn new_chat_refused(&self, outgoing: &Outgoing, cx: &App) -> Option<&'static str> {
+    pub(super) fn new_chat_refused(&self, outgoing: &Outgoing, cx: &App) -> Option<&'static str> {
         let state = self.app.read(cx);
         let mode = state.mode;
         let sending = |row: &MessageRow| matches!(row.delivery, Delivery::Sending);
-        if self.draft.read(cx).chips().is_empty() {
+        let draft = self.draft.read(cx);
+        let people = draft.chips();
+        // A second request would create it twice.
+        let being_created = (self.chats_being_created.values())
+            .any(|chat| *chat == new_chat_for(people, &draft.group_name(cx)));
+        if people.is_empty() {
             Some("conversation.notice.add_person")
         } else if outgoing.exceeds_message_size_limit() {
             Some("conversation.notice.message_too_large")
-        } else if self.pending.iter().any(sending) {
+        } else if being_created || self.pending.iter().any(sending) {
             Some("conversation.notice.still_creating")
         } else if mode.read_only || mode.demo && outgoing.has_attachments() {
             Some("conversation.notice.read_only_nothing_sent")
@@ -862,6 +880,10 @@ impl ConversationView {
             group_name: topic.clone().unwrap_or_default(),
             ..Default::default()
         };
+        if known_chat.is_none() {
+            let chat = new_chat_for(&started.recipients, &started.group_name);
+            self.chats_being_created.insert(key.clone(), chat);
+        }
         let message = outgoing.clone();
         let to_edit = outgoing.files_to_edit();
         let (app, store) = (self.app.clone(), self.app.read(cx).store.clone());
@@ -987,6 +1009,7 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.chats_being_created.remove(key);
         let outcome = result.unwrap_or(NewChatResult::Failed {
             created: None,
             error: "cancelled".to_owned(),
