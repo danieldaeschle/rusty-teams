@@ -501,6 +501,10 @@ impl AppState {
         {
             return false;
         }
+        // Apply background before turning the camera on so unblurred frames are not sent.
+        if let Some(background) = asked.background {
+            self.set_call_background(background, cx);
+        }
         if asked.mic && !now.mic.on {
             self.send_call_command(CallCommand::Mute(MuteCommand::Unmute));
         }
@@ -530,9 +534,6 @@ impl AppState {
         }
         if let Some(locked) = asked.locked.filter(|locked| *locked != now.locked.on) {
             self.set_call_lock(locked, cx);
-        }
-        if let Some(background) = asked.background {
-            self.set_call_background(background, cx);
         }
         cx.notify();
         true
@@ -1020,6 +1021,10 @@ mod tests {
                 ..TurnOn::default()
             };
             assert!(state.turn_on_in_call(10, rec, cx));
+            assert_eq!(
+                control.try_recv_command(),
+                Some(CallCommand::SetBackground(calling::BackgroundChoice::Blur))
+            );
             assert!(matches!(
                 control.try_recv_command(),
                 Some(CallCommand::StartRecording {
@@ -1027,10 +1032,6 @@ mod tests {
                     ..
                 })
             ));
-            assert_eq!(
-                control.try_recv_command(),
-                Some(CallCommand::SetBackground(calling::BackgroundChoice::Blur))
-            );
         });
     }
 }
