@@ -3,6 +3,7 @@
 
 use app_base::open_link::open_url;
 use app_ui_kit::list_cursor::TabStop as _;
+use app_ui_kit::scroll_edge::{EdgeTags, edge_lines};
 use app_ui_kit::spinner::spinner;
 use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_text};
 use app_viewers::views::web_board::{WebBoard, WebBoardEvent};
@@ -34,6 +35,10 @@ use crate::theme;
 use state::personal_apps::{APP_STORE_LINK, PersonalApps};
 
 const ICON: IconName = IconName::Grid2x2Plus;
+const LIST_EDGES: EdgeTags = EdgeTags {
+    start: "call-apps/line-top",
+    end: "call-apps/line-bottom",
+};
 const FLYOUT_WIDTH: f32 = 340.;
 const LIST_MAX_HEIGHT: f32 = 400.;
 const PADDING: f32 = 16.;
@@ -253,7 +258,6 @@ impl AppsFlyout {
             .children(search.map(|search| {
                 div().px(px(PADDING)).pb(px(10.)).child(
                     Input::new(search)
-                        .small()
                         .aria_label(tr("rail.search_apps"))
                         .prefix(icon(IconName::Search, 14., theme::text_muted())),
                 )
@@ -262,7 +266,8 @@ impl AppsFlyout {
                 div()
                     .relative()
                     .child(list)
-                    .vertical_scrollbar(&self.scroll),
+                    .vertical_scrollbar(&self.scroll)
+                    .child(edge_lines(&self.scroll, Axis::Vertical, LIST_EDGES)),
             )
             .child(
                 h_flex()

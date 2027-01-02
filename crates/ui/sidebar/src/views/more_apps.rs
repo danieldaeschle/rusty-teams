@@ -3,6 +3,7 @@
 use app_base::open_link::open_url;
 use app_ui_kit::layout::{RAIL_ITEM_HEIGHT, RAIL_ITEM_WIDTH};
 use app_ui_kit::list_cursor::TabStop as _;
+use app_ui_kit::scroll_edge::{EdgeTags, scroll_with_edges};
 use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_text};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Sizable as _;
@@ -10,7 +11,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -25,6 +25,10 @@ use state::personal_apps::APP_STORE_LINK;
 
 pub const MORE_APPS_TAG: &str = "shell/islands/rail/more-apps";
 pub const MORE_APPS_PANEL_TAG: &str = "shell/more-apps-panel";
+const LIST_EDGES: EdgeTags = EdgeTags {
+    start: "more-apps/line-top",
+    end: "more-apps/line-bottom",
+};
 const PANEL_WIDTH: f32 = 340.;
 const LIST_MAX_HEIGHT: f32 = 400.;
 const PADDING: f32 = 16.;
@@ -104,6 +108,19 @@ impl MoreApps {
                     .children(row.iter().map(|app| tile(this, state, app)))
             })
             .collect();
+        let list = v_flex()
+            .px(px(PADDING))
+            .gap(px(4.))
+            .when(rows.is_empty(), |list| {
+                list.child(
+                    read_text("more-apps-none", tr("rail.no_apps"))
+                        .py(px(24.))
+                        .text_center()
+                        .text_size(theme::text_label())
+                        .text_color(theme::text_muted()),
+                )
+            })
+            .children(rows);
         v_flex()
             .debug_selector(|| MORE_APPS_PANEL_TAG.into())
             .w(px(PANEL_WIDTH))
@@ -119,29 +136,15 @@ impl MoreApps {
             .children(self.search.as_ref().map(|search| {
                 div().px(px(PADDING)).pb(px(10.)).child(
                     Input::new(search)
-                        .small()
                         .aria_label(tr("rail.search_apps"))
                         .prefix(icon(IconName::Search, 14., theme::text_muted())),
                 )
             }))
-            .child(
-                v_flex()
-                    .id("more-apps-list")
-                    .max_h(px(LIST_MAX_HEIGHT))
-                    .overflow_y_scrollbar()
-                    .px(px(PADDING))
-                    .gap(px(4.))
-                    .when(rows.is_empty(), |list| {
-                        list.child(
-                            read_text("more-apps-none", tr("rail.no_apps"))
-                                .py(px(24.))
-                                .text_center()
-                                .text_size(theme::text_label())
-                                .text_color(theme::text_muted()),
-                        )
-                    })
-                    .children(rows),
-            )
+            .child(v_flex().max_h(px(LIST_MAX_HEIGHT)).child(scroll_with_edges(
+                "more-apps-list",
+                LIST_EDGES,
+                list,
+            )))
             .child(
                 h_flex().p(px(PADDING)).pt(px(10.)).child(
                     Button::new("more-apps-store")

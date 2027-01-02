@@ -1,6 +1,8 @@
 //! The page of an app beside the Activity list.
 
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    Entity, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px,
+};
 use state::app_page::{AppLink, AppPage};
 
 use crate::app_state::{AppEvent, AppState, Selection};
@@ -99,6 +101,42 @@ fn an_app_from_the_app_bar_takes_the_place_of_the_list_and_the_chat(cx: &mut Tes
     collect(&mut visual, None);
     assert!(visual.debug_bounds(PAGE).is_none());
     assert!(visual.debug_bounds("shell/islands/sidebar").is_some());
+}
+
+#[gpui_kit::test]
+fn more_apps_shows_a_line_where_apps_are_hidden(cx: &mut TestAppContext) {
+    let (handle, app) = mount(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    app.update(cx, |state, cx| {
+        let sample = state.personal_apps.list.last().unwrap().clone();
+        for number in 0..24 {
+            let mut more = sample.clone();
+            more.app.app_id = format!("many-{number}");
+            state.personal_apps.list.push(more);
+        }
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    collect(&mut visual, None);
+    let more = visual.debug_bounds("shell/islands/rail/more-apps").unwrap();
+    visual.simulate_click(more.center(), Default::default());
+    collect(&mut visual, None);
+    assert!(visual.debug_bounds("more-apps/line-top").is_none());
+    let bottom = visual.debug_bounds("more-apps/line-bottom").unwrap();
+    let panel = visual.debug_bounds("shell/more-apps-panel").unwrap();
+    assert_eq!(bottom.left(), panel.left());
+    assert_eq!(bottom.right(), panel.right());
+
+    for (by, top, end) in [(-60., true, true), (-5000., true, false)] {
+        visual.simulate_event(ScrollWheelEvent {
+            position: panel.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+            ..Default::default()
+        });
+        collect(&mut visual, None);
+        assert_eq!(visual.debug_bounds("more-apps/line-top").is_some(), top);
+        assert_eq!(visual.debug_bounds("more-apps/line-bottom").is_some(), end);
+    }
 }
 
 #[gpui_kit::test]
