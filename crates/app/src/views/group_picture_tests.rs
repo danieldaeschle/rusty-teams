@@ -3,7 +3,7 @@
 use app_conversation::views::group_picture::{
     GROUP_PICTURE_DIALOG, GROUP_PICTURE_SAVE, PictureOf, open_group_picture_dialog,
 };
-use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
+use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::Value;
 
 use super::chat_list_speech_tests::nodes;
@@ -68,14 +68,25 @@ fn a_picture_of_teams_is_chosen_with_the_mouse_and_the_keyboard(cx: &mut TestApp
     }
     for (key, name) in [
         ("right", "Unicorn"),
-        ("down", "Partnership"),
-        ("left", "Holding magic"),
+        ("down", "Holding magic"),
+        ("left", "Fostering innovation"),
         ("end", "Celebration"),
         ("down", "Celebration"),
     ] {
         press(&mut visual, key);
         assert_eq!(focused(&mut visual)["label"], name);
     }
+    visual.simulate_resize(size(px(640.), px(480.)));
+    collect(&mut visual, None);
+    press(&mut visual, "home");
+    press(&mut visual, "end");
+    let (last, save) = (
+        tile(&mut visual, "celebration"),
+        visual.debug_bounds(GROUP_PICTURE_SAVE).unwrap(),
+    );
+    assert!(last.bottom() <= save.top(), "{last:?} {save:?}");
+    assert!(save.bottom() <= px(480.), "{save:?}");
+
     press(&mut visual, "space");
     assert_eq!(chosen(&mut visual), ["Celebration"]);
 }

@@ -10906,6 +10906,11 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
         "state signal (the row or button the keyboard is on), as in Teams",
     ),
     (
+        "views/group_picture/presets.rs",
+        "theme::text()",
+        "state signal (the picture the keyboard is on), not a resting outline",
+    ),
+    (
         "views/shared_tab.rs",
         "theme::text()",
         "state signal (the filter the keyboard is on), not a resting outline",

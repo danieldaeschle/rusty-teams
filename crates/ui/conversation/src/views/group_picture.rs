@@ -102,6 +102,7 @@ struct GroupPictureForm {
     reading: bool,
     presets: Presets,
     chosen_preset: Option<usize>,
+    preset_scroll: ScrollHandle,
     _app_changes: Subscription,
 }
 
@@ -120,6 +121,7 @@ impl GroupPictureForm {
             reading: false,
             presets: Presets::None,
             chosen_preset: None,
+            preset_scroll: ScrollHandle::new(),
             _app_changes: app_changes,
         };
         if has_presets {
@@ -268,7 +270,7 @@ impl GroupPictureForm {
 }
 
 impl Render for GroupPictureForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = match &self.chosen {
             Some(chosen) => photo_avatar(&chosen.preview, PREVIEW_SIZE),
             None => self.current_picture(cx),
@@ -298,7 +300,7 @@ impl Render for GroupPictureForm {
                         )
                     }),
             )
-            .children(self.preset_grid(cx))
+            .children(self.preset_grid(window, cx))
             .child(
                 h_flex()
                     .w_full()

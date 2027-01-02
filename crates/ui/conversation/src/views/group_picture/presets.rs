@@ -4,11 +4,13 @@
 use std::sync::Arc;
 
 use app_ui_kit::list_cursor::RING_WIDTH;
+use app_ui_kit::scroll_edge::{EdgeTags, edge_lines};
 use app_ui_kit::spoken::SpokenControl as _;
 use chatsvc::teams_cdn::GROUP_PICTURE_PRESET_BASE_URL;
 use futures_util::AsyncReadExt as _;
 use futures_util::future::join_all;
 use gpui_kit::component::h_flex;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::http_client::HttpClient;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -25,6 +27,14 @@ pub(super) const COLUMNS: usize = 7;
 const TILE_SIZE: f32 = 48.;
 const TILE_GAP: f32 = 8.;
 const PICTURE_SIZE: f32 = 40.;
+const DIALOG_PADDING: f32 = 16.;
+/// What the dialog and its margins need beside the pictures.
+const ROOM_FOR_THE_REST: f32 = 360.;
+const LOWEST_GRID: f32 = 80.;
+const EDGES: EdgeTags = EdgeTags {
+    start: "group-picture-presets/line-top",
+    end: "group-picture-presets/line-bottom",
+};
 
 /// The file of each picture and the key of its name, in the order of Teams web.
 const PRESETS: [(&str, &str); 35] = [
@@ -133,7 +143,11 @@ impl GroupPictureForm {
         .detach();
     }
 
-    pub(super) fn preset_grid(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn preset_grid(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let tiles: Vec<AnyElement> = match &self.presets {
             Presets::None => return None,
             Presets::Ready(ready) if ready.is_empty() => return None,
@@ -153,19 +167,30 @@ impl GroupPictureForm {
                     .collect()
             }
         };
+        let room = f32::from(window.viewport_size().height) - ROOM_FOR_THE_REST;
         let grid = h_flex()
             .id("group-picture-presets")
             .role(Role::RadioGroup)
             .aria_label(tr(BUTTON_TOOLTIP))
-            .w(px(COLUMNS as f32 * (TILE_SIZE + TILE_GAP) - TILE_GAP))
-            .mx_auto()
+            .max_h(px(room.max(LOWEST_GRID)))
+            .overflow_y_scroll()
+            .track_scroll(&self.preset_scroll)
+            .px(px(DIALOG_PADDING))
+            .justify_center()
             .flex_wrap()
             .gap(px(TILE_GAP))
             .on_key_down(cx.listener(|form, event: &KeyDownEvent, window, cx| {
                 form.go_to_preset(event, window, cx)
             }))
             .children(tiles);
-        Some(grid.into_any_element())
+        let area = div()
+            .id("group-picture-presets-area")
+            .relative()
+            .mx(px(-DIALOG_PADDING))
+            .child(grid)
+            .vertical_scrollbar(&self.preset_scroll)
+            .child(edge_lines(&self.preset_scroll, Axis::Vertical, EDGES));
+        Some(area.into_any_element())
     }
 
     fn preset_tile(
@@ -223,8 +248,10 @@ impl GroupPictureForm {
             _ => return,
         };
         cx.stop_propagation();
-        if let Some(next) = next.and_then(|next| ready.get(next)) {
-            window.focus(&next.focus, cx);
+        if let Some((next, preset)) = next.and_then(|next| Some((next, ready.get(next)?))) {
+            window.focus(&preset.focus, cx);
+            self.preset_scroll.scroll_to_item(next);
+            cx.notify();
         }
     }
 }
