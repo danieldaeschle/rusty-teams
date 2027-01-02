@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use teams_core::AdaptiveCard;
+use teams_core::{AdaptiveCard, CardPropertyChange, Span};
 
 use gpui_kit::App;
 
@@ -83,10 +83,43 @@ impl CardScope {
     }
 }
 
+/// What the commands of a card changed on one of its actions.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ActionChanges {
+    pub enabled: Option<bool>,
+    pub title: Option<String>,
+    pub tooltip: Option<String>,
+}
+
+pub struct CardChanges {
+    /// A bot can send another card in its place. What was changed is not for that one.
+    card: AdaptiveCard,
+    texts: HashMap<String, Vec<Span>>,
+    actions: HashMap<String, ActionChanges>,
+    /// The elements that its commands have shown or hidden.
+    visibility: HashSet<String>,
+}
+
+impl CardChanges {
+    pub fn text(&self, element_id: &str) -> Option<&[Span]> {
+        self.texts.get(element_id).map(Vec::as_slice)
+    }
+
+    pub fn action(&self, action_id: &str) -> Option<&ActionChanges> {
+        self.actions.get(action_id)
+    }
+
+    fn action_mut(&mut self, action_id: String) -> &mut ActionChanges {
+        self.actions.entry(action_id).or_default()
+    }
+}
+
 #[derive(Default)]
 pub struct CardState {
     phases: HashMap<String, ActionPhase>,
     visibility: HashMap<String, bool>,
+    /// What its commands changed, for each card.
+    changes: HashMap<String, CardChanges>,
     open_cards: HashMap<String, usize>,
     slots: HashMap<String, usize>,
     notes: HashMap<String, String>,
@@ -136,6 +169,7 @@ impl CardState {
     pub fn clear_card(&mut self, card_key: &str) {
         self.phases.retain(|key, _| !key.starts_with(card_key));
         self.visibility.retain(|key, _| !key.starts_with(card_key));
+        self.changes.retain(|key, _| !key.starts_with(card_key));
         self.open_cards.retain(|key, _| !key.starts_with(card_key));
         self.slots.retain(|key, _| !key.starts_with(card_key));
         self.notes.remove(card_key);
@@ -145,6 +179,66 @@ impl CardState {
             .retain(|key, _| !key.starts_with(card_key));
         self.input_fields
             .retain(|key, _| !key.starts_with(card_key));
+    }
+
+    pub fn changes(&self, card_key: &str, card: &AdaptiveCard) -> Option<&CardChanges> {
+        self.changes
+            .get(card_key)
+            .filter(|changes| changes.card == *card)
+    }
+
+    /// The bot has put `card` in the place of another one: what was changed there is over, also
+    /// when that one comes back.
+    pub fn forget_changes_of_another(&mut self, card_key: &str, card: &AdaptiveCard) {
+        if (self.changes.get(card_key)).is_none_or(|changes| changes.card == *card) {
+            return;
+        }
+        let gone = self.changes.remove(card_key);
+        for element_key in gone.into_iter().flat_map(|changes| changes.visibility) {
+            self.visibility.remove(&element_key);
+        }
+    }
+
+    pub fn change_card(
+        &mut self,
+        card_key: &str,
+        card: &AdaptiveCard,
+        changes: Vec<CardPropertyChange>,
+    ) {
+        self.forget_changes_of_another(card_key, card);
+        if !self.changes.contains_key(card_key) {
+            let unchanged = CardChanges {
+                card: card.clone(),
+                texts: HashMap::new(),
+                actions: HashMap::new(),
+                visibility: HashSet::new(),
+            };
+            self.changes.insert(card_key.to_owned(), unchanged);
+        }
+        let Some(changed) = self.changes.get_mut(card_key) else {
+            return;
+        };
+        for change in changes {
+            match change {
+                CardPropertyChange::ElementText { id, spans } => {
+                    changed.texts.insert(id, spans);
+                }
+                CardPropertyChange::Visible { id, visible } => {
+                    let element_key = format!("{card_key}/{id}");
+                    self.visibility.insert(element_key.clone(), visible);
+                    changed.visibility.insert(element_key);
+                }
+                CardPropertyChange::ActionEnabled { id, enabled } => {
+                    changed.action_mut(id).enabled = Some(enabled);
+                }
+                CardPropertyChange::ActionTitle { id, title } => {
+                    changed.action_mut(id).title = Some(title)
+                }
+                CardPropertyChange::ActionTooltip { id, tooltip } => {
+                    changed.action_mut(id).tooltip = Some(tooltip);
+                }
+            }
+        }
     }
 
     pub fn has_input(&self, input_key: &str) -> bool {
@@ -247,6 +341,11 @@ impl CardState {
 
     pub fn clear_note(&mut self, card_key: &str) {
         self.notes.remove(card_key);
+    }
+
+    pub fn card_override(&self, conversation_id: &str, message_id: &str) -> Option<&CardOverride> {
+        self.overrides
+            .get(&(conversation_id.to_owned(), message_id.to_owned()))
     }
 
     pub fn set_override(

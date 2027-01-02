@@ -1,5 +1,6 @@
 use crate::i18n::{tr, tr_with};
 use crate::views::image_memory::{bounded, cached_image};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -34,7 +35,7 @@ use super::card_widgets::{
 use super::image_menu::{ImageShare, with_card_image_menu};
 use super::widgets::symbol;
 use crate::app_state::{AppHandle, AppState};
-use crate::card_state::{ActionPhase, CardScope, CardState, Surface};
+use crate::card_state::{ActionPhase, CardChanges, CardScope, CardState, Surface};
 use crate::notice::truncated;
 use crate::render::{has_links, layout_card_blocks, render_blocks};
 use crate::theme;
@@ -93,6 +94,7 @@ pub(super) struct CardContext<'a> {
     pub(super) lines: Rc<RefCell<Vec<String>>>,
     /// The elements built so far that have something to press or to fill in.
     pub(super) controls: Rc<Cell<usize>>,
+    pub(super) changes: Option<&'a CardChanges>,
 }
 
 /// What was drawn, for a screen reader.
@@ -126,6 +128,7 @@ impl<'a> CardContext<'a> {
                 .card_source_name(&scope.conversation_id, card),
             lines: Rc::default(),
             controls: Rc::default(),
+            changes: app.cards.changes(&scope.card_key(), card),
         }
     }
 
@@ -145,6 +148,7 @@ impl<'a> CardContext<'a> {
             source_name: self.source_name.clone(),
             lines: Rc::clone(&self.lines),
             controls: Rc::clone(&self.controls),
+            changes: self.changes,
         }
     }
 
@@ -155,6 +159,24 @@ impl<'a> CardContext<'a> {
                 .is_visible(&format!("{}/{id}", self.root_key), initial),
             None => initial,
         }
+    }
+
+    fn element_text(&self, id: Option<&String>) -> Option<&[Span]> {
+        self.changes?.text(id?)
+    }
+
+    /// The action as the commands of the card have left it.
+    fn shown<'b>(&self, action: &'b CardAction) -> Cow<'b, CardAction> {
+        let id = action.id.as_deref();
+        let changes = (self.changes.zip(id)).and_then(|(changes, id)| changes.action(id));
+        let Some(changes) = changes else {
+            return Cow::Borrowed(action);
+        };
+        let mut action = action.clone();
+        action.enabled = changes.enabled.unwrap_or(action.enabled);
+        action.title = changes.title.clone().unwrap_or(action.title);
+        action.tooltip = changes.tooltip.clone().or(action.tooltip);
+        Cow::Owned(action)
     }
 
     /// Adds what is drawn to the text of the card.
@@ -452,7 +474,13 @@ pub(super) fn items_view(
                         .border_t_1()
                         .border_color(theme::border())
                 })
-                .child(element_view(&item.element, &item_id, context, bleed)),
+                .child(element_view(
+                    &item.element,
+                    item.id.as_ref(),
+                    &item_id,
+                    context,
+                    bleed,
+                )),
         );
     }
     column
@@ -499,10 +527,20 @@ fn has_controls(element: &CardElement) -> bool {
 
 pub(super) fn element_view(
     element: &CardElement,
+    element_id: Option<&String>,
     id: &str,
     context: &CardContext,
     bleed: Option<BleedEdges>,
 ) -> AnyElement {
+    let changed = match (element, context.element_text(element_id)) {
+        (CardElement::Text(text), Some(spans)) => {
+            let mut text = text.clone();
+            text.spans = spans.to_vec();
+            Some(CardElement::Text(text))
+        }
+        _ => None,
+    };
+    let element = changed.as_ref().unwrap_or(element);
     let tells_itself = matches!(
         element,
         CardElement::CodeBlock(_) | CardElement::CompoundButton(_)
@@ -1385,6 +1423,7 @@ fn action_or_popover(
     actions_id: &str,
     context: &CardContext,
 ) -> AnyElement {
+    let action = &*context.shown(action);
     let button = action_button(action, index, actions_id, context);
     match &action.kind {
         CardActionKind::Popover { card, max_width } if action.enabled => popover_button(
@@ -1534,6 +1573,15 @@ fn click_handler(
                 cx.global::<AppHandle>().0.clone().update(cx, |state, cx| {
                     state.reset_card_inputs(&scope, &input_ids, cx)
                 });
+            }))
+        }
+        CardActionKind::RunCommands(run) => {
+            let (scope, run) = (scope.clone(), run.clone());
+            Some(Rc::new(move |cx| {
+                cx.global::<AppHandle>()
+                    .0
+                    .clone()
+                    .update(cx, |state, cx| state.run_card_commands(&scope, &run, cx));
             }))
         }
         CardActionKind::Popover { .. }

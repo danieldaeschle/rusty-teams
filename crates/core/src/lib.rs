@@ -14,6 +14,7 @@ mod card_actions;
 mod card_arrangement;
 mod card_chart;
 mod card_date;
+mod card_expressions;
 mod card_inputs;
 mod card_layout;
 mod card_people;
@@ -154,6 +155,7 @@ pub use card_chart::{
     series_categories, series_maximum, series_value, slice_angles, unit_fraction,
 };
 pub use card_date::{format_card_dates, format_card_dates_in};
+pub use card_expressions::{CardPropertyChange, CommandContext, RunCommandsAction};
 pub use card_inputs::{
     CardInput, CardInputKind, ChoiceInput, ChoiceQuery, ChoiceStyle, DATE_PLACEHOLDER,
     InlineAction, InputChoice, InputError, MomentInput, NumberInput, RatingColor, RatingDisplay,

@@ -4,6 +4,10 @@ use serde_json::{Map, Value, json};
 
 use crate::card_chart::{CardChart, is_chart_type, parse_chart};
 use crate::card_date::format_card_dates;
+use crate::card_expressions::{
+    CardPropertyChange, CommandContext, RawPropertyChange, RunCommandsAction, execute_run_commands,
+    is_truthy, value_to_string,
+};
 use crate::card_inputs::{CardInput, RatingDisplay, merge_input_data, parse_input, parse_rating};
 use crate::card_layout::{
     ContainerLayout, HorizontalAlignment, parse_color_hex, parse_horizontal_alignment,
@@ -41,7 +45,8 @@ const SHOW_CARD_ACTION: &str = "Action.ShowCard";
 const TOGGLE_VISIBILITY_ACTION: &str = "Action.ToggleVisibility";
 const RESET_INPUTS_ACTION: &str = "Action.ResetInputs";
 const POPOVER_ACTION: &str = "Action.Popover";
-const ACTION_TYPES: [&str; 7] = [
+const RUN_COMMANDS_ACTION: &str = "Action.RunCommands";
+const ACTION_TYPES: [&str; 8] = [
     OPEN_URL_ACTION,
     SUBMIT_ACTION,
     EXECUTE_ACTION,
@@ -49,6 +54,7 @@ const ACTION_TYPES: [&str; 7] = [
     TOGGLE_VISIBILITY_ACTION,
     RESET_INPUTS_ACTION,
     POPOVER_ACTION,
+    RUN_COMMANDS_ACTION,
 ];
 const TEAMS_SETTINGS_KEY: &str = "msteams";
 pub const CARD_THEME: &str = "dark";
@@ -338,6 +344,8 @@ pub enum CardActionKind {
     ToggleVisibility(Vec<ToggleTarget>),
     /// The ids of the inputs that go back to what the card sent.
     ResetInputs(Vec<String>),
+    /// Commands that change what the card shows, without asking its bot.
+    RunCommands(RunCommandsAction),
     Unavailable(&'static str),
     Unsupported,
 }
@@ -626,6 +634,75 @@ impl AdaptiveCard {
         })
     }
 
+    /// What the commands change on this card, the cards behind its buttons included. An id without
+    /// an element or action, and a property that Teams does not let a card change, are left out.
+    pub fn run_commands(
+        &self,
+        action: &RunCommandsAction,
+        context: &CommandContext,
+    ) -> Vec<CardPropertyChange> {
+        execute_run_commands(action, context)
+            .iter()
+            .filter_map(|change| self.property_change(change))
+            .collect()
+    }
+
+    fn property_change(&self, change: &RawPropertyChange) -> Option<CardPropertyChange> {
+        let id = change.id.clone();
+        let text = || value_to_string(&change.value);
+        if let Some(item) = self.item_by_id(&id) {
+            return match (change.property.as_str(), &item.element) {
+                ("text", CardElement::Text(_)) => Some(CardPropertyChange::ElementText {
+                    id,
+                    spans: card_text_spans(&Value::Null, &format_card_dates(&text())),
+                }),
+                ("isVisible", _) => Some(CardPropertyChange::Visible {
+                    id,
+                    visible: is_truthy(&change.value),
+                }),
+                _ => None,
+            };
+        }
+        if !self.has_action(&id) {
+            return None;
+        }
+        match change.property.as_str() {
+            "isVisible" => Some(CardPropertyChange::Visible {
+                id,
+                visible: is_truthy(&change.value),
+            }),
+            "isEnabled" => Some(CardPropertyChange::ActionEnabled {
+                id,
+                enabled: is_truthy(&change.value),
+            }),
+            "title" => Some(CardPropertyChange::ActionTitle { id, title: text() }),
+            "tooltip" => Some(CardPropertyChange::ActionTooltip {
+                id,
+                tooltip: text(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Teams does not look into popovers.
+    fn shown_cards(&self) -> impl Iterator<Item = &AdaptiveCard> {
+        let actions = self.all_actions().into_iter();
+        actions.filter_map(|action| match &action.kind {
+            CardActionKind::ShowCard(card) => Some(&**card),
+            _ => None,
+        })
+    }
+
+    fn item_by_id(&self, id: &str) -> Option<&CardItem> {
+        item_by_id(&self.items, id)
+            .or_else(|| self.shown_cards().find_map(|card| card.item_by_id(id)))
+    }
+
+    fn has_action(&self, id: &str) -> bool {
+        (self.all_actions().iter()).any(|action| action.id.as_deref() == Some(id))
+            || self.shown_cards().any(|card| card.has_action(id))
+    }
+
     /// Initial visibility of every element and action that has an id, nested cards included.
     pub fn element_visibility(&self) -> HashMap<String, bool> {
         let mut visibility = HashMap::new();
@@ -856,6 +933,18 @@ impl CardElement {
             _ => Vec::new(),
         }
     }
+}
+
+fn item_by_id<'a>(items: &'a [CardItem], id: &str) -> Option<&'a CardItem> {
+    items.iter().find_map(|item| {
+        let nested = || {
+            let mut nested = item.element.nested_items().into_iter();
+            nested.find_map(|items| item_by_id(items, id))
+        };
+        Some(item)
+            .filter(|item| item.id.as_deref() == Some(id))
+            .or_else(nested)
+    })
 }
 
 pub fn card_content_text(content: &str) -> Option<String> {
@@ -1319,6 +1408,7 @@ pub(crate) fn parse_select_action(value: &Value) -> Option<CardAction> {
             | CardActionKind::Submit(_)
             | CardActionKind::Execute(_)
             | CardActionKind::ToggleVisibility(_)
+            | CardActionKind::RunCommands(_)
     )
     .then_some(action)
 }
@@ -1431,6 +1521,8 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
                 CardActionKind::ResetInputs(ids)
             }
         }
+        RUN_COMMANDS_ACTION => parse_run_commands(value)
+            .map_or(CardActionKind::Unsupported, CardActionKind::RunCommands),
         _ => CardActionKind::Unsupported,
     };
     Some(CardAction {
@@ -1451,6 +1543,24 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
             .map(str::trim)
             .filter(|tooltip| !tooltip.is_empty())
             .map(str::to_owned),
+    })
+}
+
+fn parse_run_commands(value: &Value) -> Option<RunCommandsAction> {
+    let commands: Vec<String> = (value.get("commands")?.as_array()?.iter())
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    if commands.is_empty() {
+        return None;
+    }
+    let on_failure = string_field(value, "onFailure")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Some(RunCommandsAction {
+        commands,
+        on_failure,
     })
 }
 

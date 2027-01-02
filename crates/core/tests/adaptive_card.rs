@@ -849,3 +849,161 @@ fn proxied_and_ams_card_images_need_the_account() {
     ));
     assert!(!is_account_image_url("https://img.example/bar.png"));
 }
+
+#[test]
+fn received_cards_keep_literal_dollar_brace_text_and_when_untouched() {
+    let raw = json!({
+        "type": "AdaptiveCard",
+        "body": [
+            { "type": "TextBlock", "text": "Use ${HOME}/bin" },
+            { "type": "TextBlock", "text": "Always shown", "$when": "false" }
+        ]
+    })
+    .to_string();
+
+    let card = AdaptiveCard::parse(&raw).unwrap();
+    assert_eq!(card.items.len(), 2);
+    let CardElement::Text(tb) = &card.items[0].element else {
+        panic!("expected text block");
+    };
+    assert_eq!(tb.spans, vec![Span::Text("Use ${HOME}/bin".to_owned())]);
+}
+
+#[test]
+fn run_commands_resolves_set_property_for_elements_and_actions_only() {
+    let raw = json!({
+        "type": "AdaptiveCard",
+        "body": [
+            { "type": "TextBlock", "id": "greeting", "text": "Hi" },
+            { "type": "Container", "id": "form", "items": [
+                { "type": "Input.Text", "id": "name" }
+            ]}
+        ],
+        "actions": [
+            {
+                "type": "Action.RunCommands",
+                "id": "run",
+                "title": "Run",
+                "commands": [
+                    "inputs := getInputs()",
+                    "setProperty('greeting:text', 'Hello ' + $var.inputs.name)",
+                    "setProperty('form:isVisible', false)",
+                    "setProperty('submit:isVisible', true)",
+                    "setProperty('submit:isEnabled', false)",
+                    "setProperty('submit:title', 'Sent')",
+                    "setProperty('submit:tooltip', 'Done')",
+                    "setProperty('greeting:isEnabled', false)",
+                    "setProperty('form:text', 'ignored')",
+                    "setProperty('missing:text', 'ignored')"
+                ],
+                "onFailure": "setProperty('greeting:text', 'Failed')"
+            },
+            { "type": "Action.Submit", "id": "submit", "title": "Submit", "data": {} }
+        ]
+    })
+    .to_string();
+
+    let card = AdaptiveCard::parse(&raw).unwrap();
+    let CardActionKind::RunCommands(run) = &card.actions[0].kind else {
+        panic!("expected RunCommands");
+    };
+    let ctx = teams_core::CommandContext {
+        inputs: json!({"name": "Ada"}),
+        root: json!({"contextId": "19:abc", "contextType": "chat", "appId": "app-1"}),
+    };
+    let changes = card.run_commands(run, &ctx);
+    assert_eq!(
+        changes,
+        vec![
+            teams_core::CardPropertyChange::ElementText {
+                id: "greeting".into(),
+                spans: vec![Span::Text("Hello Ada".into())],
+            },
+            teams_core::CardPropertyChange::Visible {
+                id: "form".into(),
+                visible: false,
+            },
+            teams_core::CardPropertyChange::Visible {
+                id: "submit".into(),
+                visible: true,
+            },
+            teams_core::CardPropertyChange::ActionEnabled {
+                id: "submit".into(),
+                enabled: false,
+            },
+            teams_core::CardPropertyChange::ActionTitle {
+                id: "submit".into(),
+                title: "Sent".into(),
+            },
+            teams_core::CardPropertyChange::ActionTooltip {
+                id: "submit".into(),
+                tooltip: "Done".into(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn commands_reach_the_whole_card_from_a_card_behind_a_button() {
+    let raw = json!({
+        "type": "AdaptiveCard",
+        "body": [{ "type": "TextBlock", "id": "outer", "text": "Parent" }],
+        "actions": [
+            {
+                "type": "Action.ShowCard",
+                "title": "First",
+                "card": {
+                    "type": "AdaptiveCard",
+                    "body": [{ "type": "TextBlock", "id": "inner", "text": "One" }]
+                }
+            },
+            {
+                "type": "Action.ShowCard",
+                "title": "Second",
+                "card": {
+                    "type": "AdaptiveCard",
+                    "body": [],
+                    "actions": [{
+                        "type": "Action.RunCommands",
+                        "title": "Update",
+                        "commands": [
+                            "setProperty('outer:text', '**Updated**')",
+                            "setProperty('inner:text', 'Also')",
+                            "setProperty('in popover:text', 'ignored')",
+                            "setProperty('popped:text', 'ignored')"
+                        ]
+                    }]
+                }
+            },
+            {
+                "type": "Action.Popover",
+                "title": "Third",
+                "content": { "type": "TextBlock", "id": "popped", "text": "Three" }
+            }
+        ]
+    })
+    .to_string();
+
+    let card = AdaptiveCard::parse(&raw).unwrap();
+    let second = card.actions[1].opened_card().unwrap();
+    let CardActionKind::RunCommands(run) = &second.actions[0].kind else {
+        panic!("expected RunCommands");
+    };
+    let changes = card.run_commands(run, &teams_core::CommandContext::default());
+    let text = |change: &teams_core::CardPropertyChange| match change {
+        teams_core::CardPropertyChange::ElementText { id, spans } => (id.clone(), spans.clone()),
+        other => panic!("{other:?}"),
+    };
+    let changes: Vec<_> = changes.iter().map(text).collect();
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0].0, "outer");
+    assert_ne!(
+        changes[0].1,
+        [Span::Text("**Updated**".into())],
+        "Markdown, as in the card itself"
+    );
+    assert_eq!(
+        changes[1],
+        ("inner".to_owned(), vec![Span::Text("Also".into())])
+    );
+}

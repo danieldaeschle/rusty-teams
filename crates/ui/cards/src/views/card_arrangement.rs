@@ -57,6 +57,7 @@ fn flow_view(
                 .when_some(flow.item_width, |cell, width| cell.w(px(width)))
                 .child(element_view(
                     &item.element,
+                    item.id.as_ref(),
                     &format!("{id}-{index}"),
                     context,
                     None,
@@ -75,7 +76,13 @@ fn grid_view(
     let mut cells: Vec<(&teams_core::GridArea, Div)> = Vec::new();
     for (index, item) in shown {
         let area = grid.area(item.grid_area.as_deref());
-        let content = element_view(&item.element, &format!("{id}-{index}"), context, None);
+        let content = element_view(
+            &item.element,
+            item.id.as_ref(),
+            &format!("{id}-{index}"),
+            context,
+            None,
+        );
         match cells.iter_mut().find(|(known, _)| *known == area) {
             Some((_, cell)) => *cell = std::mem::replace(cell, div()).child(content),
             None => {
