@@ -47,22 +47,23 @@ impl<R: Remote> SyncEngine<R> {
             .server_suggestions(&identity, search_session, text)
             .await?;
         if resolve_email && needs_email_lookup(&suggestions.people, text) {
-            let found = self.people_with_email(text).await;
+            // What Teams found is worth showing without the directory too.
+            let found = self.people_with_email(text).await.unwrap_or_default();
             put_first(&mut suggestions, found);
         }
         Ok(suggestions)
     }
 
     /// The directory's answer for a complete email, see [`needs_email_lookup`].
-    pub async fn people_with_email(&self, email: &str) -> Vec<SearchPerson> {
-        let external = self.search_people(email).await.unwrap_or_default();
-        external
+    pub async fn people_with_email(&self, email: &str) -> Result<Vec<SearchPerson>> {
+        let external = self.search_people(email).await?;
+        Ok(external
             .into_iter()
             .filter_map(|user| {
                 let company_name = self.known_organization(&user.id);
                 search_person(user, email, company_name)
             })
-            .collect()
+            .collect())
     }
 
     pub async fn server_query(

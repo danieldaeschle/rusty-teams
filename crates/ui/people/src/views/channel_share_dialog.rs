@@ -211,9 +211,10 @@ pub fn open_share_with_people(
         }),
     });
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
-        let blocked = {
+        let (blocked, sending) = {
             let form = form.read(cx);
-            form.sending || form.people.read(cx).chips().is_empty()
+            let nobody = form.people.read(cx).chips().is_empty();
+            (form.sending || nobody, form.sending)
         };
         let confirmed = form.clone();
         let confirm = Button::new("share-channel-confirm")
@@ -229,16 +230,23 @@ pub fn open_share_with_people(
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
             .on_ok(|_, _, _| false)
-            .footer(DialogFooter::new().child(cancel_button()).child(confirm))
+            // Closing does not stop what is on its way, and a failure would be lost.
+            .on_cancel(move |_, _, _| !sending)
+            .footer(
+                DialogFooter::new()
+                    .child(cancel_button(sending))
+                    .child(confirm),
+            )
     });
     window.defer(cx, move |window, cx| {
         people.update(cx, |draft, cx| draft.focus_query(window, cx));
     });
 }
 
-fn cancel_button() -> Button {
+fn cancel_button(sending: bool) -> Button {
     Button::new("share-channel-cancel")
         .label(tr("common.cancel"))
+        .disabled(sending)
         .on_click(|_, window, cx| window.close_dialog(cx))
 }
 
@@ -484,9 +492,10 @@ fn show_own_teams(
         search: search.clone(),
     });
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
-        let blocked = {
+        let (blocked, sending) = {
             let form = form.read(cx);
-            form.sending || form.failed || form.picked.is_none()
+            let blocked = form.sending || form.failed || form.picked.is_none();
+            (blocked, form.sending)
         };
         let confirmed = form.clone();
         let confirm = Button::new("share-channel-confirm")
@@ -502,7 +511,13 @@ fn show_own_teams(
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
             .on_ok(|_, _, _| false)
-            .footer(DialogFooter::new().child(cancel_button()).child(confirm))
+            // Closing does not stop what is on its way, and a failure would be lost.
+            .on_cancel(move |_, _, _| !sending)
+            .footer(
+                DialogFooter::new()
+                    .child(cancel_button(sending))
+                    .child(confirm),
+            )
     });
     window.defer(cx, move |window, cx| {
         search.update(cx, |input, cx| input.focus(window, cx));

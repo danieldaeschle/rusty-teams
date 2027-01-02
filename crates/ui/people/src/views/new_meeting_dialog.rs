@@ -720,8 +720,7 @@ impl MeetingForm {
     }
 
     fn changed(&self, cx: &App) -> bool {
-        !self.sending
-            && (self.opened_with.as_ref()).is_some_and(|opened| *opened != self.content(cx))
+        (self.opened_with.as_ref()).is_some_and(|opened| *opened != self.content(cx))
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -784,12 +783,12 @@ impl MeetingForm {
             let outcome = created
                 .await
                 .unwrap_or_else(|_| Err(tr("calendar.dialog.request_cancelled")));
-            this.update_in(cx, |form, window, cx| match outcome {
-                Ok(()) => window.close_dialog(cx),
-                Err(message) => {
-                    form.sending = false;
-                    form.error = Some(message);
-                    cx.notify();
+            this.update_in(cx, |form, window, cx| {
+                form.sending = false;
+                cx.notify();
+                match outcome {
+                    Ok(()) => window.close_dialog(cx),
+                    Err(message) => form.error = Some(message),
                 }
             })
             .ok();
@@ -1421,8 +1420,6 @@ fn open_meeting_form(
     window.open_dialog(cx, move |dialog: Dialog, window, cx| {
         let submit_form = form.clone();
         let sending = form.read(cx).sending;
-        // Closing would not stop the update, and its error would have no place to show.
-        let updating = sending && editing;
         let had_people = form.read(cx).edit.as_ref().is_some_and(|edit| {
             !(edit.original.people.is_empty() && edit.original.optional_people.is_empty())
         });
@@ -1477,7 +1474,7 @@ fn open_meeting_form(
                 Button::new("meeting-cancel")
                     .label(tr("common.cancel"))
                     .debug_selector(|| MEETING_CANCEL_TAG.into())
-                    .disabled(updating)
+                    .disabled(sending)
                     .on_click({
                         let form = form.clone();
                         move |_, window, cx| {
@@ -1513,9 +1510,10 @@ fn open_meeting_form(
             } else {
                 DIALOG_WIDTH
             }))
-            .keyboard(!updating)
-            .overlay_closable(!updating)
-            .close_button(!updating)
+            // Closing does not stop what is on its way, and a failure would be lost.
+            .keyboard(!sending)
+            .overlay_closable(!sending)
+            .close_button(!sending)
             .on_ok(|_, _, _| false)
             .on_cancel({
                 let form = form.clone();
@@ -1628,8 +1626,7 @@ mod tests {
         visual.run_until_parked();
     }
 
-    #[gpui_kit::test]
-    fn a_filled_in_form_is_not_lost(cx: &mut TestAppContext) {
+    fn open_dialog(cx: &mut TestAppContext) -> (VisualTestContext, Entity<MeetingForm>) {
         cx.update(gpui_kit::init);
         // The dialogs slide in by the real clock, and a click would miss a moving button.
         cx.update(|cx| cx.set_reduce_motion(true));
@@ -1646,10 +1643,36 @@ mod tests {
             super::open_meeting_form(app, Vec::new(), None, None, window, cx)
         });
         visual.run_until_parked();
-        let dialogs = |visual: &mut VisualTestContext| {
+        (visual, form)
+    }
+
+    fn dialogs(visual: &mut VisualTestContext) -> [bool; 2] {
+        visual.run_until_parked();
+        ["dialog-0", "dialog-1"].map(|tag| visual.debug_bounds(tag).is_some())
+    }
+
+    #[gpui_kit::test]
+    fn the_form_stays_open_while_the_meeting_is_created(cx: &mut TestAppContext) {
+        let (mut visual, form) = open_dialog(cx);
+        let sending = |sending: bool, visual: &mut VisualTestContext| {
+            visual.update(|window, cx| {
+                form.update(cx, |form, _| form.sending = sending);
+                window.refresh();
+            });
             visual.run_until_parked();
-            ["dialog-0", "dialog-1"].map(|tag| visual.debug_bounds(tag).is_some())
         };
+        sending(true, &mut visual);
+        visual.simulate_keystrokes("escape");
+        click(&mut visual, super::MEETING_CANCEL_TAG);
+        assert_eq!(dialogs(&mut visual), [true, false]);
+        sending(false, &mut visual);
+        visual.simulate_keystrokes("escape");
+        assert_eq!(dialogs(&mut visual), [false, false]);
+    }
+
+    #[gpui_kit::test]
+    fn a_filled_in_form_is_not_lost(cx: &mut TestAppContext) {
+        let (mut visual, form) = open_dialog(cx);
         visual.simulate_input("Planning");
         visual.simulate_keystrokes("enter");
         assert_eq!(dialogs(&mut visual), [true, false], "Enter keeps the form");

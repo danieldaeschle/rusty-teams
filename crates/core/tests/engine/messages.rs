@@ -3677,7 +3677,7 @@ async fn a_complete_email_finds_only_the_person_who_has_it() {
 
     let email = "Ada@Other.example ";
     assert_eq!(
-        ids(engine.people_with_email(email).await),
+        ids(engine.people_with_email(email).await.unwrap()),
         std::slice::from_ref(&ada_id)
     );
     let suggestions = engine.server_suggestions(&session, email).await.unwrap();

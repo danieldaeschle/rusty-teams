@@ -11,7 +11,7 @@ use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::time_field::{TimeField, TimeFieldState};
-use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -113,12 +113,12 @@ impl ProposeForm {
             let outcome = proposed
                 .await
                 .unwrap_or_else(|_| Err(tr("calendar.dialog.request_cancelled")));
-            this.update_in(cx, |form, window, cx| match outcome {
-                Ok(()) => window.close_dialog(cx),
-                Err(message) => {
-                    form.sending = false;
-                    form.error = Some(message);
-                    cx.notify();
+            this.update_in(cx, |form, window, cx| {
+                form.sending = false;
+                cx.notify();
+                match outcome {
+                    Ok(()) => window.close_dialog(cx),
+                    Err(message) => form.error = Some(message),
                 }
             })
             .ok();
@@ -187,6 +187,7 @@ pub fn open_propose_time(
             .child(
                 Button::new("propose-cancel")
                     .label(tr("common.cancel"))
+                    .disabled(sending)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
@@ -206,6 +207,8 @@ pub fn open_propose_time(
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
             .on_ok(|_, _, _| false)
+            // Closing does not stop what is on its way, and a failure would be lost.
+            .on_cancel(move |_, _, _| !sending)
             .footer(footer)
     });
 }
