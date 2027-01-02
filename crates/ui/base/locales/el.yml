@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "Δημιουργία νέου συμβάντος"
     save_send_meeting_request: "Αποθήκευση/Αποστολή πρόσκλησης σε σύσκεψη"
+    join_an_event: "Συμμετοχή σε συμβάν"
     go_to_next_time_period: "Μετάβαση στην επόμενη χρονική περίοδο"
     go_to_previous_time_period: "Μετάβαση στην προηγούμενη χρονική περίοδο"
     go_to_the_next_month: "Μετάβαση στον επόμενο μήνα"

@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "Vytvoriť novú udalosť"
     save_send_meeting_request: "Uložiť alebo odoslať žiadosť o schôdzu"
+    join_an_event: "Pripojiť sa k udalosti"
     go_to_next_time_period: "Prejsť na ďalšie obdobie"
     go_to_previous_time_period: "Prejsť na predchádzajúce obdobie"
     go_to_the_next_month: "Prejsť na ďalší mesiac"

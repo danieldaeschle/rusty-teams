@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "Создать событие"
     save_send_meeting_request: "Сохранить и отправить приглашение на собрание"
+    join_an_event: "Присоединиться к событию"
     go_to_next_time_period: "Перейти к следующему периоду"
     go_to_previous_time_period: "Перейти к предыдущему периоду"
     go_to_the_next_month: "Перейти к следующему месяцу"

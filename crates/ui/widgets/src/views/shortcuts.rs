@@ -25,6 +25,7 @@ const OUTSIDE_COMPOSER_CONTEXT: &str = "!Composer";
 const OUTSIDE_TEXT_FIELD_CONTEXT: &str = "!Input && !Composer";
 const CALENDAR_CONTEXT: &str = "Calendar && !Input";
 pub const MEETING_FORM_CONTEXT: &str = "MeetingForm";
+pub const EVENT_DIALOG_CONTEXT: &str = "EventDialog";
 /// Keys a text field keeps for itself on macOS: Alt+Left and Alt+Right move by word,
 /// Cmd+[ and Cmd+] outdent and indent.
 pub const MAC_TEXT_FIELD_KEYS: &[&str] = &[
@@ -98,6 +99,7 @@ actions!(
         NextListSection,
         PreviousListSection,
         SaveMeeting,
+        JoinEvent,
         PreviousUnreadConversation,
         NextUnreadConversation,
         SetPresenceAvailable,
@@ -203,6 +205,7 @@ pub enum Scope {
     Calendar,
     Composer,
     MeetingForm,
+    EventDialog,
 }
 
 pub struct Shortcut {
@@ -303,6 +306,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut!(Calendar, Calendar, "Open Month view", "alt-shift-4", None, CalendarMonthView),
     shortcut!(Calendar, Calendar, "Create a new event", "alt-n", None, CalendarNewEvent),
     shortcut!(Calendar, MeetingForm, "Save/send meeting request", "ctrl-s", Some("cmd-s"), SaveMeeting),
+    shortcut!(Calendar, EventDialog, "Join an event", "ctrl-j", Some("cmd-j"), JoinEvent),
     shortcut!(Composer, GlobalOverTextFields, "Find in chat", "ctrl-f", Some("cmd-f"), FindInChat),
     shortcut!(Composer, Global, "Reply to the message under the pointer", "alt-r", Some("cmd-shift-r"), ReplyToHovered),
     shortcut!(Composer, Global, "Reply to the last message", "alt-shift-r", None, ReplyToLastMessage),
@@ -576,6 +580,7 @@ impl Shortcut {
             Scope::Calendar => &[Some(CALENDAR_CONTEXT)],
             Scope::Composer => &[Some(COMPOSER_CONTEXT)],
             Scope::MeetingForm => &[Some(MEETING_FORM_CONTEXT)],
+            Scope::EventDialog => &[Some(EVENT_DIALOG_CONTEXT)],
         };
         // Keys the user gave to another shortcut stay there, also when a new version has them here.
         self.bound_keys()
@@ -609,6 +614,7 @@ impl Shortcut {
 const SHARED_KEYS: &[(&str, &str)] = &[
     ("Accept audio call", "Start a video call in this chat"),
     ("Accept video call", "Toggle live captions"),
+    ("Jump to last read or newest message", "Join an event"),
 ];
 
 pub fn may_share_keys(first: &Shortcut, second: &Shortcut) -> bool {

@@ -107,6 +107,7 @@ fn every_listed_shortcut_resolves_to_its_action(cx: &mut TestAppContext) {
             Scope::Calendar => &["AppShell", "Calendar"],
             Scope::Composer => &["AppShell", "Composer"],
             Scope::MeetingForm => &["MeetingForm", "Input"],
+            Scope::EventDialog => &["AppShell", "EventDialog"],
         };
         assert_eq!(
             bound_action(cx, shortcut.keys, contexts),
@@ -310,6 +311,7 @@ fn no_two_shortcuts_share_keys_in_the_same_scope() {
             Scope::Composer => 1,
             Scope::Calendar => 2,
             Scope::MeetingForm => 3,
+            Scope::EventDialog => 4,
             _ => 0,
         };
         for keys in std::iter::once(shortcut.keys).chain(shortcut.mac_keys) {

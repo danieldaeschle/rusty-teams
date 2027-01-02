@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "Créer un nouvel événement"
     save_send_meeting_request: "Enregistrer/envoyer la demande de réunion"
+    join_an_event: "Rejoindre un événement"
     go_to_next_time_period: "Aller à la période suivante"
     go_to_previous_time_period: "Aller à la période précédente"
     go_to_the_next_month: "Aller au mois suivant"

@@ -1986,6 +1986,7 @@ shortcuts:
     open_calendar: "予定表を開く"
     open_history_menu: "[履歴] メニューを開く"
     save_send_meeting_request: "会議出席依頼の保存と送信"
+    join_an_event: "イベントに参加"
     open_filter: "フィルターを開く"
     open_saved: "保存済みを開く"
     open_the_lobby_list: "ロビーの一覧を開く"

@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "Tạo sự kiện mới"
     save_send_meeting_request: "Lưu/gửi yêu cầu họp"
+    join_an_event: "Tham gia sự kiện"
     go_to_next_time_period: "Đi tới khoảng thời gian tiếp theo"
     go_to_previous_time_period: "Đi tới khoảng thời gian trước"
     go_to_the_next_month: "Đi tới tháng tiếp theo"

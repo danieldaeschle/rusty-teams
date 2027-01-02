@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "建立新活動"
     save_send_meeting_request: "儲存/傳送會議邀請"
+    join_an_event: "加入活動"
     go_to_next_time_period: "前往下一個時間段"
     go_to_previous_time_period: "前往上一個時間段"
     go_to_the_next_month: "前往下個月"
