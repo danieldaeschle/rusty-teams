@@ -1218,7 +1218,10 @@ impl NotificationCenter {
             .map(|selection| selection.conversation_id().to_owned());
         if let Some(conversation_id) = selected {
             self.withdraw_native(Some((&conversation_id, &self.app.clone())), cx);
-            self.withdraw_native_watched(&conversation_id, cx);
+            // As in `withdraw_native`.
+            if !cfg!(target_os = "linux") || self.demo_mode {
+                self.withdraw_native_watched(&conversation_id, cx);
+            }
             self.stack.remove_conversation(&conversation_id);
             self.urgent_repeats.stop_conversation(&conversation_id);
             self.tag_lookups
@@ -5830,7 +5833,7 @@ mod tests {
         cx.update(gpui_kit::init);
         cx.update(|cx| cx.set_app_identity("test.teams", "Teams"));
         let window = cx.add_empty_window();
-        let (_first, second, center) = window.update(two_accounts);
+        let (first, second, center) = window.update(two_accounts);
         let asked = Rc::new(RefCell::new(Vec::new()));
         let AppEvent::OrgMessage(message) = unopened_org_message() else {
             unreachable!()
@@ -5866,6 +5869,15 @@ mod tests {
         respond(window, &tag(newer), Some("rusty:accepted"));
         respond(window, &tag(newer), None);
         assert_eq!(*asked.borrow(), ["guest"]);
+        let opened = hand(window);
+        window.update(|_, cx| {
+            let chat = Selection::Chat(message.conversation_id.clone());
+            first.update(cx, |state, _| state.selection = Some(chat));
+            center.update(cx, |center, cx| center.on_selection(cx));
+            // The Linux desktop keeps the alert, and a click on it needs its target.
+            let kept = center.read(cx).desktop_targets.get(opened).is_some();
+            assert_eq!(kept, cfg!(target_os = "linux"));
+        });
         let refused = hand(window);
         respond(window, &tag(refused), Some("rusty:denied"));
         window.update(|_, cx| {
