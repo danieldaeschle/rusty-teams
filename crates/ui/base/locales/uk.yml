@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "Створити нову подію"
     save_send_meeting_request: "Зберегти або надіслати запрошення на нараду"
+    join_an_event: "Приєднатися до події"
     go_to_next_time_period: "Перейти до наступного періоду"
     go_to_previous_time_period: "Перейти до попереднього періоду"
     go_to_the_next_month: "Перейти до наступного місяця"

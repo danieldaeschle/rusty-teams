@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "Yeni etkinlik oluştur"
     save_send_meeting_request: "Toplantı isteğini kaydet/gönder"
+    join_an_event: "Etkinliğe katıl"
     go_to_next_time_period: "Sonraki zaman dilimine git"
     go_to_previous_time_period: "Önceki zaman dilimine git"
     go_to_the_next_month: "Sonraki aya git"

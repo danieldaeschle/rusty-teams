@@ -2199,6 +2199,7 @@ shortcuts:
   label:
     create_a_new_event: "새 일정 만들기"
     save_send_meeting_request: "모임 요청 저장/보내기"
+    join_an_event: "이벤트 참가"
     go_to_next_time_period: "다음 기간으로 이동"
     go_to_previous_time_period: "이전 기간으로 이동"
     go_to_the_next_month: "다음 달로 이동"
