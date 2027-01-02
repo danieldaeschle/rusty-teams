@@ -321,6 +321,7 @@ fn open_form(form: Entity<ContactForm>, title: &'static str, window: &mut Window
                     .debug_selector(|| "contact-save".into())
                     .primary()
                     .label(tr("common.save"))
+                    .loading(saving)
                     .disabled(blocked)
                     .on_click(move |_, window, cx| {
                         submit.update(cx, |form, cx| form.submit(window, cx));
@@ -412,7 +413,7 @@ mod tests {
             visual.run_until_parked();
             visual.simulate_keystrokes("escape");
             if saving {
-                visual.simulate_click(point(px(5.), px(5.)), Modifiers::default());
+                visual.simulate_click(point(px(5.), px(200.)), Modifiers::default());
             }
             visual.run_until_parked();
             assert_eq!(visual.debug_bounds("contact-form").is_some(), saving);

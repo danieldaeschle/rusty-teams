@@ -183,7 +183,7 @@ mod tests {
             visual.run_until_parked();
             visual.simulate_keystrokes("escape");
             if saving {
-                visual.simulate_click(point(px(5.), px(5.)), Modifiers::default());
+                visual.simulate_click(point(px(5.), px(200.)), Modifiers::default());
             }
             visual.run_until_parked();
             assert_eq!(visual.debug_bounds("meeting-options").is_some(), saving);
