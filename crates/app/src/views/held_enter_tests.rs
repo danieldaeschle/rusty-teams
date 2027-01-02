@@ -152,6 +152,8 @@ fn a_held_enter_picks_a_chat_and_does_not_forward_to_it(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn the_forward_dialog_waits_while_it_sends(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
+    // The engine of the test works on a thread of its own.
+    cx.executor().allow_parking();
     let close: [(&str, fn(&mut VisualTestContext)); 4] = [
         ("escape", |visual| visual.simulate_keystrokes("escape")),
         ("cancel", |visual| {
