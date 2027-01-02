@@ -4117,6 +4117,13 @@ async fn accepting_a_ringing_call_waits_on_a_card() {
             None,
         )
         .unwrap();
+    // An older snapshot (ring 5 still ringing) must not expire the newer
+    // ring's card: ring-wide expiry would remove it, this card's does not.
+    harness.hub.expire_ring_change(&pending[0].id, Some(5));
+    let left = harness.hub.pending_changes();
+    assert_eq!(left.len(), 2);
+    assert!(left.iter().any(|change| change.id == newer.id));
+    // Once ring 5 stops, only its own card goes.
     harness.hub.expire_ring_change(&pending[0].id, Some(6));
     let left = harness.hub.pending_changes();
     assert_eq!(left.len(), 1);
