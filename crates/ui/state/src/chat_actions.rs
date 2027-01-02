@@ -302,7 +302,7 @@ impl AppState {
         let _ = self
             .store
             .set_channel_notifications(channel_id, notifications);
-        self.reload_sidebar(cx);
+        self.show_changed_teams(cx);
         let Some(engine) = engine_or_demo else {
             return;
         };
@@ -317,7 +317,7 @@ impl AppState {
             },
             move |state, cx| {
                 let _ = state.store.set_channel_notifications(&revert_id, previous);
-                state.reload_sidebar(cx);
+                state.show_changed_teams(cx);
             },
             |_, _| {},
             cx,
@@ -375,6 +375,7 @@ impl AppState {
             return;
         };
         let chat = chat.clone();
+        let chat_id = chat.id.clone();
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.undo"),
             async move {
@@ -384,7 +385,7 @@ impl AppState {
                     .or_else(|error| restore_missing_one_on_one(&engine, &chat, error))
             },
             |_, _| {},
-            |state, cx| state.reload_sidebar(cx),
+            move |state, cx| state.show_changed_chat(&chat_id, cx),
             cx,
         );
     }
@@ -1404,6 +1405,62 @@ mod tests {
         let now = shown(state);
         state.reload_sidebar(cx);
         assert_eq!(now, shown(state));
+    }
+
+    #[gpui_kit::test]
+    fn an_action_on_a_channel_shows_what_a_full_read_would(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let team = |id: &str| store::TeamRecord {
+            id: id.into(),
+            name: id.to_uppercase(),
+        };
+        let channel = |id: &str, team_id: &str, unread| store::ChannelRecord {
+            id: id.into(),
+            team_id: team_id.into(),
+            name: if id.starts_with('g') { "General" } else { id }.into(),
+            membership_type: None,
+            last_message_at: None,
+            unread,
+        };
+        store.upsert_teams(&[team("t1"), team("t2")]).unwrap();
+        store
+            .upsert_channels(&[
+                channel("g1", "t1", false),
+                channel("c1", "t1", true),
+                channel("g2", "t2", false),
+            ])
+            .unwrap();
+        store
+            .upsert_chats(&[listed_chat("a", Some(1), true)])
+            .unwrap();
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let app = cx.new(|_| AppState::new(store, mode));
+        app.update(cx, |state, cx| {
+            state.reload_sidebar(cx);
+            let all = store::ChannelNotifications {
+                include_replies: true,
+                ..Default::default()
+            };
+            let actions: [&dyn Fn(&mut AppState, &mut gpui_kit::Context<AppState>); 5] = [
+                &|state, cx| state.set_channel_notifications("c1", all, cx),
+                &|state, cx| state.set_channel_shown("c1", false, cx),
+                &|state, cx| state.set_team_shown("t2", false, cx),
+                &|state, cx| state.set_channel_shown("c1", true, cx),
+                &|state, cx| state.set_team_shown("t2", true, cx),
+            ];
+            for action in actions {
+                let before = state.sidebar.clone();
+                action(state, cx);
+                let now = state.sidebar.clone();
+                assert_ne!(now, before);
+                state.reload_sidebar(cx);
+                assert_eq!(now, state.sidebar);
+            }
+        });
     }
 
     #[gpui_kit::test]

@@ -412,7 +412,7 @@ impl AppState {
             return;
         };
         let _ = self.store.set_channel_hidden(channel_id, !shown);
-        self.reload_sidebar(cx);
+        self.show_changed_teams(cx);
         let Some(engine) = engine_or_demo else {
             return;
         };
@@ -423,7 +423,7 @@ impl AppState {
             async move { engine.set_channel_shown(&owned_id, shown).await },
             move |state, cx| {
                 let _ = state.store.set_channel_hidden(&revert_id, shown);
-                state.reload_sidebar(cx);
+                state.show_changed_teams(cx);
             },
             None,
             cx,
@@ -435,7 +435,7 @@ impl AppState {
             return;
         };
         let _ = self.store.set_team_hidden(team_id, !shown);
-        self.reload_sidebar(cx);
+        self.show_changed_teams(cx);
         let Some(engine) = engine_or_demo else {
             return;
         };
@@ -446,7 +446,7 @@ impl AppState {
             async move { engine.set_team_shown(&owned_id, shown).await },
             move |state, cx| {
                 let _ = state.store.set_team_hidden(&revert_id, shown);
-                state.reload_sidebar(cx);
+                state.show_changed_teams(cx);
             },
             None,
             cx,

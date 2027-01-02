@@ -45,7 +45,14 @@ fn lock_from_row(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Opti
 
 impl Store {
     pub fn sidebar(&self) -> Result<Sidebar> {
-        let chats = self.recent_chats(usize::MAX >> 1)?;
+        Ok(Sidebar {
+            chats: self.recent_chats(usize::MAX >> 1)?,
+            teams: self.sidebar_teams()?,
+        })
+    }
+
+    /// The teams and channels of [`Store::sidebar`].
+    pub fn sidebar_teams(&self) -> Result<Vec<SidebarTeam>> {
         let connection = self.read()?;
         let mut team_rows: Vec<TeamRow> = connection
             .prepare_cached(
@@ -191,7 +198,7 @@ impl Store {
                 team.channels.push(row.channel);
             }
         }
-        Ok(Sidebar { chats, teams })
+        Ok(teams)
     }
 
     pub fn replace_team_layout(&self, layout: &[TeamLayoutRecord]) -> Result<()> {

@@ -3979,6 +3979,22 @@ impl AppState {
         cx.notify();
     }
 
+    /// Shows a change that an action here made to a team or channel in the store. The chats did
+    /// not change, so they are not read again.
+    pub(crate) fn show_changed_teams(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_load.local_change();
+        let Ok(teams) = self.store.sidebar_teams() else {
+            self.reload_sidebar_after_sync(cx);
+            return;
+        };
+        self.sidebar.teams = teams;
+        self.refresh_all_teams();
+        name_general_channels(&mut self.sidebar);
+        self.clear_badges_of_read_marks_on_their_way();
+        cx.emit(AppEvent::Sidebar);
+        cx.notify();
+    }
+
     pub(crate) fn adopt_loaded_sidebar(
         &mut self,
         loaded: crate::sidebar_load::LoadedSidebar,
