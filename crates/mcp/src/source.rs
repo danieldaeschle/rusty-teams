@@ -675,6 +675,10 @@ pub trait TeamsSource: Send + Sync + 'static {
         Box::pin(async { Err(SourceError::Unsupported("changing the chat list")) })
     }
 
+    fn set_team_shown<'a>(&'a self, _team_id: &'a str, _shown: bool) -> SourceFuture<'a, ()> {
+        Box::pin(async { Err(SourceError::Unsupported("changing the chat list")) })
+    }
+
     /// Newest first, as the app last got it.
     fn activity(&self) -> Result<Vec<ActivityInfo>, SourceError> {
         Err(SourceError::Unsupported("the activity"))

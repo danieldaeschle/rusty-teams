@@ -78,6 +78,7 @@ struct FakeSource {
     during_request: DuringRequest,
     receipts: Arc<Mutex<FakeReceipts>>,
     list_changes: ListChanges,
+    team_changes: TeamChanges,
     saved_changes: SavedChanges,
     detailed: Detailed,
 }
@@ -112,6 +113,7 @@ fn typed(payload: &str, mentions: usize) -> store::DraftRecord {
 }
 
 type ListChanges = Arc<Mutex<Vec<(String, mcp::ListChange)>>>;
+type TeamChanges = Arc<Mutex<Vec<(String, bool)>>>;
 type DuringRequest = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 impl TeamsSource for FakeSource {
@@ -416,6 +418,14 @@ impl TeamsSource for FakeSource {
     ) -> SourceFuture<'a, ()> {
         let changed = (conversation_id.to_owned(), change);
         self.list_changes.lock().unwrap().push(changed);
+        Box::pin(async { Ok(()) })
+    }
+
+    fn set_team_shown<'a>(&'a self, team_id: &'a str, shown: bool) -> SourceFuture<'a, ()> {
+        self.team_changes
+            .lock()
+            .unwrap()
+            .push((team_id.to_owned(), shown));
         Box::pin(async { Ok(()) })
     }
 
@@ -903,6 +913,7 @@ struct Harness {
     receipts: Arc<Mutex<FakeReceipts>>,
     ui: std::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<UiEvent>>,
     list_changes: ListChanges,
+    team_changes: TeamChanges,
     saved_changes: SavedChanges,
     detailed: Detailed,
 }
@@ -974,6 +985,7 @@ impl Harness {
         let during_request = DuringRequest::default();
         let receipts = Arc::new(Mutex::new(FakeReceipts::default()));
         let list_changes = ListChanges::default();
+        let team_changes = TeamChanges::default();
         let saved_changes = SavedChanges::default();
         let detailed = Detailed::default();
         let server = mcp::start(
@@ -986,6 +998,7 @@ impl Harness {
                 during_request: during_request.clone(),
                 receipts: receipts.clone(),
                 list_changes: list_changes.clone(),
+                team_changes: team_changes.clone(),
                 saved_changes: saved_changes.clone(),
                 detailed: detailed.clone(),
             }),
@@ -1004,6 +1017,7 @@ impl Harness {
             ui: std::sync::Mutex::new(receiver),
             saved_changes,
             list_changes,
+            team_changes,
             detailed,
         }
     }
@@ -2538,6 +2552,7 @@ async fn a_second_server_on_the_same_port_reports_it_clearly() {
             during_request: DuringRequest::default(),
             receipts: Arc::new(Mutex::new(FakeReceipts::default())),
             list_changes: ListChanges::default(),
+            team_changes: TeamChanges::default(),
             saved_changes: SavedChanges::default(),
             detailed: Detailed::default(),
         }),
@@ -7941,6 +7956,7 @@ async fn the_proxy_host_reaches_mcp_only_and_nothing_like_it_does() {
         during_request: Default::default(),
         receipts: Default::default(),
         list_changes: Default::default(),
+        team_changes: Default::default(),
         saved_changes: Default::default(),
         detailed: Default::default(),
     });
@@ -7995,4 +8011,62 @@ async fn the_proxy_host_reaches_mcp_only_and_nothing_like_it_does() {
     }
 
     server.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_command_hides_and_shows_only_allowed_teams() {
+    let harness = Harness::start(true).await;
+    let hide = json!({"team": "team-1", "hidden": true});
+    let (status, answer) = command(&harness, "team/set", hide.clone()).await;
+    assert_eq!(status, 403, "writing does not cover it: {answer}");
+    assert_eq!(answer["error"]["code"], "access_off");
+
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        organize: true,
+        ..policy
+    });
+    harness
+        .store
+        .upsert_teams(&[TeamRecord {
+            id: "team-secret".to_owned(),
+            name: "Secret".to_owned(),
+        }])
+        .unwrap();
+    harness
+        .store
+        .upsert_channels(&[ChannelRecord {
+            id: "19:secret@thread.tacv2".to_owned(),
+            team_id: "team-secret".to_owned(),
+            name: "General".to_owned(),
+            membership_type: None,
+            last_message_at: None,
+            unread: false,
+        }])
+        .unwrap();
+    for team in ["missing", "team-secret"] {
+        let (status, answer) =
+            command(&harness, "team/set", json!({"team": team, "hidden": true})).await;
+        assert_eq!(status, 404, "{team}: {answer}");
+    }
+    assert!(harness.team_changes.lock().unwrap().is_empty());
+
+    let (status, answer) = command(&harness, "team/set", hide).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer, json!({"id": "team-1", "hidden": true}));
+
+    harness.store.set_team_hidden("team-1", true).unwrap();
+    let (status, answer) = command(
+        &harness,
+        "team/set",
+        json!({"team": "team-1", "hidden": false}),
+    )
+    .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer, json!({"id": "team-1", "hidden": false}));
+
+    assert_eq!(
+        *harness.team_changes.lock().unwrap(),
+        [("team-1".to_owned(), false), ("team-1".to_owned(), true)]
+    );
 }

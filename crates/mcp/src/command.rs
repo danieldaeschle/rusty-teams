@@ -336,6 +336,10 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
         ("draft", "set") => parse(&body).and_then(|asked| commands.set_draft(asked)),
         ("draft", "delete") => parse(&body).and_then(|asked| commands.delete_draft(asked)),
         ("team", "list") => parse(&body).and_then(|asked| commands.teams(asked)),
+        ("team", "set") => match parse(&body) {
+            Ok(asked) => commands.set_team(asked).await,
+            Err(error) => Err(error),
+        },
         ("member", "list") => match parse(&body) {
             Ok(asked) => commands.members(asked).await,
             Err(error) => Err(error),
@@ -601,6 +605,12 @@ struct ListChangeAsked {
     hidden: Option<bool>,
     read: Option<bool>,
     folder: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TeamSetAsked {
+    team: String,
+    hidden: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2007,6 +2017,35 @@ impl Commands {
             })
             .collect();
         asked.cut(items)
+    }
+
+    /// Changes only the user's own list, so there is no review.
+    async fn set_team(&self, asked: TeamSetAsked) -> Answer {
+        self.may_organize()?;
+        let policy = self.policy();
+        let known = self
+            .store()?
+            .sidebar()
+            .map_err(Failure::internal)?
+            .teams
+            .into_iter()
+            .any(|team| {
+                team.team.id == asked.team
+                    && team
+                        .channels
+                        .iter()
+                        .any(|channel| policy.can_read(ConversationKind::Channel, &channel.id))
+            });
+        if !known {
+            return Err(Failure::not_found(
+                "team not found or not allowed (allow one of its channels in Rusty Teams Settings > MCP and CLI)",
+            ));
+        }
+        self.source
+            .set_team_shown(&asked.team, !asked.hidden)
+            .await
+            .map_err(Failure::from_source)?;
+        Ok(json!({"id": asked.team, "hidden": asked.hidden}))
     }
 
     /// Of a channel only the people who wrote in it are known here.
