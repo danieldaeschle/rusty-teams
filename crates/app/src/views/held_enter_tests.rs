@@ -1,14 +1,18 @@
 //! Enter that is still held from opening a chat or from picking a name or a chat sends nothing.
+//! Also what closes the forward dialog while it sends.
 
-use gpui_kit::{Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
+use gpui_kit::{
+    AccessibleAction, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
+    VisualTestContext, point, px,
+};
 use state::outgoing::Outgoing;
 use state::stored_outgoing;
 
 use super::chat_list_speech_tests::{
-    change, combined_list, nodes, row_with_the_keyboard, rows_until_the_end, spoken_texts,
+    change, combined_list, nodes, press, row_with_the_keyboard, rows_until_the_end, spoken_texts,
 };
 use super::forward_dialog::FORWARD_CARD_TAG;
-use crate::app_state::{AppState, Selection};
+use crate::app_state::{AppState, Selection, test_engine};
 use crate::i18n::locale_test_lock;
 
 const CHAT: &str = "demo-chat-release";
@@ -142,6 +146,57 @@ fn a_held_enter_picks_a_chat_and_does_not_forward_to_it(cx: &mut TestAppContext)
         visual.debug_bounds(FORWARD_CARD_TAG).is_none(),
         "the next Enter forwards"
     );
+}
+
+/// Once the dialog is gone nobody hears of a failure, and the comment is lost.
+#[gpui_kit::test]
+fn the_forward_dialog_waits_while_it_sends(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    // The engine of the test works on a thread of its own.
+    cx.executor().allow_parking();
+    let close: [(&str, fn(&mut VisualTestContext)); 4] = [
+        ("escape", |visual| visual.simulate_keystrokes("escape")),
+        ("cancel", |visual| {
+            press(visual, "Cancel", AccessibleAction::Click)
+        }),
+        ("close", |visual| {
+            let card = visual.debug_bounds(FORWARD_CARD_TAG).unwrap();
+            let button = card.top_right() + point(px(-30.), px(34.));
+            visual.simulate_click(button, Default::default());
+        }),
+        ("backdrop", |visual| {
+            visual.simulate_click(point(px(4.), px(300.)), Default::default())
+        }),
+    ];
+    let (mut visual, app) = combined_list(cx);
+    open(&mut visual, &app, OTHER_CHAT);
+    let pick_a_chat = |visual: &mut VisualTestContext| {
+        change(visual, &app, |state, cx| {
+            state.mode.read_only = false;
+            state.engine = Some(test_engine(state.store.clone()));
+            let message = state.store.messages(OTHER_CHAT, None, 1).unwrap().remove(0);
+            state.request_forward(OTHER_CHAT, &message.message_id, cx);
+        });
+        visual.simulate_input("Release pl");
+        visual.run_until_parked();
+        key_down(visual, false);
+    };
+    let is_open = |visual: &mut VisualTestContext| {
+        visual.run_until_parked();
+        visual.debug_bounds(FORWARD_CARD_TAG).is_some()
+    };
+    for (way, close) in close {
+        pick_a_chat(&mut visual);
+        assert!(is_open(&mut visual));
+        close(&mut visual);
+        assert!(!is_open(&mut visual), "{way} closes it before it sends");
+    }
+    pick_a_chat(&mut visual);
+    key_down(&mut visual, false);
+    for (way, close) in close {
+        close(&mut visual);
+        assert!(is_open(&mut visual), "{way} closes it while it sends");
+    }
 }
 
 #[gpui_kit::test]
