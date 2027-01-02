@@ -202,12 +202,19 @@ impl AccountSession {
                 .unwrap_or_default()
         };
         // The email prompt compares the typed email with the account of the home org's cache.
-        let start_org = if arguments.tenant.is_some() {
+        let primary_guest = arguments.tenant.clone().or_else(|| {
+            orgs.list
+                .iter()
+                .all(|org| org.guest)
+                .then(|| orgs.active_guest().map(|org| org.id.clone()))
+                .flatten()
+        });
+        let start_org = if primary_guest.is_some() {
             None
         } else {
             orgs.active_guest().cloned().filter(|_| !needs_email_prompt)
         };
-        if let Some(tenant_id) = arguments.tenant.as_deref() {
+        if let Some(tenant_id) = primary_guest.as_deref() {
             if !orgs.list.iter().any(|org| org.id == tenant_id) {
                 orgs.list.push(app_base::orgs::Org {
                     id: tenant_id.to_owned(),
@@ -232,7 +239,7 @@ impl AccountSession {
             let path = arguments.database.clone().unwrap_or_else(|| {
                 let file = match context {
                     TeamsContext::Personal => account_context.database_file_name(),
-                    TeamsContext::Work if arguments.tenant.is_some() => orgs.database_file(),
+                    TeamsContext::Work if primary_guest.is_some() => orgs.database_file(),
                     TeamsContext::Work => app_base::orgs::HOME_DATABASE.to_owned(),
                 };
                 data_path(&account, &file)
@@ -271,6 +278,11 @@ impl AccountSession {
             return;
         }
         let (ui_events, receiver) = mpsc::unbounded_channel();
+        let primary_guest = self
+            .orgs
+            .active_guest()
+            .filter(|_| self.orgs.list.iter().all(|org| org.guest))
+            .map(|org| org.id.clone());
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if !arguments.external_browser() && !browser::signs_in_inside_the_app() {
             let stale_guest_logins = match &self.start_org {
@@ -290,7 +302,7 @@ impl AccountSession {
                 ui_events.clone(),
                 stale_guest_logins,
                 self.orgs.active_guest().is_some(),
-                arguments.tenant.clone(),
+                primary_guest.clone(),
             ));
             if let Ok(mut browsers) = self.on_exit.browsers.lock() {
                 browsers.extend(self.browser.clone());
@@ -309,7 +321,7 @@ impl AccountSession {
             },
             self.context,
             self.personal_account.clone(),
-            arguments.tenant.clone(),
+            arguments.tenant.clone().or(primary_guest),
             self.on_exit.presence.clone(),
             self.diagnostics.clone(),
         );

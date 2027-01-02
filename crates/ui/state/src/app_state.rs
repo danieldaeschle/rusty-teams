@@ -4469,6 +4469,31 @@ impl AppState {
                     }
                 }
             }
+            BackendEvent::SwitchToGuest { tenant } => {
+                if self.relaunching || self.database.is_some() {
+                    return;
+                }
+                if let Some(path) = app_base::orgs::Orgs::path(&self.account) {
+                    let mut orgs = app_base::orgs::Orgs::load(&path);
+                    if !orgs.list.iter().any(|org| org.id == tenant) {
+                        orgs.list.push(app_base::orgs::Org {
+                            id: tenant.clone(),
+                            name: tenant.clone(),
+                            guest: true,
+                            member: false,
+                        });
+                    }
+                    orgs.active = Some(tenant);
+                    if let Err(error) = orgs.save(&path) {
+                        self.diagnostics.record(format!(
+                            "orgs: could not save discovered guest tenant: {error}"
+                        ));
+                        return;
+                    }
+                }
+                self.relaunching = true;
+                self.relaunch_process(cx, "guest tenant", false, true);
+            }
             BackendEvent::RetryWithoutOsSso => {
                 if self.relaunching {
                     return;

@@ -191,6 +191,11 @@ pub enum BackendEvent {
     SwitchToPersonal {
         account: Option<String>,
     },
+    /// Work path discovered a guest tenant for a consumer-home account after startup; the UI
+    /// should persist it as the active guest org and relaunch into its tenant-scoped session.
+    SwitchToGuest {
+        tenant: String,
+    },
     /// Work path refused a consumer token once; the UI should relaunch the work window with
     /// OS single sign-on off, so the account picker shows (issue #350).
     RetryWithoutOsSso,
@@ -244,6 +249,7 @@ impl BackendEvent {
             BackendEvent::OrgLiveBlocked { .. } => "OrgLiveBlocked".into(),
             BackendEvent::OrgGone(_) => "OrgGone".into(),
             BackendEvent::SwitchToPersonal { .. } => "SwitchToPersonal".into(),
+            BackendEvent::SwitchToGuest { .. } => "SwitchToGuest".into(),
             BackendEvent::RetryWithoutOsSso => "RetryWithoutOsSso".into(),
             BackendEvent::PersonalSession(_) => "PersonalSession".into(),
             BackendEvent::PersonalActivity(_) => "PersonalActivity".into(),
@@ -361,22 +367,12 @@ async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
     }
     let hints = refusal.transport.tenant_hints().await;
     if let Some(tenant) = select_consumer_guest_tenant(None, &hints, &refusal.account) {
-        if let Some(path) = app_base::orgs::Orgs::path(&refusal.account) {
-            let mut orgs = app_base::orgs::Orgs::load(&path);
-            if !orgs.list.iter().any(|org| org.id == tenant) {
-                orgs.list.push(app_base::orgs::Org {
-                    id: tenant.clone(),
-                    name: tenant.clone(),
-                    guest: true,
-                    member: false,
-                });
-            }
-            orgs.active = Some(tenant.clone());
-            let _ = orgs.save(&path);
+        if refusal.handled.set(()).is_ok() {
+            events.record(format!(
+                "orgs: discovered guest tenant {tenant} after consumer refusal; relaunching in guest tenant"
+            ));
+            let _ = events.send(BackendEvent::SwitchToGuest { tenant });
         }
-        events.record(format!(
-            "orgs: discovered guest tenant {tenant} after consumer refusal; keeping work path"
-        ));
         return;
     }
     let account = &refusal.account;
