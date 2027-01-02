@@ -442,6 +442,9 @@ pub struct ConversationView {
     draft_created: Option<(Vec<String>, String)>,
     /// In the order they were left.
     kept_new_chats: Vec<send::KeptNewChat>,
+    /// What Teams is creating a chat for, by the key of its first message. Also after New chat was
+    /// left or discarded.
+    chats_being_created: HashMap<String, send::NewChatFor>,
     /// The people and the group name the failed first messages on screen were written for.
     failed_for: send::KeptNewChat,
     draft_error: Option<String>,
@@ -1504,6 +1507,7 @@ impl ConversationView {
             feedback: None,
             draft_created: None,
             kept_new_chats: Vec::new(),
+            chats_being_created: HashMap::new(),
             failed_for: Default::default(),
             draft_error: None,
             saved_jump: None,

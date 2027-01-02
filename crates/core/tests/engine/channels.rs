@@ -869,6 +869,32 @@ async fn a_post_in_several_channels_is_changed_and_deleted_in_all_of_them() {
         teams_core::CrossPostMark::from_attachments(&teams_core::attachments(&stored())).unwrap()
     };
 
+    // An edit does not hide that the post is missing in a channel.
+    let served = |text: &str| {
+        let served = Message {
+            id: id.to_owned(),
+            ..message(900, 900, text)
+        };
+        let page = &mut fake.channel_pages.lock().unwrap()[0];
+        page.retain(|message| message.id != id);
+        page.push(served);
+    };
+    let missing = mark();
+    assert_eq!(missing.change, teams_core::CrossPostChange::Post);
+    assert!(!missing.failed_channels.is_empty());
+    let same = chatsvc::cross_posts::FailedChannels {
+        channel_ids: missing.failed_channels.clone(),
+        can_retry: false,
+    };
+    for failed in [Default::default(), same] {
+        *fake.cross_post_failures.lock().unwrap() = failed;
+        served("<p>better</p>");
+        engine.edit_message(CHANNEL, id, "better").await.unwrap();
+        assert!(stored().body_html.contains("better"));
+        assert_eq!(mark(), missing);
+    }
+    *fake.cross_post_failures.lock().unwrap() = Default::default();
+
     engine.retry_cross_post(CHANNEL, id).await.unwrap();
     assert!(mark().failed_channels.is_empty());
 
@@ -880,11 +906,7 @@ async fn a_post_in_several_channels_is_changed_and_deleted_in_all_of_them() {
         can_retry: true,
     };
     *fake.cross_post_failures.lock().unwrap() = failed(&["19:full@thread.tacv2"]);
-    let served = Message {
-        id: id.to_owned(),
-        ..message(900, 900, "<p>changed</p>")
-    };
-    fake.channel_pages.lock().unwrap()[0].push(served);
+    served("<p>changed</p>");
     engine.edit_message(CHANNEL, id, "changed").await.unwrap();
     assert!(stored().body_html.contains("changed"));
     assert_eq!(mark().change, teams_core::CrossPostChange::Edit);

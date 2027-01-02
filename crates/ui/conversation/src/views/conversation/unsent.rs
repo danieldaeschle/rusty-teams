@@ -103,7 +103,7 @@ mod tests {
     use crate::app_state::{AppState, Mode, Selection};
     use crate::data::others;
     use crate::views::composer::{ComposerEvent, Outgoing};
-    use crate::views::conversation::send::{KeptNewChat, NewChatResult};
+    use crate::views::conversation::send::{KeptNewChat, NewChatResult, new_chat_for};
     use crate::views::conversation::{ConversationView, Delivery};
     use crate::views::new_chat::Pick;
 
@@ -412,6 +412,8 @@ mod tests {
             group_name: draft.group_name(cx),
             ..Default::default()
         };
+        let chat = new_chat_for(&started.recipients, &started.group_name);
+        view.chats_being_created.insert(key.clone(), chat);
         (key, started, message)
     }
 
@@ -658,6 +660,43 @@ mod tests {
                 let waiting = store.outbox_for_conversation(JONAS_CHAT).unwrap();
                 assert_eq!(waiting.len(), 1);
                 assert_eq!(waiting[0].state, store::OutboxState::Failed);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_group_that_is_being_created_is_not_created_twice(cx: &mut TestAppContext) {
+        let (_, window, view) = open_channel(cx);
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                let launch = [person("Ada"), person("Ben")];
+                let swapped = [person("Ben"), person("Ada")];
+                let name = |view: &mut ConversationView, name, window: &mut Window, cx: &mut _| {
+                    view.draft
+                        .update(cx, |draft, cx| draft.set_group_name(name, window, cx))
+                };
+                view.enter_draft(window, cx);
+                write_to(view, &launch, "Hello", window, cx);
+                name(view, "Launch", window, cx);
+                let hello = send_first(view, window, cx);
+                // Others are picked before New chat is left.
+                write_to(view, &[person("Cleo")], "", window, cx);
+                go_to_mara(view, window, cx);
+                view.enter_draft(window, cx);
+
+                let again = Outgoing::from_markdown("Hello again");
+                let waits = Some("conversation.notice.still_creating");
+                write_to(view, &[person("Cleo")], "", window, cx);
+                name(view, "Launch", window, cx);
+                assert_ne!(view.new_chat_refused(&again, cx), waits, "other people");
+                write_to(view, &swapped, "", window, cx);
+                name(view, "", window, cx);
+                assert_ne!(view.new_chat_refused(&again, cx), waits, "another name");
+                name(view, "Launch", window, cx);
+                assert_eq!(view.new_chat_refused(&again, cx), waits);
+                end_first(view, hello, not_created(), window, cx);
+                assert_ne!(view.new_chat_refused(&again, cx), waits, "it failed");
             });
         })
         .unwrap();
