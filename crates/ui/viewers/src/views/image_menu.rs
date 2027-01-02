@@ -10,17 +10,27 @@ use app_ui_kit::list_cursor::TabStop as _;
 
 use super::image_viewer::{suggested_name, write_image};
 use super::widgets::menu_icon;
+use crate::app_state::AppHandle;
 use crate::downloads;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_with};
 use crate::image_clipboard::ClipboardImage;
 
 pub type ImageShare = Rc<dyn Fn(&mut App)>;
 
+/// A notice in the main window, for a picture that has no viewer to tell it.
+fn raise_notice(text: String, cx: &mut App) {
+    if let Some(app) = cx.try_global::<AppHandle>().map(|handle| handle.0.clone()) {
+        app.update(cx, |state, cx| state.raise_notice(text, None, cx));
+    }
+}
+
+/// Copies the path when the picture itself cannot be copied, as the image viewer does.
 pub fn copy_image_file(path: PathBuf, cx: &mut App) {
     if app_ui_kit::copy_guard::refused(cx) {
         return;
     }
     cx.spawn(async move |cx| {
+        let fallback = path.display().to_string();
         let image = cx
             .background_spawn(async move {
                 std::fs::read(&path)
@@ -28,9 +38,13 @@ pub fn copy_image_file(path: PathBuf, cx: &mut App) {
                     .and_then(|bytes| ClipboardImage::from_bytes(&bytes))
             })
             .await;
-        if let Some(image) = image {
-            cx.update(|cx| image.write(cx));
-        }
+        cx.update(|cx| match image {
+            Some(image) => image.write(cx),
+            None => {
+                cx.write_to_clipboard(ClipboardItem::new_string(fallback));
+                raise_notice(tr("image_viewer.path_copied"), cx);
+            }
+        });
     })
     .detach();
 }
@@ -41,11 +55,14 @@ fn download_image(
     cx: &mut App,
 ) {
     let receiver = cx.prompt_for_new_path(&downloads::downloads_directory(), Some(name));
-    cx.background_spawn(async move {
-        if let Ok(Ok(Some(target))) = receiver.await
-            && let Err(error) = write(&target)
-        {
-            log::warn!("image download to {} failed: {error}", target.display());
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(target))) = receiver.await else {
+            return;
+        };
+        let written = cx.background_spawn(async move { write(&target) }).await;
+        if let Err(error) = written {
+            log::warn!("image download failed: {error}");
+            cx.update(|cx| raise_notice(tr("image_viewer.save_failed"), cx));
         }
     })
     .detach();
@@ -165,8 +182,73 @@ fn copy_card_image(image: Arc<RenderImage>, cx: &mut App) {
             .await;
         match result {
             Ok(image) => cx.update(|cx| image.write(cx)),
-            Err(error) => log::warn!("card image copy failed: {error}"),
+            Err(error) => {
+                let detail = error.to_string();
+                let text = tr_with("notice.generic_detail", &[("detail", &detail)]);
+                cx.update(|cx| raise_notice(text, cx));
+            }
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{AppContext as _, Entity, TestAppContext};
+    use store::Store;
+
+    use super::{copy_image_file, download_image};
+    use crate::app_state::{AppHandle, AppState, Mode};
+    use crate::i18n::tr;
+
+    fn open_app(cx: &mut TestAppContext) -> Entity<AppState> {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let store = Arc::new(Store::open_in_memory().unwrap());
+            let app = cx.new(|_| AppState::new(store, Mode::default()));
+            cx.set_global(AppHandle(app.clone()));
+            app
+        })
+    }
+
+    fn notice(app: &Entity<AppState>, cx: &mut TestAppContext) -> Option<String> {
+        app.read_with(cx, |state, _| {
+            state.notice.as_ref().map(|notice| notice.text.clone())
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_that_is_not_saved_says_so(cx: &mut TestAppContext) {
+        let app = open_app(cx);
+        let folder = tempfile::tempdir().unwrap();
+        for (target, expected) in [
+            (folder.path().join("saved.png"), None),
+            (
+                folder.path().join("gone").join("saved.png"),
+                Some(tr("image_viewer.save_failed")),
+            ),
+        ] {
+            cx.update(|cx| {
+                download_image("image.png", |target| std::fs::write(target, b"picture"), cx)
+            });
+            cx.simulate_new_path_selection(|_| Some(target));
+            cx.run_until_parked();
+            assert_eq!(notice(&app, cx), expected);
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_that_cannot_be_copied_leaves_its_path(cx: &mut TestAppContext) {
+        let app = open_app(cx);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("broken.png");
+        std::fs::write(&path, b"no picture").unwrap();
+        cx.update(|cx| copy_image_file(path.clone(), cx));
+        cx.run_until_parked();
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied, Some(path.display().to_string()));
+        assert_eq!(notice(&app, cx), Some(tr("image_viewer.path_copied")));
+    }
 }
