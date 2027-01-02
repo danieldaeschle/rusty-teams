@@ -6,6 +6,7 @@ use super::prepared::wait_for_click;
 use super::*;
 use crate::camera::CameraStart;
 use crate::mic_warm::WarmMicrophone;
+use crate::relay_tunnel::RelayTunnel;
 use crate::roster::{snapshot_counts, snapshot_is_partial};
 
 pub(super) enum DriveStep {
@@ -462,9 +463,13 @@ pub(super) async fn prepare(
             )
         })
         .await?;
-    let grant = grant?;
+    let mut grant = grant?;
     options.relay_host = selection.host.clone();
     timeline.record("relay host", selection.describe());
+    grant.tunnel = RelayTunnel::open(&options.relay_host).await.map(Arc::new);
+    if grant.tunnel.is_some() {
+        timeline.record("relay proxy", "a way through the system proxy added");
+    }
     if crate::relay::binding_is_blocked() {
         timeline.record(
             "network",

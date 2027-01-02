@@ -289,6 +289,7 @@ async fn first_replacement_answer_preserves_meeting_hold_only_on_the_wire() {
             password: "test".into(),
         },
         expires_in_seconds: 60,
+        tunnel: None,
     };
     for held in [true, false] {
         let (session, answered) = answer_on_new_peer(
