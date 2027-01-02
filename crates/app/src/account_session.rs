@@ -122,6 +122,12 @@ impl AccountSession {
             }
         } else if arguments.personal {
             state::account_context::adopt_personal(&account, "")
+        } else if arguments.tenant.is_some() {
+            AccountContext {
+                context: TeamsContext::Work,
+                account_key: String::new(),
+                personal_account: None,
+            }
         } else if arguments.external_browser() {
             // `--endpoint` and `--chrome-approval` drive a browser the app does not manage, so
             // there is no profile of ours to migrate from: assume work rather than ask for an
@@ -285,6 +291,7 @@ impl AccountSession {
             },
             self.context,
             self.personal_account.clone(),
+            arguments.tenant.clone(),
             self.on_exit.presence.clone(),
             self.diagnostics.clone(),
         );

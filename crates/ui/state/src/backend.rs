@@ -356,6 +356,9 @@ fn core_error_state(error: &teams_core::Error, renewal: &RenewalWait) -> Connect
 /// (issue #350). If the picker is already behind us, the user chose the personal account:
 /// follow it into the personal path as before.
 async fn refuse_consumer_token(refusal: &RefusalOnce, events: &EventSender) {
+    if refusal.guest_active.load(std::sync::atomic::Ordering::SeqCst) {
+        std::future::pending::<()>().await;
+    }
     let account = &refusal.account;
     if refusal.handled.get().is_none() {
         match consumer_refusal(crate::account_context::os_sso_refused(account)) {
@@ -432,6 +435,7 @@ struct RefusalOnce {
     account: Account,
     transport: Arc<dyn Transport>,
     handled: Arc<std::sync::OnceLock<()>>,
+    guest_active: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The request count is for the whole process, so one loop logs it.
@@ -588,12 +592,14 @@ pub fn start(
         activity,
         TeamsContext::Work,
         None,
+        None,
         presence,
         SessionDiagnostics::default(),
     )
 }
 
 /// Starts the account's home org into `store`. Its events bring an [`OrgOpener`] for the other orgs.
+#[allow(clippy::too_many_arguments)]
 pub fn start_with_context(
     account: Account,
     store: Arc<Store>,
@@ -602,6 +608,7 @@ pub fn start_with_context(
     activity: watch::Receiver<bool>,
     context: TeamsContext,
     personal_account: Option<String>,
+    guest_tenant: Option<String>,
     presence: presence_link::Unregister,
     log: SessionDiagnostics,
 ) -> mpsc::UnboundedReceiver<BackendEvent> {
@@ -617,12 +624,46 @@ pub fn start_with_context(
         activity,
         context,
         personal_account,
+        guest_tenant,
         presence,
         sender,
     ));
     receiver
 }
 
+/// Picks a guest tenant to host the work session when the signed-in account's home tenant is the
+/// Microsoft consumer tenant (which cannot call work-only endpoints like IC3 or Spaces).
+fn select_consumer_guest_tenant(
+    explicit: Option<&str>,
+    hints: &session::TenantHints,
+    account: &Account,
+) -> Option<String> {
+    if let Some(tenant) = explicit
+        .map(str::trim)
+        .filter(|tenant| !tenant.is_empty())
+    {
+        return Some(tenant.to_ascii_lowercase());
+    }
+    if !hints.is_consumer_home() {
+        return None;
+    }
+    if let Some(tenant) = hints
+        .guest_tenants
+        .iter()
+        .map(|tenant| tenant.trim())
+        .find(|tenant| !tenant.is_empty())
+    {
+        return Some(tenant.to_ascii_lowercase());
+    }
+    let orgs = app_base::orgs::Orgs::path(account)
+        .map(|path| app_base::orgs::Orgs::load(&path))
+        .unwrap_or_default();
+    orgs.active_guest()
+        .or_else(|| orgs.list.iter().find(|org| org.guest))
+        .map(|org| org.id.to_ascii_lowercase())
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn supervise(
     account: Account,
     store: Arc<Store>,
@@ -631,6 +672,7 @@ async fn supervise(
     activity: watch::Receiver<bool>,
     context: TeamsContext,
     personal_account: Option<String>,
+    guest_tenant: Option<String>,
     presence: presence_link::Unregister,
     events: EventSender,
 ) {
@@ -653,14 +695,37 @@ async fn supervise(
         return;
     }
     let home = Home::connect(account, transport, &events).await;
+    let hints = home.transport.tenant_hints().await;
+    let primary_guest =
+        select_consumer_guest_tenant(guest_tenant.as_deref(), &hints, &home.account);
+    if let Some(ref tenant) = primary_guest {
+        home.refusal
+            .guest_active
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        events.record(format!(
+            "orgs: consumer home account starting work session in guest tenant {tenant}"
+        ));
+    }
     let watches = OrgWatches::default();
+    if let Some(ref tenant) = primary_guest {
+        watches.opened(tenant);
+    }
+    let org_session = match primary_guest.as_deref() {
+        Some(tenant) => home.session.in_tenant(tenant),
+        None => home.session.clone(),
+    };
     tokio::spawn(org_list(
-        home.session.clone(),
+        org_session.clone(),
         watches.clone(),
         events.clone(),
     ));
-    tokio::spawn(msal_key_loop(home.session.clone(), events.log().clone()));
-    let org = OrgBackend::open(&home, None, store, &events);
+    tokio::spawn(msal_key_loop(org_session, events.log().clone()));
+    let org = OrgBackend::open(
+        &home,
+        primary_guest.as_deref().map(|tenant| (tenant, None)),
+        store,
+        &events,
+    );
     // Calls stay on the home tenant's registration, like rings for the home org while a guest org is open.
     let ring_events = events.clone();
     // The engine may be the only one to see the refusal: once Microsoft sends the tab to
@@ -668,8 +733,9 @@ async fn supervise(
     // schedule (issue #924).
     let refusal = home.refusal.clone();
     let refusal_events = events.clone();
-    let launcher = CallLauncher::start(
+    let launcher = CallLauncher::start_in_tenant(
         home.transport.clone(),
+        primary_guest.clone(),
         ringable,
         events.log().clone(),
         move |event| {
@@ -802,6 +868,7 @@ impl Home {
             account: account.clone(),
             transport: transport.clone(),
             handled: Arc::default(),
+            guest_active: Arc::default(),
         };
         let renewal = Arc::new(RenewalWait::new(events.log().clone()));
         let session = loop {
@@ -3019,6 +3086,7 @@ mod tests {
             account: Account::default(),
             transport: Arc::new(AccountTransport(None)),
             handled: Arc::default(),
+            guest_active: Arc::default(),
         };
         assert!(!follow_personal_account(&refusal, &events).await);
         assert!(receiver.try_recv().is_err());
@@ -3027,6 +3095,7 @@ mod tests {
             account: Account::default(),
             transport: Arc::new(AccountTransport(Some("ada@example.test"))),
             handled: Arc::default(),
+            guest_active: Arc::default(),
         };
         assert!(follow_personal_account(&refusal, &events).await);
         match receiver.try_recv() {
@@ -3089,6 +3158,7 @@ mod tests {
                 remaining_empty: std::sync::atomic::AtomicUsize::new(2),
             }),
             handled: Arc::default(),
+            guest_active: Arc::default(),
         };
         assert!(follow_personal_account(&refusal, &events).await);
         match receiver.try_recv() {
@@ -3108,6 +3178,7 @@ mod tests {
                 remaining_empty: std::sync::atomic::AtomicUsize::new(20),
             }),
             handled: Arc::default(),
+            guest_active: Arc::default(),
         };
         // Two loops can be refused at the same time.
         tokio::join!(
@@ -3396,5 +3467,58 @@ mod tests {
         assert_eq!(wait(1), Duration::from_secs(10));
         assert_eq!(wait(4), Duration::from_secs(80));
         assert_eq!(wait(9), PRESENCE_REFRESH_RETRY_MAX);
+    }
+
+    #[test]
+    fn selects_guest_tenant_for_consumer_home_account() {
+        let account = Account::default();
+        let consumer_with_guest = session::TenantHints {
+            home_tenant: Some(session::CONSUMER_TENANT_ID.to_owned()),
+            guest_tenants: vec!["aaaa-0001".to_owned(), "bbbb-0002".to_owned()],
+        };
+        assert_eq!(
+            select_consumer_guest_tenant(None, &consumer_with_guest, &account),
+            Some("aaaa-0001".to_owned())
+        );
+
+        let work_home = session::TenantHints {
+            home_tenant: Some("cccc-0003".to_owned()),
+            guest_tenants: vec!["aaaa-0001".to_owned()],
+        };
+        assert_eq!(
+            select_consumer_guest_tenant(None, &work_home, &account),
+            None
+        );
+        assert_eq!(
+            select_consumer_guest_tenant(Some("DDDD-0004"), &work_home, &account),
+            Some("dddd-0004".to_owned())
+        );
+
+        let consumer_without_guest = session::TenantHints {
+            home_tenant: Some(session::CONSUMER_TENANT_ID.to_owned()),
+            guest_tenants: Vec::new(),
+        };
+        assert_eq!(
+            select_consumer_guest_tenant(None, &consumer_without_guest, &account),
+            None
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consumer_refusal_does_not_switch_to_personal_when_guest_is_active() {
+        let (sender, mut receiver) = EventSender::test_channel();
+        let refusal = RefusalOnce {
+            account: Account::default(),
+            transport: Arc::new(AccountTransport(Some("ada@example.test"))),
+            handled: Arc::default(),
+            guest_active: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let task = tokio::spawn(async move {
+            refuse_consumer_token(&refusal, &sender).await;
+        });
+        tokio::time::advance(Duration::from_secs(10)).await;
+        tokio::task::yield_now().await;
+        assert!(receiver.try_recv().is_err());
+        task.abort();
     }
 }

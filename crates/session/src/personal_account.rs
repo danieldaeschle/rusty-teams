@@ -6,6 +6,82 @@ use std::sync::LazyLock;
 use serde_json::Value;
 
 use crate::session::TOKEN_CACHE_SCRIPT;
+use crate::token_plane::CONSUMER_TENANT_ID;
+
+/// Home tenant and any guest tenant realms already cached in the Teams page's MSAL storage.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TenantHints {
+    pub home_tenant: Option<String>,
+    pub guest_tenants: Vec<String>,
+}
+
+impl TenantHints {
+    pub fn is_consumer_home(&self) -> bool {
+        self.home_tenant
+            .as_deref()
+            .is_some_and(|tenant| tenant.eq_ignore_ascii_case(CONSUMER_TENANT_ID))
+    }
+}
+
+/// Reads the signed-in account's home tenant and any guest tenant realms cached on the Teams
+/// page without touching or returning any bearer tokens.
+pub static TENANT_HINTS_EXPRESSION: LazyLock<String> =
+    LazyLock::new(|| TENANT_HINTS_TEMPLATE.replace("__TOKEN_CACHE__", &TOKEN_CACHE_SCRIPT));
+
+const TENANT_HINTS_TEMPLATE: &str = r#"(async () => {
+  const readTokenCache = __TOKEN_CACHE__;
+  let activeHome = null;
+  const homes = new Set();
+  const realms = [];
+  const consumer = "9188040d-6c67-4c5b-b112-36a304b66dad";
+  const isTenantId = (value) => typeof value === 'string' && /^[0-9a-f-]+$/i.test(value);
+  for (const [key, entry] of await readTokenCache(new Map())) {
+    if (key.endsWith('active-account-filters') && entry.homeAccountId) activeHome = entry.homeAccountId;
+    if (typeof entry.homeAccountId === 'string' && entry.homeAccountId.includes('.')) {
+      homes.add(entry.homeAccountId);
+    }
+    if (isTenantId(entry.realm)) {
+      const realm = entry.realm.toLowerCase();
+      if (!realms.includes(realm)) realms.push(realm);
+    }
+  }
+  const homeId = activeHome || (homes.size === 1 ? Array.from(homes)[0] : null);
+  const rawHomeTenant = homeId && homeId.includes('.') ? homeId.split('.')[1].toLowerCase() : null;
+  const homeTenant = isTenantId(rawHomeTenant) ? rawHomeTenant : null;
+  const guestTenants = realms.filter((realm) => realm !== consumer && realm !== homeTenant);
+  return {homeTenant, guestTenants};
+})()"#;
+
+pub fn parse_tenant_hints(value: &Value) -> TenantHints {
+    let home_tenant = value
+        .get("homeTenant")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|tenant| !tenant.is_empty())
+        .map(str::to_ascii_lowercase);
+    let guest_tenants = value
+        .get("guestTenants")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|tenant| tenant.trim().to_ascii_lowercase())
+                .filter(|tenant| {
+                    !tenant.is_empty()
+                        && !tenant.eq_ignore_ascii_case(CONSUMER_TENANT_ID)
+                        && home_tenant
+                            .as_deref()
+                            .is_none_or(|home| !tenant.eq_ignore_ascii_case(home))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    TenantHints {
+        home_tenant,
+        guest_tenants,
+    }
+}
 
 /// Personal ready check and account name from the Teams Free page's MSAL cache. Bearers never
 /// leave the page; only a fresh `auth.fl.teams` token and, when the cache names one, the signed-in
@@ -491,5 +567,33 @@ mod tests {
             check_personal_account(Some("ada@example.test"), &unkeyed),
             PersonalAccountCheck::Unverified
         );
+    }
+
+    #[test]
+    fn parses_consumer_home_and_guest_realms() {
+        let parsed = parse_tenant_hints(&serde_json::json!({
+            "homeTenant": "9188040D-6C67-4C5B-B112-36A304B66DAD",
+            "guestTenants": [
+                "AAAA-0001",
+                "9188040d-6c67-4c5b-b112-36a304b66dad",
+                "bbbb-0002",
+                ""
+            ]
+        }));
+        assert!(parsed.is_consumer_home());
+        assert_eq!(
+            parsed.guest_tenants,
+            vec!["aaaa-0001".to_owned(), "bbbb-0002".to_owned()]
+        );
+    }
+
+    #[test]
+    fn work_home_is_not_consumer_home() {
+        let parsed = parse_tenant_hints(&serde_json::json!({
+            "homeTenant": "aaaa-0001",
+            "guestTenants": ["aaaa-0001", "bbbb-0002"]
+        }));
+        assert!(!parsed.is_consumer_home());
+        assert_eq!(parsed.guest_tenants, vec!["bbbb-0002".to_owned()]);
     }
 }

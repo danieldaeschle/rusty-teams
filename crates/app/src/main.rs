@@ -98,6 +98,8 @@ struct Arguments {
     /// Live personal Teams Free path (`teams.live.com`).
     personal: bool,
     account: Option<String>,
+    /// Guest tenant id to open on the work path (e.g. for a personal account that is a guest).
+    tenant: Option<String>,
     read_only: bool,
     no_window: bool,
     database: Option<PathBuf>,
@@ -134,6 +136,12 @@ fn parse_arguments(input: impl IntoIterator<Item = String>) -> Result<Arguments,
                 arguments.demo_personal = true;
             }
             "--personal" => arguments.personal = true,
+            "--tenant" => {
+                arguments.tenant = input
+                    .next()
+                    .map(|value| value.trim().to_ascii_lowercase())
+                    .filter(|value| !value.is_empty())
+            }
             store::account::ACCOUNT_FLAG => {
                 arguments.account = Some(input.next().unwrap_or_default())
             }
