@@ -383,6 +383,12 @@ pub enum TeamVerb {
         #[command(flatten)]
         extents: Extents,
     },
+    /// Hides or shows a team in your own list. Nobody else notices.
+    Set {
+        team: String,
+        #[arg(long, value_name = "on|off")]
+        hidden: Switch,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1026,17 +1032,25 @@ async fn folders(client: &Client, extents: &Extents, printer: &mut Printer) -> R
 }
 
 pub async fn team(verb: TeamVerb, printer: &mut Printer) -> Result<(), Failure> {
-    let TeamVerb::List { extents } = verb;
     let client = Client::new()?;
-    list(
-        &client,
-        ["team", "list"],
-        asked([]),
-        &extents,
-        printer,
-        |item| format!("{}  {}", text_of(item, "title"), text_of(item, "id")),
-    )
-    .await
+    match verb {
+        TeamVerb::List { extents } => {
+            list(
+                &client,
+                ["team", "list"],
+                asked([]),
+                &extents,
+                printer,
+                |item| format!("{}  {}", text_of(item, "title"), text_of(item, "id")),
+            )
+            .await
+        }
+        TeamVerb::Set { team, hidden } => {
+            let asked = json!({"team": team, "hidden": hidden == Switch::On});
+            let done = client.ask("team", "set", &asked).await?;
+            printer.single(&done, fields)
+        }
+    }
 }
 
 pub async fn setting(verb: SettingVerb, printer: &mut Printer) -> Result<(), Failure> {
@@ -1776,6 +1790,10 @@ mod tests {
         assert!(!parses("teams folder set work"));
         assert!(!parses("teams conversation set 19:x"));
         assert!(!parses("teams conversation set 19:x --muted yes"));
+        assert!(parses("teams team set team-1 --hidden on"));
+        assert!(parses("teams team set team-1 --hidden off"));
+        assert!(!parses("teams team set team-1"));
+        assert!(!parses("teams team set team-1 --hidden yes"));
     }
 
     #[test]

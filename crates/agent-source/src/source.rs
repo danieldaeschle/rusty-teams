@@ -1207,6 +1207,20 @@ impl TeamsSource for AppSource {
             .map_err(|error| SourceError::Failed(error.to_string()))
         })
     }
+
+    fn set_team_shown<'a>(&'a self, team_id: &'a str, shown: bool) -> SourceFuture<'a, ()> {
+        Box::pin(async move {
+            self.engine()?
+                .set_team_shown(team_id, shown)
+                .await
+                .map_err(|error| match error {
+                    teams_core::Error::UnknownConversation(_) => SourceError::Argument(format!(
+                        "team {team_id} cannot be hidden or shown yet (its General channel is missing)"
+                    )),
+                    other => SourceError::Failed(other.to_string()),
+                })
+        })
+    }
 }
 
 fn meeting_transcript(transcript: chatsvc::MeetingTranscript) -> Transcript {
