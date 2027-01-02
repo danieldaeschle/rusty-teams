@@ -933,3 +933,45 @@ fn run_commands_runs_on_failure_when_a_command_fails() {
         vec![Span::Text("Status: rolled-back (1)".to_owned())]
     );
 }
+
+#[test]
+fn show_card_preserves_own_data_and_runs_nested_commands() {
+    let raw = json!({
+        "type": "AdaptiveCard",
+        "body": [{ "type": "TextBlock", "text": "Parent" }],
+        "actions": [{
+            "type": "Action.ShowCard",
+            "title": "Open",
+            "card": {
+                "type": "AdaptiveCard",
+                "data": { "count": 1 },
+                "body": [{ "type": "TextBlock", "text": "Count: ${count}" }],
+                "actions": [{
+                    "type": "Action.RunCommands",
+                    "title": "Increment",
+                    "commands": ["count = count + 1"]
+                }]
+            }
+        }]
+    })
+    .to_string();
+
+    let card = AdaptiveCard::parse(&raw).unwrap();
+    let child = card.actions[0].opened_card().expect("nested ShowCard");
+    assert_eq!(child.data["count"], json!(1));
+    let CardElement::Text(tb) = &child.items[0].element else {
+        panic!("expected text block in child");
+    };
+    assert_eq!(tb.spans, vec![Span::Text("Count: 1".to_owned())]);
+
+    let CardActionKind::RunCommands(run) = &child.actions[0].kind else {
+        panic!("expected RunCommands action in child");
+    };
+    let updated = card.run_commands_at_depth(1, run).unwrap();
+    let updated_child = updated.actions[0].opened_card().expect("updated ShowCard");
+    assert_eq!(updated_child.data["count"], json!(2));
+    let CardElement::Text(tb) = &updated_child.items[0].element else {
+        panic!("expected updated text block in child");
+    };
+    assert_eq!(tb.spans, vec![Span::Text("Count: 2".to_owned())]);
+}

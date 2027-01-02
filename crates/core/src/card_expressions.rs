@@ -36,6 +36,7 @@ pub fn eval_expression(input: &str, data: &mut Value) -> Result<Value, String> {
     let mut parser = Parser {
         tokens: &tokens,
         pos: 0,
+        depth: 0,
     };
     let expr = parser.parse_expr()?;
     if parser.pos < parser.tokens.len() {
@@ -48,13 +49,20 @@ pub fn eval_expression(input: &str, data: &mut Value) -> Result<Value, String> {
 pub fn expand_card_value(raw: &Value, data: &Value) -> Value {
     match raw {
         Value::Object(map) => {
-            let is_run_commands = map
-                .get("type")
-                .and_then(Value::as_str)
-                .is_some_and(|t| t == "Action.RunCommands");
+            let obj_type = map.get("type").and_then(Value::as_str);
+            let is_run_commands = obj_type == Some("Action.RunCommands");
+            let is_show_card = obj_type == Some("Action.ShowCard");
+            let is_string_value_input = obj_type.is_some_and(|t| {
+                matches!(
+                    t,
+                    "Input.Text" | "Input.Date" | "Input.Time" | "Input.ChoiceSet"
+                )
+            });
             let mut out = Map::new();
             for (k, v) in map {
-                if is_run_commands && (k == "commands" || k == "onFailure") {
+                if (is_run_commands && (k == "commands" || k == "onFailure"))
+                    || (is_show_card && k == "card")
+                {
                     out.insert(k.clone(), v.clone());
                     continue;
                 }
@@ -70,6 +78,24 @@ pub fn expand_card_value(raw: &Value, data: &Value) -> Value {
                         out.insert(k.clone(), Value::Bool(is_truthy(&val)));
                         continue;
                     }
+                }
+                let force_string = matches!(
+                    k.as_str(),
+                    "text"
+                        | "title"
+                        | "altText"
+                        | "placeholder"
+                        | "label"
+                        | "url"
+                        | "fallbackText"
+                        | "speak"
+                        | "id"
+                        | "verb"
+                        | "tooltip"
+                ) || (k == "value" && is_string_value_input);
+                if force_string && let Some(s) = v.as_str() {
+                    out.insert(k.clone(), Value::String(expand_string(s, data)));
+                    continue;
                 }
                 out.insert(k.clone(), expand_card_value(v, data));
             }
@@ -98,15 +124,24 @@ pub fn expand_card_value(raw: &Value, data: &Value) -> Value {
                 .map(|item| expand_card_value(item, data))
                 .collect(),
         ),
-        Value::String(s) => Value::String(expand_string(s, data)),
+        Value::String(s) => {
+            if let Some(inner) = single_interpolation(s) {
+                let mut scratch = data.clone();
+                if let Ok(val) = eval_expression(inner, &mut scratch) {
+                    return val;
+                }
+            }
+            Value::String(expand_string(s, data))
+        }
         other => other.clone(),
     }
 }
 
 fn single_interpolation(s: &str) -> Option<&str> {
     let trimmed = s.trim();
-    let inner = trimmed.strip_prefix("${")?.strip_suffix('}')?;
-    (!inner.contains("${")).then_some(inner)
+    let after = trimmed.strip_prefix("${")?;
+    let end = find_matching_brace(after)?;
+    (end + 1 == after.len()).then_some(&after[..end])
 }
 
 fn expand_string(input: &str, data: &Value) -> String {
@@ -409,9 +444,13 @@ enum BinOp {
     Mod,
 }
 
+const MAX_EXPR_DEPTH: usize = 64;
+const MAX_ARRAY_ASSIGN_LEN: usize = 10_000;
+
 struct Parser<'a> {
     tokens: &'a [Token],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -434,8 +473,19 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn enter_depth(&mut self) -> Result<(), String> {
+        self.depth += 1;
+        if self.depth > MAX_EXPR_DEPTH {
+            return Err("expression nesting limit exceeded".into());
+        }
+        Ok(())
+    }
+
     fn parse_expr(&mut self) -> Result<Expr, String> {
-        self.parse_assign()
+        self.enter_depth()?;
+        let res = self.parse_assign();
+        self.depth -= 1;
+        res
     }
 
     fn parse_assign(&mut self) -> Result<Expr, String> {
@@ -450,7 +500,12 @@ impl<'a> Parser<'a> {
 
     fn parse_or(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_and()?;
+        let mut chain = 0usize;
         while self.eat(&Token::Or) {
+            chain += 1;
+            if self.depth + chain > MAX_EXPR_DEPTH {
+                return Err("expression nesting limit exceeded".into());
+            }
             let rhs = self.parse_and()?;
             expr = Expr::Binary(BinOp::Or, Box::new(expr), Box::new(rhs));
         }
@@ -459,7 +514,12 @@ impl<'a> Parser<'a> {
 
     fn parse_and(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_eq()?;
+        let mut chain = 0usize;
         while self.eat(&Token::And) {
+            chain += 1;
+            if self.depth + chain > MAX_EXPR_DEPTH {
+                return Err("expression nesting limit exceeded".into());
+            }
             let rhs = self.parse_eq()?;
             expr = Expr::Binary(BinOp::And, Box::new(expr), Box::new(rhs));
         }
@@ -468,12 +528,17 @@ impl<'a> Parser<'a> {
 
     fn parse_eq(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_cmp()?;
+        let mut chain = 0usize;
         loop {
             let op = match self.peek() {
                 Some(Token::Eq) => BinOp::Eq,
                 Some(Token::Ne) => BinOp::Ne,
                 _ => break,
             };
+            chain += 1;
+            if self.depth + chain > MAX_EXPR_DEPTH {
+                return Err("expression nesting limit exceeded".into());
+            }
             self.pos += 1;
             let rhs = self.parse_cmp()?;
             expr = Expr::Binary(op, Box::new(expr), Box::new(rhs));
@@ -483,6 +548,7 @@ impl<'a> Parser<'a> {
 
     fn parse_cmp(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_add()?;
+        let mut chain = 0usize;
         loop {
             let op = match self.peek() {
                 Some(Token::Lt) => BinOp::Lt,
@@ -491,6 +557,10 @@ impl<'a> Parser<'a> {
                 Some(Token::Ge) => BinOp::Ge,
                 _ => break,
             };
+            chain += 1;
+            if self.depth + chain > MAX_EXPR_DEPTH {
+                return Err("expression nesting limit exceeded".into());
+            }
             self.pos += 1;
             let rhs = self.parse_add()?;
             expr = Expr::Binary(op, Box::new(expr), Box::new(rhs));
@@ -500,12 +570,17 @@ impl<'a> Parser<'a> {
 
     fn parse_add(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_mul()?;
+        let mut chain = 0usize;
         loop {
             let op = match self.peek() {
                 Some(Token::Plus) => BinOp::Add,
                 Some(Token::Minus) => BinOp::Sub,
                 _ => break,
             };
+            chain += 1;
+            if self.depth + chain > MAX_EXPR_DEPTH {
+                return Err("expression nesting limit exceeded".into());
+            }
             self.pos += 1;
             let rhs = self.parse_mul()?;
             expr = Expr::Binary(op, Box::new(expr), Box::new(rhs));
@@ -515,6 +590,7 @@ impl<'a> Parser<'a> {
 
     fn parse_mul(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_unary()?;
+        let mut chain = 0usize;
         loop {
             let op = match self.peek() {
                 Some(Token::Star) => BinOp::Mul,
@@ -522,6 +598,10 @@ impl<'a> Parser<'a> {
                 Some(Token::Percent) => BinOp::Mod,
                 _ => break,
             };
+            chain += 1;
+            if self.depth + chain > MAX_EXPR_DEPTH {
+                return Err("expression nesting limit exceeded".into());
+            }
             self.pos += 1;
             let rhs = self.parse_unary()?;
             expr = Expr::Binary(op, Box::new(expr), Box::new(rhs));
@@ -532,12 +612,22 @@ impl<'a> Parser<'a> {
     fn parse_unary(&mut self) -> Result<Expr, String> {
         match self.peek() {
             Some(Token::Not) => {
+                self.enter_depth()?;
                 self.pos += 1;
-                Ok(Expr::Unary(UnaryOp::Not, Box::new(self.parse_unary()?)))
+                let res = self
+                    .parse_unary()
+                    .map(|e| Expr::Unary(UnaryOp::Not, Box::new(e)));
+                self.depth -= 1;
+                res
             }
             Some(Token::Minus) => {
+                self.enter_depth()?;
                 self.pos += 1;
-                Ok(Expr::Unary(UnaryOp::Neg, Box::new(self.parse_unary()?)))
+                let res = self
+                    .parse_unary()
+                    .map(|e| Expr::Unary(UnaryOp::Neg, Box::new(e)));
+                self.depth -= 1;
+                res
             }
             _ => self.parse_postfix(),
         }
@@ -545,19 +635,32 @@ impl<'a> Parser<'a> {
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {
         let mut expr = self.parse_primary()?;
+        let mut chain = 0usize;
         loop {
             if self.eat(&Token::Dot) {
+                chain += 1;
+                if self.depth + chain > MAX_EXPR_DEPTH {
+                    return Err("expression nesting limit exceeded".into());
+                }
                 let Some(Token::Ident(name)) = self.next() else {
                     return Err("expected property name after '.'".into());
                 };
                 expr = Expr::Member(Box::new(expr), name);
             } else if self.eat(&Token::LBracket) {
+                chain += 1;
+                if self.depth + chain > MAX_EXPR_DEPTH {
+                    return Err("expression nesting limit exceeded".into());
+                }
                 let index = self.parse_expr()?;
                 if !self.eat(&Token::RBracket) {
                     return Err("expected ']'".into());
                 }
                 expr = Expr::Index(Box::new(expr), Box::new(index));
             } else if self.eat(&Token::LParen) {
+                chain += 1;
+                if self.depth + chain > MAX_EXPR_DEPTH {
+                    return Err("expression nesting limit exceeded".into());
+                }
                 let Expr::Ident(name) = expr else {
                     return Err("function call target must be an identifier".into());
                 };
@@ -636,7 +739,9 @@ fn extract_path(expr: &Expr, data: &mut Value) -> Result<Vec<PathSegment>, Strin
                     let i = n
                         .as_u64()
                         .ok_or_else(|| "array index must be a non-negative integer".to_owned())?;
-                    segs.push(PathSegment::Index(i as usize));
+                    let idx = usize::try_from(i)
+                        .map_err(|_| "array index exceeds platform usize".to_owned())?;
+                    segs.push(PathSegment::Index(idx));
                 }
                 _ => return Err("invalid index target".into()),
             }
@@ -673,6 +778,11 @@ fn assign_at_path(data: &mut Value, path: &[PathSegment], value: Value) -> Resul
                     return Err("cannot index non-array in assignment".into());
                 };
                 if is_last {
+                    if *i >= MAX_ARRAY_ASSIGN_LEN {
+                        return Err(format!(
+                            "array index {i} exceeds maximum size {MAX_ARRAY_ASSIGN_LEN}"
+                        ));
+                    }
                     if *i >= arr.len() {
                         arr.resize(*i + 1, Value::Null);
                     }
@@ -1204,5 +1314,36 @@ mod tests {
             expanded["actions"][0]["commands"],
             json!(["count = count + 1"])
         );
+    }
+
+    #[test]
+    fn rejects_deeply_nested_expressions_and_oversized_array_assignments() {
+        let mut data = json!({"items": []});
+        let deep_unary = format!("{}true", "!".repeat(80));
+        assert!(eval_expression(&deep_unary, &mut data).is_err());
+
+        let deep_add = std::iter::repeat_n("1", 80).collect::<Vec<_>>().join(" + ");
+        assert!(eval_expression(&deep_add, &mut data).is_err());
+
+        assert!(eval_expression("items[1099511627776] = 0", &mut data).is_err());
+    }
+
+    #[test]
+    fn preserves_value_types_for_numeric_and_data_bindings_while_keeping_text_strings() {
+        let raw = json!({
+            "type": "AdaptiveCard",
+            "data": {"count": 2},
+            "body": [
+                {"type": "TextBlock", "text": "${count}"},
+                {"type": "ProgressBar", "value": "${count}", "max": 5}
+            ],
+            "actions": [
+                {"type": "Action.Submit", "title": "Send", "data": {"count": "${count}"}}
+            ]
+        });
+        let expanded = expand_card_value(&raw, &raw["data"]);
+        assert_eq!(expanded["body"][0]["text"], json!("2"));
+        assert_eq!(expanded["body"][1]["value"], json!(2));
+        assert_eq!(expanded["actions"][0]["data"]["count"], json!(2));
     }
 }

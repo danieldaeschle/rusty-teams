@@ -93,6 +93,7 @@ pub(super) struct CardContext<'a> {
     pub(super) lines: Rc<RefCell<Vec<String>>>,
     /// The elements built so far that have something to press or to fill in.
     pub(super) controls: Rc<Cell<usize>>,
+    pub(super) nested_depth: usize,
 }
 
 /// What was drawn, for a screen reader.
@@ -126,6 +127,7 @@ impl<'a> CardContext<'a> {
                 .card_source_name(&scope.conversation_id, card),
             lines: Rc::default(),
             controls: Rc::default(),
+            nested_depth: 0,
         }
     }
 
@@ -145,6 +147,7 @@ impl<'a> CardContext<'a> {
             source_name: self.source_name.clone(),
             lines: Rc::clone(&self.lines),
             controls: Rc::clone(&self.controls),
+            nested_depth: self.nested_depth + 1,
         }
     }
 
@@ -1537,11 +1540,16 @@ fn click_handler(
             }))
         }
         CardActionKind::RunCommands(run) => {
-            let (scope, action_key, run) = (scope.clone(), action_key.to_string(), run.clone());
+            let (scope, action_key, nested_depth, run) = (
+                scope.clone(),
+                action_key.to_string(),
+                context.nested_depth,
+                run.clone(),
+            );
             Some(Rc::new(move |cx| {
                 let (scope, action_key, run) = (scope.clone(), action_key.clone(), run.clone());
                 cx.global::<AppHandle>().0.clone().update(cx, |state, cx| {
-                    state.run_card_commands(&scope, &action_key, &run, cx)
+                    state.run_card_commands(&scope, &action_key, nested_depth, &run, cx)
                 });
             }))
         }

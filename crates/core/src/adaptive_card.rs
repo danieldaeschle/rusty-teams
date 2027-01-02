@@ -549,6 +549,13 @@ impl CardAction {
         }
     }
 
+    fn opened_card_mut(&mut self) -> Option<&mut AdaptiveCard> {
+        match &mut self.kind {
+            CardActionKind::ShowCard(card) | CardActionKind::Popover { card, .. } => Some(card),
+            _ => None,
+        }
+    }
+
     pub fn invoke_payload(&self) -> Option<InvokePayload> {
         match &self.kind {
             CardActionKind::Submit(submit) => Some(submit.payload()),
@@ -668,6 +675,36 @@ impl AdaptiveCard {
             .ok_or_else(|| "card could not be rebuilt".to_owned())?;
         next.teams_app_id = self.teams_app_id.clone();
         Ok(next)
+    }
+
+    /// Runs `action` against the card at `depth` (`0` for the root card, `1+` for nested
+    /// `ShowCard`/`Popover` cards), updating only that card in place.
+    pub fn run_commands_at_depth(
+        &self,
+        depth: usize,
+        action: &crate::card_expressions::RunCommandsAction,
+    ) -> std::result::Result<AdaptiveCard, String> {
+        if depth == 0 {
+            return self.run_commands(action);
+        }
+        let mut root = self.clone();
+        if try_run_commands_nested(&mut root, depth, action)? {
+            Ok(root)
+        } else {
+            self.run_commands(action)
+        }
+    }
+
+    fn has_run_commands(&self, action: &crate::card_expressions::RunCommandsAction) -> bool {
+        if matches!(
+            self.select_action.as_ref().map(|a| &a.kind),
+            Some(CardActionKind::RunCommands(run)) if run == action
+        ) {
+            return true;
+        }
+        self.all_actions()
+            .into_iter()
+            .any(|a| matches!(&a.kind, CardActionKind::RunCommands(run) if run == action))
     }
 
     /// Initial visibility of every element and action that has an id, nested cards included.
@@ -900,6 +937,72 @@ impl CardElement {
             _ => Vec::new(),
         }
     }
+
+    fn nested_items_mut(&mut self) -> Vec<&mut Vec<CardItem>> {
+        match self {
+            CardElement::Columns { columns, .. } => {
+                columns.iter_mut().map(|c| &mut c.items).collect()
+            }
+            CardElement::Container { items, .. } => vec![items],
+            CardElement::Table(table) => table
+                .rows
+                .iter_mut()
+                .flat_map(|row| &mut row.cells)
+                .map(|cell| &mut cell.items)
+                .collect(),
+            CardElement::Carousel(carousel) => {
+                carousel.pages.iter_mut().map(|p| &mut p.items).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+fn try_run_commands_nested(
+    card: &mut AdaptiveCard,
+    depth: usize,
+    action: &crate::card_expressions::RunCommandsAction,
+) -> std::result::Result<bool, String> {
+    for act in &mut card.actions {
+        if let Some(child) = act.opened_card_mut() {
+            if depth == 1 && child.has_run_commands(action) {
+                *child = child.run_commands(action)?;
+                return Ok(true);
+            }
+            if depth > 1 && try_run_commands_nested(child, depth - 1, action)? {
+                return Ok(true);
+            }
+        }
+    }
+    try_run_commands_in_items(&mut card.items, depth, action)
+}
+
+fn try_run_commands_in_items(
+    items: &mut [CardItem],
+    depth: usize,
+    action: &crate::card_expressions::RunCommandsAction,
+) -> std::result::Result<bool, String> {
+    for item in items {
+        if let CardElement::Actions(set) = &mut item.element {
+            for act in set {
+                if let Some(child) = act.opened_card_mut() {
+                    if depth == 1 && child.has_run_commands(action) {
+                        *child = child.run_commands(action)?;
+                        return Ok(true);
+                    }
+                    if depth > 1 && try_run_commands_nested(child, depth - 1, action)? {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        for nested in item.element.nested_items_mut() {
+            if try_run_commands_in_items(nested, depth, action)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 pub fn card_content_text(content: &str) -> Option<String> {
