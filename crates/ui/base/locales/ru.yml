@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: Не удалось отменить закрепление
     manage_rooms_failed: "Не удалось взять управление комнатами"
     meeting_timer_failed: "Не удалось изменить таймер собрания."
+    facilitator_failed: "Не удалось изменить Facilitator"
     listen_to_failed: "Не удалось переключить язык перевода"
     no_chat: "С этим человеком пока нет чата"
     bad_meeting_id: "Введите идентификатор собрания из приглашения."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "Кто обладает доступом к записи или расшифровке"
     saving: "Сохранение..."
     title: "Параметры собрания"
+  facilitator:
+    turn_on: "Включить Facilitator"
+    turn_off: "Выключить Facilitator"
+    start_title: "Запустите расшифровку, чтобы использовать Facilitator"
+    start_detail: "Расшифровка необходима для помощи Facilitator на этом собрании."
+    dismiss: "Закрыть"
+    language_title: "На каком языке все говорят?"
+    confirm: "Подтвердить"
   timer:
     minutes: "Минуты"
     seconds: "Секунды"

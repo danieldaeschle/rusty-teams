@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: "Impossible d'arrêter la mise en avant"
     manage_rooms_failed: "Impossible de prendre la gestion des salles"
     meeting_timer_failed: "Impossible de mettre à jour le minuteur de réunion"
+    facilitator_failed: "Impossible de modifier Facilitator"
     listen_to_failed: "Impossible de changer la langue d’interprétation"
     no_chat: "Pas encore de conversation avec cette personne"
     bad_meeting_id: "Saisissez l'ID de réunion figurant dans l'invitation."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "Qui a accès à l’enregistrement ou à la transcription"
     saving: "Enregistrement..."
     title: "Options de la réunion"
+  facilitator:
+    turn_on: "Activer Facilitator"
+    turn_off: "Désactiver Facilitator"
+    start_title: "Démarrer la transcription pour utiliser Facilitator"
+    start_detail: "La transcription est requise pour obtenir l'aide de Facilitator dans cette réunion."
+    dismiss: "Ignorer"
+    language_title: "Quelle langue tout le monde parle-t-il ?"
+    confirm: "Confirmer"
   timer:
     minutes: "Minutes"
     seconds: "Secondes"

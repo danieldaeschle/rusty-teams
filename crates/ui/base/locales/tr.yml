@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: Öne çıkarma durdurulamadı
     manage_rooms_failed: "Ara odaların yönetimi devralınamadı"
     meeting_timer_failed: "Toplantı zamanlayıcısı güncellenemedi"
+    facilitator_failed: "Facilitator değiştirilemedi"
     listen_to_failed: "Yorum dili değiştirilemedi"
     no_chat: Bu kişiyle henüz sohbet yok
     bad_meeting_id: Davetteki toplantı kimliğini girin.
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "Kayda veya döküme erişimi olan kişiler"
     saving: Kaydediliyor...
     title: Toplantı seçenekleri
+  facilitator:
+    turn_on: "Facilitator'ı aç"
+    turn_off: "Facilitator'ı kapat"
+    start_title: "Facilitator'ı kullanmak için transkripsiyonu başlatın"
+    start_detail: "Bu toplantıda Facilitator'dan yardım almak için transkripsiyon gereklidir."
+    dismiss: "Kapat"
+    language_title: "Herkes hangi dili konuşuyor?"
+    confirm: "Onayla"
   timer:
     minutes: "Dakika"
     seconds: "Saniye"

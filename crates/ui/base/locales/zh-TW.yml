@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: 無法停止焦點顯示
     manage_rooms_failed: "無法接管分組討論會議室"
     meeting_timer_failed: "無法更新會議計時器"
+    facilitator_failed: "無法變更 Facilitator"
     listen_to_failed: "無法切換解譯語言"
     no_chat: "尚未與此人建立聊天"
     bad_meeting_id: "請輸入邀請函中的會議識別碼。"
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "具有錄製內容或文字記錄存取權的人員"
     saving: "儲存中..."
     title: "會議選項"
+  facilitator:
+    turn_on: "開啟 Facilitator"
+    turn_off: "關閉 Facilitator"
+    start_title: "開始轉錄以使用 Facilitator"
+    start_detail: "在此會議中需要轉錄才能獲得 Facilitator 的協助。"
+    dismiss: "關閉"
+    language_title: "大家使用的是哪種語言？"
+    confirm: "確認"
   timer:
     minutes: "分鐘"
     seconds: "秒"

@@ -259,6 +259,14 @@ fn facilitator_meeting_option_write_matches_teams() {
         "toggle Facilitator in meeting options",
         disable_writes[0].body(),
     );
+    check(
+        "toggle Facilitator in call",
+        calling::meeting_options::facilitator_body(true),
+    );
+    check(
+        "toggle Facilitator in call",
+        calling::meeting_options::facilitator_body(false),
+    );
 }
 
 #[test]

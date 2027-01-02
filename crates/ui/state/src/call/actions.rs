@@ -1144,9 +1144,13 @@ impl AppState {
             }
             CallUpdate::MeetingOptions(result) => {
                 let result = result.map(|options| self.with_option_names(options));
-                let dialog = (self.call.as_mut()).and_then(|call| call.options_dialog.as_mut());
-                if let Some(dialog) = dialog {
-                    dialog.loaded(result);
+                if let Some(call) = self.call.as_mut() {
+                    if let Ok(options) = &result {
+                        call.model.facilitator = options.facilitator;
+                    }
+                    if let Some(dialog) = call.options_dialog.as_mut() {
+                        dialog.loaded(result);
+                    }
                 }
                 cx.notify();
                 return;
@@ -1161,6 +1165,9 @@ impl AppState {
                 return;
             }
             CallUpdate::MeetingOptionsSaved(result) => {
+                if let Ok(options) = &result {
+                    call.model.facilitator = options.facilitator;
+                }
                 if call
                     .options_dialog
                     .as_mut()
@@ -1168,6 +1175,11 @@ impl AppState {
                 {
                     call.options_dialog = None;
                 }
+                cx.notify();
+                return;
+            }
+            CallUpdate::Facilitator(on) => {
+                call.model.facilitator = Some(on);
                 cx.notify();
                 return;
             }
@@ -1221,6 +1233,7 @@ impl AppState {
             self.attendee_modality_turned(modality, off, cx);
         }
         self.look_for_meeting_apps(cx);
+        self.ensure_call_facilitator_loaded(cx);
         if labelled {
             self.load_sensitivity_labels(cx);
         }

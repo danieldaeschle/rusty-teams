@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: Zvýraznenie sa nepodarilo vypnúť
     manage_rooms_failed: "Správu miestností sa nepodarilo prevziať"
     meeting_timer_failed: "Časovač schôdze sa nepodarilo aktualizovať"
+    facilitator_failed: "Nepodarilo sa zmeniť Facilitator"
     listen_to_failed: "Nepodarilo sa prepnúť jazyk interpretácie"
     no_chat: "S touto osobou zatiaľ nemáte chat"
     bad_meeting_id: "Zadajte ID schôdzky z pozvánky."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "Kto má prístup k záznamu alebo prepisu"
     saving: "Ukladá sa..."
     title: "Možnosti schôdze"
+  facilitator:
+    turn_on: "Zapnúť Facilitator"
+    turn_off: "Vypnúť Facilitator"
+    start_title: "Spustite prepis na používanie Facilitator"
+    start_detail: "Na získanie pomoci od Facilitator na tejto schôdzi sa vyžaduje prepis."
+    dismiss: "Zavrieť"
+    language_title: "Akým jazykom všetci hovoria?"
+    confirm: "Potvrdiť"
   timer:
     minutes: "Minúty"
     seconds: "Sekundy"

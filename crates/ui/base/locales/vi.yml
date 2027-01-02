@@ -937,6 +937,7 @@ calls:
     stop_spotlight_failed: "Không bỏ được người đó khỏi tiêu điểm"
     manage_rooms_failed: "Không thể tiếp quản các phòng chia theo nhóm"
     meeting_timer_failed: "Không thể cập nhật bộ hẹn giờ cuộc họp"
+    facilitator_failed: "Không thể thay đổi Facilitator"
     listen_to_failed: "Không thể chuyển đổi ngôn ngữ phiên dịch"
     no_chat: "Chưa có cuộc trò chuyện với người này"
     bad_meeting_id: "Nhập ID cuộc họp trong lời mời."
@@ -1493,6 +1494,14 @@ calls:
     recording_access: "Ai có quyền truy cập vào bản ghi hoặc bản chép lại"
     saving: "Đang lưu..."
     title: "Tùy chọn cuộc họp"
+  facilitator:
+    turn_on: "Bật Facilitator"
+    turn_off: "Tắt Facilitator"
+    start_title: "Bắt đầu phiên âm để sử dụng Facilitator"
+    start_detail: "Cần có phiên âm để nhận trợ giúp từ Facilitator trong cuộc họp này."
+    dismiss: "Bỏ qua"
+    language_title: "Mọi người đang nói ngôn ngữ nào?"
+    confirm: "Xác nhận"
   timer:
     minutes: "Phút"
     seconds: "Giây"
