@@ -13,7 +13,8 @@ Rusty Teams: a native Microsoft Teams client in Rust (GPUI). It must behave like
 |---|---|
 | Run with demo data | `cargo run -p app -- --demo` |
 | Format | `cargo fmt`, never `cargo fmt --all` |
-| Test | `cargo t <filter>`: alias for `cargo test --workspace`, the filter picks the changed module's tests (`cargo t engine::`, `cargo t presence_link`). Never `cargo test -p <package>`: each package resolves its own feature set and rebuilds GPUI, libwebrtc and more in another variant, minutes and gigabytes every time you switch. Never run `cargo t` without a filter locally: that is all tests. |
+| Test one crate | `cargo test -p app -p <package> --lib <filter>`: builds only the tests of that crate (`cargo test -p app -p app-state --lib presence_link`). `--test <name>` picks a file or folder in `tests/` (`cargo test -p app -p teams-core --test engine hide`), `--bin teams` the tests of `app` itself. Never leave out `-p app`: it turns on the features of the whole workspace. A package alone resolves its own feature set and rebuilds GPUI, libwebrtc and more in another variant, minutes and gigabytes every time you switch. |
+| Test a change in several crates | `cargo t <filter>`: alias for `cargo test --workspace`. It builds every test program and example first, and then runs the tests that match. Never run it without a filter locally: that is all tests. |
 | UI check | `cargo t layout_guard`, then `cargo build -p app && scripts/headless-shot.sh "$(mktemp --suffix=.png)"`. Linux only, needs Xvfb, xdotool and ImageMagick. The script header lists the input options. |
 | UI check on Windows | `scripts/windows-headless.ps1`: starts a build on a desktop of its own that is never shown, takes pictures, clicks and types there. No window comes to the front. The script header lists the commands. |
 
