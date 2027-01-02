@@ -114,6 +114,8 @@ pub fn bind_keys(cx: &mut App) {
         ],
     );
     super::calendar_view::bind_keys(cx);
+    // After the shortcuts, which would take Home and End.
+    app_conversation::views::voice_note::bind_keys(cx);
 }
 
 pub use crate::org_actions::OpenTarget;

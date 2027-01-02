@@ -56,7 +56,7 @@ const DEMO_PHOTO_SIDE: usize = 240;
 /// The picture the Release planning group set for itself (served from the image below, never fetched).
 const RELEASE_PICTURE_URL: &str =
     "https://eu-prod.asyncgw.teams.microsoft.com/v1/objects/0-demo-release/views/avatar_fullsize";
-const STAGING_IMAGE_KEY: &str = "demo://staging-dashboard";
+pub const STAGING_IMAGE_KEY: &str = "demo://staging-dashboard";
 const DEMO_PICTURE_FILE_URL: &str =
     "https://contoso.sharepoint.com/sites/demo/Staging-dashboard.png";
 const PENDING_IMAGE_KEY: &str = "demo://pending-screenshot";
