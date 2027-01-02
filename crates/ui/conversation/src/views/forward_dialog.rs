@@ -3,6 +3,7 @@ use app_ui_kit::spoken::read_news;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{
+    Disableable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -117,9 +118,17 @@ impl ForwardDialog {
         }
     }
 
+    /// What is being sent cannot be taken back: the dialog waits, to tell of a failure and to keep
+    /// the comment.
+    fn close(&mut self, cx: &mut Context<Self>) {
+        if !self.sending {
+            cx.emit(ForwardDialogEvent::Close);
+        }
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" {
-            cx.emit(ForwardDialogEvent::Close);
+            self.close(cx);
         }
     }
 
@@ -348,9 +357,13 @@ impl ForwardDialog {
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .cursor_pointer()
-                    .hover(|button| button.bg(theme::popup_hover()))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ForwardDialogEvent::Close)))
+                    .map(|button| match self.sending {
+                        true => button.opacity(DISABLED_OPACITY),
+                        false => button
+                            .cursor_pointer()
+                            .hover(|button| button.bg(theme::popup_hover())),
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
                     .child(symbol("close", 16., theme::text_muted())),
             )
     }
@@ -513,7 +526,7 @@ impl Render for ForwardDialog {
                     .size_full()
                     .bg(black().opacity(BACKDROP_OPACITY))
                     .occlude()
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ForwardDialogEvent::Close))),
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             )
             .child(
                 v_flex()
@@ -556,9 +569,8 @@ impl Render for ForwardDialog {
                                 Button::new("forward-cancel")
                                     .ghost()
                                     .label(tr("common.cancel"))
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(ForwardDialogEvent::Close)
-                                    })),
+                                    .disabled(self.sending)
+                                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                             )
                             .child(self.send_button(enabled, cx)),
                     ),

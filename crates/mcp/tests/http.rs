@@ -4098,6 +4098,7 @@ async fn call_set_handles_record_locked_and_background() {
         json!({"hold": true, "locked": true}),
         json!({"hold": true, "background": "blur"}),
         json!({"background": "/nonexistent/bg-file-12345.png"}),
+        json!({"background": concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")}),
         json!({"record": "audio"}),
     ] {
         let (status, _) = command(&harness, "call/set", asked.clone()).await;
@@ -4196,6 +4197,58 @@ async fn call_set_guards_starting_camera_pending_record_and_mode_switch() {
     // Removing background while camera is starting waits on a review card.
     let (status, answer) = command(&harness, "call/set", json!({"background": "none"})).await;
     assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+}
+
+#[tokio::test]
+async fn call_leave_for_everyone_waits_on_card_and_expires_when_stale() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        review: false,
+        ..policy.clone()
+    });
+    let switch = |on: bool, can_turn_on: bool| json!({"on": on, "can_turn_on": can_turn_on});
+    let done = in_a_call(
+        &harness,
+        json!({
+            "call_id": 7,
+            "title": "Standup",
+            "mic": switch(false, true),
+            "camera": switch(false, true),
+            "hand": switch(false, true),
+            "captions": switch(false, true),
+            "hold": switch(false, false),
+            "can_end_meeting": true,
+        }),
+    );
+
+    // Normal leave runs at once.
+    let (status, _) = command(&harness, "call/leave", json!({})).await;
+    assert_eq!(status, 200);
+    assert!(harness.hub.pending_changes().is_empty());
+    assert_eq!(*done.lock().unwrap(), [mcp::AppRequest::Leave]);
+
+    // Leave for everyone waits on a review card via call/end.
+    let (status, answer) = command(&harness, "call/end", json!({})).await;
+    assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+    let pending = harness.hub.pending_changes();
+    assert_eq!(
+        pending[0].change,
+        mcp::ReviewedChange::CallEnd {
+            call_id: 7,
+            call_title: "Standup".to_owned(),
+        }
+    );
+    assert!(harness.hub.policy().can_change(&pending[0].change, ""));
+    harness.hub.set_policy(AgentPolicy {
+        calls: false,
+        ..policy
+    });
+    assert!(!harness.hub.policy().can_change(&pending[0].change, ""));
+
+    harness.hub.expire_stale_call_changes(Some(8));
+    assert!(harness.hub.pending_changes().is_empty());
 }
 
 #[tokio::test]

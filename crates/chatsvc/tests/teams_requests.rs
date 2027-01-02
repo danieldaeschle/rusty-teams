@@ -642,6 +642,14 @@ async fn chats_are_marked_as_teams_does() {
         .await
         .unwrap();
     check("mark a chat as unread", &recorder.only());
+    check(
+        "mark a chat as unread on a personal account",
+        &chatsvc::personal::read_horizon::set_read_bookmark_request(CHAT, horizon),
+    );
+    check(
+        "clear the unread mark on a personal account",
+        &chatsvc::personal::read_horizon::set_read_bookmark_request(CHAT, "0;1000;0"),
+    );
     conversations
         .set_reply_chain_horizon(CHAT, "1000;1001;42")
         .await

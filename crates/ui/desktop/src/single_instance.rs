@@ -737,6 +737,8 @@ mod tests {
     }
 
     #[cfg(unix)]
+    // The names are short: a socket path has room for about 100 bytes, and the temp folder of a
+    // Mac takes half.
     #[test]
     fn status_probes_do_not_activate_the_running_window() {
         struct Cleanup(std::path::PathBuf);
@@ -747,7 +749,7 @@ mod tests {
         }
 
         let _forwarding = forwarding();
-        let name = format!("rusty-teams-probe-{}", std::process::id());
+        let name = format!("rt-probe-{}", std::process::id());
         let _cleanup = Cleanup(platform::socket_path(&name));
         assert_eq!(claim(&name, false, &Launch::default()), Claim::Primary);
 
@@ -771,7 +773,7 @@ mod tests {
     #[test]
     fn second_claim_forwards_and_stale_socket_is_reclaimed() {
         let _forwarding = forwarding();
-        let name = format!("rusty-teams-test-{}", std::process::id());
+        let name = format!("rt-{}", std::process::id());
         let sent = ["join https://example/meet", "hang-up"].map(str::to_owned);
         let launch = Launch {
             commands: sent.to_vec(),

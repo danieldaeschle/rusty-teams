@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::{person_avatar, with_presence};
-use super::new_chat::{Pick, find_people};
+use super::new_chat::{Pick, find_people, search_failed_note};
 use super::widgets::icon;
 use crate::active_locale::ActiveLocale;
 use crate::app_state::AppState;
@@ -55,6 +55,7 @@ pub struct OrganizationView {
     search: Entity<InputState>,
     results: Vec<Pick>,
     searching: bool,
+    search_failed: bool,
     query_generation: u64,
     search_task: Option<Task<()>>,
     focus_user_id: Option<String>,
@@ -89,6 +90,7 @@ impl OrganizationView {
             search,
             results: Vec::new(),
             searching: false,
+            search_failed: false,
             query_generation: 0,
             search_task: None,
             focus_user_id: None,
@@ -327,6 +329,7 @@ impl OrganizationView {
         self.query_generation += 1;
         let generation = self.query_generation;
         self.results.clear();
+        self.search_failed = false;
         if query.is_empty() {
             self.searching = false;
             self.search_task = None;
@@ -346,6 +349,8 @@ impl OrganizationView {
                     return;
                 }
                 this.searching = false;
+                this.search_failed = found.is_err();
+                let found = found.unwrap_or_default();
                 let ids: Vec<String> = found.iter().map(|pick| pick.user_id.clone()).collect();
                 this.results = found;
                 this.results.truncate(SEARCH_RESULTS_MAX);
@@ -505,6 +510,8 @@ impl OrganizationView {
         if self.results.is_empty() {
             if self.searching {
                 panel = panel.child(self.loading_report_card());
+            } else if self.search_failed {
+                panel = panel.child(search_failed_note());
             } else {
                 panel = panel.child(
                     div()

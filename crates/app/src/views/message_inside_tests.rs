@@ -5,19 +5,20 @@ use app_conversation::views::conversation::TIMELINE_TAG;
 use app_conversation::views::message_keys::MESSAGE_RING_TAG;
 use gpui_kit::component::Root;
 use gpui_kit::{
-    Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels, Point,
-    ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px, size,
+    AccessibleAction, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels,
+    Point, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
 use teams_core::CoreEvent;
 
 use super::calls_page_key_tests::{focused_name, press_key};
 use super::chat_list_menu_key_tests::{menu, menu_of_key, pick};
-use super::chat_list_speech_tests::{change, nodes};
+use super::chat_list_speech_tests::{change, nodes, offers, press as press_by_screen_reader};
 use super::message_key_tests::{MESSAGES, POSTS, RELEASE, message, messages_of, press, scroll};
 use super::shell::AppShell;
 use crate::app_state::{AppState, Selection};
 use crate::backend::BackendEvent;
+use crate::demo::STAGING_IMAGE_KEY;
 use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::{collect, mount};
 use crate::views::composer::COMPOSER_INPUT_TAG;
@@ -26,6 +27,7 @@ const THREAD_CHAT: &str = "demo-chat-atlas";
 const CARD_MESSAGE: (&str, &str) = (RELEASE, "m5b");
 const REACTIONS_TAG: &str = "message-context-menu/reactions";
 const PICTURE_MESSAGE: &str = "m2b";
+const VOICE_SLIDER: &str = "Position in the voice message";
 const MEETING: &str = "demo-chat-meeting-standup";
 
 /// What the Tab key goes through in the message, until it is at the first one again.
@@ -455,8 +457,58 @@ fn the_keyboard_reaches_a_voice_message_and_a_recap(cx: &mut TestAppContext) {
     let _english = locale_test_lock();
     let meeting = Selection::Chat(MEETING.into());
     let (mut visual, _) = messages_of(cx, meeting, 700.);
-    enter_controls(&mut visual, "Audio message", &["Play voice message"]);
+    enter_controls(
+        &mut visual,
+        "Audio message",
+        &["Play voice message", VOICE_SLIDER],
+    );
     enter_controls(&mut visual, "Meeting ended", &["Share Recap", "View recap"]);
+}
+
+/// The seconds that a screen reader is told, of how many.
+fn voice_place(visual: &mut VisualTestContext) -> (f64, f64) {
+    let slider = nodes(visual, "Slider", VOICE_SLIDER).remove(0);
+    let number = |name: &str| slider[name].as_f64().unwrap_or_else(|| panic!("{slider}"));
+    (number("numeric_value"), number("max_numeric_value"))
+}
+
+#[gpui_kit::test]
+fn the_arrow_keys_move_the_slider_of_a_voice_message(cx: &mut TestAppContext) {
+    let _english = locale_test_lock();
+    let (mut visual, _) = messages_of(cx, Selection::Chat(MEETING.into()), 700.);
+    take_lost_keyboard_as_the_main_window(&mut visual);
+    let message = enter(&mut visual, "Audio message");
+    go_to_control(&mut visual, VOICE_SLIDER);
+    let (start, length) = voice_place(&mut visual);
+    assert!(start == 0. && length > 4., "{length}");
+    for (key, place) in [
+        ("left", 0.),
+        ("right", 1.),
+        ("up", 2.),
+        ("down", 1.),
+        ("end", length),
+        ("right", length),
+        ("home", 0.),
+    ] {
+        press(&mut visual, key);
+        assert_eq!(voice_place(&mut visual).0, place, "{key}");
+        assert_eq!(focused_name(&mut visual), VOICE_SLIDER);
+    }
+    for (action, place) in [
+        (AccessibleAction::Increment, 1.),
+        (AccessibleAction::Decrement, 0.),
+    ] {
+        press_by_screen_reader(&mut visual, VOICE_SLIDER, action);
+        assert_eq!(voice_place(&mut visual).0, place);
+    }
+    let slider = nodes(&mut visual, "Slider", VOICE_SLIDER).remove(0);
+    assert!(
+        !offers(&slider, "Click"),
+        "a press would jump to the middle"
+    );
+    assert!(offers(&slider, "SetValue"), "{slider}");
+    press(&mut visual, "escape");
+    assert_eq!(self::message(&mut visual), message);
 }
 
 /// The messages go with the control, and the shortcuts need the keyboard on the page.
@@ -1069,8 +1121,8 @@ fn a_card_picture_that_can_be_pressed_opens_its_menu(cx: &mut TestAppContext) {
         if is_loaded {
             change(&mut visual, &app, |state, _| {
                 let images = &mut state.directory.images;
-                let any = images.values().next().expect("a demo picture").clone();
-                images.insert(ADDRESS.into(), any);
+                let picture = images[STAGING_IMAGE_KEY].clone();
+                images.insert(ADDRESS.into(), picture);
             });
         }
         let action = json!({"type": "Action.OpenUrl", "title": "Floor plan", "url": "https://example.com/plan"});

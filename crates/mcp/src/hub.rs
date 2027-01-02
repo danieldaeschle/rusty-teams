@@ -637,6 +637,11 @@ pub enum ReviewedChange {
         call_title: String,
         reaction: String,
     },
+    /// Ends the active meeting for all participants; outdated if the call ends or loses permission.
+    CallEnd {
+        call_id: u64,
+        call_title: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -3106,6 +3111,7 @@ impl AgentHub {
                         | ReviewedChange::CallTransfer { call_id, .. }
                         | ReviewedChange::CallReact { call_id, .. }
                         | ReviewedChange::CallSet { call_id, .. }
+                        | ReviewedChange::CallEnd { call_id, .. }
                         if Some(*call_id) != active_call_id
                 );
                 if stale {

@@ -286,7 +286,13 @@ fn the_shortcut_to_the_messages_gives_a_message_the_keyboard(cx: &mut TestAppCon
     let newest = message(&mut visual);
     visual.simulate_keystrokes("tab");
     assert_ne!(focused_name(&mut visual), MESSAGES);
-    visual.simulate_keystrokes("ctrl-m");
+    // Ctrl+M is Return in the message box on a Mac.
+    let to_the_messages = if cfg!(target_os = "macos") {
+        "cmd-p"
+    } else {
+        "ctrl-m"
+    };
+    visual.simulate_keystrokes(to_the_messages);
     assert_eq!(message(&mut visual), newest);
 }
 

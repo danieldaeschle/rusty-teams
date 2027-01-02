@@ -135,6 +135,7 @@ pub struct CallSwitches {
     pub hold: CallSwitch,
     pub record: RecordSwitches,
     pub locked: LockSwitch,
+    pub can_end_meeting: bool,
 }
 
 /// What a card turns on. `hold` is false to go on with a held call.
@@ -456,7 +457,23 @@ impl AppState {
                 on: model.capability.locked,
                 can_change: model.organizes_meeting() && model.is_live() && !model.lobby,
             },
+            can_end_meeting: model.can_end_meeting && model.is_live() && !model.lobby,
         })
+    }
+
+    pub fn end_meeting_for_call(&mut self, call_id: u64, cx: &mut Context<Self>) -> bool {
+        let allowed = self.call.as_ref().is_some_and(|call| {
+            call.id == call_id
+                && !call.commands.is_closed()
+                && call.model.can_end_meeting
+                && call.model.is_live()
+                && !call.model.lobby
+        });
+        if !allowed {
+            return false;
+        }
+        self.end_meeting_for_all(cx);
+        true
     }
 
     /// Does all of it or, when the call is another one or cannot do a part of it now, nothing.
@@ -493,7 +510,14 @@ impl AppState {
                 }
                 RecordAction::Stop(_) => !now.record.pending && now.record.can_stop,
             };
-            if !allowed {
+            // Somebody may have started another kind of recording since the command asked.
+            let other_kind = match action {
+                RecordAction::Start(RecordingKind::Video) => now.record.audio_only,
+                RecordAction::Start(RecordingKind::AudioOnly) => !now.record.audio_only,
+                RecordAction::Start(RecordingKind::TranscriptOnly) => true,
+                RecordAction::Stop(_) => false,
+            };
+            if !allowed || now.record.recording && other_kind {
                 return false;
             }
         }
@@ -1036,6 +1060,43 @@ mod tests {
                     ..
                 })
             ));
+
+            // Somebody started an audio recording before the card was accepted.
+            let model = &mut state.call.as_mut().unwrap().model;
+            (model.recording, model.recording_audio_only) = (true, true);
+            for kind in [RecordingKind::Video, RecordingKind::TranscriptOnly] {
+                let other = TurnOn {
+                    mic: true,
+                    record: Some(RecordAction::Start(kind)),
+                    ..TurnOn::default()
+                };
+                assert!(!state.turn_on_in_call(10, other, cx));
+                assert!(control.try_recv_command().is_none());
+            }
+        });
+    }
+
+    #[gpui_kit::test]
+    fn end_meeting_for_call_requires_matching_call_and_permission(cx: &mut TestAppContext) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        let (handle, mut control) = call_channel();
+        let since = std::time::Instant::now();
+        let mut model = CallModel::meeting("Standup", false);
+        model.apply(CallUpdate::State(CallState::Connected { since }));
+        app.update(cx, |state, cx| {
+            let (commands, video) = (handle.commands, handle.video);
+            state.call = Some(ActiveCall::new(10, model, commands, None, video));
+
+            assert!(!state.end_meeting_for_call(10, cx));
+            assert!(control.try_recv_command().is_none());
+
+            state.call.as_mut().unwrap().model.can_end_meeting = true;
+            assert!(!state.end_meeting_for_call(99, cx));
+            assert!(control.try_recv_command().is_none());
+
+            assert!(state.end_meeting_for_call(10, cx));
+            assert_eq!(control.try_recv_command(), Some(CallCommand::EndMeeting));
         });
     }
 }

@@ -453,6 +453,7 @@ fn switches_json(switches: CallSwitches) -> Value {
             "on": switches.locked.on,
             "can_change": switches.locked.can_change,
         },
+        "can_end_meeting": switches.can_end_meeting,
     })
 }
 

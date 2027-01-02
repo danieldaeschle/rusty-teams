@@ -77,6 +77,7 @@ pub fn action_label(change: &ReviewedChange) -> String {
             [only] => only,
             _ => "common.save",
         },
+        ReviewedChange::CallEnd { .. } => "calls.chrome.end_meeting_for_all",
     })
 }
 
@@ -451,6 +452,9 @@ pub fn detail(change: &ReviewedChange) -> Option<String> {
             }));
             Some(lines.collect::<Vec<_>>().join("\n"))
         }
+        ReviewedChange::CallEnd { call_title, .. } => {
+            (!call_title.is_empty()).then(|| call_title.clone())
+        }
     }
 }
 
@@ -729,6 +733,18 @@ pub fn accept(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
             background: background.map(background_pick),
         };
         let done = app.update(cx, |state, cx| state.turn_on_in_call(call_id, asked, cx));
+        let (outcome, feedback) = if done {
+            (ChangeOutcome::Done, None)
+        } else {
+            super::notices::raise(&app, tr("calls.notice.card_outdated"), None, None, cx);
+            let feedback = "the call ended or cannot do this any more";
+            (ChangeOutcome::Stale, Some(feedback.to_owned()))
+        };
+        hub.resolve_change(&id, outcome, feedback);
+        return;
+    }
+    if let ReviewedChange::CallEnd { call_id, .. } = change {
+        let done = app.update(cx, |state, cx| state.end_meeting_for_call(call_id, cx));
         let (outcome, feedback) = if done {
             (ChangeOutcome::Done, None)
         } else {
@@ -1502,6 +1518,13 @@ mod tests {
             detail(&record_and_lock).unwrap(),
             "Standup\nStart recording\nLock meeting\nBackground: Standard blur"
         );
+
+        let end_meeting = ReviewedChange::CallEnd {
+            call_id: 41,
+            call_title: "Standup".to_owned(),
+        };
+        assert_eq!(action_label(&end_meeting), "End meeting for everyone");
+        assert_eq!(detail(&end_meeting).unwrap(), "Standup");
 
         // Wrong call_id must not transfer or react.
         let wrong_transfer = app.update(cx, |state, cx| {

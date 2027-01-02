@@ -118,15 +118,18 @@ impl AppState {
         .detach();
     }
 
+    /// `dialog` is the number of the dialog that sent it. One opened since stays open.
     pub(crate) fn finish_feedback(
         &mut self,
         scope: &CardScope,
         reaction: BotReaction,
+        dialog: u64,
         cx: &mut Context<Self>,
     ) {
         self.cards.set_rating(scope, reaction);
         let shown = self.task_dialog.as_ref();
-        if shown.is_some_and(|dialog| dialog.scope.message_id == scope.message_id) {
+        let is_its_own = dialog == self.task_dialogs_opened;
+        if is_its_own && shown.is_some_and(|shown| shown.scope.message_id == scope.message_id) {
             self.close_task_dialog(cx);
         }
         self.announce_cards(scope, cx);
@@ -145,7 +148,7 @@ impl AppState {
             Ok((CardActionOutcome::Failed(reason), _)) | Err(reason) => {
                 self.raise_notice(reason, None, cx)
             }
-            Ok(_) => self.finish_feedback(scope, reaction, cx),
+            Ok(_) => self.finish_feedback(scope, reaction, self.task_dialogs_opened, cx),
         }
     }
 }
@@ -190,7 +193,10 @@ mod tests {
                 assert_eq!(dialog.purpose, DialogPurpose::Feedback(BotReaction::Like));
                 assert_eq!(dialog.card.actions.len(), 1);
                 assert_eq!(state.cards.rating("chat", "m1"), None);
-                state.finish_feedback(&dialog.scope, BotReaction::Like, cx);
+                let asked = state.task_dialogs_opened;
+                state.finish_feedback(&dialog.scope, BotReaction::Like, asked - 1, cx);
+                assert!(state.task_dialog.is_some(), "the answer to an older form");
+                state.finish_feedback(&dialog.scope, BotReaction::Like, asked, cx);
                 assert!(state.task_dialog.is_none());
                 assert_eq!(state.cards.rating("chat", "m1"), Some(BotReaction::Like));
             })
