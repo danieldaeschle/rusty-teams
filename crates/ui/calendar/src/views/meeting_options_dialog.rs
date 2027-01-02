@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use calling::{MeetingTarget, OptionWrite};
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::{Dialog, DialogFooter};
+use gpui_kit::component::{Disableable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -94,20 +94,26 @@ pub fn open_meeting_options(
         dialog: OptionsDialog::loading(),
     });
     form.update(cx, |form, cx| form.request(Vec::new(), window, cx));
+    open_form(form, window, cx);
+}
+
+fn open_form(form: Entity<MeetingOptionsForm>, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog: Dialog, _, cx| {
         let save_form = form.clone();
         let options = &form.read(cx).dialog;
         let can_save = options.can_save();
+        let saving = options.saving;
         let footer = DialogFooter::new()
             .child(
                 Button::new("meeting-options-cancel")
                     .label(tr("common.cancel"))
+                    .disabled(saving)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
                 Button::new("meeting-options-save")
                     .primary()
-                    .label(if options.saving {
+                    .label(if saving {
                         tr("calls.options.saving")
                     } else {
                         tr("common.save")
@@ -122,6 +128,65 @@ pub fn open_meeting_options(
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
             .on_ok(|_, _, _| false)
+            // Closing does not stop what is on its way, and a failure would be lost.
+            .on_cancel(move |_, _, _| !saving)
             .footer(footer)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use calling::MeetingTarget;
+    use gpui_kit::{
+        AppContext as _, Modifiers, TestAppContext, VisualTestContext, WindowOptions, point, px,
+    };
+
+    use super::{MeetingOptionsForm, open_form};
+    use crate::app_state::AppState;
+    use crate::call::OptionsDialog;
+
+    #[gpui_kit::test]
+    fn the_options_stay_open_while_they_are_saved(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        let (handle, _) = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| gpui_kit::Empty)
+            })
+            .unwrap()
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let form = visual.update(|window, cx| {
+            let app = cx.new(|_| AppState::new(store, Default::default()));
+            let form = cx.new(|_| MeetingOptionsForm {
+                state: app,
+                target: MeetingTarget {
+                    thread_id: String::new(),
+                    message_id: None,
+                    tenant_id: String::new(),
+                    organizer_id: String::new(),
+                    meeting_data: None,
+                },
+                dialog: OptionsDialog::loading(),
+            });
+            open_form(form.clone(), window, cx);
+            form
+        });
+        for saving in [true, false] {
+            visual.update(|window, cx| {
+                form.update(cx, |form, _| form.dialog.saving = saving);
+                window.refresh();
+            });
+            visual.run_until_parked();
+            visual.simulate_keystrokes("escape");
+            if saving {
+                visual.simulate_click(point(px(5.), px(5.)), Modifiers::default());
+            }
+            visual.run_until_parked();
+            assert_eq!(visual.debug_bounds("meeting-options").is_some(), saving);
+        }
+    }
 }

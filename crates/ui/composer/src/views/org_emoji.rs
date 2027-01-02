@@ -340,12 +340,15 @@ pub fn open_org_emoji(
             });
         let cancel = Button::new("org-emoji-cancel")
             .label(tr("common.cancel"))
+            .disabled(adding)
             .on_click(|_, window, cx| window.close_dialog(cx));
         dialog
             .title(tr("custom_emoji.add"))
             .w(px(DIALOG_WIDTH))
             .child(form.clone())
             .on_ok(|_, _, _| false)
+            // Closing does not stop what is on its way, and a failure would be lost.
+            .on_cancel(move |_, _, _| !adding)
             .footer(DialogFooter::new().child(cancel).child(add))
     });
     window.defer(cx, move |window, cx| {
