@@ -3550,17 +3550,23 @@ pub(crate) mod frames {
         }
     }
 
+    /// A call per language and width takes long, so the languages are shared by this many tests,
+    /// one for each part.
+    const BREAKOUT_PARTS: usize = 4;
+
     /// "Return to main meeting" is longer in other languages ("Revenir à la
     /// réunion principale"): in every shipped language it keeps clear of the
     /// controls, in the toolbar or in "...".
-    #[gpui_kit::test]
-    fn the_breakout_return_button_fits_in_every_language(cx: &mut TestAppContext) {
+    fn breakout_return_button_fits(part: usize, cx: &mut TestAppContext) {
         let _lock = crate::i18n::locale_test_lock();
         let _reset = LocaleReset;
         let (handle, app) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         let mut found = Vec::new();
-        for locale in app_base::ui_locale::available_locales() {
+        for locale in (app_base::ui_locale::available_locales().iter())
+            .skip(part)
+            .step_by(BREAKOUT_PARTS)
+        {
             app_base::ui_locale::apply_locale(locale);
             for (width, height) in (1000..1330)
                 .step_by(30)
@@ -3585,6 +3591,26 @@ pub(crate) mod frames {
             }
         }
         assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[gpui_kit::test]
+    fn the_breakout_return_button_fits_in_every_language_1(cx: &mut TestAppContext) {
+        breakout_return_button_fits(0, cx);
+    }
+
+    #[gpui_kit::test]
+    fn the_breakout_return_button_fits_in_every_language_2(cx: &mut TestAppContext) {
+        breakout_return_button_fits(1, cx);
+    }
+
+    #[gpui_kit::test]
+    fn the_breakout_return_button_fits_in_every_language_3(cx: &mut TestAppContext) {
+        breakout_return_button_fits(2, cx);
+    }
+
+    #[gpui_kit::test]
+    fn the_breakout_return_button_fits_in_every_language_4(cx: &mut TestAppContext) {
+        breakout_return_button_fits(3, cx);
     }
 
     /// Two side panels sit beside the tiles. Only a call too narrow for that
