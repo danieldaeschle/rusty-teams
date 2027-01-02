@@ -1133,6 +1133,13 @@ impl NotificationCenter {
         }
     }
 
+    /// The chat of an org that is not loaded got a newer message, or is open now.
+    fn withdraw_native_watched(&mut self, conversation_id: &str, cx: &App) {
+        for id in self.desktop_targets.withdraw_watched(conversation_id) {
+            cx.dismiss_system_notification(&format!("{}{id}", native_prefix()));
+        }
+    }
+
     /// Whether alerts go to Notification Center or Windows. Linux has its own D-Bus backend with
     /// inline replies. Demo messages stay local except when the user explicitly sends a test.
     fn alerts_in_system(&self, test: bool) -> bool {
@@ -1161,14 +1168,16 @@ impl NotificationCenter {
         let text = describe(&card, self.previews(&card, cx));
         let title = if card.reminder {
             format!("{} - {}", text.title, tr("state.reminder.toast_subtitle"))
+        } else if card.watched() {
+            self.withdraw_native_watched(&card.conversation_id, cx);
+            format!("{} - {}", text.title, text.subtitle)
         } else {
             text.title
         };
         // The window can show another org by the time the alert is clicked.
-        let source = card
-            .source
-            .clone()
-            .or_else(|| (!card.conversation_id.is_empty()).then(|| self.app.clone()));
+        let source = card.source.clone().or_else(|| {
+            (!card.watched() && !card.conversation_id.is_empty()).then(|| self.app.clone())
+        });
         let evicted = self.desktop_targets.remember(
             id,
             super::desktop_targets::DesktopTarget {
@@ -1181,7 +1190,7 @@ impl NotificationCenter {
                 message_id: card.message_id.clone(),
                 org: card.org.clone(),
                 source,
-                watched_by: None,
+                watched_by: card.watched_by.clone(),
                 is_channel: matches!(card.kind, ChatKind::Channel { .. }),
                 proposal_id: None,
                 from_agent: false,
@@ -1209,6 +1218,7 @@ impl NotificationCenter {
             .map(|selection| selection.conversation_id().to_owned());
         if let Some(conversation_id) = selected {
             self.withdraw_native(Some((&conversation_id, &self.app.clone())), cx);
+            self.withdraw_native_watched(&conversation_id, cx);
             self.stack.remove_conversation(&conversation_id);
             self.urgent_repeats.stop_conversation(&conversation_id);
             self.tag_lookups
@@ -1631,8 +1641,7 @@ impl NotificationCenter {
         if decision.sound && self.throttle.allow(&message.conversation_id, now) {
             self.trigger_toast_sound(id, false, cx);
         }
-        // No system alert on macOS and Windows, see ADR 0140.
-        self.sync_windows(cx);
+        self.show_alert(id, cx);
     }
 
     /// Teams takes these from the mailbox, which the home org has.
@@ -5813,6 +5822,54 @@ mod tests {
                 center.withdraw_native(Some((&chat, &app)), cx);
                 assert!(center.desktop_targets.get(id).is_none());
             });
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_message_of_an_unopened_org_goes_to_the_system(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_app_identity("test.teams", "Teams"));
+        let window = cx.add_empty_window();
+        let (_first, second, center) = window.update(two_accounts);
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let AppEvent::OrgMessage(message) = unopened_org_message() else {
+            unreachable!()
+        };
+        let hand = |window: &mut gpui_kit::VisualTestContext| {
+            window.update(|_, cx| {
+                center.update(cx, |center, cx| {
+                    let id = center.stack.push_org_message(&message, Instant::now());
+                    center.stack.get_mut(id).unwrap().watched_by = Some(second.clone());
+                    center.hand_to_system(id, cx);
+                    assert!(center.stack.is_empty());
+                    id
+                })
+            })
+        };
+        window.update(|_, cx| {
+            let asked = asked.clone();
+            cx.subscribe(&second, move |_, event: &AppEvent, _| {
+                if let AppEvent::Org(OrgRequest::Show { org, .. }) = event {
+                    asked.borrow_mut().push(org.id.clone());
+                }
+            })
+            .detach();
+        });
+        let tag = |id: u64| format!("{}{id}", super::native_prefix());
+        let older = hand(window);
+        let newer = hand(window);
+        let shown = window.shown_system_notifications();
+        assert_eq!(shown.len(), 2);
+        assert_eq!(shown[1].title, "Chat - Guest");
+        assert!(shown[1].actions.is_empty());
+        assert_eq!(window.dismissed_system_notifications(), [tag(older)]);
+        respond(window, &tag(newer), Some("rusty:accepted"));
+        respond(window, &tag(newer), None);
+        assert_eq!(*asked.borrow(), ["guest"]);
+        let refused = hand(window);
+        respond(window, &tag(refused), Some("rusty:denied"));
+        window.update(|_, cx| {
+            assert!(center.read(cx).stack.get(refused).unwrap().watched());
         });
     }
 

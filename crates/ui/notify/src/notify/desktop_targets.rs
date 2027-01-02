@@ -96,6 +96,15 @@ impl DesktopTargets {
         })
     }
 
+    /// The alerts of a chat in an org that is not loaded.
+    pub fn withdraw_watched(&mut self, conversation_id: &str) -> Vec<u64> {
+        self.take_ids(|target| {
+            target.source.is_none()
+                && target.watched_by.is_some()
+                && target.conversation_id == conversation_id
+        })
+    }
+
     pub fn forget(&mut self, source: &Entity<AppState>) -> Vec<u64> {
         self.take_ids(|target| target.source.as_ref() == Some(source))
     }
