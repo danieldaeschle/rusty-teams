@@ -39,6 +39,12 @@ sha256sum -c SHA256SUMS --ignore-missing
 
 Releases up to 0.10.1 have neither.
 
+## Rules of your organization for downloads
+
+The app is a desktop app. Session policies of Microsoft Defender for Cloud Apps, such as "Block downloads", work in the browser only, so they do not stop a download in this app. It is the same with the Teams desktop app. Microsoft's answer for desktop apps is an access policy with the filter **Client app** set to **Mobile and desktop**, which blocks the whole app ([Microsoft Learn](https://learn.microsoft.com/en-us/defender-cloud-apps/troubleshooting-proxy)).
+
+One thing is not tested: you sign in to this app on a page of Teams web, so Microsoft can take it for a browser, and such a policy may not stop it. If you depend on it, try it with a test account first.
+
 ## Audio and video library
 
 Calls use LiveKit's prebuilt `libwebrtc`. The build is pinned in `vendor/webrtc-sys-build/src/lib.rs`, and the local patches are listed in `vendor/webrtc-sys/PATCH.md`. Dependabot and `cargo deny` do not see it, so a weekly job (`.github/workflows/libwebrtc-release.yml`) compares it with LiveKit's newest build and opens an issue when they differ.
