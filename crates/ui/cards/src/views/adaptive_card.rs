@@ -1,5 +1,6 @@
 use crate::i18n::{tr, tr_with};
 use crate::views::image_memory::{bounded, cached_image};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -93,8 +94,6 @@ pub(super) struct CardContext<'a> {
     pub(super) lines: Rc<RefCell<Vec<String>>>,
     /// The elements built so far that have something to press or to fill in.
     pub(super) controls: Rc<Cell<usize>>,
-    pub(super) card: &'a AdaptiveCard,
-    pub(super) card_path: Vec<usize>,
 }
 
 /// What was drawn, for a screen reader.
@@ -105,7 +104,7 @@ pub(super) struct Told {
 
 impl<'a> CardContext<'a> {
     fn new(
-        card: &'a AdaptiveCard,
+        card: &AdaptiveCard,
         scope: &'a CardScope,
         share: Option<ImageShare>,
         cx: &'a App,
@@ -128,46 +127,10 @@ impl<'a> CardContext<'a> {
                 .card_source_name(&scope.conversation_id, card),
             lines: Rc::default(),
             controls: Rc::default(),
-            card,
-            card_path: Vec::new(),
         }
     }
 
-    pub(super) fn nested(
-        &self,
-        card: &'a AdaptiveCard,
-        owner_action: &CardAction,
-    ) -> CardContext<'a> {
-        let mut inputs = self.inputs.clone();
-        inputs.extend(card.own_inputs());
-        let mut card_path = self.card_path.clone();
-        if let Some(index) = self
-            .card
-            .all_actions()
-            .iter()
-            .position(|&a| std::ptr::eq(a, owner_action))
-        {
-            card_path.push(index);
-        }
-        CardContext {
-            cx: self.cx,
-            scope: self.scope,
-            state: self.state,
-            share: self.share.clone(),
-            root_key: self.root_key.clone(),
-            initial_visibility: self.initial_visibility.clone(),
-            inputs,
-            width_class: self.width_class,
-            content_width: self.content_width,
-            source_name: self.source_name.clone(),
-            lines: Rc::clone(&self.lines),
-            controls: Rc::clone(&self.controls),
-            card,
-            card_path,
-        }
-    }
-
-    pub(super) fn nested_popover(&self, card: &'a AdaptiveCard) -> CardContext<'a> {
+    pub(super) fn nested(&self, card: &AdaptiveCard) -> CardContext<'a> {
         let mut inputs = self.inputs.clone();
         inputs.extend(card.own_inputs());
         CardContext {
@@ -183,8 +146,6 @@ impl<'a> CardContext<'a> {
             source_name: self.source_name.clone(),
             lines: Rc::clone(&self.lines),
             controls: Rc::clone(&self.controls),
-            card,
-            card_path: self.card_path.clone(),
         }
     }
 
@@ -197,36 +158,25 @@ impl<'a> CardContext<'a> {
         }
     }
 
-    pub(super) fn element_text(&self, id: Option<&String>) -> Option<&str> {
+    fn element_text(&self, id: Option<&String>) -> Option<&[Span]> {
         let id = id?;
         self.state.element_text(&format!("{}/{id}", self.root_key))
     }
 
-    pub(super) fn action_enabled(&self, id: Option<&String>, initial: bool) -> bool {
-        match id {
-            Some(id) => self
-                .state
-                .is_action_enabled(&format!("{}/{id}", self.root_key), initial),
-            None => initial,
-        }
-    }
-
-    pub(super) fn action_title<'b>(&'b self, id: Option<&String>, initial: &'b str) -> &'b str {
-        id.and_then(|id| self.state.action_title(&format!("{}/{id}", self.root_key)))
-            .unwrap_or(initial)
-    }
-
-    pub(super) fn action_tooltip(
-        &self,
-        id: Option<&String>,
-        initial: Option<&str>,
-    ) -> Option<String> {
-        id.and_then(|id| {
+    /// The action as the commands of the card have left it.
+    fn shown<'b>(&self, action: &'b CardAction) -> Cow<'b, CardAction> {
+        let changes = (action.id.as_ref()).and_then(|id| {
             self.state
-                .action_tooltip(&format!("{}/{id}", self.root_key))
-        })
-        .map(str::to_owned)
-        .or_else(|| initial.map(str::to_owned))
+                .action_changes(&format!("{}/{id}", self.root_key))
+        });
+        let Some(changes) = changes else {
+            return Cow::Borrowed(action);
+        };
+        let mut action = action.clone();
+        action.enabled = changes.enabled.unwrap_or(action.enabled);
+        action.title = changes.title.clone().unwrap_or(action.title);
+        action.tooltip = changes.tooltip.clone().or(action.tooltip);
+        Cow::Owned(action)
     }
 
     /// Adds what is drawn to the text of the card.
@@ -806,13 +756,11 @@ fn text_view(
             (true, Some(lines)) => element.text_ellipsis().line_clamp(lines),
             (true, None) => element,
         })
-        .child(match context.element_text(element_id) {
-            Some(override_text) => {
-                let spans = vec![Span::Text(override_text.to_owned())];
-                card_words(&spans, id, context)
-            }
-            None => card_words(&text.spans, id, context),
-        })
+        .child(card_words(
+            context.element_text(element_id).unwrap_or(&text.spans),
+            id,
+            context,
+        ))
         .into_any_element()
 }
 
@@ -1353,7 +1301,7 @@ fn actions_view(actions: &[CardAction], id: &str, context: &CardContext) -> Div 
         .open_card(id)
         .and_then(|index| actions.get(index))
         .and_then(|action| match &action.kind {
-            CardActionKind::ShowCard(card) => Some((action, card.as_ref())),
+            CardActionKind::ShowCard(card) => Some(card),
             _ => None,
         });
     let split = split_overflow(actions, |action| {
@@ -1396,9 +1344,9 @@ fn actions_view(actions: &[CardAction], id: &str, context: &CardContext) -> Div 
                     ),
             )
         })
-        .when_some(open_card, |column, (action, card)| {
+        .when_some(open_card, |column, card| {
             let nested_id = format!("{id}-show");
-            let nested_context = context.nested(card, action);
+            let nested_context = context.nested(card);
             column.child(
                 v_flex()
                     .w_full()
@@ -1475,10 +1423,10 @@ fn action_or_popover(
     actions_id: &str,
     context: &CardContext,
 ) -> AnyElement {
+    let action = &*context.shown(action);
     let button = action_button(action, index, actions_id, context);
-    let enabled = context.action_enabled(action.id.as_ref(), action.enabled);
     match &action.kind {
-        CardActionKind::Popover { card, max_width } if enabled => popover_button(
+        CardActionKind::Popover { card, max_width } if action.enabled => popover_button(
             &format!("{actions_id}-{index}"),
             CardButton {
                 button,
@@ -1501,8 +1449,7 @@ fn action_button(
     let button_id = format!("{actions_id}-{index}");
     let phase = context.state.phase(&button_id).cloned();
     let open = context.state.open_card(actions_id) == Some(index);
-    let title = context.action_title(action.id.as_ref(), &action.title);
-    let label = action_label(action, title, &phase, open, context.cx);
+    let label = action_label(action, &phase, open, context.cx);
     let source = context.source_name.clone();
     let name = action_name(action, "");
     let state = Some(action_state(action, &phase, open)).filter(|state| *state != name);
@@ -1518,8 +1465,7 @@ fn action_button(
     let button = action_frame(&button_id, border)
         .child(label)
         .button_named(spoken);
-    let is_enabled = context.action_enabled(action.id.as_ref(), action.enabled);
-    if !is_enabled || !action.is_clickable() {
+    if !action.is_clickable() {
         let hint = refusal(action);
         return button
             .text_color(theme::text_muted())
@@ -1533,8 +1479,7 @@ fn action_button(
     if phase == Some(ActionPhase::Busy) {
         return enabled.opacity(ACTION_BUSY_OPACITY).on_press_nothing();
     }
-    let hint = failure_reason(&phase)
-        .or_else(|| context.action_tooltip(action.id.as_ref(), action.tooltip.as_deref()));
+    let hint = failure_reason(&phase).or_else(|| action.tooltip.clone());
     let enabled = enabled
         .cursor_pointer()
         .hover(|button| button.bg(theme::row_hover()))
@@ -1631,22 +1576,12 @@ fn click_handler(
             }))
         }
         CardActionKind::RunCommands(run) => {
-            let (scope, action_key, card_path, run) = (
-                scope.clone(),
-                action_key.to_string(),
-                context.card_path.clone(),
-                run.clone(),
-            );
+            let (scope, run) = (scope.clone(), run.clone());
             Some(Rc::new(move |cx| {
-                let (scope, action_key, card_path, run) = (
-                    scope.clone(),
-                    action_key.clone(),
-                    card_path.clone(),
-                    run.clone(),
-                );
-                cx.global::<AppHandle>().0.clone().update(cx, |state, cx| {
-                    state.run_card_commands(&scope, &action_key, &card_path, &run, cx)
-                });
+                cx.global::<AppHandle>()
+                    .0
+                    .clone()
+                    .update(cx, |state, cx| state.run_card_commands(&scope, &run, cx));
             }))
         }
         CardActionKind::Popover { .. }
@@ -1686,21 +1621,20 @@ fn failure_reason(phase: &Option<ActionPhase>) -> Option<String> {
 
 fn action_label(
     action: &CardAction,
-    title: &str,
     phase: &Option<ActionPhase>,
     open: bool,
     cx: &App,
 ) -> AnyElement {
     match phase {
-        Some(ActionPhase::Busy) => format!("{title}...").into_any_element(),
+        Some(ActionPhase::Busy) => format!("{}...", action.title).into_any_element(),
         Some(ActionPhase::Done) => h_flex()
             .gap(px(ACTION_ICON_GAP))
             .items_center()
             .child(symbol("done", ACTION_CHECK_SIZE, theme::green()))
-            .child(title.to_owned())
+            .child(action.title.clone())
             .into_any_element(),
-        _ if open => titled(action, format!("{title} ^"), cx),
-        _ => titled(action, title.to_owned(), cx),
+        _ if open => titled(action, format!("{} ^", action.title), cx),
+        _ => titled(action, action.title.clone(), cx),
     }
 }
 

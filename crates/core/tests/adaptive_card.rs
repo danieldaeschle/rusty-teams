@@ -911,19 +911,19 @@ fn run_commands_resolves_set_property_for_elements_and_actions_only() {
         inputs: json!({"name": "Ada"}),
         root: json!({"contextId": "19:abc", "contextType": "chat", "appId": "app-1"}),
     };
-    let changes = card.run_commands_at_path(&[], run, &ctx).unwrap();
+    let changes = card.run_commands(run, &ctx);
     assert_eq!(
         changes,
         vec![
             teams_core::CardPropertyChange::ElementText {
                 id: "greeting".into(),
-                text: "Hello Ada".into(),
+                spans: vec![Span::Text("Hello Ada".into())],
             },
-            teams_core::CardPropertyChange::ElementVisible {
+            teams_core::CardPropertyChange::Visible {
                 id: "form".into(),
                 visible: false,
             },
-            teams_core::CardPropertyChange::ActionVisible {
+            teams_core::CardPropertyChange::Visible {
                 id: "submit".into(),
                 visible: true,
             },
@@ -944,22 +944,17 @@ fn run_commands_resolves_set_property_for_elements_and_actions_only() {
 }
 
 #[test]
-fn run_commands_targets_nested_show_card_by_path() {
+fn commands_reach_the_whole_card_from_a_card_behind_a_button() {
     let raw = json!({
         "type": "AdaptiveCard",
-        "body": [{ "type": "TextBlock", "id": "parent", "text": "Parent" }],
+        "body": [{ "type": "TextBlock", "id": "outer", "text": "Parent" }],
         "actions": [
             {
                 "type": "Action.ShowCard",
                 "title": "First",
                 "card": {
                     "type": "AdaptiveCard",
-                    "body": [{ "type": "TextBlock", "id": "msg", "text": "One" }],
-                    "actions": [{
-                        "type": "Action.RunCommands",
-                        "title": "Update",
-                        "commands": ["setProperty('msg:text', 'Updated')"]
-                    }]
+                    "body": [{ "type": "TextBlock", "id": "inner", "text": "One" }]
                 }
             },
             {
@@ -967,13 +962,23 @@ fn run_commands_targets_nested_show_card_by_path() {
                 "title": "Second",
                 "card": {
                     "type": "AdaptiveCard",
-                    "body": [{ "type": "TextBlock", "id": "msg2", "text": "Two" }],
+                    "body": [],
                     "actions": [{
                         "type": "Action.RunCommands",
                         "title": "Update",
-                        "commands": ["setProperty('msg2:text', 'Updated Two')"]
+                        "commands": [
+                            "setProperty('outer:text', '**Updated**')",
+                            "setProperty('inner:text', 'Also')",
+                            "setProperty('in popover:text', 'ignored')",
+                            "setProperty('popped:text', 'ignored')"
+                        ]
                     }]
                 }
+            },
+            {
+                "type": "Action.Popover",
+                "title": "Third",
+                "content": { "type": "TextBlock", "id": "popped", "text": "Three" }
             }
         ]
     })
@@ -984,14 +989,21 @@ fn run_commands_targets_nested_show_card_by_path() {
     let CardActionKind::RunCommands(run) = &second.actions[0].kind else {
         panic!("expected RunCommands");
     };
-    let changes = card
-        .run_commands_at_path(&[1], run, &teams_core::CommandContext::default())
-        .unwrap();
+    let changes = card.run_commands(run, &teams_core::CommandContext::default());
+    let text = |change: &teams_core::CardPropertyChange| match change {
+        teams_core::CardPropertyChange::ElementText { id, spans } => (id.clone(), spans.clone()),
+        other => panic!("{other:?}"),
+    };
+    let changes: Vec<_> = changes.iter().map(text).collect();
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[0].0, "outer");
+    assert_ne!(
+        changes[0].1,
+        [Span::Text("**Updated**".into())],
+        "Markdown, as in the card itself"
+    );
     assert_eq!(
-        changes,
-        vec![teams_core::CardPropertyChange::ElementText {
-            id: "msg2".into(),
-            text: "Updated Two".into(),
-        }]
+        changes[1],
+        ("inner".to_owned(), vec![Span::Text("Also".into())])
     );
 }

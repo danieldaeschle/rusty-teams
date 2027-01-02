@@ -587,8 +587,6 @@ impl AppState {
     pub fn run_card_commands(
         &mut self,
         scope: &CardScope,
-        action_key: &str,
-        card_path: &[usize],
         action: &teams_core::RunCommandsAction,
         cx: &mut Context<Self>,
     ) {
@@ -643,16 +641,10 @@ impl AppState {
             }),
         };
 
-        match card.run_commands_at_path(card_path, action, &cmd_ctx) {
-            Ok(changes) => {
-                self.cards
-                    .apply_property_changes(&scope.card_key(), changes);
-                self.announce_cards(scope, cx);
-            }
-            Err(reason) => {
-                self.fail_card_action(scope, action_key, reason, cx);
-            }
-        }
+        let changes = card.run_commands(action, &cmd_ctx);
+        self.cards
+            .apply_property_changes(&scope.card_key(), changes);
+        self.announce_cards(scope, cx);
     }
 
     pub fn bot_identity(&self, conversation_id: &str, application_id: &str) -> Option<BotIdentity> {
@@ -758,11 +750,11 @@ mod tests {
 
     use gpui_kit::{AppContext as _, TestAppContext};
     use store::Store;
-    use teams_core::{CardActionOutcome, TaskDialog, TaskDialogKind};
+    use teams_core::{CardActionOutcome, Span, TaskDialog, TaskDialogKind};
 
     use super::{CardAnswer, DialogPurpose, allowed_fallback};
     use crate::app_state::{AppState, Mode};
-    use crate::card_state::CardScope;
+    use crate::card_state::{ActionChanges, CardScope};
     use crate::task_dialog::UrlDialogNext;
 
     fn app(id: &str, name: &str, bot_ids: &[&str]) -> teams_core::ChatApp {
@@ -1080,31 +1072,23 @@ mod tests {
                 state
                     .cards
                     .seed_input(scope.input_key("name"), "Ada".into(), None);
-                state.run_card_commands(&scope, "act-1", &[], &action, cx);
+                state.run_card_commands(&scope, &action, cx);
                 assert!(
                     state
                         .cards
                         .card_override("19:chat@thread.v2", "m1")
                         .is_none()
                 );
-                assert_eq!(
-                    state.cards.element_text(&format!("{card_key}/greeting")),
-                    Some("Hello Ada")
-                );
+                let greeting = state.cards.element_text(&format!("{card_key}/greeting"));
+                assert_eq!(greeting, Some(&[Span::Text("Hello Ada".into())][..]));
                 assert!(!state.cards.is_visible(&format!("{card_key}/form"), true));
-                assert!(
-                    !state
-                        .cards
-                        .is_action_enabled(&format!("{card_key}/submit"), true)
-                );
-                assert_eq!(
-                    state.cards.action_title(&format!("{card_key}/submit")),
-                    Some("Updated")
-                );
-                assert_eq!(
-                    state.cards.action_tooltip(&format!("{card_key}/submit")),
-                    Some("Tip")
-                );
+                let submit = state.cards.action_changes(&format!("{card_key}/submit"));
+                let changed = ActionChanges {
+                    enabled: Some(false),
+                    title: Some("Updated".into()),
+                    tooltip: Some("Tip".into()),
+                };
+                assert_eq!(submit, Some(&changed));
             });
         });
     }

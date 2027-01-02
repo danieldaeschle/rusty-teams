@@ -2,7 +2,12 @@
 
 use serde_json::{Map, Value};
 
+use crate::spans::Span;
+
 const MAX_EXPR_DEPTH: usize = 64;
+/// Bytes for all values of a run together.
+const BUDGET: usize = 4 * 1024 * 1024;
+const VALUE_SIZE: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunCommandsAction {
@@ -32,11 +37,10 @@ pub struct RawPropertyChange {
     pub value: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CardPropertyChange {
-    ElementText { id: String, text: String },
-    ElementVisible { id: String, visible: bool },
-    ActionVisible { id: String, visible: bool },
+    ElementText { id: String, spans: Vec<Span> },
+    Visible { id: String, visible: bool },
     ActionEnabled { id: String, enabled: bool },
     ActionTitle { id: String, title: String },
     ActionTooltip { id: String, tooltip: String },
@@ -46,31 +50,56 @@ struct ExecEnv<'a> {
     vars: Map<String, Value>,
     ctx: &'a CommandContext,
     changes: Vec<RawPropertyChange>,
+    budget: usize,
 }
 
-/// Runs `commands` sequentially. If any command fails, skips the remaining commands
-/// and runs the single `on_failure` expression if present (logging any failure in it).
-pub fn execute_run_commands(
+impl ExecEnv<'_> {
+    /// The commands come from somebody else, and a few that double a text would fill the memory.
+    fn pay(&mut self, size: usize) -> Result<(), String> {
+        self.budget = (self.budget.checked_sub(size)).ok_or("the values are too large")?;
+        Ok(())
+    }
+}
+
+fn size_of(value: &Value) -> usize {
+    let inner = match value {
+        Value::String(text) => text.len(),
+        Value::Array(items) => items.iter().map(size_of).sum(),
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, item)| key.len() + size_of(item))
+            .sum(),
+        _ => 0,
+    };
+    inner + VALUE_SIZE
+}
+
+/// Runs the commands one after the other until one fails; `on_failure` runs then. What was
+/// changed before stays, and a failure is only logged, as in Teams.
+pub(crate) fn execute_run_commands(
     action: &RunCommandsAction,
     ctx: &CommandContext,
-) -> Result<Vec<RawPropertyChange>, String> {
+) -> Vec<RawPropertyChange> {
     let mut env = ExecEnv {
         vars: Map::new(),
         ctx,
         changes: Vec::new(),
+        budget: BUDGET,
     };
-    for command in &action.commands {
-        if let Err(err) = eval_command(command, &mut env) {
-            if let Some(fallback) = &action.on_failure {
-                if let Err(fallback_err) = eval_command(fallback, &mut env) {
-                    eprintln!("Action.RunCommands onFailure failed: {fallback_err}");
-                }
-                return Ok(env.changes);
-            }
-            return Err(err);
-        }
+    let commands = &action.commands;
+    let failed = (commands.iter()).any(|command| !runs(command, &mut env));
+    if let Some(on_failure) = action.on_failure.as_ref().filter(|_| failed) {
+        env.budget = BUDGET;
+        runs(on_failure, &mut env);
     }
-    Ok(env.changes)
+    env.changes
+}
+
+fn runs(command: &str, env: &mut ExecEnv<'_>) -> bool {
+    eval_command(command, env)
+        // The error can hold what the user typed.
+        .inspect_err(|_| log::warn!("a command of a card failed"))
+        .is_ok()
 }
 
 fn eval_command(input: &str, env: &mut ExecEnv<'_>) -> Result<Value, String> {
@@ -101,6 +130,7 @@ pub fn eval_expression(input: &str, ctx: &CommandContext) -> Result<Value, Strin
         vars: Map::new(),
         ctx,
         changes: Vec::new(),
+        budget: BUDGET,
     };
     eval_command(input, &mut env)
 }
@@ -578,6 +608,12 @@ impl<'a> Parser<'a> {
 }
 
 fn eval_ast(expr: &Expr, env: &mut ExecEnv<'_>) -> Result<Value, String> {
+    let value = eval_node(expr, env)?;
+    env.pay(size_of(&value))?;
+    Ok(value)
+}
+
+fn eval_node(expr: &Expr, env: &mut ExecEnv<'_>) -> Result<Value, String> {
     match expr {
         Expr::Literal(v) => Ok(v.clone()),
         Expr::List(items) => {
@@ -715,9 +751,12 @@ fn eval_call(name: &str, args: &[Expr], env: &mut ExecEnv<'_>) -> Result<Value, 
                 return Err("setProperty() expects 2 arguments".into());
             }
             let target = value_to_string(&vals[0]);
+            let is_name = |name: &str| {
+                !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            };
             if let Some((id, prop)) = target.split_once(':')
-                && !id.is_empty()
-                && !prop.is_empty()
+                && is_name(id)
+                && is_name(prop)
             {
                 env.changes.push(RawPropertyChange {
                     id: id.to_owned(),
@@ -876,10 +915,10 @@ fn eval_call(name: &str, args: &[Expr], env: &mut ExecEnv<'_>) -> Result<Value, 
             if vals.len() != 3 {
                 return Err("replace() expects 3 arguments".into());
             }
-            Ok(Value::String(value_to_string(&vals[0]).replace(
-                &value_to_string(&vals[1]),
-                &value_to_string(&vals[2]),
-            )))
+            let text = value_to_string(&vals[0]);
+            let (from, to) = (value_to_string(&vals[1]), value_to_string(&vals[2]));
+            env.pay(text.matches(&from).count().saturating_mul(to.len()))?;
+            Ok(Value::String(text.replace(&from, &to)))
         }
         "split" => {
             if vals.len() != 2 {
@@ -901,6 +940,7 @@ fn eval_call(name: &str, args: &[Expr], env: &mut ExecEnv<'_>) -> Result<Value, 
                 return Err("join() expects an array as first argument".into());
             };
             let delim = value_to_string(&vals[1]);
+            env.pay(arr.len().saturating_mul(delim.len()))?;
             let joined = arr
                 .iter()
                 .map(value_to_string)
@@ -1085,7 +1125,7 @@ mod tests {
             inputs: json!({"name": "Ada"}),
             root: json!({"contextId": "19:abc", "contextType": "chat", "appId": "app-1"}),
         };
-        let changes = execute_run_commands(&action, &ctx).unwrap();
+        let changes = execute_run_commands(&action, &ctx);
         assert_eq!(
             changes,
             vec![
@@ -1118,10 +1158,51 @@ mod tests {
             ],
             on_failure: Some("setProperty('status:text', 'rolled back')".into()),
         };
-        let changes = execute_run_commands(&action, &CommandContext::default()).unwrap();
+        let changes = execute_run_commands(&action, &CommandContext::default());
         assert_eq!(changes.len(), 2);
         assert_eq!(changes[0].value, json!("step 1"));
         assert_eq!(changes[1].value, json!("rolled back"));
+    }
+
+    #[test]
+    fn a_text_that_doubles_again_and_again_ends_the_run() {
+        let double = |with: &str| {
+            let mut commands = vec!["text := 'some words'".to_owned()];
+            commands.extend(std::iter::repeat_n(format!("text := {with}"), 60));
+            commands.push("setProperty('status:text', 'done')".into());
+            let action = RunCommandsAction {
+                commands,
+                on_failure: Some("setProperty('status:text', 'too large')".into()),
+            };
+            execute_run_commands(&action, &CommandContext::default())
+        };
+        for with in [
+            "$var.text + $var.text",
+            "concat($var.text, $var.text)",
+            "replace($var.text, 'o', $var.text)",
+            "join(split($var.text, ''), $var.text)",
+            "[$var.text, $var.text]",
+        ] {
+            let changes = double(with);
+            assert_eq!(changes.len(), 1, "{with}");
+            assert_eq!(changes[0].value, json!("too large"), "{with}");
+        }
+        assert_eq!(double("$var.text")[0].value, json!("done"));
+    }
+
+    #[test]
+    fn what_was_changed_before_a_failure_stays() {
+        let action = RunCommandsAction {
+            commands: vec![
+                "setProperty('status:text', 'step 1')".into(),
+                "throw('no')".into(),
+                "setProperty('status:text', 'step 2')".into(),
+            ],
+            on_failure: None,
+        };
+        let changes = execute_run_commands(&action, &CommandContext::default());
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].value, json!("step 1"));
     }
 
     #[test]

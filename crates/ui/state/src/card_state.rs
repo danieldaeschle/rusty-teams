@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use teams_core::AdaptiveCard;
+use teams_core::{AdaptiveCard, CardPropertyChange, Span};
 
 use gpui_kit::App;
 
@@ -83,14 +83,20 @@ impl CardScope {
     }
 }
 
+/// What the commands of a card changed on one of its actions.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ActionChanges {
+    pub enabled: Option<bool>,
+    pub title: Option<String>,
+    pub tooltip: Option<String>,
+}
+
 #[derive(Default)]
 pub struct CardState {
     phases: HashMap<String, ActionPhase>,
     visibility: HashMap<String, bool>,
-    element_texts: HashMap<String, String>,
-    action_enabled: HashMap<String, bool>,
-    action_titles: HashMap<String, String>,
-    action_tooltips: HashMap<String, String>,
+    element_texts: HashMap<String, Vec<Span>>,
+    action_changes: HashMap<String, ActionChanges>,
     open_cards: HashMap<String, usize>,
     slots: HashMap<String, usize>,
     notes: HashMap<String, String>,
@@ -142,11 +148,7 @@ impl CardState {
         self.visibility.retain(|key, _| !key.starts_with(card_key));
         self.element_texts
             .retain(|key, _| !key.starts_with(card_key));
-        self.action_enabled
-            .retain(|key, _| !key.starts_with(card_key));
-        self.action_titles
-            .retain(|key, _| !key.starts_with(card_key));
-        self.action_tooltips
+        self.action_changes
             .retain(|key, _| !key.starts_with(card_key));
         self.open_cards.retain(|key, _| !key.starts_with(card_key));
         self.slots.retain(|key, _| !key.starts_with(card_key));
@@ -159,47 +161,31 @@ impl CardState {
             .retain(|key, _| !key.starts_with(card_key));
     }
 
-    pub fn element_text(&self, key: &str) -> Option<&str> {
-        self.element_texts.get(key).map(String::as_str)
+    pub fn element_text(&self, key: &str) -> Option<&[Span]> {
+        self.element_texts.get(key).map(Vec::as_slice)
     }
 
-    pub fn is_action_enabled(&self, key: &str, initial: bool) -> bool {
-        self.action_enabled.get(key).copied().unwrap_or(initial)
+    pub fn action_changes(&self, key: &str) -> Option<&ActionChanges> {
+        self.action_changes.get(key)
     }
 
-    pub fn action_title(&self, key: &str) -> Option<&str> {
-        self.action_titles.get(key).map(String::as_str)
-    }
-
-    pub fn action_tooltip(&self, key: &str) -> Option<&str> {
-        self.action_tooltips.get(key).map(String::as_str)
-    }
-
-    pub fn apply_property_changes(
-        &mut self,
-        card_key: &str,
-        changes: Vec<teams_core::CardPropertyChange>,
-    ) {
-        use teams_core::CardPropertyChange;
+    pub fn apply_property_changes(&mut self, card_key: &str, changes: Vec<CardPropertyChange>) {
+        let key = |id| format!("{card_key}/{id}");
+        let mut of_action = |id| self.action_changes.entry(key(id)).or_default();
         for change in changes {
             match change {
-                CardPropertyChange::ElementText { id, text } => {
-                    self.element_texts.insert(format!("{card_key}/{id}"), text);
+                CardPropertyChange::ElementText { id, spans } => {
+                    self.element_texts.insert(key(id), spans);
                 }
-                CardPropertyChange::ElementVisible { id, visible }
-                | CardPropertyChange::ActionVisible { id, visible } => {
-                    self.visibility.insert(format!("{card_key}/{id}"), visible);
+                CardPropertyChange::Visible { id, visible } => {
+                    self.visibility.insert(key(id), visible);
                 }
                 CardPropertyChange::ActionEnabled { id, enabled } => {
-                    self.action_enabled
-                        .insert(format!("{card_key}/{id}"), enabled);
+                    of_action(id).enabled = Some(enabled);
                 }
-                CardPropertyChange::ActionTitle { id, title } => {
-                    self.action_titles.insert(format!("{card_key}/{id}"), title);
-                }
+                CardPropertyChange::ActionTitle { id, title } => of_action(id).title = Some(title),
                 CardPropertyChange::ActionTooltip { id, tooltip } => {
-                    self.action_tooltips
-                        .insert(format!("{card_key}/{id}"), tooltip);
+                    of_action(id).tooltip = Some(tooltip);
                 }
             }
         }

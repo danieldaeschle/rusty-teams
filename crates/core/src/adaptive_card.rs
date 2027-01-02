@@ -4,6 +4,10 @@ use serde_json::{Map, Value, json};
 
 use crate::card_chart::{CardChart, is_chart_type, parse_chart};
 use crate::card_date::format_card_dates;
+use crate::card_expressions::{
+    CardPropertyChange, CommandContext, RawPropertyChange, RunCommandsAction, execute_run_commands,
+    is_truthy, value_to_string,
+};
 use crate::card_inputs::{CardInput, RatingDisplay, merge_input_data, parse_input, parse_rating};
 use crate::card_layout::{
     ContainerLayout, HorizontalAlignment, parse_color_hex, parse_horizontal_alignment,
@@ -340,8 +344,8 @@ pub enum CardActionKind {
     ToggleVisibility(Vec<ToggleTarget>),
     /// The ids of the inputs that go back to what the card sent.
     ResetInputs(Vec<String>),
-    /// Adaptive expressions that run sequentially against the card's live data.
-    RunCommands(crate::card_expressions::RunCommandsAction),
+    /// Commands that change what the card shows, without asking its bot.
+    RunCommands(RunCommandsAction),
     Unavailable(&'static str),
     Unsupported,
 }
@@ -630,17 +634,73 @@ impl AdaptiveCard {
         })
     }
 
-    /// Runs `Action.RunCommands` against the card at `path` (action indices into `all_actions()`),
-    /// returning the validated property changes for elements and actions on that card.
-    pub fn run_commands_at_path(
+    /// What the commands change on this card, the cards behind its buttons included. An id without
+    /// an element or action, and a property that Teams does not let a card change, are left out.
+    pub fn run_commands(
         &self,
-        path: &[usize],
-        action: &crate::card_expressions::RunCommandsAction,
-        ctx: &crate::card_expressions::CommandContext,
-    ) -> std::result::Result<Vec<crate::card_expressions::CardPropertyChange>, String> {
-        let target = card_at_path(self, path)?;
-        let raw_changes = crate::card_expressions::execute_run_commands(action, ctx)?;
-        Ok(resolve_property_changes(target, &raw_changes))
+        action: &RunCommandsAction,
+        context: &CommandContext,
+    ) -> Vec<CardPropertyChange> {
+        execute_run_commands(action, context)
+            .iter()
+            .filter_map(|change| self.property_change(change))
+            .collect()
+    }
+
+    fn property_change(&self, change: &RawPropertyChange) -> Option<CardPropertyChange> {
+        let id = change.id.clone();
+        let text = || value_to_string(&change.value);
+        if let Some(item) = self.item_by_id(&id) {
+            return match (change.property.as_str(), &item.element) {
+                ("text", CardElement::Text(_)) => Some(CardPropertyChange::ElementText {
+                    id,
+                    spans: card_text_spans(&Value::Null, &format_card_dates(&text())),
+                }),
+                ("isVisible", _) => Some(CardPropertyChange::Visible {
+                    id,
+                    visible: is_truthy(&change.value),
+                }),
+                _ => None,
+            };
+        }
+        if !self.has_action(&id) {
+            return None;
+        }
+        match change.property.as_str() {
+            "isVisible" => Some(CardPropertyChange::Visible {
+                id,
+                visible: is_truthy(&change.value),
+            }),
+            "isEnabled" => Some(CardPropertyChange::ActionEnabled {
+                id,
+                enabled: is_truthy(&change.value),
+            }),
+            "title" => Some(CardPropertyChange::ActionTitle { id, title: text() }),
+            "tooltip" => Some(CardPropertyChange::ActionTooltip {
+                id,
+                tooltip: text(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// Teams does not look into popovers.
+    fn shown_cards(&self) -> impl Iterator<Item = &AdaptiveCard> {
+        let actions = self.all_actions().into_iter();
+        actions.filter_map(|action| match &action.kind {
+            CardActionKind::ShowCard(card) => Some(&**card),
+            _ => None,
+        })
+    }
+
+    fn item_by_id(&self, id: &str) -> Option<&CardItem> {
+        item_by_id(&self.items, id)
+            .or_else(|| self.shown_cards().find_map(|card| card.item_by_id(id)))
+    }
+
+    fn has_action(&self, id: &str) -> bool {
+        (self.all_actions().iter()).any(|action| action.id.as_deref() == Some(id))
+            || self.shown_cards().any(|card| card.has_action(id))
     }
 
     /// Initial visibility of every element and action that has an id, nested cards included.
@@ -666,7 +726,7 @@ impl AdaptiveCard {
         inputs
     }
 
-    pub fn all_actions(&self) -> Vec<&CardAction> {
+    fn all_actions(&self) -> Vec<&CardAction> {
         let mut actions: Vec<&CardAction> = self.actions.iter().collect();
         collect_item_actions(&self.items, &mut actions);
         actions
@@ -875,100 +935,16 @@ impl CardElement {
     }
 }
 
-fn card_at_path<'a>(
-    card: &'a AdaptiveCard,
-    path: &[usize],
-) -> std::result::Result<&'a AdaptiveCard, String> {
-    let mut current = card;
-    for &index in path {
-        current = current
-            .all_actions()
-            .get(index)
-            .and_then(|action| action.opened_card())
-            .ok_or_else(|| "nested card target not found".to_owned())?;
-    }
-    Ok(current)
-}
-
-fn resolve_property_changes(
-    card: &AdaptiveCard,
-    raw: &[crate::card_expressions::RawPropertyChange],
-) -> Vec<crate::card_expressions::CardPropertyChange> {
-    use crate::card_expressions::{CardPropertyChange, is_truthy, value_to_string};
-
-    let mut out = Vec::new();
-    for change in raw {
-        match change.property.as_str() {
-            "text" if has_text_block_id(&card.items, &change.id) => {
-                out.push(CardPropertyChange::ElementText {
-                    id: change.id.clone(),
-                    text: value_to_string(&change.value),
-                });
-            }
-            "isVisible" => {
-                let visible = is_truthy(&change.value);
-                if has_item_id(&card.items, &change.id) {
-                    out.push(CardPropertyChange::ElementVisible {
-                        id: change.id.clone(),
-                        visible,
-                    });
-                } else if has_action_id(card, &change.id) {
-                    out.push(CardPropertyChange::ActionVisible {
-                        id: change.id.clone(),
-                        visible,
-                    });
-                }
-            }
-            "isEnabled" if has_action_id(card, &change.id) => {
-                out.push(CardPropertyChange::ActionEnabled {
-                    id: change.id.clone(),
-                    enabled: is_truthy(&change.value),
-                });
-            }
-            "title" if has_action_id(card, &change.id) => {
-                out.push(CardPropertyChange::ActionTitle {
-                    id: change.id.clone(),
-                    title: value_to_string(&change.value),
-                });
-            }
-            "tooltip" if has_action_id(card, &change.id) => {
-                out.push(CardPropertyChange::ActionTooltip {
-                    id: change.id.clone(),
-                    tooltip: value_to_string(&change.value),
-                });
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-fn has_text_block_id(items: &[CardItem], id: &str) -> bool {
-    items.iter().any(|item| {
-        (item.id.as_deref() == Some(id) && matches!(item.element, CardElement::Text(_)))
-            || item
-                .element
-                .nested_items()
-                .into_iter()
-                .any(|nested| has_text_block_id(nested, id))
+fn item_by_id<'a>(items: &'a [CardItem], id: &str) -> Option<&'a CardItem> {
+    items.iter().find_map(|item| {
+        let nested = || {
+            let mut nested = item.element.nested_items().into_iter();
+            nested.find_map(|items| item_by_id(items, id))
+        };
+        Some(item)
+            .filter(|item| item.id.as_deref() == Some(id))
+            .or_else(nested)
     })
-}
-
-fn has_item_id(items: &[CardItem], id: &str) -> bool {
-    items.iter().any(|item| {
-        item.id.as_deref() == Some(id)
-            || item
-                .element
-                .nested_items()
-                .into_iter()
-                .any(|nested| has_item_id(nested, id))
-    })
-}
-
-fn has_action_id(card: &AdaptiveCard, id: &str) -> bool {
-    card.all_actions()
-        .into_iter()
-        .any(|action| action.id.as_deref() == Some(id))
 }
 
 pub fn card_content_text(content: &str) -> Option<String> {
@@ -1570,25 +1546,11 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
     })
 }
 
-fn parse_run_commands(value: &Value) -> Option<crate::card_expressions::RunCommandsAction> {
-    let commands: Vec<String> = match value.get("commands") {
-        Some(Value::String(s)) => {
-            let t = s.trim();
-            if t.is_empty() {
-                Vec::new()
-            } else {
-                vec![t.to_owned()]
-            }
-        }
-        Some(Value::Array(arr)) => arr
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect(),
-        _ => Vec::new(),
-    };
+fn parse_run_commands(value: &Value) -> Option<RunCommandsAction> {
+    let commands: Vec<String> = (value.get("commands")?.as_array()?.iter())
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
     if commands.is_empty() {
         return None;
     }
@@ -1596,7 +1558,7 @@ fn parse_run_commands(value: &Value) -> Option<crate::card_expressions::RunComma
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    Some(crate::card_expressions::RunCommandsAction {
+    Some(RunCommandsAction {
         commands,
         on_failure,
     })
