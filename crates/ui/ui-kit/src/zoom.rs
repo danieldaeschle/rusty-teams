@@ -17,7 +17,10 @@ struct Shared {
     executor: ForegroundExecutor,
     windows: RefCell<Vec<Weak<WindowState>>>,
     app_id: Option<String>,
+    file_dialog_failed: FileDialogFailed,
 }
+
+type FileDialogFailed = Rc<RefCell<Option<Box<dyn Fn(String)>>>>;
 
 thread_local! {
     static SHARED: RefCell<Option<Rc<Shared>>> = const { RefCell::new(None) };
@@ -60,7 +63,8 @@ pub fn set_factor(factor: f32) {
         .detach();
 }
 
-/// Wraps the platform for the app's zoom. `app_id` is given to every window the app opens, so on
+/// Wraps the platform for the app's zoom, and to hear of file dialogs that do not open
+/// ([`on_file_dialog_failure`]). `app_id` is given to every window the app opens, so on
 /// Linux the desktop shows each one with the app's icon and groups it with the app: the call
 /// window and the pop-outs too, not only the main window (#345).
 pub fn wrap(inner: Rc<dyn Platform>, initial_factor: f32, app_id: String) -> Rc<dyn Platform> {
@@ -69,9 +73,43 @@ pub fn wrap(inner: Rc<dyn Platform>, initial_factor: f32, app_id: String) -> Rc<
         executor: inner.foreground_executor(),
         windows: RefCell::new(Vec::new()),
         app_id: Some(app_id),
+        file_dialog_failed: FileDialogFailed::default(),
     });
     SHARED.with(|slot| *slot.borrow_mut() = Some(shared.clone()));
     Rc::new(ZoomPlatform { inner, shared })
+}
+
+/// `tell` gets the reason when the system cannot open a file dialog, as on a Linux desktop without
+/// a portal for it. Whoever asked for the dialog sees the same as after Cancel.
+pub fn on_file_dialog_failure(tell: impl Fn(String) + 'static) {
+    SHARED.with(|shared| {
+        if let Some(shared) = &*shared.borrow() {
+            *shared.file_dialog_failed.borrow_mut() = Some(Box::new(tell));
+        }
+    });
+}
+
+fn tell_failure<T: 'static>(
+    answer: oneshot::Receiver<Result<T>>,
+    failed: FileDialogFailed,
+    executor: &ForegroundExecutor,
+) -> oneshot::Receiver<Result<T>> {
+    if failed.borrow().is_none() {
+        return answer;
+    }
+    let (sender, receiver) = oneshot::channel();
+    executor
+        .spawn(async move {
+            let Ok(answer) = answer.await else {
+                return;
+            };
+            if let (Err(error), Some(tell)) = (&answer, &*failed.borrow()) {
+                tell(error.to_string());
+            }
+            let _ = sender.send(answer);
+        })
+        .detach();
+    receiver
 }
 
 pub fn zooms(params: &WindowParams) -> bool {
@@ -350,7 +388,11 @@ impl Platform for ZoomPlatform {
         &self,
         options: PathPromptOptions,
     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
-        self.inner.prompt_for_paths(options)
+        tell_failure(
+            self.inner.prompt_for_paths(options),
+            self.shared.file_dialog_failed.clone(),
+            &self.shared.executor,
+        )
     }
 
     fn prompt_for_new_path(
@@ -358,7 +400,11 @@ impl Platform for ZoomPlatform {
         directory: &Path,
         suggested_name: Option<&str>,
     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
-        self.inner.prompt_for_new_path(directory, suggested_name)
+        tell_failure(
+            self.inner.prompt_for_new_path(directory, suggested_name),
+            self.shared.file_dialog_failed.clone(),
+            &self.shared.executor,
+        )
     }
 
     fn can_select_mixed_files_and_dirs(&self) -> bool {
@@ -906,12 +952,38 @@ impl PlatformWindow for ZoomWindow {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use futures_channel::oneshot;
     use gpui_kit::{
         FileDropEvent, Modifiers, MouseButton, MouseDownEvent, PlatformInput, ScrollDelta,
         ScrollWheelEvent, TouchPhase, point, px,
     };
 
-    use super::unzoom_input;
+    use super::{FileDialogFailed, tell_failure, unzoom_input};
+
+    #[gpui_kit::test]
+    async fn a_file_dialog_that_does_not_open_is_told(cx: &mut gpui_kit::TestAppContext) {
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let failed = FileDialogFailed::default();
+        *failed.borrow_mut() = Some({
+            let told = told.clone();
+            Box::new(move |reason| told.borrow_mut().push(reason))
+        });
+        let executor = cx.foreground_executor().clone();
+        let ask = |answer: gpui_kit::Result<Option<u8>>| {
+            let (sender, receiver) = oneshot::channel();
+            sender.send(answer).unwrap();
+            tell_failure(receiver, failed.clone(), &executor)
+        };
+        assert_eq!(ask(Ok(Some(1))).await.unwrap().unwrap(), Some(1));
+        assert_eq!(ask(Ok(None)).await.unwrap().unwrap(), None);
+        assert!(told.borrow().is_empty());
+        let error = std::io::Error::other("no portal").into();
+        assert!(ask(Err(error)).await.unwrap().is_err());
+        assert_eq!(*told.borrow(), ["no portal"]);
+    }
 
     #[test]
     fn pointer_positions_move_into_the_zoomed_layout() {
