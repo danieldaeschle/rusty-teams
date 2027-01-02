@@ -132,6 +132,7 @@ impl BrowserHost {
         ui_events: mpsc::UnboundedSender<BackendEvent>,
         stale_guest_logins: Vec<String>,
         in_guest_org: bool,
+        primary_guest: Option<String>,
     ) -> BrowserHost {
         let typed_email = TypedEmail::new(AccountContext::path(&account), context, in_guest_org);
         BrowserHost::with_typed_email(
@@ -141,6 +142,7 @@ impl BrowserHost {
             ui_events,
             stale_guest_logins,
             typed_email,
+            primary_guest,
         )
     }
 
@@ -151,6 +153,7 @@ impl BrowserHost {
         ui_events: mpsc::UnboundedSender<BackendEvent>,
         stale_guest_logins: Vec<String>,
         typed_email: TypedEmail,
+        primary_guest: Option<String>,
     ) -> BrowserHost {
         BrowserHost(Arc::new(Host {
             account,
@@ -167,7 +170,7 @@ impl BrowserHost {
             guest_sign_in_since_ms: Mutex::new(None),
             guest_sign_in_tries: AtomicU8::new(0),
             guest_sign_in_tenant: Mutex::new(None),
-            guest_session_tenant: Mutex::new(None),
+            guest_session_tenant: Mutex::new(primary_guest),
             personal_follow_retry: AtomicBool::new(false),
         }))
     }
@@ -500,12 +503,13 @@ impl BrowserHost {
             // A work sign-in that ended on Teams Free is a personal account: follow it into the
             // personal context (ADR 0031) instead of waiting for a Teams tab forever (issue
             // #924). The stable checks keep a redirect through Teams Free from switching.
+            let session_guest = self.guest_session_tenant();
             let sign_in = if follow.sent() {
                 browser::PersonalSignIn::default()
             } else {
                 match personal_follow_candidate(
                     self.0.context == TeamsContext::Personal,
-                    guest.as_deref(),
+                    guest.as_deref().or(session_guest.as_deref()),
                     status.as_ref(),
                     session_ready,
                 ) {
@@ -2038,6 +2042,7 @@ mod tests {
             ui_events,
             Vec::new(),
             typed_email,
+            None,
         );
         assert_eq!(
             host.0.typed_email.get().as_deref(),

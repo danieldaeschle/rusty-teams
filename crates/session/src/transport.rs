@@ -9,7 +9,8 @@ use crate::error::Result;
 use crate::events::{TabControl, TabEvents, open};
 use crate::http::list_targets;
 use crate::personal_account::{
-    PERSONAL_SIGN_IN_EXPRESSION, parse_personal_sign_in, ready_personal_account,
+    PERSONAL_SIGN_IN_EXPRESSION, TENANT_HINTS_EXPRESSION, TenantHints, parse_personal_sign_in,
+    parse_tenant_hints, ready_personal_account,
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -92,6 +93,16 @@ pub trait Transport: Send + Sync {
             let (control, _) = self.open(App::Personal, false).await.ok()??;
             let value = control.evaluate(&PERSONAL_SIGN_IN_EXPRESSION).await.ok()?;
             ready_personal_account(&parse_personal_sign_in(&value))
+        })
+    }
+
+    /// Home tenant and any guest tenant realms already cached on the Teams page. `None` when the
+    /// page did not answer.
+    fn tenant_hints(&self) -> BoxFuture<'_, Option<TenantHints>> {
+        Box::pin(async move {
+            let (control, _) = self.open(App::Teams, false).await.ok()??;
+            let value = control.evaluate(&TENANT_HINTS_EXPRESSION).await.ok()?;
+            Some(parse_tenant_hints(&value))
         })
     }
 }

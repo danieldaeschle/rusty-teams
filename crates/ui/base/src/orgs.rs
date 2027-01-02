@@ -37,6 +37,10 @@ pub struct Orgs {
     /// notifications.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<String>,
+    /// Set when the account's home tenant is the Microsoft consumer tenant, where no work session
+    /// can run: the guest tenant that takes its place, whichever org the window shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_guest: Option<String>,
 }
 
 impl Orgs {
@@ -67,6 +71,23 @@ impl Orgs {
             .find(|org| org.guest && org.id == active && is_tenant_id(&org.id))
     }
 
+    /// The guest tenant that takes the place of the home tenant, see `primary_guest`. Another one
+    /// when the account has left it.
+    pub fn consumer_guest(&self) -> Option<&Org> {
+        let primary = self.primary_guest.as_deref()?;
+        let mut guests = (self.list.iter()).filter(|org| org.guest && is_tenant_id(&org.id));
+        (guests.clone().find(|org| org.id == primary)).or_else(|| guests.next())
+    }
+
+    /// The cache of the session that always runs: the home tenant's, or that of the guest tenant
+    /// in its place.
+    pub fn primary_database_file(&self) -> String {
+        match self.consumer_guest() {
+            Some(org) => guest_database(&org.id),
+            None => HOME_DATABASE.to_owned(),
+        }
+    }
+
     /// The org this list marks active: the open guest org, else the home org.
     pub fn current(&self) -> Option<&Org> {
         self.active_guest()
@@ -93,17 +114,47 @@ impl Orgs {
 
     pub fn database_file(&self) -> String {
         match self.active_guest() {
-            Some(org) => format!("cache-{}.sqlite3", org.id),
+            Some(org) => guest_database(&org.id),
             None => HOME_DATABASE.to_owned(),
         }
     }
 
     /// Takes the account's current org list; an active org that is gone falls back to home.
-    pub fn replace_list(&mut self, list: Vec<Org>) {
+    pub fn replace_list(&mut self, mut list: Vec<Org>) {
+        if self.primary_guest.is_some() {
+            // A tenant can have a personal account as a member. It is not its home for that.
+            for org in &mut list {
+                org.guest = true;
+            }
+        }
         self.list = list;
         if self.active_guest().is_none() {
             self.active = None;
         }
+    }
+
+    /// Runs the account in `tenant_id`, also before its name is known.
+    pub fn enter_guest(&mut self, tenant_id: &str) {
+        match self.list.iter_mut().find(|org| org.id == tenant_id) {
+            Some(org) => org.guest = true,
+            None => self.list.push(Org {
+                id: tenant_id.to_owned(),
+                name: tenant_id.to_owned(),
+                guest: true,
+                member: false,
+            }),
+        }
+        self.active = Some(tenant_id.to_owned());
+    }
+
+    /// Another account can sign in next, with a home tenant of its own.
+    pub fn forget_consumer_home(path: &Path) -> std::io::Result<()> {
+        let mut orgs = Orgs::load(path);
+        if orgs.primary_guest.take().is_none() {
+            return Ok(());
+        }
+        orgs.active = None;
+        orgs.save(path)
     }
 
     pub fn activate(&mut self, org: &Org) {
@@ -111,8 +162,12 @@ impl Orgs {
     }
 }
 
+fn guest_database(tenant_id: &str) -> String {
+    format!("cache-{tenant_id}.sqlite3")
+}
+
 /// Tenant ids are GUIDs; anything else must not end up in a file name.
-fn is_tenant_id(id: &str) -> bool {
+pub fn is_tenant_id(id: &str) -> bool {
     !id.is_empty()
         && id
             .chars()
@@ -154,6 +209,7 @@ mod tests {
             active: None,
             list: vec![org("aaaa-01", false), org("bbbb-02", true)],
             off: Vec::new(),
+            ..Orgs::default()
         };
         let (home, guest) = (orgs.list[0].clone(), orgs.list[1].clone());
         orgs.set_on(&guest.id, false);
@@ -196,5 +252,59 @@ mod tests {
         orgs.activate(&org("bbbb-02", true));
         assert_eq!(orgs.current(), Some(&org("bbbb-02", true)));
         assert_eq!(Orgs::default().current(), None);
+    }
+
+    #[test]
+    fn the_tenant_in_place_of_the_home_stays_while_another_one_shows() {
+        let mut orgs = Orgs {
+            active: Some("cccc-03".into()),
+            list: vec![
+                org("aaaa-01", false),
+                org("bbbb-02", true),
+                org("cccc-03", true),
+            ],
+            primary_guest: Some("bbbb-02".into()),
+            ..Orgs::default()
+        };
+        assert_eq!(orgs.consumer_guest(), Some(&org("bbbb-02", true)));
+        assert_eq!(orgs.primary_database_file(), "cache-bbbb-02.sqlite3");
+        assert_eq!(orgs.database_file(), "cache-cccc-03.sqlite3");
+
+        orgs.list.remove(1);
+        assert_eq!(orgs.consumer_guest(), Some(&org("cccc-03", true)));
+
+        orgs.primary_guest = None;
+        assert_eq!(orgs.consumer_guest(), None);
+        assert_eq!(orgs.primary_database_file(), HOME_DATABASE);
+    }
+
+    #[test]
+    fn a_tenant_with_the_personal_account_as_a_member_stays_the_one_to_start_in() {
+        let mut orgs = Orgs {
+            list: vec![org("aaaa-01", false)],
+            primary_guest: Some("aaaa-01".into()),
+            ..Orgs::default()
+        };
+        orgs.enter_guest("aaaa-01");
+        assert_eq!(orgs.consumer_guest().unwrap().id, "aaaa-01");
+        orgs.replace_list(vec![org("aaaa-01", false)]);
+        assert_eq!(orgs.consumer_guest().unwrap().id, "aaaa-01");
+        assert_eq!(orgs.database_file(), "cache-aaaa-01.sqlite3");
+    }
+
+    #[test]
+    fn another_account_does_not_start_in_the_tenant_of_the_personal_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(ORGS_FILE);
+        let mut orgs = Orgs {
+            primary_guest: Some("aaaa-01".into()),
+            ..Orgs::default()
+        };
+        orgs.enter_guest("aaaa-01");
+        orgs.save(&path).unwrap();
+        Orgs::forget_consumer_home(&path).unwrap();
+        let orgs = Orgs::load(&path);
+        assert_eq!(orgs.consumer_guest(), None);
+        assert_eq!(orgs.active, None);
     }
 }

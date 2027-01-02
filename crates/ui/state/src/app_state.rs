@@ -4489,6 +4489,30 @@ impl AppState {
                     }
                 }
             }
+            BackendEvent::SwitchToGuest { tenant } => {
+                if self.relaunching {
+                    return;
+                }
+                // The guest tenant needs a cache of its own, see `SwitchToPersonal`.
+                if self.database.is_some() {
+                    self.diagnostics
+                        .record("orgs: no switch to the guest tenant with a custom database");
+                    return;
+                }
+                if let Some(path) = app_base::orgs::Orgs::path(&self.account) {
+                    let mut orgs = app_base::orgs::Orgs::load(&path);
+                    orgs.primary_guest = Some(tenant.clone());
+                    orgs.enter_guest(&tenant);
+                    if let Err(error) = orgs.save(&path) {
+                        self.diagnostics.record(format!(
+                            "orgs: could not save discovered guest tenant: {error}"
+                        ));
+                        return;
+                    }
+                }
+                self.relaunching = true;
+                self.relaunch_process(cx, "guest tenant", true, true);
+            }
             BackendEvent::RetryWithoutOsSso => {
                 if self.relaunching {
                     return;
@@ -4797,6 +4821,12 @@ impl AppState {
             .and_then(previous_personal_cache_owner);
         if let Some(previous) = previous.as_deref() {
             remember_personal_cache_owner(&self.account, previous);
+        }
+        if let Some(path) = app_base::orgs::Orgs::path(&self.account)
+            && let Err(error) = app_base::orgs::Orgs::forget_consumer_home(&path)
+        {
+            self.relaunch_failed(cx, "switch account", &error.to_string());
+            return;
         }
         crate::account_context::clear_and_skip_profile_detection(&self.account);
         self.link_waiting_for_calls = None;

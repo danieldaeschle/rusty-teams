@@ -249,7 +249,9 @@ impl LoadedOrgs {
         let mut orgs = self.home.read(cx).orgs.clone();
         orgs.activate(org);
         // An org that is not a guest tenant (any more) is the home org: never its cache twice.
-        let target = if orgs.active_guest().is_none() {
+        // Nor that of the guest tenant that takes the place of the home org.
+        let in_place_of_home = org.guest && self.home.read(cx).orgs.is_active(org);
+        let target = if in_place_of_home || orgs.active_guest().is_none() {
             self.home.clone()
         } else if let Some(guest) = self.guests.iter().find(|guest| guest.org.id == org.id) {
             guest.state.clone()
@@ -270,7 +272,7 @@ impl LoadedOrgs {
         };
         // A chat of a guest org that is no longer listed (a notification from before) is not
         // looked up in the home org.
-        let open = open.filter(|_| !org.guest || target != self.home);
+        let open = open.filter(|_| !org.guest || in_place_of_home || target != self.home);
         self.show_state(target, open, !restarted, cx);
     }
 
@@ -442,7 +444,8 @@ impl LoadedOrgs {
     pub fn set_org_on(&mut self, org: &Org, on: bool, cx: &mut Context<Self>) {
         let shown =
             self.on_screen && (self.shown.read(cx).org()).is_some_and(|shown| shown.id == org.id);
-        if !on && (!org.guest || shown || self.guest_busy(&org.id, cx)) {
+        let always_runs = !org.guest || self.home.read(cx).orgs.is_active(org);
+        if !on && (always_runs || shown || self.guest_busy(&org.id, cx)) {
             return;
         }
         let mut orgs = self.home.read(cx).orgs.clone();
@@ -719,6 +722,48 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(orgs.read(cx).states().len(), 2);
             assert!(!home.read(cx).org_needs_sign_in(&guest));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn the_guest_org_in_place_of_the_home_org_never_opens_twice(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let mode = Mode {
+            demo: true,
+            ..Mode::default()
+        };
+        let first = org("00000000-0000-4000-8000-00000000fab1", "Fabrikam", true);
+        let second = org("00000000-0000-4000-8000-00000000fab2", "Northwind", true);
+        let home = cx.update(|cx| {
+            cx.new(|_| {
+                let mut state = AppState::new(Arc::new(Store::open_in_memory().unwrap()), mode);
+                state.orgs.list = vec![first.clone(), second.clone()];
+                state.orgs.primary_guest = Some(first.id.clone());
+                state.orgs.enter_guest(&first.id);
+                state
+            })
+        });
+        let setup = GuestSetup {
+            account: Account::named("loaded-orgs-test").unwrap(),
+            mode,
+            database: None,
+            start_org: Some(second.clone()),
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            browser: None,
+            #[cfg(any(windows, target_os = "macos"))]
+            webview: None,
+            web_pages: None,
+            diagnostics: Default::default(),
+        };
+        let orgs = cx.update(|cx| install(home.clone(), setup, cx));
+        cx.run_until_parked();
+        let shown = cx.update(|cx| orgs.read(cx).shown().clone());
+        assert_ne!(shown, home);
+        shown.update(cx, |state, cx| state.switch_org(&first, cx));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert_eq!(*orgs.read(cx).shown(), home);
+            assert_eq!(orgs.read(cx).states().len(), 2);
         });
     }
 

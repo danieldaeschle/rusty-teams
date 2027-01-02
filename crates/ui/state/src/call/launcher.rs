@@ -250,6 +250,26 @@ impl CallLauncher {
         on_event: impl Fn(EngineEvent) + Send + 'static,
         on_consumer_refusal: impl Future<Output = ()> + Send + 'static,
     ) -> Arc<CallLauncher> {
+        Self::start_in_tenant(
+            transport,
+            None,
+            ringable,
+            log,
+            on_event,
+            on_consumer_refusal,
+        )
+    }
+
+    /// Starts the work calling engine, optionally pinned to a guest `tenant` when the account's
+    /// home tenant is the consumer tenant.
+    pub fn start_in_tenant(
+        transport: Arc<dyn Transport>,
+        tenant: Option<String>,
+        ringable: bool,
+        log: SessionDiagnostics,
+        on_event: impl Fn(EngineEvent) + Send + 'static,
+        on_consumer_refusal: impl Future<Output = ()> + Send + 'static,
+    ) -> Arc<CallLauncher> {
         let launcher = Arc::new(CallLauncher {
             engine: watch::channel(None).0,
             rejected_engine: Arc::new(Mutex::new(None)),
@@ -268,7 +288,15 @@ impl CallLauncher {
         let sessions = Arc::new(OnceCell::new());
         let handle = crate::runtime::handle().spawn(async move {
             let Some((engine, mut events)) = start_with_retry(
-                || start_engine(transport.clone(), sessions.clone(), ringable, log.clone()),
+                || {
+                    start_engine(
+                        transport.clone(),
+                        tenant.clone(),
+                        sessions.clone(),
+                        ringable,
+                        log.clone(),
+                    )
+                },
                 &running.starts,
                 start_refused,
                 &START_RETRY_STEPS,
@@ -1152,6 +1180,7 @@ where
 
 async fn start_engine(
     transport: Arc<dyn Transport>,
+    tenant: Option<String>,
     sessions: Arc<OnceCell<(Session, Session)>>,
     ringable: bool,
     log: SessionDiagnostics,
@@ -1164,6 +1193,10 @@ async fn start_engine(
             let session =
                 Session::with_transport(transport.clone(), SessionConfig::for_app()).await?;
             let poll_session = Session::with_transport(transport, SessionConfig::for_app()).await?;
+            let (session, poll_session) = match tenant.as_deref() {
+                Some(tenant) => (session.in_tenant(tenant), poll_session.in_tenant(tenant)),
+                None => (session, poll_session),
+            };
             Ok::<_, calling::Error>((session, poll_session))
         })
         .await?

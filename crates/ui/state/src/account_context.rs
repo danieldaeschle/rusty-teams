@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use app_base::orgs::{ORGS_FILE, Orgs};
 use serde::{Deserialize, Serialize};
 use store::account::Account;
 
@@ -547,7 +548,10 @@ fn load_or_detect_existing_in(
 
 fn saved_database_in(folder: &Path) -> PathBuf {
     let context = read_context(&folder.join(CONTEXT_FILE)).unwrap_or_default();
-    folder.join(context.database_file_name())
+    folder.join(match context.context {
+        TeamsContext::Personal => context.database_file_name(),
+        TeamsContext::Work => Orgs::load(&folder.join(ORGS_FILE)).primary_database_file(),
+    })
 }
 
 #[cfg(test)]
@@ -562,6 +566,14 @@ mod tests {
             root.join(work.database_file_name())
         );
         assert_eq!(std::fs::read_dir(root).unwrap().count(), 0, "only reads");
+
+        let mut orgs = Orgs {
+            primary_guest: Some("aaaa-01".into()),
+            ..Default::default()
+        };
+        orgs.enter_guest("aaaa-01");
+        orgs.save(&root.join(ORGS_FILE)).unwrap();
+        assert_eq!(saved_database_in(root), root.join("cache-aaaa-01.sqlite3"));
 
         let personal = AccountContext {
             context: TeamsContext::Personal,

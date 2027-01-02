@@ -122,6 +122,12 @@ impl AccountSession {
             }
         } else if arguments.personal {
             state::account_context::adopt_personal(&account, "")
+        } else if arguments.tenant.is_some() {
+            AccountContext {
+                context: TeamsContext::Work,
+                account_key: String::new(),
+                personal_account: None,
+            }
         } else if arguments.external_browser() {
             // `--endpoint` and `--chrome-approval` drive a browser the app does not manage, so
             // there is no profile of ours to migrate from: assume work rather than ask for an
@@ -196,8 +202,17 @@ impl AccountSession {
                 .unwrap_or_default()
         };
         // The email prompt compares the typed email with the account of the home org's cache.
-        let start_org = orgs.active_guest().cloned().filter(|_| !needs_email_prompt);
-        orgs.active = None;
+        let primary_guest = arguments
+            .tenant
+            .clone()
+            .or_else(|| orgs.consumer_guest().map(|org| org.id.clone()));
+        let start_org = (orgs.active_guest().cloned())
+            .filter(|org| !needs_email_prompt && primary_guest.as_ref() != Some(&org.id));
+        if let Some(tenant_id) = primary_guest.as_deref() {
+            orgs.enter_guest(tenant_id);
+        } else {
+            orgs.active = None;
+        }
         let store = if arguments.demo {
             let store = Store::open_in_memory().expect("in-memory store");
             if arguments.demo_personal {
@@ -210,6 +225,7 @@ impl AccountSession {
             let path = arguments.database.clone().unwrap_or_else(|| {
                 let file = match context {
                     TeamsContext::Personal => account_context.database_file_name(),
+                    TeamsContext::Work if primary_guest.is_some() => orgs.database_file(),
                     TeamsContext::Work => app_base::orgs::HOME_DATABASE.to_owned(),
                 };
                 data_path(&account, &file)
@@ -248,6 +264,10 @@ impl AccountSession {
             return;
         }
         let (ui_events, receiver) = mpsc::unbounded_channel();
+        let primary_guest = arguments
+            .tenant
+            .clone()
+            .or_else(|| self.orgs.consumer_guest().map(|org| org.id.clone()));
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if !arguments.external_browser() && !browser::signs_in_inside_the_app() {
             let stale_guest_logins = match &self.start_org {
@@ -267,6 +287,7 @@ impl AccountSession {
                 ui_events.clone(),
                 stale_guest_logins,
                 self.orgs.active_guest().is_some(),
+                primary_guest.clone(),
             ));
             if let Ok(mut browsers) = self.on_exit.browsers.lock() {
                 browsers.extend(self.browser.clone());
@@ -285,6 +306,7 @@ impl AccountSession {
             },
             self.context,
             self.personal_account.clone(),
+            primary_guest,
             self.on_exit.presence.clone(),
             self.diagnostics.clone(),
         );
