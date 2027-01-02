@@ -206,11 +206,8 @@ impl AccountSession {
             .tenant
             .clone()
             .or_else(|| orgs.consumer_guest().map(|org| org.id.clone()));
-        let start_org = if primary_guest.is_some() {
-            None
-        } else {
-            orgs.active_guest().cloned().filter(|_| !needs_email_prompt)
-        };
+        let start_org = (orgs.active_guest().cloned())
+            .filter(|org| !needs_email_prompt && primary_guest.as_ref() != Some(&org.id));
         if let Some(tenant_id) = primary_guest.as_deref() {
             orgs.enter_guest(tenant_id);
         } else {

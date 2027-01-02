@@ -4481,7 +4481,7 @@ impl AppState {
                 }
                 if let Some(path) = app_base::orgs::Orgs::path(&self.account) {
                     let mut orgs = app_base::orgs::Orgs::load(&path);
-                    orgs.consumer_home = true;
+                    orgs.primary_guest = Some(tenant.clone());
                     orgs.enter_guest(&tenant);
                     if let Err(error) = orgs.save(&path) {
                         self.diagnostics.record(format!(
