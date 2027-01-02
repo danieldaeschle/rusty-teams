@@ -4022,13 +4022,15 @@ async fn a_card_asks_for_what_others_notice_in_a_call() {
     // Only the user sees captions, and the camera is on already.
     let asked = json!({"captions": true, "camera": true});
     let (status, answer) = command(&harness, "call/set", asked).await;
-    assert_eq!((status, &answer["title"]), (200, &json!("Standup")));
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["title"], json!("Standup"));
     assert!(harness.hub.pending_changes().is_empty());
     let quiet = |camera_off, captions| mcp::AppRequest::QuietCall {
         mute: false,
         camera_off,
         lower_hand: false,
         captions,
+        background: None,
     };
     assert_eq!(*done.lock().unwrap(), [quiet(false, Some(true))]);
 
@@ -4044,6 +4046,9 @@ async fn a_card_asks_for_what_others_notice_in_a_call() {
         camera: false,
         hand: false,
         hold,
+        record: None,
+        locked: None,
+        background: None,
     };
     let (status, _) = command(&harness, "call/set", json!({"hold": false})).await;
     assert_eq!(status, 200);
@@ -4060,6 +4065,151 @@ async fn a_card_asks_for_what_others_notice_in_a_call() {
     assert!(!harness.hub.policy().can_change(&pending[0].change, ""));
     harness.hub.expire_stale_call_changes(Some(8));
     assert!(harness.hub.pending_changes().is_empty());
+}
+
+#[tokio::test]
+async fn call_set_handles_record_locked_and_background() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        review: false,
+        ..policy
+    });
+    let switch = |on: bool, can_turn_on: bool| json!({"on": on, "can_turn_on": can_turn_on});
+    let done = in_a_call(
+        &harness,
+        json!({
+            "call_id": 7,
+            "title": "Standup",
+            "mic": switch(false, true),
+            "camera": switch(false, true),
+            "hand": switch(false, true),
+            "captions": switch(false, true),
+            "hold": switch(false, false),
+            "record": {
+                "recording": false,
+                "audio_only": false,
+                "transcribing": false,
+                "can_start_video": true,
+                "can_start_audio": false,
+                "can_start_transcript": true,
+                "can_stop": false,
+                "can_stop_transcription": false,
+            },
+            "locked": {
+                "on": false,
+                "can_change": true,
+            },
+        }),
+    );
+
+    // hold cannot be combined with record/locked/background.
+    for asked in [
+        json!({"hold": true, "record": "video"}),
+        json!({"hold": true, "locked": true}),
+        json!({"hold": true, "background": "blur"}),
+        json!({"background": "/nonexistent/bg-file-12345.png"}),
+        json!({"background": concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")}),
+        json!({"record": "audio"}),
+    ] {
+        let (status, _) = command(&harness, "call/set", asked.clone()).await;
+        assert_eq!(status, 400, "{asked}");
+    }
+
+    // Background with camera off runs at once via QuietCall.
+    let (status, answer) = command(&harness, "call/set", json!({"background": "blur"})).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["title"], json!("Standup"));
+    assert!(harness.hub.pending_changes().is_empty());
+    assert_eq!(
+        *done.lock().unwrap(),
+        [mcp::AppRequest::QuietCall {
+            mute: false,
+            camera_off: false,
+            lower_hand: false,
+            captions: None,
+            background: Some(mcp::BackgroundTarget::Blur),
+        }]
+    );
+
+    // Record, lock, and background (while turning camera on) wait on a card.
+    let (status, answer) = command(
+        &harness,
+        "call/set",
+        json!({"record": "video", "locked": true, "camera": true, "background": "none"}),
+    )
+    .await;
+    assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+    let pending = harness.hub.pending_changes();
+    assert_eq!(
+        pending[0].change,
+        mcp::ReviewedChange::CallSet {
+            call_id: 7,
+            call_title: "Standup".to_owned(),
+            mic: false,
+            camera: true,
+            hand: false,
+            hold: None,
+            record: Some(mcp::RecordMode::Video),
+            locked: Some(true),
+            background: Some(mcp::BackgroundTarget::None),
+        }
+    );
+
+    harness.hub.expire_stale_call_changes(None);
+    assert!(harness.hub.pending_changes().is_empty());
+}
+
+#[tokio::test]
+async fn call_set_guards_starting_camera_pending_record_and_mode_switch() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        review: false,
+        ..policy
+    });
+    let switch = |on: bool, can_turn_on: bool| json!({"on": on, "can_turn_on": can_turn_on});
+    let _done = in_a_call(
+        &harness,
+        json!({
+            "call_id": 7,
+            "title": "Standup",
+            "mic": switch(false, true),
+            "camera": switch(false, true),
+            "camera_starting": true,
+            "hand": switch(false, true),
+            "captions": switch(false, true),
+            "hold": switch(false, false),
+            "record": {
+                "recording": true,
+                "audio_only": true,
+                "transcribing": true,
+                "pending": true,
+                "can_start_video": true,
+                "can_start_audio": true,
+                "can_start_transcript": true,
+                "can_stop": true,
+                "can_stop_transcription": false,
+            },
+            "locked": {
+                "on": false,
+                "can_change": true,
+            },
+        }),
+    );
+
+    // Pending recording start blocks --record off, and an active audio recording the other modes.
+    for mode in ["off", "video", "transcript"] {
+        let asked = json!({"record": mode});
+        let (status, _) = command(&harness, "call/set", asked.clone()).await;
+        assert_eq!(status, 400, "{asked}");
+    }
+
+    // Removing background while camera is starting waits on a review card.
+    let (status, answer) = command(&harness, "call/set", json!({"background": "none"})).await;
+    assert_eq!((status, &answer["state"]), (200, &json!("pending")));
 }
 
 #[tokio::test]

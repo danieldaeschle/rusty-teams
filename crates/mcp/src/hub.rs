@@ -398,6 +398,7 @@ pub enum AppRequest {
         camera_off: bool,
         lower_hand: bool,
         captions: Option<bool>,
+        background: Option<BackgroundTarget>,
     },
     /// Refuses the call that rings.
     Decline,
@@ -626,6 +627,9 @@ pub enum ReviewedChange {
         hand: bool,
         /// False goes on with a held call.
         hold: Option<bool>,
+        record: Option<RecordMode>,
+        locked: Option<bool>,
+        background: Option<BackgroundTarget>,
     },
     /// Sends a reaction in the active call; outdated if the call ends or changes.
     CallReact {
@@ -638,6 +642,23 @@ pub enum ReviewedChange {
         call_id: u64,
         call_title: String,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordMode {
+    Off,
+    Audio,
+    Video,
+    Transcript,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "path", rename_all = "snake_case")]
+pub enum BackgroundTarget {
+    None,
+    Blur,
+    Path(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
