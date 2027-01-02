@@ -3473,12 +3473,12 @@ impl Commands {
                 }
             }
             Some(RecordMode::Transcript) => {
-                if now["record"]["transcribing"] == true {
-                    None
-                } else if now["record"]["recording"] == true {
+                if now["record"]["recording"] == true {
                     return Err(Failure::argument(
                         "stop the active recording before starting transcription only",
                     ));
+                } else if now["record"]["transcribing"] == true {
+                    None
                 } else if now["record"]["can_start_transcript"] == true {
                     Some(RecordMode::Transcript)
                 } else {

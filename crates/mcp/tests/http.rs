@@ -4173,7 +4173,7 @@ async fn call_set_guards_starting_camera_pending_record_and_mode_switch() {
             "record": {
                 "recording": true,
                 "audio_only": true,
-                "transcribing": false,
+                "transcribing": true,
                 "pending": true,
                 "can_start_video": true,
                 "can_start_audio": true,
@@ -4188,8 +4188,9 @@ async fn call_set_guards_starting_camera_pending_record_and_mode_switch() {
         }),
     );
 
-    // Pending recording start blocks --record off, and active audio recording blocks --record video.
-    for asked in [json!({"record": "off"}), json!({"record": "video"})] {
+    // Pending recording start blocks --record off, and an active audio recording the other modes.
+    for mode in ["off", "video", "transcript"] {
+        let asked = json!({"record": mode});
         let (status, _) = command(&harness, "call/set", asked.clone()).await;
         assert_eq!(status, 400, "{asked}");
     }

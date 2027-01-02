@@ -15,6 +15,7 @@ use store::Store;
 use crate::app_state::{AppEvent, AppHandle, AppState};
 
 const NOT_READY: &str = "the app is not ready yet";
+const CAMERA_CAME_ON: &str = "the camera was turned on in the meantime, so nothing was changed";
 
 /// What the program itself does for the command. Each answers with what happens now.
 #[derive(Clone, Copy)]
@@ -212,6 +213,12 @@ pub(super) fn answer(request: AppRequest, store: &Arc<Store>, cx: &mut App) -> A
             let written = app.read(cx).create_support_bundle()?;
             return Ok(json!({"path": written.directory.to_string_lossy()}));
         }
+        // Others see this change, so it has to go through the review card after all.
+        AppRequest::QuietCall {
+            background: Some(_),
+            camera_off: false,
+            ..
+        } if app.read(cx).is_own_camera_seen() => return Err(CAMERA_CAME_ON.to_owned()),
         _ => {}
     }
     let call = app

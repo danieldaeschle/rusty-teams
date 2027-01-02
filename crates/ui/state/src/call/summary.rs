@@ -670,6 +670,11 @@ impl AppState {
         started
     }
 
+    /// Also while the camera starts.
+    pub fn is_own_camera_seen(&self) -> bool {
+        self.live_camera_starting() || self.call_summary().is_some_and(|call| call.camera_on)
+    }
+
     /// Never turns anything on that others notice. The summary already shows what was asked for: the call itself
     /// follows a moment later.
     pub fn quiet_call(
@@ -911,7 +916,9 @@ mod tests {
         app.update(cx, |state, cx| {
             let (commands, video) = (handle.commands, handle.video);
             state.call = Some(ActiveCall::new(10, model, commands, None, video));
+            assert!(!state.is_own_camera_seen());
             state.send_call_command(CallCommand::SetCamera(true));
+            assert!(state.is_own_camera_seen());
             control.try_recv_command();
             let off = QuietChange {
                 mute: true,
