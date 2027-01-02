@@ -23,6 +23,8 @@ teams message search "release notes" --from Mara
 
 1. Turn on **Settings > MCP and CLI > Local access**.
 2. Choose there which chats and channels may be read. The same choice holds for agents.
+
+With several accounts in one window, each account has a switch, a key and permissions of its own, all off at first. The page shows the account in the window. Without a flag the command asks the first account; the page of another one shows the flag for it, for example `teams --account account-2 conversation list`.
 3. Check it: `teams app status`.
 
 | System | Command |
@@ -55,6 +57,15 @@ teams message list "19:abc@thread.v2" --pinned -o json
 ```
 
 `--saved` shows what you saved in Teams, of all allowed conversations or of one, the last saved first. Each has a `snippet`; `teams message get` gives the whole message. `teams message set CONVERSATION MESSAGE --saved on` saves one, `off` takes it off the list again, and `--followed on` tells you of new replies to a post in a channel; that needs **Organize my chat list** in Settings. `--pinned` needs a conversation. A pinned message that Teams no longer gives out is left out.
+
+## Translate a message
+
+```bash
+teams message translate "19:abc@thread.v2" 1700000000000
+teams message translate "19:abc@thread.v2" 1700000000000 --language fr -o json | jq -r '.text'
+```
+
+Teams translates it, as with "Translate" in the app. Only you see the result, so it needs no more than the right to read the conversation. Without `--language` it is the language from Settings. `translated` is `false` when there was nothing to translate, and `text` is then the message as it is.
 
 ## Scheduled messages
 
@@ -149,6 +160,8 @@ Exit code 0 means that you accepted it. For a message the command then waits up 
 
 `message edit`, `message delete` and `reaction remove` work the same way and only on what is yours.
 
+`message restore` brings back a message of yours that you deleted in this app in the last 24 hours. The others see it again, so it always waits on a card, also when the review of messages is off: in that chat, or above the chat list for a channel. Urgent messages and posts in several channels cannot be restored, as in Teams.
+
 `@Full Name` mentions a member of the conversation. Names that did not match are listed in `not_mentioned`. A text that starts with a dash goes after `--`.
 
 ## Organize your chat list
@@ -162,7 +175,7 @@ teams conversation list --kind meeting --all -o jsonl | jq -r '.id' |
 while IFS= read -r chat; do teams conversation set "$chat" --muted on; done
 ```
 
-Turn on **Organize my chat list** in Settings first. `--pinned`, `--muted` and `--hidden` take `on` or `off` and change only your own list, so there is no review. Channels cannot be muted. `--folder` takes the id of a section you made, or `none` to take the conversation out. `folder set ID --title` renames your section and `folder delete ID` removes it, its conversations stay in the chat list. Keep the id of a chat you hide: a hidden chat is not in `conversation list`, and `--hidden off` needs it.
+Turn on **Organize my chat list** in Settings first. `--pinned`, `--muted` and `--hidden` take `on` or `off` and change only your own list, so there is no review. Channels cannot be muted. `--folder` takes the id of a section you made, or `none` to take the conversation out. `folder set ID --title` renames your section, `folder set ID --position N` moves it to the place it should stand in `folder list`, counting from 1, and `folder delete ID` removes it, its conversations stay in the chat list. Keep the id of a chat you hide: a hidden chat is not in `conversation list`, and `--hidden off` needs it.
 
 `conversation set ID --read off` marks a chat as unread, `message set ID MESSAGE --read off` from that message on. `conversation set ID --read on` works for channels only: in a chat the others could see that you read it, so open it in the app.
 
@@ -188,12 +201,15 @@ teams meeting list --until +2d
 teams availability list mara@example.com jonas@example.com --since 2026-12-28 --until 2026-12-29
 teams meeting create "Release sync" --start 2026-12-28T10:00:00+01:00 --end 2026-12-28T10:30:00+01:00 --invite mara@example.com
 teams recording list "19:meeting_abc@thread.v2"
+teams recording get "19:meeting_abc@thread.v2" "RECORDING_ID" --to ./recordings/
 teams transcript get "19:meeting_abc@thread.v2"
 teams attendance get "19:meeting_abc@thread.v2"
 teams event watch -o jsonl --type new_message | jq -r '.preview'
 ```
 
-Each needs its switch in Settings: **Calendar** for the list, **Organize meetings** for `availability` and `create`, **Meeting transcripts** for the transcript and the attendance. `recording list` works for every meeting chat you allowed; `transcript get --recording ID` takes one of them. Teams gives the attendance only to the organizer, and only of the newest meeting in that chat. `meeting create` waits for your review like a message.
+Each needs its switch in Settings: **Calendar** for the list, **Organize meetings** for `availability` and `create`, **Meeting transcripts** for the transcript, the video of a recording and the attendance. `recording list` works for every meeting chat you allowed; `transcript get --recording ID` takes one of them. Teams gives the attendance only to the organizer, and only of the newest meeting in that chat. `meeting create` waits for your review like a message.
+
+`recording get` saves the video to a file, a folder (ends with `/`) or `-` for the output. It has no size limit and overwrites nothing. `recording delete` deletes a recording of a meeting you organized, for everybody, so it always waits on a card, also when the review of messages is off: in that chat, or above the chat list for a channel. It needs **Organize meetings**. `recording list` still names a deleted recording, because the message in the chat stays.
 
 `meeting respond ID yes|no|maybe --comment TEXT` answers an invitation of the next 60 days. The organizer gets a mail, so it waits on a card above the chat list, also when the review of messages is off. It needs **Organize meetings**, as do `meeting delete ID` and `meeting forward ID --to EMAIL...`, which wait on the same card. `meeting set ID` changes the title, time, place or text of a meeting you organize or invites more people; of a series it changes only that one. `meeting set ID --option NAME=VALUE...` changes the Teams options of a meeting you organize, of a series for all of them: `lobby` (`everyone`, `trusted`, `org`, `org-no-guests`, `invited`, `me`), `present` (`everyone`, `org`, `me`), `chat` (`on`, `meeting`, `off`), and `mic`, `camera`, `reactions`, `record` (`on`, `off`). It waits on the same card, and `meeting get ID` shows what is set now. `meeting set ID --category NAME...` colors a meeting in your own calendar; nobody else sees it, so it is done at once. Deleting a meeting you organize cancels it for everybody; deleting another one removes it from your calendar only. `calendar list` shows the other calendars of your mailbox and those of your groups, and `meeting list --calendar ID` what is in one of them. `calendar set ID --shown on|off` ticks one in the app's calendar or unticks it, which only you see; it also needs **Organize my chat list**. `meeting get ID` shows the people and the text and needs **Calendar details**. The `id` is in `meeting list -o json` when **Calendar details** is on; one occurrence of a series has its own.
 
@@ -214,13 +230,16 @@ The app keeps the last 1000 events, and only while it runs. When some after your
 teams call list --missed
 teams call get
 teams call set --mic off --camera off
+teams call set --captions on --hand on
 teams call leave
 teams call decline
 teams call join "https://teams.microsoft.com/meet/123?p=abc"
 teams call start "19:abc@thread.v2"
 ```
 
-Turn on **Calls** in Settings first. `list` to `decline` run at once, because they only make you less visible. `join` opens the screen before the meeting in the app, by its link or its chat, and you join there. `start` waits on a card in the chat and then calls with your microphone off, with `--video` your camera is on. Turning the microphone or the camera on later is only possible in the app. `call get` answers with exit code 4 when there is no call.
+Turn on **Calls** in Settings first. `list`, `get`, `leave` and `decline` run at once, because they only make you less visible. `join` opens the screen before the meeting in the app, by its link or its chat, and you join there. `start` waits on a card in the chat and then calls with your microphone off, with `--video` your camera is on. `call get` answers with exit code 4 when there is no call.
+
+`call set` turns these on or off for you: `--mic`, `--camera`, `--hand` (your raised hand), `--captions` and `--hold`. What others notice waits on a card above the chat list: the microphone or the camera on, your hand up, and holding a call or going on with it. The rest runs at once, and captions are shown to you only. When one command asks for both, the card has only what others notice. `--hold` works in a call of two and in a command of its own. What the call cannot do now is an error before anything changes, and a card is `stale` when the call has ended or cannot do it any more.
 
 ```bash
 teams participant list
@@ -239,6 +258,14 @@ teams share stop
 ```
 
 `share list` shows the screens and windows of this computer. `share start` waits on a card that names the call, the window and the sound. The sound counts for this share only, your choice in the app stays. When the window was closed or has another title by then, or the call is on hold, nothing is shared and the result is `stale`. On Wayland the list has only `screen` and `window`, and your system asks which one after the card. `share stop` runs at once.
+
+```bash
+teams call transfer "8:orgid:..."
+teams call react applause
+teams device list
+```
+
+`call transfer` gives a call of two to a person you have a chat with, `call react` sends `like`, `heart`, `applause`, `laugh` or `surprised`, or the emoji of it. Both wait on a card and are `stale` when the call has ended by then. As with the participants, `done` means that the call has got the request. `device list` shows the microphones, speakers and cameras of this computer and which ones are chosen for calls.
 
 ## Agents and their runs
 

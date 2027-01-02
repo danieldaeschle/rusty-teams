@@ -22,6 +22,17 @@ pub enum SourceError {
     Unsupported(&'static str),
     #[error("{0}")]
     Failed(String),
+    /// What was asked for does not exist, so asking again does not help.
+    #[error("{0}")]
+    Argument(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageTranslation {
+    pub language: String,
+    /// None when there is nothing to translate, such as a message in that language already.
+    pub html: Option<String>,
+    pub subject: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -429,9 +440,21 @@ pub enum ListChange {
 /// A change of the sections the user made in the own chat list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FolderEdit {
-    Create { title: String },
-    Rename { folder_id: String, title: String },
-    Delete { folder_id: String },
+    Create {
+        title: String,
+    },
+    Rename {
+        folder_id: String,
+        title: String,
+    },
+    /// To where the target section stands now.
+    Move {
+        folder_id: String,
+        target_folder_id: String,
+    },
+    Delete {
+        folder_id: String,
+    },
 }
 
 pub trait TeamsSource: Send + Sync + 'static {
@@ -613,6 +636,21 @@ pub trait TeamsSource: Send + Sync + 'static {
         _followed: bool,
     ) -> SourceFuture<'a, ()> {
         Box::pin(async { Err(SourceError::Unsupported("following posts")) })
+    }
+
+    /// `language`: a code, or None for the one the user set.
+    fn translate_message<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _message_id: &'a str,
+        _language: Option<&'a str>,
+    ) -> SourceFuture<'a, MessageTranslation> {
+        Box::pin(async { Err(SourceError::Unsupported("translating messages")) })
+    }
+
+    /// Saves a recording in a folder of the app. Whoever asked for it removes it.
+    fn recording_file(&self, _recording: SavedRecording) -> SourceFuture<'_, SavedFile> {
+        Box::pin(async { Err(SourceError::Unsupported("saving recordings")) })
     }
 
     /// The link that opens this message in Teams.
