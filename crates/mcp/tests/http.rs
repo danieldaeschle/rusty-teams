@@ -4157,7 +4157,7 @@ async fn call_set_handles_record_locked_and_background() {
         }
     );
 
-    harness.hub.expire_stale_call_changes(None);
+    harness.hub.expire_stale_call_changes(None, None);
     assert!(harness.hub.pending_changes().is_empty());
 }
 
