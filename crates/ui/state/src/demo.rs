@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Instant;
 
@@ -1720,53 +1720,45 @@ pub fn seed_directory(state: &mut AppState) {
     directory.set_activity(JONAS_ID, Some(Activity::InACall));
     directory.set_activity(LEA_ID, Some(Activity::InAConferenceCall));
     let directory_path = image_directory();
-    if std::fs::create_dir_all(&directory_path).is_ok() {
-        let path = directory_path.join("staging-dashboard.png");
-        let png = encode_rgb(STAGING_SIZE.0, STAGING_SIZE.1, staging_pixel);
-        if std::fs::write(&path, png).is_ok() {
-            state.directory.set_image(STAGING_IMAGE_KEY, &path);
-            state.directory.set_image(LINK_IMAGE_KEY, &path);
-            state.directory.set_image(CARD_PERSON_URL, &path);
-            state.directory.set_image(CARD_PAGE_URL, &path);
-            let picture = teams_core::FileCard {
-                name: String::new(),
-                kind: teams_core::FileKind::Image,
-                content_type: None,
-                size: None,
-                open_url: DEMO_PICTURE_FILE_URL.to_owned(),
-            };
-            if let Some(thumbnail) = picture.preview() {
-                state.directory.set_image(&thumbnail.url, &path);
-            }
+    // Every demo session shows the same files, and a test run starts thousands of them.
+    static FILES: OnceLock<DemoFiles> = OnceLock::new();
+    let files = FILES.get_or_init(|| DemoFiles::write(&directory_path));
+    if let Some(path) = &files.staging {
+        state.directory.set_image(STAGING_IMAGE_KEY, path);
+        state.directory.set_image(LINK_IMAGE_KEY, path);
+        state.directory.set_image(CARD_PERSON_URL, path);
+        state.directory.set_image(CARD_PAGE_URL, path);
+        let picture = teams_core::FileCard {
+            name: String::new(),
+            kind: teams_core::FileKind::Image,
+            content_type: None,
+            size: None,
+            open_url: DEMO_PICTURE_FILE_URL.to_owned(),
+        };
+        if let Some(thumbnail) = picture.preview() {
+            state.directory.set_image(&thumbnail.url, path);
         }
-        if let Some((clip, poster)) = demo_clip::write(&directory_path) {
-            state.directory.set_image(DEMO_CLIP_URL, &clip);
-            state.directory.set_image(DEMO_CLIP_THUMBNAIL_KEY, &poster);
-        }
-        for (_, _, percent) in POLL_RESULTS {
-            let path = directory_path.join(format!("poll-bar-{percent}.png"));
-            let png = encode_rgb(POLL_BAR_SIZE.0, POLL_BAR_SIZE.1, |column, _| {
-                poll_bar_pixel(column, percent)
-            });
-            if std::fs::write(&path, png).is_ok() {
-                state.directory.set_image(&poll_bar_url(percent), &path);
-            }
-        }
-        let _ = SEARCHABLE_GIFS.set(demo_gifs::generate(&directory_path));
-        state.keep_emoji_origins(custom_emoji_origins());
-        for key in CUSTOM_REACTIONS {
-            let emoji = chatsvc::custom_emoji(key).unwrap();
-            let name = emoji.object_id.trim_start_matches("demo-");
-            state.directory.set_image(
-                &emoji.image_url(),
-                &directory_path.join(demo_gifs::file_name(name)),
-            );
-        }
+    }
+    if let Some((clip, poster)) = &files.clip {
+        state.directory.set_image(DEMO_CLIP_URL, clip);
+        state.directory.set_image(DEMO_CLIP_THUMBNAIL_KEY, poster);
+    }
+    for (percent, path) in &files.poll_bars {
+        state.directory.set_image(&poll_bar_url(*percent), path);
+    }
+    state.keep_emoji_origins(custom_emoji_origins());
+    for key in CUSTOM_REACTIONS {
+        let emoji = chatsvc::custom_emoji(key).unwrap();
+        let name = emoji.object_id.trim_start_matches("demo-");
         state.directory.set_image(
-            demo_gifs::RECEIVED_GIF_KEY,
-            &directory_path.join(demo_gifs::file_name(demo_gifs::RECEIVED_GIF_NAME)),
+            &emoji.image_url(),
+            &directory_path.join(demo_gifs::file_name(name)),
         );
     }
+    state.directory.set_image(
+        demo_gifs::RECEIVED_GIF_KEY,
+        &directory_path.join(demo_gifs::file_name(demo_gifs::RECEIVED_GIF_NAME)),
+    );
     state.typing.start(
         "demo-chat-mara",
         MARA_ID,
@@ -1778,6 +1770,40 @@ pub fn seed_directory(state: &mut AppState) {
     state.last_sync = Some(Utc::now());
     state.apply_bot_titles();
     seed_message_actions(state);
+}
+
+/// The pictures, clip and GIFs of the demo on the disk.
+struct DemoFiles {
+    staging: Option<PathBuf>,
+    clip: Option<(PathBuf, PathBuf)>,
+    poll_bars: Vec<(u32, PathBuf)>,
+}
+
+impl DemoFiles {
+    fn write(directory: &Path) -> Self {
+        let _ = std::fs::create_dir_all(directory);
+        let save = |name: String, png: Vec<u8>| {
+            let path = directory.join(name);
+            std::fs::write(&path, png).ok().map(|()| path)
+        };
+        let _ = SEARCHABLE_GIFS.set(demo_gifs::generate(directory));
+        Self {
+            staging: save(
+                "staging-dashboard.png".to_owned(),
+                encode_rgb(STAGING_SIZE.0, STAGING_SIZE.1, staging_pixel),
+            ),
+            clip: demo_clip::write(directory),
+            poll_bars: POLL_RESULTS
+                .iter()
+                .filter_map(|(_, _, percent)| {
+                    let png = encode_rgb(POLL_BAR_SIZE.0, POLL_BAR_SIZE.1, |column, _| {
+                        poll_bar_pixel(column, *percent)
+                    });
+                    Some((*percent, save(format!("poll-bar-{percent}.png"), png)?))
+                })
+                .collect(),
+        }
+    }
 }
 
 fn seed_message_actions(state: &mut AppState) {
