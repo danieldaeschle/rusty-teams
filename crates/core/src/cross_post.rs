@@ -118,6 +118,13 @@ impl<R: Remote> SyncEngine<R> {
         failed: FailedChannels,
     ) -> Result<()> {
         if let Ok((mark, _)) = self.cross_post(channel_id, message_id) {
+            // The post itself is still missing there, so posting it is what to try again.
+            let missing = mark.change == CrossPostChange::Post && !mark.failed_channels.is_empty();
+            let missed_more =
+                (failed.channel_ids.iter()).any(|channel| !mark.failed_channels.contains(channel));
+            if missing && !missed_more {
+                return Ok(());
+            }
             let after = CrossPostMark::after(&mark.id, CrossPostChange::Edit, failed);
             if after.failed_channels != mark.failed_channels || after.change != mark.change {
                 return self.keep_outcome(channel_id, message_id, &after);

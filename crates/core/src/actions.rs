@@ -887,6 +887,17 @@ impl<R: Remote> SyncEngine<R> {
         Ok(Some(record))
     }
 
+    /// Call after a change that Teams has saved. It stays saved when this fails, and a later sync
+    /// brings what is missing.
+    async fn refresh_after_change(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Option<MessageRecord> {
+        let refreshed = self.refresh_message(conversation_id, message_id).await;
+        refreshed.ok().flatten()
+    }
+
     /// Loads those of the messages that are not stored here. Fails when one cannot be had.
     pub async fn load_missing_messages(
         &self,
@@ -1468,7 +1479,7 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         let target = self.message_target(conversation_id, message_id)?;
         self.remote.set_reaction(&target, reaction_type).await?;
-        self.refresh_message(conversation_id, message_id).await?;
+        self.refresh_after_change(conversation_id, message_id).await;
         Ok(())
     }
 
@@ -1480,7 +1491,7 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         let target = self.message_target(conversation_id, message_id)?;
         self.remote.unset_reaction(&target, reaction_type).await?;
-        self.refresh_message(conversation_id, message_id).await?;
+        self.refresh_after_change(conversation_id, message_id).await;
         Ok(())
     }
 
@@ -1527,11 +1538,12 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         let none = MessageExtras::default();
         self.edit_post_with(conversation_id, message_id, html, mentions, subject, &none)
-            .await
+            .await?;
+        Ok(())
     }
 
     /// `added`: pictures and files that join those of the message, the pictures `html` places
-    /// itself, and a new importance.
+    /// itself, and a new importance. Returns the message as Teams has it now, if it could be read.
     pub async fn edit_post_with(
         &self,
         conversation_id: &str,
@@ -1540,31 +1552,16 @@ impl<R: Remote> SyncEngine<R> {
         mentions: &[MentionInput],
         subject: Option<&str>,
         added: &MessageExtras,
-    ) -> Result<()> {
+    ) -> Result<Option<MessageRecord>> {
         let clear_subject = self
             .write_edited_post(conversation_id, message_id, html, mentions, subject, added)
             .await?;
-        self.refresh_edited_post(conversation_id, message_id, clear_subject)
-            .await
-    }
-
-    /// Reports whether Teams saved the edit. A later sync can repair a failed cache refresh.
-    pub async fn edit_post_confirmed(
-        &self,
-        conversation_id: &str,
-        message_id: &str,
-        html: &str,
-        mentions: &[MentionInput],
-        subject: Option<&str>,
-    ) -> Result<()> {
-        let none = MessageExtras::default();
-        let clear_subject = self
-            .write_edited_post(conversation_id, message_id, html, mentions, subject, &none)
-            .await?;
-        let _ = self
-            .refresh_edited_post(conversation_id, message_id, clear_subject)
-            .await;
-        Ok(())
+        if clear_subject {
+            let _ = self
+                .store
+                .clear_message_subject(conversation_id, message_id);
+        }
+        Ok(self.refresh_after_change(conversation_id, message_id).await)
     }
 
     async fn write_edited_post(
@@ -1644,20 +1641,6 @@ impl<R: Remote> SyncEngine<R> {
         Ok(subject.as_deref() == Some(""))
     }
 
-    async fn refresh_edited_post(
-        &self,
-        conversation_id: &str,
-        message_id: &str,
-        clear_subject: bool,
-    ) -> Result<()> {
-        if clear_subject {
-            self.store
-                .clear_message_subject(conversation_id, message_id)?;
-        }
-        self.refresh_message(conversation_id, message_id).await?;
-        Ok(())
-    }
-
     pub async fn policy_case(
         &self,
         conversation_id: &str,
@@ -1668,7 +1651,6 @@ impl<R: Remote> SyncEngine<R> {
         self.remote.policy_case(&target).await
     }
 
-    /// Reports whether Teams saved the decision. A later sync can repair a failed refresh.
     pub async fn decide_policy(
         &self,
         conversation_id: &str,
@@ -1678,7 +1660,7 @@ impl<R: Remote> SyncEngine<R> {
     ) -> Result<()> {
         let target = self.message_target(conversation_id, message_id)?;
         self.remote.decide_policy(&target, case, decision).await?;
-        let _ = self.refresh_message(conversation_id, message_id).await;
+        self.refresh_after_change(conversation_id, message_id).await;
         Ok(())
     }
 
@@ -1707,7 +1689,7 @@ impl<R: Remote> SyncEngine<R> {
         message_id: &str,
     ) -> Result<()> {
         self.write_soft_delete(conversation_id, message_id).await?;
-        let _ = self.refresh_message(conversation_id, message_id).await;
+        self.refresh_after_change(conversation_id, message_id).await;
         self.store_deleted(conversation_id, message_id)
     }
 
@@ -1752,6 +1734,7 @@ impl<R: Remote> SyncEngine<R> {
         self.remote
             .undo_soft_delete_message(&user_id, &target)
             .await?;
+        // The stored message is empty by now, so this one has to work.
         self.refresh_message(conversation_id, message_id).await?;
         Ok(())
     }

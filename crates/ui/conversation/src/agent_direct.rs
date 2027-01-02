@@ -925,7 +925,7 @@ fn apply_change(
                 MessageAction::Edit { text, mentions } => {
                     let (html, mentions) = direct_edit(&text, &mentions, &custom_emoji);
                     engine
-                        .edit_post_confirmed(&conversation_id, &message_id, &html, &mentions, None)
+                        .edit_post_html(&conversation_id, &message_id, &html, &mentions, None)
                         .await
                 }
             }

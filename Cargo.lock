@@ -358,6 +358,7 @@ dependencies = [
  "tokio",
  "uuid",
  "webview",
+ "zbus 5.19.3",
 ]
 
 [[package]]
