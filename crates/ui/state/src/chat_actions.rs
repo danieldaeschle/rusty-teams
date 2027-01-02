@@ -27,6 +27,8 @@ pub(crate) struct UnreadMark {
     was_kept: bool,
     /// The read time the latest mark wrote.
     marked_at: DateTime<Utc>,
+    /// A pending personal read receipt dropped by this mark, restored if the mark fails.
+    replaced_receipt: Option<String>,
     pub(crate) on_their_way: usize,
 }
 
@@ -48,7 +50,13 @@ impl AppState {
     pub(crate) fn follow_unread_mark(&mut self, chat_id: String, marked_unread: bool) {
         if !marked_unread {
             self.keep_unread.remove(&chat_id);
-        } else if !self.work_read_marks.is_on_its_way(&chat_id) {
+        } else if !self.work_read_marks.is_on_its_way(&chat_id)
+            && !self
+                .pending_receipts
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .contains_key(&chat_id)
+        {
             // A read on its way removes the mark. When it is done, it looks for a newer one.
             self.keep_unread.insert(chat_id);
         }
@@ -85,25 +93,62 @@ impl AppState {
         let Some(last_message_at) = chat.last_message_at else {
             return;
         };
-        let Some(engine_or_demo) = self.chat_action_engine(cx) else {
+        enum UnreadTarget {
+            Demo,
+            Work(std::sync::Arc<crate::backend::Engine>),
+            Personal(session::Session),
+        }
+        let target = if self.mode.read_only {
+            self.raise_notice(app_base::ui_locale::tr("state.read_only.chat"), None, cx);
+            return;
+        } else if let Some(engine) = self.engine.clone() {
+            UnreadTarget::Work(engine)
+        } else if self.mode.demo {
+            UnreadTarget::Demo
+        } else if let Some(session) = self.personal_session.clone() {
+            UnreadTarget::Personal(session)
+        } else {
             return;
         };
-        let last_read_at =
-            message_created_at.unwrap_or(last_message_at) - Duration::milliseconds(1);
+        let target_created_at = message_created_at.unwrap_or(last_message_at);
+        let last_read_at = target_created_at - Duration::milliseconds(1);
         // The sidebar already shows a chat as read while its read mark is on the way.
         let before = self.store.chat(chat_id).ok().flatten().unwrap_or(chat);
         let _ = self.store.mark_chat_unread(chat_id, last_read_at);
         let was_kept = !self.keep_unread.insert(chat_id.to_owned());
-        self.show_changed_chat(chat_id, cx);
-        let Some(engine) = engine_or_demo else {
-            return;
+        let replaced_receipt = if matches!(target, UnreadTarget::Personal(_)) {
+            self.pending_receipts
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(chat_id)
+        } else {
+            None
         };
+        self.show_changed_chat(chat_id, cx);
+        let personal_message_id = match &target {
+            UnreadTarget::Demo => return,
+            UnreadTarget::Work(_) => None,
+            UnreadTarget::Personal(_) => Some(
+                self.store
+                    .messages_between(chat_id, target_created_at, target_created_at)
+                    .ok()
+                    .and_then(|messages| messages.into_iter().next())
+                    .map(|message| message.message_id)
+                    .unwrap_or_else(|| target_created_at.timestamp_millis().to_string()),
+            ),
+        };
+        let personal_turns =
+            matches!(target, UnreadTarget::Personal(_)).then(|| self.personal_mark_turns.clone());
         let earlier = self.unread_marks.remove(chat_id);
         let on_their_way = earlier.as_ref().map_or(0, |mark| mark.on_their_way) + 1;
         // A second mark goes back to what the chat was before the first one.
-        let (before, was_kept) = match earlier {
-            Some(mark) if mark.is_still_in(&before) => (mark.before, mark.was_kept),
-            _ => (before, was_kept),
+        let (before, was_kept, replaced_receipt) = match earlier {
+            Some(mark) if mark.is_still_in(&before) => (
+                mark.before,
+                mark.was_kept,
+                mark.replaced_receipt.or(replaced_receipt),
+            ),
+            _ => (before, was_kept, replaced_receipt),
         };
         self.unread_marks.insert(
             chat_id.to_owned(),
@@ -111,6 +156,7 @@ impl AppState {
                 before,
                 was_kept,
                 marked_at: last_read_at,
+                replaced_receipt,
                 on_their_way,
             },
         );
@@ -120,9 +166,32 @@ impl AppState {
         self.run_chat_action(
             app_base::ui_locale::tr("state.label.mark_unread"),
             async move {
-                match message_created_at {
-                    Some(created_at) => engine.mark_unread_from(&owned_id, created_at).await,
-                    None => engine.mark_unread(&owned_id).await,
+                match target {
+                    UnreadTarget::Demo => Ok(()),
+                    UnreadTarget::Work(engine) => match message_created_at {
+                        Some(created_at) => engine.mark_unread_from(&owned_id, created_at).await,
+                        None => engine.mark_unread(&owned_id).await,
+                    },
+                    UnreadTarget::Personal(session) => {
+                        let _turn = match personal_turns {
+                            Some(turns) => Some(
+                                crate::app_state::personal_turn_to_mark(&turns, &owned_id).await,
+                            ),
+                            None => None,
+                        };
+                        let message_id = personal_message_id
+                            .unwrap_or_else(|| target_created_at.timestamp_millis().to_string());
+                        let bookmark = chatsvc::read_horizon::bookmark_at(
+                            target_created_at,
+                            &message_id,
+                            Utc::now(),
+                        );
+                        chatsvc::personal::read_horizon::set_read_bookmark(
+                            &session, &owned_id, &bookmark,
+                        )
+                        .await
+                        .map_err(Into::into)
+                    }
                 }
             },
             move |state, cx| {
@@ -163,14 +232,22 @@ impl AppState {
         // Anything else was read or listed anew while the request was on its way.
         if let Some(now) = now.filter(|now| mark.is_still_in(now)) {
             let newer_message = now.last_message_at > before.last_message_at;
-            let _ = if before.unread || newer_message {
+            if before.unread || newer_message {
                 let read_at = before.last_read_at.unwrap_or(mark.marked_at);
-                self.store.mark_chat_unread(chat_id, read_at)
+                let _ = self.store.mark_chat_unread(chat_id, read_at);
             } else {
                 let read_at = before.last_read_at.or(before.last_message_at);
-                self.store
-                    .mark_chat_read(chat_id, read_at.unwrap_or(mark.marked_at))
-            };
+                let _ = self
+                    .store
+                    .mark_chat_read(chat_id, read_at.unwrap_or(mark.marked_at));
+                if let Some(receipt) = mark.replaced_receipt.as_ref() {
+                    self.pending_receipts
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .entry(chat_id.to_owned())
+                        .or_insert_with(|| receipt.clone());
+                }
+            }
         }
         if !mark.was_kept || is_read {
             self.keep_unread.remove(chat_id);
@@ -909,6 +986,15 @@ impl AppState {
         }
     }
 
+    /// Whether chat menu actions backed only by the work sync engine are available.
+    /// Personal accounts (including `--demo-personal`) currently support marking chats
+    /// read/unread only; hiding the rest avoids dead clicks (`GUARDRAILS.md`).
+    pub fn supports_full_chat_menu(&self) -> bool {
+        self.engine.is_some()
+            || (self.personal_session.is_none()
+                && self.mode.context != crate::account_context::TeamsContext::Personal)
+    }
+
     /// The user left it, by another way than the menu.
     pub fn chat_left(&mut self, chat_id: &str, cx: &mut Context<Self>) {
         self.remove_chat_locally(chat_id, cx);
@@ -1570,6 +1656,41 @@ mod tests {
         cx.update(|cx| {
             assert_eq!(app.read(cx).chat_record("group").unwrap().picture_url, None);
         });
+    }
+
+    #[test]
+    fn personal_live_mode_hides_work_only_chat_menu_actions() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let personal = AppState::new(
+            store.clone(),
+            Mode {
+                context: crate::account_context::TeamsContext::Personal,
+                ..Mode::default()
+            },
+        );
+        assert!(!personal.supports_full_chat_menu());
+
+        let demo_personal = AppState::new(
+            store.clone(),
+            Mode {
+                demo: true,
+                context: crate::account_context::TeamsContext::Personal,
+                ..Mode::default()
+            },
+        );
+        assert!(!demo_personal.supports_full_chat_menu());
+
+        let demo_work = AppState::new(
+            store.clone(),
+            Mode {
+                demo: true,
+                ..Mode::default()
+            },
+        );
+        assert!(demo_work.supports_full_chat_menu());
+
+        let work = AppState::new(store, Mode::default());
+        assert!(work.supports_full_chat_menu());
     }
 }
 

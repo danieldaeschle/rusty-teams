@@ -1163,6 +1163,24 @@
         "consumptionHorizonBookmark": "<string>"
       }
     },
+    "mark a chat as unread on a personal account": {
+      "source": "captured from teams.live.com/v2/ in 48:notes on 2027-01-02",
+      "service": "personal",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=consumptionHorizonBookmark",
+      "body": {
+        "consumptionHorizonBookmark": "<string>"
+      }
+    },
+    "clear the unread mark on a personal account": {
+      "source": "captured from teams.live.com/v2/ in 48:notes on 2027-01-02",
+      "service": "personal",
+      "method": "PUT",
+      "path": "v1/users/ME/conversations/{conversation}/properties?name=consumptionHorizonBookmark",
+      "body": {
+        "consumptionHorizonBookmark": "<string>"
+      }
+    },
     "mark the replies of a thread as read": {
       "source": "Teams web in a Threads channel: sent after a reply you wrote and when newer replies are shown (worker `setReplyChainConsumptionHorizons`), the answer holds `ch` `chb` `chbv` `f` `lu` `sl2` (`f` is kept)",
       "method": "PUT",
