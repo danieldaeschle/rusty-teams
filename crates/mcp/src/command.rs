@@ -3378,6 +3378,11 @@ impl Commands {
         let record = match asked.record {
             None => None,
             Some(RecordMode::Off) => {
+                if now["record"]["pending"] == true {
+                    return Err(Failure::argument(
+                        "recording is starting, wait for it before stopping",
+                    ));
+                }
                 let recording = now["record"]["recording"] == true;
                 let transcribing = now["record"]["transcribing"] == true;
                 if !recording && !transcribing {
@@ -3397,7 +3402,12 @@ impl Commands {
                 }
             }
             Some(RecordMode::Video) => {
-                if now["record"]["recording"] == true && now["record"]["audio_only"] != true {
+                if now["record"]["recording"] == true {
+                    if now["record"]["audio_only"] == true {
+                        return Err(Failure::argument(
+                            "stop the active recording before switching to video",
+                        ));
+                    }
                     None
                 } else if now["record"]["can_start_video"] == true {
                     Some(RecordMode::Video)
@@ -3408,7 +3418,12 @@ impl Commands {
                 }
             }
             Some(RecordMode::Audio) => {
-                if now["record"]["recording"] == true && now["record"]["audio_only"] == true {
+                if now["record"]["recording"] == true {
+                    if now["record"]["audio_only"] != true {
+                        return Err(Failure::argument(
+                            "stop the active recording before switching to audio",
+                        ));
+                    }
                     None
                 } else if now["record"]["can_start_audio"] == true {
                     Some(RecordMode::Audio)
@@ -3421,6 +3436,10 @@ impl Commands {
             Some(RecordMode::Transcript) => {
                 if now["record"]["transcribing"] == true {
                     None
+                } else if now["record"]["recording"] == true {
+                    return Err(Failure::argument(
+                        "stop the active recording before starting transcription only",
+                    ));
                 } else if now["record"]["can_start_transcript"] == true {
                     Some(RecordMode::Transcript)
                 } else {
@@ -3444,7 +3463,8 @@ impl Commands {
                 }
             }
         };
-        let camera_visible = asked.camera != Some(false) && (now["camera"]["on"] == true || camera);
+        let camera_visible = asked.camera != Some(false)
+            && (now["camera"]["on"] == true || now["camera_starting"] == true || camera);
         let (quiet_background, review_background) = if camera_visible {
             (None, background)
         } else {

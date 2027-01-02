@@ -108,6 +108,7 @@ pub struct RecordSwitches {
     pub recording: bool,
     pub audio_only: bool,
     pub transcribing: bool,
+    pub pending: bool,
     pub can_start_video: bool,
     pub can_start_audio: bool,
     pub can_start_transcript: bool,
@@ -127,6 +128,7 @@ pub struct CallSwitches {
     pub title: String,
     pub mic: CallSwitch,
     pub camera: CallSwitch,
+    pub camera_starting: bool,
     pub hand: CallSwitch,
     pub captions: CallSwitch,
     /// On when the user holds the call, not when the other side does.
@@ -423,6 +425,7 @@ impl AppState {
                 on: model.camera_on,
                 can_turn_on: may_send && model.can_use_camera(),
             },
+            camera_starting: self.live_camera_starting(),
             hand: CallSwitch {
                 on: model.own_hand.is_some(),
                 can_turn_on: model.can_react() && model.has_reaction_controls(),
@@ -439,6 +442,7 @@ impl AppState {
                 recording: model.recording,
                 audio_only: model.recording_audio_only,
                 transcribing: model.transcribing,
+                pending: model.record_pending,
                 can_start_video: model.action_allowed(RecordAction::Start(RecordingKind::Video)),
                 can_start_audio: model
                     .action_allowed(RecordAction::Start(RecordingKind::AudioOnly)),
@@ -485,9 +489,9 @@ impl AppState {
                     now.record.can_start_transcript
                 }
                 RecordAction::Stop(StopScope::TranscriptionOnly) => {
-                    now.record.can_stop_transcription
+                    !now.record.pending && now.record.can_stop_transcription
                 }
-                RecordAction::Stop(_) => now.record.can_stop,
+                RecordAction::Stop(_) => !now.record.pending && now.record.can_stop,
             };
             if !allowed {
                 return false;

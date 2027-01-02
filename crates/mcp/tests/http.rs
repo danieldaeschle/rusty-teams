@@ -4149,6 +4149,56 @@ async fn call_set_handles_record_locked_and_background() {
 }
 
 #[tokio::test]
+async fn call_set_guards_starting_camera_pending_record_and_mode_switch() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        review: false,
+        ..policy
+    });
+    let switch = |on: bool, can_turn_on: bool| json!({"on": on, "can_turn_on": can_turn_on});
+    let _done = in_a_call(
+        &harness,
+        json!({
+            "call_id": 7,
+            "title": "Standup",
+            "mic": switch(false, true),
+            "camera": switch(false, true),
+            "camera_starting": true,
+            "hand": switch(false, true),
+            "captions": switch(false, true),
+            "hold": switch(false, false),
+            "record": {
+                "recording": true,
+                "audio_only": true,
+                "transcribing": false,
+                "pending": true,
+                "can_start_video": true,
+                "can_start_audio": true,
+                "can_start_transcript": true,
+                "can_stop": true,
+                "can_stop_transcription": false,
+            },
+            "locked": {
+                "on": false,
+                "can_change": true,
+            },
+        }),
+    );
+
+    // Pending recording start blocks --record off, and active audio recording blocks --record video.
+    for asked in [json!({"record": "off"}), json!({"record": "video"})] {
+        let (status, _) = command(&harness, "call/set", asked.clone()).await;
+        assert_eq!(status, 400, "{asked}");
+    }
+
+    // Removing background while camera is starting waits on a review card.
+    let (status, answer) = command(&harness, "call/set", json!({"background": "none"})).await;
+    assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+}
+
+#[tokio::test]
 async fn outdated_call_participant_card_resolves_as_stale() {
     let harness = Harness::start(true).await;
     let proposal = harness
