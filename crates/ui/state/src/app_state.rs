@@ -936,7 +936,8 @@ impl AppState {
         });
         let log = self.diagnostics.clone();
         cx.spawn(async move |this, cx| {
-            if let Ok(Err(error)) = write.await {
+            let saved = write.await;
+            if let Ok(Err(error)) = &saved {
                 log.record_debug(format!("app bar order not saved: {error}"));
             }
             let _ = this.update(cx, |state, cx| {
@@ -944,6 +945,11 @@ impl AppState {
                 if let Some((next_order, next_visible)) = state.app_bar_save_pending.take() {
                     state.flush_app_bar_order(next_order, next_visible, cx);
                 } else {
+                    if !matches!(saved, Ok(Ok(_))) {
+                        // The order stays here, and the next change of it is sent whole.
+                        let text = app_base::ui_locale::tr("calendar.view.people_not_saved");
+                        state.raise_notice(text, None, cx);
+                    }
                     // The apps between the parts of Teams have other neighbours now.
                     state.refresh_personal_apps(cx);
                 }
@@ -5951,6 +5957,35 @@ mod tests {
             assert!(state.app_page.is_none());
             assert!(state.pending_jump.is_some());
         });
+    }
+
+    #[gpui_kit::test]
+    async fn an_order_of_the_app_bar_that_teams_did_not_take_is_told(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+        let (told, notice) = tokio::sync::oneshot::channel();
+        let mut told = Some(told);
+        let _watch = cx.update(|cx| {
+            cx.observe(&app, move |app, cx| {
+                if app.read(cx).notice.is_some()
+                    && let Some(told) = told.take()
+                {
+                    told.send(()).ok();
+                }
+            })
+        });
+        app.update(cx, |state, cx| {
+            state.engine = Some(super::failing_test_engine(store.clone()));
+            state.save_app_bar_order("calendar,chat".into(), Vec::new(), true, cx);
+        });
+        cx.run_until_parked();
+        // The save waits a moment for more changes.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        notice.await.expect("a notice");
+        let order = app.read_with(cx, |state, _| state.rail_order.clone());
+        assert_eq!(order.as_deref(), Some("calendar,chat"), "it stays here");
     }
 
     #[test]
