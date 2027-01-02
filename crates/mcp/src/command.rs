@@ -1997,7 +1997,7 @@ impl Commands {
 
     fn teams(&self, asked: Page) -> Answer {
         let policy = self.policy();
-        let teams = self.store()?.sidebar().map_err(Failure::internal)?.teams;
+        let teams = self.store()?.sidebar_teams().map_err(Failure::internal)?;
         let items = teams
             .into_iter()
             .filter_map(|team| {

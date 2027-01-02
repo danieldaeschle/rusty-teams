@@ -1039,7 +1039,7 @@ impl TeamsTools {
                 (chat.id, title)
             })
             .collect();
-        for team in store.sidebar().map_err(failure)?.teams {
+        for team in store.sidebar_teams().map_err(failure)? {
             for channel in team.channels {
                 if policy.can_read(ConversationKind::Channel, &channel.id) {
                     titles.insert(channel.id, format!("{} / {}", team.team.name, channel.name));
