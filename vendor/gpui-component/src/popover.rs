@@ -1,7 +1,7 @@
 use gpui::{
     Anchor, Animation, AnimationExt as _, AnyElement, App, Bounds, Context, Div, ElementId,
     FocusHandle, InteractiveElement as _, IntoElement, MouseButton, ParentElement, PathBuilder,
-    Pixels, Point, RenderOnce, Stateful, StyleRefinement, Styled, Window, canvas, point,
+    Pixels, Point, RenderOnce, SharedString, Stateful, StyleRefinement, Styled, Window, canvas, point,
     prelude::FluentBuilder as _, px,
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
@@ -123,6 +123,8 @@ pub struct Popover {
     appearance: bool,
     overlay_closable: bool,
     on_open_change: Option<Rc<dyn Fn(&bool, &mut Window, &mut App)>>,
+    accessibility_label: Option<SharedString>,
+    holds_menu: bool,
 }
 
 impl Popover {
@@ -145,7 +147,21 @@ impl Popover {
             default_open: false,
             open: None,
             on_open_change: None,
+            accessibility_label: None,
+            holds_menu: false,
         }
+    }
+
+    /// The name a screen reader says when the popover opens.
+    pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// For a popover that holds a menu, which a screen reader reads as a menu and not as a dialog.
+    pub(crate) fn holds_menu(mut self) -> Self {
+        self.holds_menu = true;
+        self
     }
 
     /// Set the anchor corner of the popover, default is [`Anchor::TopLeft`].
@@ -399,6 +415,8 @@ impl RenderOnce for Popover {
             .when_some(self.trigger, |this, trigger| this.trigger_with(trigger))
             .when_some(trigger_style, |this, style| this.refine_style(&style))
             .when_some(self.open, |this, open| this.open(open))
+            .when_some(self.accessibility_label, |this, label| this.accessibility_label(label))
+            .when(self.holds_menu, |this| this.holds_menu())
             .when_some(self.tracked_focus_handle, |this, handle| {
                 this.track_focus(&handle)
             })

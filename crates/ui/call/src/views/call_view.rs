@@ -1217,6 +1217,7 @@ fn reactions_button(app: &Entity<AppState>, model: &CallModel) -> AnyElement {
     }
     let app = app.clone();
     Popover::new("call-reactions-popover")
+        .accessibility_label(tr("calls.chrome.reactions"))
         .anchor(Anchor::TopRight)
         .offset(px(6.))
         .trigger(tool_trigger(

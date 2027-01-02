@@ -145,6 +145,7 @@ where
             window.use_keyed_state(self.id.clone(), cx, |_, _| DropdownMenuState::default());
 
         Popover::new(SharedString::from(format!("popover:{}", self.id)))
+            .holds_menu()
             .appearance(false)
             .overlay_closable(false)
             .trigger(self.trigger)

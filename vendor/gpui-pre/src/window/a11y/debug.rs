@@ -102,11 +102,13 @@ impl A11yDebug {
             .or_else(|| self.only_node(|text| text.starts_with(label)))
     }
 
+    /// Leaves out dialogs, as the button that opens one often has the same name.
     #[cfg(any(test, feature = "test-support"))]
     fn only_node(&self, is_wanted: impl Fn(&str) -> bool) -> Option<NodeId> {
         let nodes = &self.last_tree_update.as_ref()?.nodes;
         let mut found = nodes
             .iter()
+            .filter(|(_, node)| node.role() != accesskit::Role::Dialog)
             .filter(|(_, node)| node.label().is_some_and(&is_wanted));
         let (id, _) = found.next()?;
         found.next().is_none().then_some(*id)

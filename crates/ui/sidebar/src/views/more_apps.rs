@@ -237,6 +237,7 @@ impl Render for MoreApps {
             .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 Popover::new("more-apps-flyout")
+                    .accessibility_label(tr("rail.more_apps"))
                     .anchor(Anchor::LeftCenter)
                     .p(px(0.))
                     .trigger(trigger)

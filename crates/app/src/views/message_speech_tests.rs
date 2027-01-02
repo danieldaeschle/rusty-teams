@@ -470,6 +470,7 @@ fn the_panel_and_the_people_of_a_card_open_at_a_request(cx: &mut TestAppContext)
             press(&mut visual, button, open);
             assert_eq!(node(&mut visual, "Button", button)["expanded"], true);
             assert_eq!(nodes(&mut visual, "Group", words).len(), 1);
+            node(&mut visual, "Dialog", button);
             press(&mut visual, button, close);
             assert!(nodes(&mut visual, "Group", words).is_empty());
         }

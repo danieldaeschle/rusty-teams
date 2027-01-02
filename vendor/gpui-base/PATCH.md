@@ -63,6 +63,7 @@ Upstream: crates.io `gpui-base 0.7.1` (git `87d10ae5`, `crates/base`). Wired in 
 | `src/select.rs` | Enter on a select or a combobox ends there | in a dialog it opened the list and sent the form at once (#1909) |
 | `src/popup.rs`, `src/slider.rs`, `src/toolbar.rs`, `src/time_field.rs`, `src/text/inline.rs`, `src/input/base/movement.rs`, `src/input/base/element.rs` | follow `gpui::mirrored()`: an empty text starts at the right, popups open at the other corner, sliders grow from the right, the time stays left to right | the interface is mirrored for Arabic (#2075) |
 | `src/popover.rs` | `PopoverState::previous_focus()` | the menu in a popover has to know who gets the focus back (#1909) |
+| `src/popover.rs` | `accessibility_label`, and `holds_menu` leaves out the role `Dialog` | a screen reader said only "dialog" when a popover opened, also around a menu (#1909) |
 
 ## Limits
 

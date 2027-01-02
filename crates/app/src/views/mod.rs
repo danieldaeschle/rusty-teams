@@ -93,6 +93,8 @@ mod message_key_tests;
 #[cfg(test)]
 mod message_speech_tests;
 #[cfg(test)]
+mod named_popover_tests;
+#[cfg(test)]
 mod notice_speech_tests;
 pub mod notice_toast;
 #[cfg(test)]

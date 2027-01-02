@@ -72,6 +72,7 @@ pub(super) fn call_people_button(
     let app = app.clone();
     let conversation_id = conversation_id.to_owned();
     Popover::new("header-call-people-popover")
+        .accessibility_label(tr("calls.model.in_this_call"))
         .anchor(Anchor::TopRight)
         .offset(px(POPUP_OFFSET))
         .p(px(0.))

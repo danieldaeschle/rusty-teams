@@ -1527,6 +1527,7 @@ calls:
     hide_for_me: "Skryť pre mňa"
     hold: "Podržať"
     lobby_view: "Zobraziť"
+    lobby_title: "Čakáreň"
     lobby_mute: "Stlmiť oznámenia"
     lobby_muted: "Oznámenia čakárne sú na zvyšok schôdze stlmené."
     lobby_many: "V čakárni čaká %{count} ľudí"

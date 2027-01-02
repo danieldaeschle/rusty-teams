@@ -46,6 +46,7 @@ pub(super) fn popover_button(
     let is_open = Rc::new(Cell::new(false));
     let is_key_stop = key_stops_wanted();
     Popover::new(ElementId::Name(panel_id.into()))
+        .accessibility_label(button.name.clone())
         .on_open_change({
             let is_open = is_open.clone();
             move |open, _, _| is_open.set(*open)

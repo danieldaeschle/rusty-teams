@@ -20,6 +20,7 @@ use gpui_kit::*;
 
 use crate::mini_month::{mini_month_grid, month_header};
 use crate::search_filters::DateRange;
+use crate::spoken::joined;
 use crate::theme;
 use crate::widgets::icon;
 
@@ -80,6 +81,7 @@ impl RenderOnce for DateFilter {
         let focus_chip = around_chip.clone();
         let (chosen, on_choose) = (self.chosen, self.on_choose);
         let popover = Popover::new("date-filter-popover")
+            .accessibility_label(tr("search_page.select_date"))
             .p(px(0.))
             // A click in the calendar of a field is outside too, so the form decides.
             .overlay_closable(false)
@@ -280,6 +282,7 @@ impl DateForm {
         let (content_form, measured_form) = (form.clone(), form.clone());
         let is_open = self.calendar.is_some_and(|(shown, _)| shown == field);
         let calendar = Popover::new(field.tag())
+            .accessibility_label(joined([field.label(), tr("search_page.select_date")]))
             .p(px(0.))
             .anchor(self.calendar_anchor(field, window))
             .trigger_style(StyleRefinement::default().w_full())
@@ -360,7 +363,10 @@ impl DateForm {
 impl Render for DateForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
+            .id("date-filter-form")
             .debug_selector(|| POPOVER_TAG.into())
+            // It has the keyboard first: with a role a screen reader finds it in the popover.
+            .role(Role::Group)
             .track_focus(&self.focus)
             .w(px(WIDTH))
             .on_key_down(cx.listener(Self::step))

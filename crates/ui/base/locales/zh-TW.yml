@@ -1527,6 +1527,7 @@ calls:
     hide_for_me: "為我隱藏"
     hold: "保留"
     lobby_view: "檢視"
+    lobby_title: "大廳"
     lobby_mute: "將通知設為靜音"
     lobby_muted: "已將其餘會議的大廳通知設為靜音。"
     lobby_many: "有 %{count} 人正在大廳等候"
