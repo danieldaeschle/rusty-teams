@@ -18,6 +18,7 @@ use super::message_key_tests::{MESSAGES, POSTS, RELEASE, message, messages_of, p
 use super::shell::AppShell;
 use crate::app_state::{AppState, Selection};
 use crate::backend::BackendEvent;
+use crate::demo::STAGING_IMAGE_KEY;
 use crate::i18n::locale_test_lock;
 use crate::layout_guard::frames::{collect, mount};
 use crate::views::composer::COMPOSER_INPUT_TAG;
@@ -1120,8 +1121,8 @@ fn a_card_picture_that_can_be_pressed_opens_its_menu(cx: &mut TestAppContext) {
         if is_loaded {
             change(&mut visual, &app, |state, _| {
                 let images = &mut state.directory.images;
-                let any = images.values().next().expect("a demo picture").clone();
-                images.insert(ADDRESS.into(), any);
+                let picture = images[STAGING_IMAGE_KEY].clone();
+                images.insert(ADDRESS.into(), picture);
             });
         }
         let action = json!({"type": "Action.OpenUrl", "title": "Floor plan", "url": "https://example.com/plan"});
