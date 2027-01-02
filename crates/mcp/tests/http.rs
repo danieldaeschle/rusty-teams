@@ -216,6 +216,27 @@ impl TeamsSource for FakeSource {
         Box::pin(async { Ok(()) })
     }
 
+    fn translate_message<'a>(
+        &'a self,
+        _conversation_id: &'a str,
+        _message_id: &'a str,
+        language: Option<&'a str>,
+    ) -> SourceFuture<'a, mcp::MessageTranslation> {
+        Box::pin(async move {
+            if let Some(change) = self.during_request.lock().unwrap().take() {
+                change();
+            }
+            if language == Some("xx") {
+                return Err(SourceError::Argument("unknown language".to_owned()));
+            }
+            Ok(mcp::MessageTranslation {
+                language: language.unwrap_or("en").to_owned(),
+                html: language.map(|_| "<p>le <b>build</b> est rouge</p>".to_owned()),
+                subject: None,
+            })
+        })
+    }
+
     fn message_link<'a>(
         &'a self,
         _conversation_id: &'a str,
@@ -518,6 +539,22 @@ impl TeamsSource for FakeSource {
                     width: 1,
                     height: 1,
                 }),
+            })
+        })
+    }
+
+    fn recording_file(&self, recording: SavedRecording) -> SourceFuture<'_, SavedFile> {
+        Box::pin(async move {
+            if let Some(change) = self.during_request.lock().unwrap().take() {
+                change();
+            }
+            let path = self.files.path().join(recording.name.unwrap());
+            std::fs::write(&path, b"video").unwrap();
+            Ok(SavedFile {
+                path,
+                size: 5,
+                text: None,
+                picture: None,
             })
         })
     }
@@ -3868,7 +3905,7 @@ async fn agent_runs_need_their_own_right() {
 }
 
 #[tokio::test]
-async fn calls_need_their_own_right_and_nothing_is_turned_on() {
+async fn calls_need_their_own_right() {
     let harness = Harness::start(true).await;
     for path in ["call/list", "call/get", "call/leave"] {
         let (status, _) = command(&harness, path, json!({})).await;
@@ -3898,8 +3935,8 @@ async fn calls_need_their_own_right_and_nothing_is_turned_on() {
     assert!(!harness.hub.policy().can_change(&call, HIDDEN_CHAT));
     for asked in [
         json!({}),
-        json!({"mic": true}),
-        json!({"mic": false, "camera": true}),
+        json!({"hold": true, "mic": false}),
+        json!({"mic": "on"}),
     ] {
         let (status, _) = command(&harness, "call/set", asked.clone()).await;
         assert_eq!(status, 400, "{asked}");
@@ -3913,6 +3950,166 @@ async fn calls_need_their_own_right_and_nothing_is_turned_on() {
         let (status, _) = command(&harness, "participant/set", asked.clone()).await;
         assert_eq!(status, 400, "{asked}");
     }
+}
+
+/// Plays the app in a call: answers with `switches` and keeps what it was asked to do at once.
+fn in_a_call(harness: &Harness, switches: Value) -> Arc<std::sync::Mutex<Vec<mcp::AppRequest>>> {
+    let done = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (hub, asked) = (harness.hub.clone(), done.clone());
+    let mut ui = std::mem::replace(
+        &mut *harness.ui.lock().unwrap(),
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    tokio::spawn(async move {
+        while let Some(event) = ui.recv().await {
+            let UiEvent::AppAsked { id, request } = event else {
+                continue;
+            };
+            let answer = match request {
+                mcp::AppRequest::CallSwitches => switches.clone(),
+                request => {
+                    asked.lock().unwrap().push(request);
+                    json!({"title": "Standup"})
+                }
+            };
+            hub.app_answered(id, Ok(answer));
+        }
+    });
+    done
+}
+
+#[tokio::test]
+async fn a_card_asks_for_what_others_notice_in_a_call() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        review: false,
+        ..policy.clone()
+    });
+    let switch = |on: bool, can_turn_on: bool| json!({"on": on, "can_turn_on": can_turn_on});
+    let done = in_a_call(
+        &harness,
+        json!({
+            "call_id": 7,
+            "title": "Standup",
+            "mic": switch(false, true),
+            "camera": switch(true, true),
+            "hand": switch(false, false),
+            "captions": switch(false, true),
+            "hold": switch(true, false),
+        }),
+    );
+
+    // The hand cannot go up here, so the camera stays as it is too.
+    let asked = json!({"hand": true, "camera": false});
+    let (status, answer) = command(&harness, "call/set", asked).await;
+    assert_eq!(status, 400, "{answer}");
+    assert!(done.lock().unwrap().is_empty());
+
+    // Only the user sees captions, and the camera is on already.
+    let asked = json!({"captions": true, "camera": true});
+    let (status, answer) = command(&harness, "call/set", asked).await;
+    assert_eq!((status, &answer["title"]), (200, &json!("Standup")));
+    assert!(harness.hub.pending_changes().is_empty());
+    let quiet = |camera_off, captions| mcp::AppRequest::QuietCall {
+        mute: false,
+        camera_off,
+        lower_hand: false,
+        captions,
+    };
+    assert_eq!(*done.lock().unwrap(), [quiet(false, Some(true))]);
+
+    // The camera goes off at once, the microphone waits, also when the review is off.
+    let asked = json!({"mic": true, "camera": false});
+    let (status, answer) = command(&harness, "call/set", asked).await;
+    assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+    assert_eq!(done.lock().unwrap()[1], quiet(true, None));
+    let set = |mic, hold| mcp::ReviewedChange::CallSet {
+        call_id: 7,
+        call_title: "Standup".to_owned(),
+        mic,
+        camera: false,
+        hand: false,
+        hold,
+    };
+    let (status, _) = command(&harness, "call/set", json!({"hold": false})).await;
+    assert_eq!(status, 200);
+    let pending = harness.hub.pending_changes();
+    let changes: Vec<_> = pending.iter().map(|waiting| &waiting.change).collect();
+    assert_eq!(changes, [&set(true, None), &set(false, Some(false))]);
+    assert!(pending[0].change.is_personal());
+
+    assert!(harness.hub.policy().can_change(&pending[0].change, ""));
+    harness.hub.set_policy(AgentPolicy {
+        calls: false,
+        ..policy
+    });
+    assert!(!harness.hub.policy().can_change(&pending[0].change, ""));
+    harness.hub.expire_stale_call_changes(Some(8), None);
+    assert!(harness.hub.pending_changes().is_empty());
+}
+
+#[tokio::test]
+async fn accepting_a_ringing_call_waits_on_a_card() {
+    let harness = Harness::start(true).await;
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        review: false,
+        ..policy.clone()
+    });
+    // The app plays a ringing call, then none.
+    let ringing = Arc::new(std::sync::Mutex::new(Some(json!({
+        "ring_id": 5,
+        "title": "Ada Example",
+    }))));
+    let (hub, now) = (harness.hub.clone(), ringing.clone());
+    let mut ui = std::mem::replace(
+        &mut *harness.ui.lock().unwrap(),
+        tokio::sync::mpsc::unbounded_channel().1,
+    );
+    tokio::spawn(async move {
+        while let Some(event) = ui.recv().await {
+            let UiEvent::AppAsked { id, request } = event else {
+                continue;
+            };
+            let answer = match request {
+                mcp::AppRequest::RingingCall => now.lock().unwrap().clone().unwrap_or(Value::Null),
+                _ => json!({}),
+            };
+            hub.app_answered(id, Ok(answer));
+        }
+    });
+
+    // Also with the review off: the caller notices the answer.
+    let (status, answer) = command(&harness, "call/accept", json!({"video": true})).await;
+    assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+    let pending = harness.hub.pending_changes();
+    let accept = mcp::ReviewedChange::CallAccept {
+        ring_id: 5,
+        call_title: "Ada Example".to_owned(),
+        video: true,
+    };
+    assert_eq!(pending[0].change, accept);
+    assert!(pending[0].change.is_personal());
+    assert!(harness.hub.policy().can_change(&accept, ""));
+    harness.hub.set_policy(AgentPolicy {
+        calls: false,
+        ..policy.clone()
+    });
+    assert!(!harness.hub.policy().can_change(&accept, ""));
+    harness.hub.set_policy(AgentPolicy {
+        calls: true,
+        ..policy
+    });
+
+    // The ring is gone: the card is stale and a new accept finds nothing.
+    harness.hub.expire_stale_call_changes(None, None);
+    assert!(harness.hub.pending_changes().is_empty());
+    *ringing.lock().unwrap() = None;
+    let (status, _) = command(&harness, "call/accept", json!({})).await;
+    assert_eq!(status, 404);
 }
 
 #[tokio::test]
@@ -3941,7 +4138,7 @@ async fn outdated_call_participant_card_resolves_as_stale() {
         )
         .unwrap();
     // Another call is active (42 != 41): card must become stale without acting.
-    harness.hub.expire_stale_call_changes(Some(42));
+    harness.hub.expire_stale_call_changes(Some(42), None);
     assert!(harness.hub.pending_changes().is_empty());
     let (_, waited) = command(
         &harness,
@@ -3970,7 +4167,7 @@ async fn outdated_share_card_resolves_as_stale() {
             None,
         )
         .unwrap();
-    harness.hub.expire_stale_call_changes(Some(11));
+    harness.hub.expire_stale_call_changes(Some(11), None);
     assert!(harness.hub.pending_changes().is_empty());
     let (_, waited) = command(
         &harness,
@@ -3979,6 +4176,49 @@ async fn outdated_share_card_resolves_as_stale() {
     )
     .await;
     assert_eq!(waited["state"], "stale", "{waited}");
+}
+
+#[tokio::test]
+async fn outdated_transfer_and_react_cards_resolve_as_stale() {
+    let harness = Harness::start(true).await;
+    let transfer = harness
+        .hub
+        .propose_change(
+            String::new(),
+            mcp::ReviewedChange::CallTransfer {
+                call_id: 21,
+                call_title: "Standup".to_owned(),
+                target: mcp::ProposalMention {
+                    user_id: "8:orgid:ada".to_owned(),
+                    name: "Ada".to_owned(),
+                },
+            },
+            None,
+        )
+        .unwrap();
+    let react = harness
+        .hub
+        .propose_change(
+            String::new(),
+            mcp::ReviewedChange::CallReact {
+                call_id: 21,
+                call_title: "Standup".to_owned(),
+                reaction: "like".to_owned(),
+            },
+            None,
+        )
+        .unwrap();
+    harness.hub.expire_stale_call_changes(Some(22), None);
+    assert!(harness.hub.pending_changes().is_empty());
+    for proposal in [transfer, react] {
+        let (_, waited) = command(
+            &harness,
+            "proposal/wait",
+            json!({"proposal": proposal.id, "since": 0}),
+        )
+        .await;
+        assert_eq!(waited["state"], "stale", "{waited}");
+    }
 }
 
 #[tokio::test]
@@ -6633,6 +6873,244 @@ fn own_message(message_id: &str) -> MessageRecord {
         links_json: "[]".to_owned(),
         ..MessageRecord::default()
     }
+}
+
+#[tokio::test]
+async fn the_command_restores_only_own_messages_deleted_here_lately() {
+    let harness = Harness::start(false).await;
+    let deleted = |id: &str, conversation: &str, sender: &str| MessageRecord {
+        conversation_id: conversation.to_owned(),
+        sender_id: Some(sender.to_owned()),
+        deleted: true,
+        ..own_message(id)
+    };
+    harness
+        .store
+        .upsert_messages(&[
+            own_message("there"),
+            deleted("gone", ALLOWED_CHAT, "user-me"),
+            deleted("old", ALLOWED_CHAT, "user-me"),
+            deleted("elsewhere", ALLOWED_CHAT, "user-me"),
+            deleted("theirs", ALLOWED_CHAT, "user-ada"),
+            deleted("post", CHANNEL, "user-me"),
+        ])
+        .unwrap();
+    for (conversation, id, hours) in [
+        (ALLOWED_CHAT, "gone", 1),
+        (ALLOWED_CHAT, "old", 25),
+        (ALLOWED_CHAT, "theirs", 1),
+        (CHANNEL, "post", 1),
+    ] {
+        let at = Utc::now() - chrono::Duration::hours(hours);
+        (harness.store)
+            .save_restorable_delete(conversation, id, at)
+            .unwrap();
+    }
+    let asked = |conversation: &str, id: &str| json!({"conversation": conversation, "message": id});
+    let (status, _) = command(&harness, "message/restore", asked(ALLOWED_CHAT, "gone")).await;
+    assert_eq!(status, 403, "without the right to write");
+
+    let policy = harness.hub.saved_policy();
+    harness.hub.set_policy(AgentPolicy {
+        write: true,
+        review: false,
+        ..policy
+    });
+    for (conversation, id, expected) in [
+        (ALLOWED_CHAT, "there", 400),
+        (ALLOWED_CHAT, "old", 400),
+        (ALLOWED_CHAT, "elsewhere", 400),
+        (ALLOWED_CHAT, "theirs", 400),
+        (ALLOWED_CHAT, "unknown", 404),
+        (HIDDEN_CHAT, "gone", 404),
+    ] {
+        let (status, answer) = command(&harness, "message/restore", asked(conversation, id)).await;
+        assert_eq!(status, expected, "{id}: {answer}");
+    }
+    assert!(harness.hub.pending_changes().is_empty());
+
+    // It waits also when the review of messages is off.
+    for (conversation, id, waits_in) in
+        [(ALLOWED_CHAT, "gone", ALLOWED_CHAT), (CHANNEL, "post", "")]
+    {
+        let (status, answer) = command(&harness, "message/restore", asked(conversation, id)).await;
+        assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+        let waiting = harness.hub.pending_changes().pop().unwrap();
+        assert_eq!(waiting.conversation_id, waits_in);
+        assert_eq!(waiting.change.is_personal(), conversation == CHANNEL);
+        let mut policy = harness.hub.policy();
+        assert!(policy.can_change(&waiting.change, waits_in));
+        policy.copy_blocked.insert(conversation.to_owned());
+        assert!(!policy.can_change(&waiting.change, waits_in));
+        policy.copy_blocked.clear();
+        policy.write = false;
+        assert!(!policy.can_change(&waiting.change, waits_in));
+        assert!(harness.hub.take_change(&waiting.id).is_some());
+    }
+}
+
+#[tokio::test]
+async fn the_command_saves_a_recording_only_with_the_right_to_transcripts() {
+    let harness = Harness::start(false).await;
+    store_recordings(
+        &harness.store,
+        &[
+            recording_event(ALLOWED_CHAT, "r1", Utc::now()),
+            recording_event(HIDDEN_CHAT, "r2", Utc::now()),
+        ],
+    );
+    let asked = |chat: &str, id: &str| json!({"conversation": chat, "recording": id});
+    let policy = AgentPolicy {
+        transcripts: true,
+        ..harness.hub.saved_policy()
+    };
+    let without = AgentPolicy {
+        transcripts: false,
+        ..policy.clone()
+    };
+    harness.hub.set_policy(without.clone());
+    let (status, _) = command(&harness, "recording/get", asked(ALLOWED_CHAT, "r1")).await;
+    assert_eq!(status, 403);
+
+    harness.hub.set_policy(policy);
+    let (status, answer) = command(&harness, "recording/get", asked(ALLOWED_CHAT, "r1")).await;
+    assert_eq!((status, &answer["size"]), (200, &json!(5)), "{answer}");
+    let path = std::path::PathBuf::from(answer["path"].as_str().unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), b"video");
+    for (chat, id) in [(ALLOWED_CHAT, "r2"), (HIDDEN_CHAT, "r2")] {
+        let (status, _) = command(&harness, "recording/get", asked(chat, id)).await;
+        assert_eq!(status, 404);
+    }
+
+    // The right goes away while it loads: nothing of it stays.
+    let hub = harness.hub.clone();
+    *harness.during_request.lock().unwrap() = Some(Box::new(move || hub.set_policy(without)));
+    let (status, _) = command(&harness, "recording/get", asked(ALLOWED_CHAT, "r1")).await;
+    assert_eq!(status, 403);
+    assert!(!path.exists());
+}
+
+#[tokio::test]
+async fn the_command_asks_before_it_deletes_a_recording_of_an_own_meeting() {
+    let harness = Harness::start(false).await;
+    let organized_by = |organizer: &str, chat: &str, id: &str| {
+        let mut event = recording_event(chat, id, Utc::now());
+        let mut call: Value = serde_json::from_str(&event.call_event_json.unwrap()).unwrap();
+        call["recording"]["organizer_id"] = json!(organizer);
+        event.call_event_json = Some(call.to_string());
+        event
+    };
+    store_recordings(
+        &harness.store,
+        &[
+            organized_by("user-me", ALLOWED_CHAT, "mine"),
+            organized_by("user-ada", ALLOWED_CHAT, "theirs"),
+            recording_event(ALLOWED_CHAT, "nobody", Utc::now()),
+            organized_by("user-me", HIDDEN_CHAT, "hidden"),
+            organized_by("user-me", CHANNEL, "post"),
+        ],
+    );
+    let asked = |chat: &str, id: &str| json!({"conversation": chat, "recording": id});
+    let policy = AgentPolicy {
+        meetings: false,
+        ..harness.hub.saved_policy()
+    };
+    harness.hub.set_policy(policy.clone());
+    let (status, _) = command(&harness, "recording/delete", asked(ALLOWED_CHAT, "mine")).await;
+    assert_eq!(status, 403);
+
+    harness.hub.set_policy(AgentPolicy {
+        meetings: true,
+        review: false,
+        ..policy
+    });
+    for (chat, id, expected) in [
+        (ALLOWED_CHAT, "theirs", 400),
+        (ALLOWED_CHAT, "nobody", 400),
+        (ALLOWED_CHAT, "unknown", 404),
+        (HIDDEN_CHAT, "hidden", 404),
+    ] {
+        let (status, answer) = command(&harness, "recording/delete", asked(chat, id)).await;
+        assert_eq!(status, expected, "{id}: {answer}");
+    }
+    assert!(harness.hub.pending_changes().is_empty());
+
+    // It waits also when the review of messages is off.
+    for (chat, id, waits_in) in [(ALLOWED_CHAT, "mine", ALLOWED_CHAT), (CHANNEL, "post", "")] {
+        let (status, answer) = command(&harness, "recording/delete", asked(chat, id)).await;
+        assert_eq!((status, &answer["state"]), (200, &json!("pending")));
+        let waiting = harness.hub.pending_changes().pop().unwrap();
+        assert_eq!(waiting.conversation_id, waits_in);
+        assert_eq!(waiting.change.is_personal(), chat == CHANNEL);
+        let mut policy = harness.hub.policy();
+        assert!(policy.can_change(&waiting.change, waits_in));
+        policy.copy_blocked.insert(chat.to_owned());
+        assert!(!policy.can_change(&waiting.change, waits_in));
+        policy.copy_blocked.clear();
+        // Only the access to its own kind counts.
+        let before = policy.clone();
+        (policy.chats, policy.channels) = match chat == CHANNEL {
+            true => (Access::All, Access::Selected(BTreeSet::new())),
+            false => (Access::Selected(BTreeSet::new()), Access::All),
+        };
+        assert!(!policy.can_change(&waiting.change, waits_in));
+        policy = before;
+        policy.meetings = false;
+        assert!(!policy.can_change(&waiting.change, waits_in));
+        assert!(harness.hub.take_change(&waiting.id).is_some());
+    }
+}
+
+#[tokio::test]
+async fn the_command_translates_messages_it_may_read() {
+    let harness = Harness::start(false).await;
+    let gone = MessageRecord {
+        deleted: true,
+        ..own_message("gone")
+    };
+    harness
+        .store
+        .upsert_messages(&[own_message("mine"), gone])
+        .unwrap();
+    let asked = json!({"conversation": ALLOWED_CHAT, "message": "mine", "language": "fr"});
+    let (status, answer) = command(&harness, "message/translate", asked).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(
+        (&answer["language"], &answer["translated"]),
+        (&json!("fr"), &json!(true))
+    );
+    let text = answer["text"].as_str().unwrap();
+    assert!(text.contains("est rouge") && !text.contains('<'), "{text}");
+
+    // Nothing to translate: the message as it is.
+    let asked = json!({"conversation": ALLOWED_CHAT, "message": "mine"});
+    let (_, answer) = command(&harness, "message/translate", asked).await;
+    assert_eq!(answer["translated"], json!(false));
+    assert_eq!(answer["text"], json!("the build is red"));
+
+    let asked = json!({"conversation": ALLOWED_CHAT, "message": "mine", "language": "xx"});
+    let (status, _) = command(&harness, "message/translate", asked).await;
+    assert_eq!(status, 400);
+
+    let hidden = harness.store.messages(HIDDEN_CHAT, None, 1).unwrap();
+    let hidden = hidden[0].message_id.clone();
+    for (conversation, message) in [(ALLOWED_CHAT, "gone"), (HIDDEN_CHAT, hidden.as_str())] {
+        let asked = json!({"conversation": conversation, "message": message});
+        let (status, answer) = command(&harness, "message/translate", asked).await;
+        assert_eq!(status, 404, "{answer}");
+    }
+
+    // The access goes while Teams answers.
+    let hub = harness.hub.clone();
+    *harness.during_request.lock().unwrap() = Some(Box::new(move || {
+        hub.set_policy(AgentPolicy {
+            chats: Access::Selected(BTreeSet::new()),
+            ..hub.saved_policy()
+        });
+    }));
+    let asked = json!({"conversation": ALLOWED_CHAT, "message": "mine", "language": "fr"});
+    let (status, answer) = command(&harness, "message/translate", asked).await;
+    assert_eq!(status, 404, "{answer}");
 }
 
 #[tokio::test]

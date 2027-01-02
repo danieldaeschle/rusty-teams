@@ -17,7 +17,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use store::Store;
+use store::{SavedRecording, Store};
 
 use crate::events::{cursor_from_seq, parse_cursor};
 use crate::hub::{
@@ -169,6 +169,7 @@ impl Failure {
     fn from_source(error: SourceError) -> Self {
         match error {
             SourceError::Unsupported(_) => Self::internal(error),
+            SourceError::Argument(reason) => Self::argument(reason),
             SourceError::NotConnected | SourceError::Failed(_) => {
                 Self::new("unavailable", error.to_string())
             }
@@ -193,6 +194,21 @@ impl IntoResponse for Failure {
 fn as_json(status: StatusCode, body: &Value) -> Response {
     let header = [(CONTENT_TYPE, "application/json")];
     (status, header, body.to_string()).into_response()
+}
+
+/// The chat whose card asks, and the name of the channel: a channel shows no card, so its changes
+/// wait among the personal ones.
+fn card_place(
+    store: &Store,
+    kind: ConversationKind,
+    conversation: &str,
+) -> Result<(String, Option<String>), Failure> {
+    if kind != ConversationKind::Channel {
+        return Ok((conversation.to_owned(), None));
+    }
+    let channel = store.channel(conversation).map_err(Failure::internal)?;
+    let name = channel.map(|channel| channel.name).unwrap_or_default();
+    Ok((String::new(), Some(name)))
 }
 
 #[derive(Clone)]
@@ -387,6 +403,11 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Ok(asked) => commands.delete(asked).await,
             Err(error) => Err(error),
         },
+        ("message", "restore") => parse(&body).and_then(|asked| commands.restore(asked)),
+        ("message", "translate") => match parse(&body) {
+            Ok(asked) => commands.translate(asked).await,
+            Err(error) => Err(error),
+        },
         ("reaction", "add") => match parse(&body) {
             Ok(asked) => commands.react(asked, true).await,
             Err(error) => Err(error),
@@ -439,6 +460,10 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
         ("call", "get") => commands.call(AppRequest::Get).await,
         ("call", "leave") => commands.call(AppRequest::Leave).await,
         ("call", "decline") => commands.call(AppRequest::Decline).await,
+        ("call", "accept") => match parse(&body) {
+            Ok(asked) => commands.accept_call(asked).await,
+            Err(error) => Err(error),
+        },
         ("call", "join") => match parse(&body) {
             Ok(asked) => commands.join_call(asked).await,
             Err(error) => Err(error),
@@ -448,6 +473,15 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Ok(asked) => commands.set_call(asked).await,
             Err(error) => Err(error),
         },
+        ("call", "transfer") => match parse(&body) {
+            Ok(asked) => commands.transfer_call(asked).await,
+            Err(error) => Err(error),
+        },
+        ("call", "react") => match parse(&body) {
+            Ok(asked) => commands.react_call(asked).await,
+            Err(error) => Err(error),
+        },
+        ("device", "list") => commands.devices().await,
         ("share", "list") => commands.share_list().await,
         ("share", "start") => match parse(&body) {
             Ok(asked) => commands.start_share(asked).await,
@@ -476,6 +510,11 @@ async fn dispatched(commands: &Commands, noun: &str, verb: &str, body: &str) -> 
             Err(error) => Err(error),
         },
         ("recording", "list") => parse(&body).and_then(|asked| commands.recordings(asked)),
+        ("recording", "get") => match parse(&body) {
+            Ok(asked) => commands.recording_file(asked).await,
+            Err(error) => Err(error),
+        },
+        ("recording", "delete") => parse(&body).and_then(|asked| commands.delete_recording(asked)),
         ("attendance", "get") => match parse(&body) {
             Ok(asked) => commands.attendance(asked).await,
             Err(error) => Err(error),
@@ -701,6 +740,22 @@ struct StartShareAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct AcceptCallAsked {
+    #[serde(default)]
+    video: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct TransferCallAsked {
+    person: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReactCallAsked {
+    emoji: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct ParticipantPeopleAsked {
     people: Vec<String>,
 }
@@ -733,10 +788,30 @@ fn call_snapshot_meta(snapshot: &Value) -> Result<(u64, String), Failure> {
     Ok((call_id, title))
 }
 
+/// The five reactions of a call by the names Teams sends. The others in the call would not see
+/// any other name.
+fn call_reaction(asked: &str) -> Option<&'static str> {
+    // The emoji can come with a skin tone or a variation selector.
+    let plain: String = (asked.trim().to_lowercase().chars())
+        .filter(|letter| !matches!(letter, '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}'))
+        .collect();
+    Some(match plain.as_str() {
+        "like" | "👍" => "like",
+        "heart" | "❤" => "heart",
+        "applause" | "👏" => "applause",
+        "laugh" | "😂" | "😆" => "laugh",
+        "surprised" | "😮" => "surprised",
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Deserialize)]
 struct SetCallAsked {
     mic: Option<bool>,
     camera: Option<bool>,
+    hand: Option<bool>,
+    captions: Option<bool>,
+    hold: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -840,6 +915,12 @@ struct RecordingsAsked {
 }
 
 #[derive(Debug, Deserialize)]
+struct RecordingAsked {
+    conversation: String,
+    recording: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct AttendanceAsked {
     conversation: String,
 }
@@ -888,6 +969,13 @@ struct MessagesAsked {
 struct MessageAsked {
     conversation: String,
     message: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct TranslateAsked {
+    conversation: String,
+    message: String,
+    language: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2912,6 +3000,82 @@ impl Commands {
         self.started(since, result)
     }
 
+    /// The others see the message again, so it waits for the user like a pin.
+    fn restore(&self, asked: MessageAsked) -> Answer {
+        let store = self.store()?;
+        let kind = self.readable(&store, &asked.conversation)?;
+        if !self.policy().can_write(kind, &asked.conversation) {
+            return Err(Failure::new("access_off", WRITE_DISABLED));
+        }
+        let message = store
+            .messages_by_id(&asked.conversation, std::slice::from_ref(&asked.message))
+            .map_err(Failure::internal)?
+            .remove(&asked.message)
+            .ok_or_else(|| Failure::not_found(format!("no message {}", asked.message)))?;
+        if !message.deleted {
+            return Err(Failure::argument("this message is not deleted"));
+        }
+        let deletes = store
+            .restorable_deletes(Utc::now() - store::RESTORABLE_FOR)
+            .map_err(Failure::internal)?;
+        let restorable = message.sender_id.is_some_and(|id| self.is_me(&id))
+            && (deletes.iter())
+                .any(|(chat, id, _)| *chat == asked.conversation && *id == asked.message);
+        if !restorable {
+            return Err(Failure::argument(
+                "only your own messages that you deleted in this app in the last 24 hours can be restored",
+            ));
+        }
+        let (waits_in, channel) = card_place(&store, kind, &asked.conversation)?;
+        let change = ReviewedChange::RestoreMessage {
+            conversation_id: asked.conversation,
+            message_id: asked.message,
+            sent_at: message.created_at,
+            channel,
+        };
+        self.propose(waits_in, change)
+    }
+
+    async fn translate(&self, asked: TranslateAsked) -> Answer {
+        let readable = || {
+            let store = self.store()?;
+            self.readable(&store, &asked.conversation)?;
+            store
+                .messages_by_id(&asked.conversation, std::slice::from_ref(&asked.message))
+                .map_err(Failure::internal)?
+                .remove(&asked.message)
+                .filter(|message| !message.deleted)
+                .ok_or_else(|| Failure::not_found(format!("no message {}", asked.message)))
+        };
+        readable()?;
+        let found = self
+            .source
+            .translate_message(
+                &asked.conversation,
+                &asked.message,
+                asked.language.as_deref(),
+            )
+            .await
+            .map_err(Failure::from_source)?;
+        // Asked again: the access and the message can change while Teams answers.
+        let message = readable()?;
+        let translated = found.html.is_some();
+        let shown = store::MessageRecord {
+            body_html: found.html.unwrap_or_else(|| message.body_html.clone()),
+            subject: found.subject.or_else(|| message.subject.clone()),
+            ..message
+        };
+        let me = self.source.me_id();
+        Ok(json!({
+            "id": asked.message,
+            "conversation_id": asked.conversation,
+            "language": found.language,
+            "translated": translated,
+            "subject": shown.subject,
+            "text": self.source.message_extras(&shown, me.as_deref()).text,
+        }))
+    }
+
     async fn react(&self, asked: ReactionAsked, add: bool) -> Answer {
         let since = self.hub.last_seq();
         let (conversation_id, message_id, emoji) = (asked.conversation, asked.message, asked.emoji);
@@ -3160,18 +3324,166 @@ impl Commands {
         self.propose(asked.conversation, change)
     }
 
-    /// Turning them on would let others hear or see the user, so that stays in the app.
+    /// What others notice waits on a card, the rest is done at once.
     async fn set_call(&self, asked: SetCallAsked) -> Answer {
-        if asked.mic == Some(true) || asked.camera == Some(true) {
-            return Err(Failure::argument(
-                "turn the microphone and the camera on in the app",
-            ));
-        }
-        let (microphone, camera) = (asked.mic.is_some(), asked.camera.is_some());
-        if !microphone && !camera {
+        self.may_use_calls()?;
+        let others = [asked.mic, asked.camera, asked.hand, asked.captions];
+        if asked.hold.is_none() && others.iter().all(Option::is_none) {
             return Err(Failure::argument("nothing to change"));
         }
-        self.call(AppRequest::TurnOff { microphone, camera }).await
+        if asked.hold.is_some() && others.iter().any(Option::is_some) {
+            return Err(Failure::argument(
+                "hold the call or go on with it in a command of its own",
+            ));
+        }
+        let now = self.ask_app(AppRequest::CallSwitches).await?;
+        if now.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        // Whether it has to be turned on. All are checked before anything changes.
+        let turns_on = |asked: Option<bool>, switch: &str, name: &str| {
+            if asked != Some(true) || now[switch]["on"] == true {
+                return Ok(false);
+            }
+            match now[switch]["can_turn_on"] == true {
+                true => Ok(true),
+                false => Err(Failure::argument(format!(
+                    "{name} cannot be turned on in this call now"
+                ))),
+            }
+        };
+        let mic = turns_on(asked.mic, "mic", "the microphone")?;
+        let camera = turns_on(asked.camera, "camera", "the camera")?;
+        let hand = turns_on(asked.hand, "hand", "the raised hand")?;
+        turns_on(asked.captions, "captions", "captions")?;
+        let hold = match asked.hold {
+            Some(true) => turns_on(asked.hold, "hold", "the hold")?.then_some(true),
+            Some(false) => (now["hold"]["on"] == true).then_some(false),
+            None => None,
+        };
+        let quiet = AppRequest::QuietCall {
+            mute: asked.mic == Some(false),
+            camera_off: asked.camera == Some(false),
+            lower_hand: asked.hand == Some(false),
+            captions: asked.captions,
+        };
+        let call = self.call(quiet).await?;
+        if !(mic || camera || hand || hold.is_some()) {
+            return Ok(call);
+        }
+        let (call_id, call_title) = call_snapshot_meta(&now)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallSet {
+                call_id,
+                call_title,
+                mic,
+                camera,
+                hand,
+                hold,
+            },
+        )
+    }
+
+    /// Answering is what the caller notices, so it waits on a card like `call start`.
+    async fn accept_call(&self, asked: AcceptCallAsked) -> Answer {
+        self.may_use_calls()?;
+        if self.hub.is_headless() {
+            return Err(Failure::new("no_window", crate::hub::NO_WINDOW));
+        }
+        let snapshot = self.ask_app(AppRequest::RingingCall).await?;
+        if snapshot.is_null() {
+            return Err(Failure::not_found("no call is ringing"));
+        }
+        let ring_id = snapshot["ring_id"]
+            .as_u64()
+            .ok_or_else(|| Failure::internal("missing ring_id in snapshot"))?;
+        let call_title = snapshot["title"].as_str().unwrap_or_default().to_owned();
+        let answer = self.propose(
+            String::new(),
+            ReviewedChange::CallAccept {
+                ring_id,
+                call_title,
+                video: asked.video,
+            },
+        )?;
+        // The ring may have ended between the snapshot and the card, before any event
+        // could expire it. Ask again so the wait does not hang on a dead ring.
+        let now = self.ask_app(AppRequest::RingingCall).await?;
+        self.hub.expire_stale_ring_changes(now["ring_id"].as_u64());
+        Ok(answer)
+    }
+
+    async fn transfer_call(&self, asked: TransferCallAsked) -> Answer {
+        self.may_use_calls()?;
+        let snapshot = self.ask_app(AppRequest::CallTransferCandidates).await?;
+        if snapshot.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        if snapshot["can_transfer"] != true {
+            return Err(Failure::argument(
+                "this call cannot be transferred right now",
+            ));
+        }
+        let person = asked.person.trim();
+        let chosen = (snapshot["candidates"].as_array().into_iter().flatten()).find(|candidate| {
+            candidate["id"].as_str() == Some(person)
+                || candidate["user_id"].as_str() == Some(person)
+                || candidate["chat_id"].as_str() == Some(person)
+        });
+        let Some(chosen) = chosen else {
+            return Err(Failure::not_found(format!(
+                "no transfer target {}",
+                asked.person
+            )));
+        };
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        let target = ProposalMention {
+            user_id: chosen["id"].as_str().unwrap_or_default().to_owned(),
+            name: chosen["name"].as_str().unwrap_or_default().to_owned(),
+        };
+        self.propose(
+            String::new(),
+            ReviewedChange::CallTransfer {
+                call_id,
+                call_title,
+                target,
+            },
+        )
+    }
+
+    async fn react_call(&self, asked: ReactCallAsked) -> Answer {
+        self.may_use_calls()?;
+        let reaction = call_reaction(&asked.emoji).ok_or_else(|| {
+            Failure::argument("a call has the reactions like, heart, applause, laugh and surprised")
+        })?;
+        let snapshot = self.ask_app(AppRequest::CallReactState).await?;
+        if snapshot.is_null() {
+            return Err(Failure::not_found("there is no call"));
+        }
+        if snapshot["can_react"] != true {
+            return Err(Failure::argument(
+                "reactions are not available in this call",
+            ));
+        }
+        let (call_id, call_title) = call_snapshot_meta(&snapshot)?;
+        self.propose(
+            String::new(),
+            ReviewedChange::CallReact {
+                call_id,
+                call_title,
+                reaction: reaction.to_owned(),
+            },
+        )
+    }
+
+    async fn devices(&self) -> Answer {
+        self.may_use_calls()?;
+        let mut answer = self.ask_app(AppRequest::Devices).await?;
+        Ok(json!({
+            "items": answer["items"].take(),
+            "next_cursor": null,
+        }))
     }
 
     /// The app lists the screens and windows anew; that takes a moment and comes with the call.
@@ -3723,6 +4035,65 @@ impl Commands {
         asked.page.cut(items)
     }
 
+    fn readable_recording(
+        &self,
+        asked: &RecordingAsked,
+    ) -> Result<(ConversationKind, SavedRecording), Failure> {
+        let store = self.store()?;
+        let kind = self.readable(&store, &asked.conversation)?;
+        let recording = store
+            .saved_recording(&asked.conversation, &asked.recording)
+            .map_err(Failure::internal)?
+            .ok_or_else(|| Failure::not_found(format!("no recording {}", asked.recording)))?;
+        Ok((kind, recording))
+    }
+
+    /// What was said is in it, so it needs the same right as the transcript.
+    async fn recording_file(&self, asked: RecordingAsked) -> Answer {
+        let allowed = || {
+            if !self.policy().transcripts {
+                return Err(Failure::new("access_off", TRANSCRIPTS_DISABLED));
+            }
+            self.readable_recording(&asked)
+        };
+        let (_, recording) = allowed()?;
+        let saved = (self.source.recording_file(recording).await).map_err(Failure::from_source)?;
+        // The user may have taken the permission back while it was loading.
+        if let Err(failure) = allowed() {
+            let _ = std::fs::remove_file(&saved.path);
+            return Err(failure);
+        }
+        let name = saved.path.file_name().unwrap_or_default();
+        Ok(json!({
+            "id": asked.recording,
+            "name": name.to_string_lossy(),
+            "size": saved.size,
+            "path": saved.path.to_string_lossy(),
+        }))
+    }
+
+    fn delete_recording(&self, asked: RecordingAsked) -> Answer {
+        if !self.policy().can_organize_meetings() {
+            return Err(Failure::new("access_off", MEETINGS_DISABLED));
+        }
+        let (kind, recording) = self.readable_recording(&asked)?;
+        if !(recording.organizer_id.as_deref()).is_some_and(|id| self.is_me(id)) {
+            return Err(Failure::argument(
+                "only the organizer of the meeting can delete its recording",
+            ));
+        }
+        let (waits_in, channel) = card_place(&*self.store()?, kind, &asked.conversation)?;
+        let change = ReviewedChange::DeleteRecording {
+            conversation_id: asked.conversation,
+            message_id: asked.recording,
+            start: (recording.began_at).unwrap_or_else(|| recording.estimated_start()),
+            url: recording.url,
+            name: recording.name,
+            channel,
+        };
+        self.propose(waits_in, change)
+    }
+
     async fn attendance(&self, asked: AttendanceAsked) -> Answer {
         if !self.policy().transcripts {
             return Err(Failure::new("access_off", TRANSCRIPTS_DISABLED));
@@ -3888,4 +4259,24 @@ fn files_of(message: &Value) -> Vec<Value> {
         ))
     });
     pictures.chain(files).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_call_takes_only_the_reactions_of_teams() {
+        for (asked, reaction) in [
+            ("like", "like"),
+            ("👍", "like"),
+            ("👏🏽", "applause"),
+            ("❤️", "heart"),
+            (" Laugh ", "laugh"),
+            ("😮", "surprised"),
+        ] {
+            assert_eq!(super::call_reaction(asked), Some(reaction), "{asked}");
+        }
+        for other in ["", "🚀", "hello"] {
+            assert_eq!(super::call_reaction(other), None, "{other}");
+        }
+    }
 }

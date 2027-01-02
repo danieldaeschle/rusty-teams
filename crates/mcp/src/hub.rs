@@ -383,13 +383,26 @@ pub enum AppRequest {
     StopShare,
     /// The participants of the running call, or null.
     CallParticipants,
+    /// Transfer candidates of the running call, or null.
+    CallTransferCandidates,
+    /// Reaction capability of the running call, or null.
+    CallReactState,
+    /// Audio and video devices on this computer.
+    Devices,
     Leave,
-    TurnOff {
-        microphone: bool,
-        camera: bool,
+    /// What the user can turn on in the running call, or null.
+    CallSwitches,
+    /// Captions are shown to the user only.
+    QuietCall {
+        mute: bool,
+        camera_off: bool,
+        lower_hand: bool,
+        captions: Option<bool>,
     },
     /// Refuses the call that rings.
     Decline,
+    /// The call that rings, with its `ring_id`, or null.
+    RingingCall,
     /// Opens the screen before a meeting, by its link or its chat.
     Join(String),
     /// Tells the user when somebody is available, or keeps them on speed dial. Both are kept only
@@ -443,6 +456,8 @@ pub struct CallNow {
     pub sharing: bool,
     pub on_hold: bool,
     pub recording: bool,
+    pub hand_raised: bool,
+    pub captions: bool,
 }
 
 pub type AppAnswer = Result<serde_json::Value, String>;
@@ -530,6 +545,27 @@ pub enum ReviewedChange {
         preview: String,
         pinned: bool,
     },
+    /// An own message that was deleted in the last 24 hours. Everybody sees it again.
+    RestoreMessage {
+        conversation_id: String,
+        message_id: String,
+        sent_at: DateTime<Utc>,
+        /// The name of the channel it is in. A channel shows no card, so this is then among the
+        /// personal ones.
+        channel: Option<String>,
+    },
+    /// Of a meeting the user organized. It is gone for everybody.
+    DeleteRecording {
+        conversation_id: String,
+        /// The message that says the recording is ready.
+        message_id: String,
+        /// The file the user was asked about.
+        url: String,
+        name: Option<String>,
+        start: DateTime<Utc>,
+        /// As for [`Self::RestoreMessage`].
+        channel: Option<String>,
+    },
     /// A chat with one person, or a group.
     NewChat {
         people: Vec<ProposalMention>,
@@ -577,6 +613,34 @@ pub enum ReviewedChange {
         call_title: String,
         action: CallParticipantAction,
     },
+    /// Transfers the active call to another person; outdated if the call or target changes.
+    CallTransfer {
+        call_id: u64,
+        call_title: String,
+        target: ProposalMention,
+    },
+    /// Turns these on in the active call; outdated if the call ends or cannot do it any more.
+    CallSet {
+        call_id: u64,
+        call_title: String,
+        mic: bool,
+        camera: bool,
+        hand: bool,
+        /// False goes on with a held call.
+        hold: Option<bool>,
+    },
+    /// Answers the call that rings; outdated if it no longer rings.
+    CallAccept {
+        ring_id: u64,
+        call_title: String,
+        video: bool,
+    },
+    /// Sends a reaction in the active call; outdated if the call ends or changes.
+    CallReact {
+        call_id: u64,
+        call_title: String,
+        reaction: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -623,6 +687,8 @@ impl ReviewedChange {
                 | Self::Leave
                 | Self::ClearHistory
                 | Self::PinMessage { .. }
+                | Self::RestoreMessage { channel: None, .. }
+                | Self::DeleteRecording { channel: None, .. }
                 | Self::Call { .. }
         )
     }
@@ -3012,9 +3078,19 @@ impl AgentHub {
         self.wake.notify_waiters();
     }
 
-    /// Marks any pending card about a call whose `call_id` no longer matches `active_call_id`
-    /// as stale so they cannot act on another call.
-    pub fn expire_stale_call_changes(&self, active_call_id: Option<u64>) {
+    /// Marks any pending card about a call whose `call_id` no longer matches `active_call_id`,
+    /// or about a ring whose `ring_id` no longer matches `ringing_id`, as stale so they
+    /// cannot act on another call.
+    pub fn expire_stale_call_changes(&self, active_call_id: Option<u64>, ringing_id: Option<u64>) {
+        self.expire_call_changes(Some(active_call_id), ringing_id);
+    }
+
+    /// Only the cards about a ring, for when no call is known to be active or not.
+    pub fn expire_stale_ring_changes(&self, ringing_id: Option<u64>) {
+        self.expire_call_changes(None, ringing_id);
+    }
+
+    fn expire_call_changes(&self, active_call_id: Option<Option<u64>>, ringing_id: Option<u64>) {
         let mut expired = Vec::new();
         {
             let mut state = self.lock();
@@ -3024,7 +3100,13 @@ impl AgentHub {
                     &state.pending_changes[i].change,
                     ReviewedChange::CallParticipants { call_id, .. }
                         | ReviewedChange::CallShare { call_id, .. }
-                        if Some(*call_id) != active_call_id
+                        | ReviewedChange::CallTransfer { call_id, .. }
+                        | ReviewedChange::CallReact { call_id, .. }
+                        | ReviewedChange::CallSet { call_id, .. }
+                        if active_call_id.is_some_and(|active| Some(*call_id) != active)
+                ) || matches!(
+                    &state.pending_changes[i].change,
+                    ReviewedChange::CallAccept { ring_id, .. } if Some(*ring_id) != ringing_id
                 );
                 if stale {
                     expired.push(state.pending_changes.remove(i).id);
