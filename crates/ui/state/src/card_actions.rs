@@ -584,6 +584,67 @@ impl AppState {
         self.announce_cards(scope, cx);
     }
 
+    pub fn run_card_commands(
+        &mut self,
+        scope: &CardScope,
+        action_key: &str,
+        action: &teams_core::RunCommandsAction,
+        cx: &mut Context<Self>,
+    ) {
+        if scope.surface == Surface::Dialog {
+            let Some(dialog) = self.task_dialog.as_mut() else {
+                return;
+            };
+            match dialog.card.run_commands(action) {
+                Ok(updated) => {
+                    dialog.card = updated;
+                    self.announce_cards(scope, cx);
+                }
+                Err(reason) => {
+                    self.fail_card_action(scope, action_key, reason, cx);
+                }
+            }
+            return;
+        }
+        let Some(record) = self
+            .store
+            .messages_by_id(
+                &scope.conversation_id,
+                std::slice::from_ref(&scope.message_id),
+            )
+            .ok()
+            .and_then(|mut records| records.remove(&scope.message_id))
+        else {
+            return;
+        };
+        let mut cards = self
+            .cards
+            .card_override(&scope.conversation_id, &scope.message_id)
+            .filter(|over| over.basis == record.attachments_json)
+            .map(|over| over.cards.clone())
+            .unwrap_or_else(|| adaptive_cards(&record));
+        let Some(slot) = cards.get_mut(scope.card_index) else {
+            return;
+        };
+        match slot.run_commands(action) {
+            Ok(updated) => {
+                *slot = updated;
+                self.cards.set_override(
+                    &scope.conversation_id,
+                    &scope.message_id,
+                    CardOverride {
+                        basis: record.attachments_json,
+                        cards,
+                    },
+                );
+                self.announce_cards(scope, cx);
+            }
+            Err(reason) => {
+                self.fail_card_action(scope, action_key, reason, cx);
+            }
+        }
+    }
+
     pub fn bot_identity(&self, conversation_id: &str, application_id: &str) -> Option<BotIdentity> {
         let sender = |app: &&ChatApp| app.has_bot(application_id) || app.app_id == application_id;
         let app = self
@@ -940,5 +1001,62 @@ mod tests {
                 height: chatsvc::DialogLength::Pixels(300)
             }
         );
+    }
+
+    #[gpui_kit::test]
+    fn run_card_commands_updates_card_override_in_place(cx: &mut TestAppContext) {
+        let card = serde_json::json!({
+            "type": "AdaptiveCard",
+            "data": { "count": 1 },
+            "body": [{ "type": "TextBlock", "text": "Count: ${count}" }],
+            "actions": [{
+                "type": "Action.RunCommands",
+                "title": "Increment",
+                "commands": ["count = count + 1"]
+            }]
+        });
+        let attachments_json = serde_json::json!([{
+            "content_type": "application/vnd.microsoft.card.adaptive",
+            "name": null,
+            "url": null,
+            "text": null,
+            "content": card.to_string(),
+        }])
+        .to_string();
+
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .upsert_messages(&[store::MessageRecord {
+                conversation_id: "19:chat@thread.v2".into(),
+                message_id: "m1".into(),
+                attachments_json,
+                ..Default::default()
+            }])
+            .unwrap();
+
+        let app = cx.update(|cx| cx.new(|_| AppState::new(store, Mode::default())));
+        let scope = CardScope::message("19:chat@thread.v2", "m1", 0);
+        let action = teams_core::RunCommandsAction {
+            commands: vec!["count = count + 1".into()],
+            on_failure: Vec::new(),
+        };
+
+        cx.update(|cx| {
+            app.update(cx, |state, cx| {
+                state.run_card_commands(&scope, "act-1", &action, cx);
+                let over = state
+                    .cards
+                    .card_override("19:chat@thread.v2", "m1")
+                    .expect("card override");
+                assert_eq!(over.cards[0].data["count"], serde_json::json!(2));
+                let teams_core::CardElement::Text(tb) = &over.cards[0].items[0].element else {
+                    panic!("expected Text");
+                };
+                assert_eq!(
+                    tb.spans,
+                    vec![teams_core::Span::Text("Count: 2".to_owned())]
+                );
+            });
+        });
     }
 }

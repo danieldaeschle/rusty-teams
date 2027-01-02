@@ -849,3 +849,87 @@ fn proxied_and_ams_card_images_need_the_account() {
     ));
     assert!(!is_account_image_url("https://img.example/bar.png"));
 }
+
+#[test]
+fn run_commands_updates_data_and_rerenders_bindings_and_when() {
+    let raw = json!({
+        "type": "AdaptiveCard",
+        "data": { "count": 1, "done": false },
+        "body": [
+            { "type": "TextBlock", "text": "Count: ${count}" },
+            { "type": "TextBlock", "text": "Finished!", "$when": "${done}" }
+        ],
+        "actions": [{
+            "type": "Action.RunCommands",
+            "title": "Increment",
+            "commands": [
+                "count = count + 1",
+                "done = equals(count, 2)"
+            ],
+            "onFailure": ["error = 'failed'"]
+        }]
+    })
+    .to_string();
+
+    let card = AdaptiveCard::parse(&raw).unwrap();
+    assert_eq!(card.items.len(), 1);
+    let CardElement::Text(tb) = &card.items[0].element else {
+        panic!("expected text block");
+    };
+    assert_eq!(tb.spans, vec![Span::Text("Count: 1".to_owned())]);
+
+    let CardActionKind::RunCommands(run) = &card.actions[0].kind else {
+        panic!("expected RunCommands action");
+    };
+
+    let updated = card.run_commands(run).unwrap();
+    assert_eq!(updated.data["count"], json!(2));
+    assert_eq!(updated.data["done"], json!(true));
+    assert_eq!(updated.items.len(), 2);
+    let CardElement::Text(tb0) = &updated.items[0].element else {
+        panic!("expected text block 0");
+    };
+    let CardElement::Text(tb1) = &updated.items[1].element else {
+        panic!("expected text block 1");
+    };
+    assert_eq!(tb0.spans, vec![Span::Text("Count: 2".to_owned())]);
+    assert_eq!(tb1.spans, vec![Span::Text("Finished!".to_owned())]);
+}
+
+#[test]
+fn run_commands_runs_on_failure_when_a_command_fails() {
+    let raw = json!({
+        "type": "AdaptiveCard",
+        "data": { "status": "initial", "step": 0 },
+        "body": [
+            { "type": "TextBlock", "text": "Status: ${status} (${step})" }
+        ],
+        "actions": [{
+            "type": "Action.RunCommands",
+            "title": "Fail mid-way",
+            "commands": [
+                "step = 1",
+                "throw('boom')",
+                "step = 2"
+            ],
+            "onFailure": "status = 'rolled-back'"
+        }]
+    })
+    .to_string();
+
+    let card = AdaptiveCard::parse(&raw).unwrap();
+    let CardActionKind::RunCommands(run) = &card.actions[0].kind else {
+        panic!("expected RunCommands action");
+    };
+
+    let updated = card.run_commands(run).unwrap();
+    assert_eq!(updated.data["step"], json!(1));
+    assert_eq!(updated.data["status"], json!("rolled-back"));
+    let CardElement::Text(tb) = &updated.items[0].element else {
+        panic!("expected text block");
+    };
+    assert_eq!(
+        tb.spans,
+        vec![Span::Text("Status: rolled-back (1)".to_owned())]
+    );
+}

@@ -1536,6 +1536,15 @@ fn click_handler(
                 });
             }))
         }
+        CardActionKind::RunCommands(run) => {
+            let (scope, action_key, run) = (scope.clone(), action_key.to_string(), run.clone());
+            Some(Rc::new(move |cx| {
+                let (scope, action_key, run) = (scope.clone(), action_key.clone(), run.clone());
+                cx.global::<AppHandle>().0.clone().update(cx, |state, cx| {
+                    state.run_card_commands(&scope, &action_key, &run, cx)
+                });
+            }))
+        }
         CardActionKind::Popover { .. }
         | CardActionKind::Unavailable(_)
         | CardActionKind::Unsupported => None,

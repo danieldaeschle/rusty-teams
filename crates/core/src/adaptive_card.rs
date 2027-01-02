@@ -41,7 +41,8 @@ const SHOW_CARD_ACTION: &str = "Action.ShowCard";
 const TOGGLE_VISIBILITY_ACTION: &str = "Action.ToggleVisibility";
 const RESET_INPUTS_ACTION: &str = "Action.ResetInputs";
 const POPOVER_ACTION: &str = "Action.Popover";
-const ACTION_TYPES: [&str; 7] = [
+const RUN_COMMANDS_ACTION: &str = "Action.RunCommands";
+const ACTION_TYPES: [&str; 8] = [
     OPEN_URL_ACTION,
     SUBMIT_ACTION,
     EXECUTE_ACTION,
@@ -49,6 +50,7 @@ const ACTION_TYPES: [&str; 7] = [
     TOGGLE_VISIBILITY_ACTION,
     RESET_INPUTS_ACTION,
     POPOVER_ACTION,
+    RUN_COMMANDS_ACTION,
 ];
 const TEAMS_SETTINGS_KEY: &str = "msteams";
 pub const CARD_THEME: &str = "dark";
@@ -74,6 +76,8 @@ pub struct AdaptiveCard {
     pub select_action: Option<CardAction>,
     pub refresh: Option<CardRefresh>,
     pub layout: ContainerLayout,
+    pub source: Option<Value>,
+    pub data: Value,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -338,6 +342,8 @@ pub enum CardActionKind {
     ToggleVisibility(Vec<ToggleTarget>),
     /// The ids of the inputs that go back to what the card sent.
     ResetInputs(Vec<String>),
+    /// Adaptive expressions that run sequentially against the card's live data.
+    RunCommands(crate::card_expressions::RunCommandsAction),
     Unavailable(&'static str),
     Unsupported,
 }
@@ -597,6 +603,25 @@ impl AdaptiveCard {
         if let Some(converted) = crate::legacy_card::as_adaptive_card(root) {
             return Self::from_value(&converted);
         }
+        let data = root
+            .get("$data")
+            .or_else(|| root.get("data"))
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        Self::from_source_with_data(root, data)
+    }
+
+    fn from_source_with_data(source: &Value, data: Value) -> Option<AdaptiveCard> {
+        let expanded_storage;
+        let root = if source.get("$data").is_some()
+            || !data.as_object().is_none_or(|m| m.is_empty())
+            || source.to_string().contains("${")
+        {
+            expanded_storage = crate::card_expressions::expand_card_value(source, &data);
+            &expanded_storage
+        } else {
+            source
+        };
         let object = root.as_object()?;
         let mut items = parse_items(object.get("body"));
         let actions = parse_actions(object.get("actions"));
@@ -623,7 +648,26 @@ impl AdaptiveCard {
             select_action: parse_select_action(root),
             refresh: parse_refresh(root),
             layout: ContainerLayout::parse(root),
+            source: Some(source.clone()),
+            data,
         })
+    }
+
+    /// Runs `Action.RunCommands` against this card's data and returns an updated card.
+    pub fn run_commands(
+        &self,
+        action: &crate::card_expressions::RunCommandsAction,
+    ) -> std::result::Result<AdaptiveCard, String> {
+        let mut data = self.data.clone();
+        crate::card_expressions::execute_run_commands(action, &mut data)?;
+        let source = self
+            .source
+            .as_ref()
+            .ok_or_else(|| "card has no template source".to_owned())?;
+        let mut next = Self::from_source_with_data(source, data)
+            .ok_or_else(|| "card could not be rebuilt".to_owned())?;
+        next.teams_app_id = self.teams_app_id.clone();
+        Ok(next)
     }
 
     /// Initial visibility of every element and action that has an id, nested cards included.
@@ -1319,6 +1363,7 @@ pub(crate) fn parse_select_action(value: &Value) -> Option<CardAction> {
             | CardActionKind::Submit(_)
             | CardActionKind::Execute(_)
             | CardActionKind::ToggleVisibility(_)
+            | CardActionKind::RunCommands(_)
     )
     .then_some(action)
 }
@@ -1431,6 +1476,8 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
                 CardActionKind::ResetInputs(ids)
             }
         }
+        RUN_COMMANDS_ACTION => parse_run_commands(value)
+            .map_or(CardActionKind::Unsupported, CardActionKind::RunCommands),
         _ => CardActionKind::Unsupported,
     };
     Some(CardAction {
@@ -1451,6 +1498,37 @@ fn parse_action_titled(value: &Value, title_required: bool) -> Option<CardAction
             .map(str::trim)
             .filter(|tooltip| !tooltip.is_empty())
             .map(str::to_owned),
+    })
+}
+
+fn parse_run_commands(value: &Value) -> Option<crate::card_expressions::RunCommandsAction> {
+    let parse_list = |key: &str| -> Vec<String> {
+        match value.get(key) {
+            Some(Value::String(s)) => {
+                let t = s.trim();
+                if t.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![t.to_owned()]
+                }
+            }
+            Some(Value::Array(arr)) => arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            _ => Vec::new(),
+        }
+    };
+    let commands = parse_list("commands");
+    if commands.is_empty() {
+        return None;
+    }
+    Some(crate::card_expressions::RunCommandsAction {
+        commands,
+        on_failure: parse_list("onFailure"),
     })
 }
 

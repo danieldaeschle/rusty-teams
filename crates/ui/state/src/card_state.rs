@@ -249,6 +249,11 @@ impl CardState {
         self.notes.remove(card_key);
     }
 
+    pub fn card_override(&self, conversation_id: &str, message_id: &str) -> Option<&CardOverride> {
+        self.overrides
+            .get(&(conversation_id.to_owned(), message_id.to_owned()))
+    }
+
     pub fn set_override(
         &mut self,
         conversation_id: &str,
