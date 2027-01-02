@@ -28,6 +28,8 @@ const CHAT_PICTURE_MAX_ALLOC: u64 = 64 * 1024 * 1024;
 pub const MAX_GROUP_PICTURE_BYTES: usize = 4 * 1024 * 1024;
 /// The side of the square picture sent: Teams uploads a scaled-down image, not the original.
 /// Sides tried from the largest down, until the encoded picture fits.
+/// Teams web puts this behind the transparent parts of a picture that it offers.
+pub const GROUP_PICTURE_BACKDROP: u32 = 0xF0_F0_F0;
 const GROUP_PICTURE_SIDES: [u32; 4] = [400, 320, 240, 160];
 const GROUP_PICTURE_JPEG_QUALITIES: [u8; 4] = [85, 75, 65, 50];
 const MAX_GROUP_PICTURE_JPEG_BYTES: usize = 16 * 1024;
@@ -66,7 +68,7 @@ fn fitted_picture(bytes: Vec<u8>, content_type: String) -> Option<(Vec<u8>, Stri
     Some((png, "image/png".to_owned()))
 }
 
-/// A picture chosen for a group chat, as uploaded: a square JPEG (transparent parts on white).
+/// A picture chosen for a group chat, as uploaded: a square JPEG.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupPicture {
     pub jpeg: Vec<u8>,
@@ -74,6 +76,15 @@ pub struct GroupPicture {
 
 /// Bounded decode of the chosen file, centre-cropped to a square and scaled down until AMS takes it.
 pub fn prepare_group_picture(bytes: &[u8]) -> Result<GroupPicture> {
+    square_picture(bytes, 0xFF_FF_FF)
+}
+
+/// `prepare_group_picture` for one of the pictures that Teams offers.
+pub fn prepare_preset_picture(bytes: &[u8]) -> Result<GroupPicture> {
+    square_picture(bytes, GROUP_PICTURE_BACKDROP)
+}
+
+fn square_picture(bytes: &[u8], backdrop: u32) -> Result<GroupPicture> {
     if bytes.len() > MAX_GROUP_PICTURE_BYTES {
         return Err(Error::ChatPicture("the picture is larger than 4 MB"));
     }
@@ -122,7 +133,7 @@ pub fn prepare_group_picture(bytes: &[u8]) -> Result<GroupPicture> {
         .find_map(|target| {
             let resized = scaled(*target);
             GROUP_PICTURE_JPEG_QUALITIES.iter().find_map(|quality| {
-                let encoded = encode_jpeg_on_white(&resized, *quality)?;
+                let encoded = encode_jpeg(&resized, backdrop, *quality)?;
                 (encoded.len() <= MAX_GROUP_PICTURE_JPEG_BYTES).then_some(encoded)
             })
         })
@@ -132,15 +143,17 @@ pub fn prepare_group_picture(bytes: &[u8]) -> Result<GroupPicture> {
     Ok(GroupPicture { jpeg })
 }
 
-/// JPEG has no alpha: transparent parts go on white.
-fn encode_jpeg_on_white(square: &image::RgbaImage, quality: u8) -> Option<Vec<u8>> {
+/// JPEG has no alpha: transparent parts show the backdrop.
+fn encode_jpeg(square: &image::RgbaImage, backdrop: u32, quality: u8) -> Option<Vec<u8>> {
+    let [_, behind @ ..] = backdrop.to_be_bytes();
     let opaque = image::RgbImage::from_fn(square.width(), square.height(), |x, y| {
         let [red, green, blue, alpha] = square.get_pixel(x, y).0;
-        let on_white = |channel: u8| {
-            let alpha = u16::from(alpha);
-            ((u16::from(channel) * alpha + 255 * (255 - alpha)) / 255) as u8
-        };
-        image::Rgb([on_white(red), on_white(green), on_white(blue)])
+        let alpha = u16::from(alpha);
+        let front = [red, green, blue];
+        image::Rgb(std::array::from_fn(|at| {
+            let mixed = u16::from(front[at]) * alpha + u16::from(behind[at]) * (255 - alpha);
+            (mixed / 255) as u8
+        }))
     });
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality)
@@ -461,6 +474,23 @@ mod tests {
         assert_eq!((jpeg.width(), jpeg.height()), (400, 400));
         let small = prepare_group_picture(&png(50, 80)).unwrap();
         assert_eq!(image::load_from_memory(&small.jpeg).unwrap().width(), 400);
+    }
+
+    #[test]
+    fn a_transparent_picture_gets_the_backdrop_of_teams() {
+        let mut clear = Vec::new();
+        image::RgbaImage::new(120, 120)
+            .write_to(
+                &mut std::io::Cursor::new(&mut clear),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let corner = |picture: Result<GroupPicture>| {
+            let jpeg = image::load_from_memory(&picture.unwrap().jpeg).unwrap();
+            jpeg.to_rgb8().get_pixel(0, 0).0
+        };
+        assert_eq!(corner(prepare_group_picture(&clear)), [255; 3]);
+        assert_eq!(corner(prepare_preset_picture(&clear)), [0xF0; 3]);
     }
 
     #[test]

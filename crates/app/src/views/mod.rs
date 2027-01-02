@@ -60,6 +60,8 @@ mod find_speech_tests;
 #[cfg(test)]
 mod form_speech_tests;
 #[cfg(test)]
+mod group_picture_tests;
+#[cfg(test)]
 mod held_enter_tests;
 pub mod join_team_page;
 pub mod manage_channel_page;

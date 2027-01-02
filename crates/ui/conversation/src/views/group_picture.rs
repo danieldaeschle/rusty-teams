@@ -11,6 +11,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use teams_core::{GroupPicture, MAX_GROUP_PICTURE_BYTES, team_avatar_key};
 
+mod presets;
+
+use self::presets::Presets;
 use super::avatar::{photo_avatar, spec_avatar, team_avatar};
 use crate::app_state::AppState;
 use crate::avatar_image::AvatarPhoto;
@@ -97,21 +100,54 @@ struct GroupPictureForm {
     /// Counts the files chosen; only the last one read is kept, and Save waits for it.
     reads: u64,
     reading: bool,
+    presets: Presets,
+    chosen_preset: Option<usize>,
+    preset_scroll: ScrollHandle,
     _app_changes: Subscription,
 }
 
 impl GroupPictureForm {
     fn new(app: Entity<AppState>, of: PictureOf, cx: &mut Context<Self>) -> Self {
         let app_changes = cx.observe(&app, |_, _, cx| cx.notify());
-        GroupPictureForm {
+        // Teams offers its pictures to work accounts.
+        let has_presets = matches!(of, PictureOf::Chat(_))
+            && app.read(cx).mode.context != state::account_context::TeamsContext::Personal;
+        let mut form = GroupPictureForm {
             app,
             of,
             chosen: None,
             problem: None,
             reads: 0,
             reading: false,
+            presets: Presets::None,
+            chosen_preset: None,
+            preset_scroll: ScrollHandle::new(),
             _app_changes: app_changes,
+        };
+        if has_presets {
+            form.load_presets(cx);
         }
+        form
+    }
+
+    fn choose_preset(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Presets::Ready(presets) = &self.presets else {
+            return;
+        };
+        let Some(preset) = presets.get(index) else {
+            return;
+        };
+        // A file that is still being read must not replace it.
+        self.reads += 1;
+        self.reading = false;
+        let prepared = teams_core::prepare_preset_picture(preset.bytes()).ok();
+        self.chosen = prepared.and_then(|picture| {
+            let preview = Arc::new(AvatarPhoto::from_bytes(picture.jpeg.clone())?);
+            Some(Chosen { picture, preview })
+        });
+        self.chosen_preset = self.chosen.is_some().then_some(index);
+        self.problem = self.chosen.is_none().then_some(UNREADABLE);
+        cx.notify();
     }
 
     fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -138,6 +174,7 @@ impl GroupPictureForm {
         self.reads += 1;
         let read_number = self.reads;
         self.reading = true;
+        self.chosen_preset = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let read = cx
@@ -233,7 +270,7 @@ impl GroupPictureForm {
 }
 
 impl Render for GroupPictureForm {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = match &self.chosen {
             Some(chosen) => photo_avatar(&chosen.preview, PREVIEW_SIZE),
             None => self.current_picture(cx),
@@ -263,6 +300,7 @@ impl Render for GroupPictureForm {
                         )
                     }),
             )
+            .children(self.preset_grid(window, cx))
             .child(
                 h_flex()
                     .w_full()
