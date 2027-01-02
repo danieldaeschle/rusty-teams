@@ -504,13 +504,21 @@ pub fn accept(store: &Arc<Store>, proposal_id: &str, cx: &mut App) {
     let (Some(api), Some(app)) = (of(store, cx), app_of(store, cx)) else {
         return;
     };
-    // Says so itself when the app is read-only.
-    let Some(engine) = app.update(cx, |state, cx| state.chat_action_engine(cx)) else {
-        return;
-    };
     let (hub, source) = {
         let api = api.read(cx);
         (api.hub.clone(), api.source.clone())
+    };
+    let waiting = hub.pending_changes();
+    let in_call = (waiting.iter())
+        .any(|waiting| waiting.id == proposal_id && waiting.change.is_about_a_call());
+    let engine = app.update(cx, |state, cx| {
+        // Says so itself when the app is read-only.
+        let engine = state.chat_action_engine(cx);
+        // A personal account has calls, but no engine for its chats.
+        engine.or_else(|| (in_call && !state.mode.read_only).then_some(None))
+    });
+    let Some(engine) = engine else {
+        return;
     };
     let Some(proposal) = hub.take_change(proposal_id) else {
         return;

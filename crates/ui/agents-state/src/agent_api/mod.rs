@@ -1939,6 +1939,37 @@ mod tests {
         }
     }
 
+    /// A personal account has calls, but no engine for its chats.
+    #[gpui_kit::test]
+    async fn a_call_card_works_without_the_engine_of_the_chats(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        start_demo(store.clone(), cx);
+        let hub = cx.update(|cx| {
+            let app = cx.new(|_| AppState::new(store.clone(), Mode::default()));
+            watch(&app, cx);
+            first(cx).unwrap().read(cx).hub.clone()
+        });
+        hub.set_policy(AgentPolicy {
+            calls: true,
+            ..hub.saved_policy()
+        });
+        let accept = mcp::ReviewedChange::CallAccept {
+            ring_id: 5,
+            call_title: "Ada".to_owned(),
+            video: false,
+        };
+        let proposal = hub.propose_change(String::new(), accept, None).unwrap();
+        let since = hub.last_seq();
+        cx.update(|cx| super::changes::accept(&store, &proposal.id, cx));
+        let (events, _) = hub.wait_events(Some(since), Duration::ZERO).await;
+        let answered = events.iter().any(|event| {
+            let stale = mcp::ChangeOutcome::Stale;
+            matches!(&event.kind, mcp::EventKind::ChangeResolved { outcome, .. } if *outcome == stale)
+        });
+        assert!(answered, "nothing rings here");
+    }
+
     fn propose_file(cx: &mut TestAppContext) -> Proposal {
         start_demo(Arc::new(Store::open_in_memory().unwrap()), cx);
         let draft = cx.update(|cx| {

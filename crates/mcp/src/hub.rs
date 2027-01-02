@@ -682,6 +682,20 @@ pub enum CallParticipantAction {
 }
 
 impl ReviewedChange {
+    pub fn is_about_a_call(&self) -> bool {
+        matches!(
+            self,
+            Self::Call { .. }
+                | Self::CallShare { .. }
+                | Self::CallParticipants { .. }
+                | Self::CallTransfer { .. }
+                | Self::CallSet { .. }
+                | Self::CallAccept { .. }
+                | Self::CallReact { .. }
+                | Self::CallEnd { .. }
+        )
+    }
+
     /// It waits above the chat list, not in a chat.
     pub fn is_personal(&self) -> bool {
         !matches!(
