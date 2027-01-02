@@ -1607,8 +1607,13 @@ impl Commands {
                 .map_err(Failure::from_source)?;
         }
         let mut item = json!({"id": asked.folder, "title": title.unwrap_or(folder.name)});
-        if let Some(position) = asked.position {
-            item["position"] = json!(position);
+        if asked.position.is_some() {
+            // The target came from the stored order, which can be behind
+            // Teams, so the section can land elsewhere. The move stored
+            // the new order: report where it stands now.
+            let folders = self.store()?.folders().map_err(Failure::internal)?;
+            let index = folders.iter().position(|it| it.id == folder.id);
+            item["position"] = json!(index.map(|index| index + 1));
         }
         Ok(item)
     }
