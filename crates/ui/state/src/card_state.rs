@@ -96,6 +96,8 @@ pub struct CardChanges {
     card: AdaptiveCard,
     texts: HashMap<String, Vec<Span>>,
     actions: HashMap<String, ActionChanges>,
+    /// The elements that its commands have shown or hidden.
+    visibility: HashSet<String>,
 }
 
 impl CardChanges {
@@ -185,17 +187,31 @@ impl CardState {
             .filter(|changes| changes.card == *card)
     }
 
+    /// The bot has put `card` in the place of another one: what was changed there is over, also
+    /// when that one comes back.
+    pub fn forget_changes_of_another(&mut self, card_key: &str, card: &AdaptiveCard) {
+        if (self.changes.get(card_key)).is_none_or(|changes| changes.card == *card) {
+            return;
+        }
+        let gone = self.changes.remove(card_key);
+        for element_key in gone.into_iter().flat_map(|changes| changes.visibility) {
+            self.visibility.remove(&element_key);
+        }
+    }
+
     pub fn change_card(
         &mut self,
         card_key: &str,
         card: &AdaptiveCard,
         changes: Vec<CardPropertyChange>,
     ) {
-        if self.changes(card_key, card).is_none() {
+        self.forget_changes_of_another(card_key, card);
+        if !self.changes.contains_key(card_key) {
             let unchanged = CardChanges {
                 card: card.clone(),
                 texts: HashMap::new(),
                 actions: HashMap::new(),
+                visibility: HashSet::new(),
             };
             self.changes.insert(card_key.to_owned(), unchanged);
         }
@@ -208,7 +224,9 @@ impl CardState {
                     changed.texts.insert(id, spans);
                 }
                 CardPropertyChange::Visible { id, visible } => {
-                    self.visibility.insert(format!("{card_key}/{id}"), visible);
+                    let element_key = format!("{card_key}/{id}");
+                    self.visibility.insert(element_key.clone(), visible);
+                    changed.visibility.insert(element_key);
                 }
                 CardPropertyChange::ActionEnabled { id, enabled } => {
                     changed.action_mut(id).enabled = Some(enabled);

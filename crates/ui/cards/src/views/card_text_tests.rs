@@ -3,7 +3,7 @@ use std::sync::Arc;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use serde_json::{Value, json};
 use store::Store;
-use teams_core::AdaptiveCard;
+use teams_core::{AdaptiveCard, CardPropertyChange, Span};
 
 use crate::app_state::{AppHandle, AppState, Mode};
 use crate::card_state::{CardScope, CardState};
@@ -142,6 +142,21 @@ fn what_a_button_has_shown_is_read_and_what_it_has_hidden_is_not(cx: &mut TestAp
         state.set_note(&key, "Approved by Mara".into())
     });
     assert_eq!(shown.text(cx), "Build\nDetails\nCell\nApproved by Mara");
+}
+
+#[gpui_kit::test]
+fn the_text_that_a_command_has_set_is_read(cx: &mut TestAppContext) {
+    let status = json!({"type": "TextBlock", "id": "status", "text": "Running"});
+    let shown = Shown::new(cx, json!({"body": [text("Build"), status]}));
+    assert_eq!(shown.text(cx), "Build\nRunning");
+    let done = CardPropertyChange::ElementText {
+        id: "status".into(),
+        spans: vec![Span::Text("Done".into())],
+    };
+    shown.change(cx, |state, key| {
+        state.change_card(&key, &shown.card, vec![done])
+    });
+    assert_eq!(shown.text(cx), "Build\nDone");
 }
 
 #[gpui_kit::test]

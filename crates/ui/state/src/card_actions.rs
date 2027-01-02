@@ -1228,6 +1228,12 @@ mod tests {
                 let edited = card.to_string().replace("Hi", "Good morning");
                 let edited = AdaptiveCard::parse(&edited).unwrap();
                 assert!(state.cards.changes(&card_key, &edited).is_none());
+
+                state.cards.forget_changes_of_another(&card_key, &shown);
+                assert!(state.cards.changes(&card_key, &shown).is_some());
+                state.cards.forget_changes_of_another(&card_key, &edited);
+                assert!(state.cards.is_visible(&format!("{card_key}/form"), true));
+                assert!(state.cards.changes(&card_key, &shown).is_none());
             });
         });
     }

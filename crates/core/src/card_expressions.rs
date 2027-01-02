@@ -905,6 +905,7 @@ fn eval_call(name: &str, args: &[Expr], env: &mut ExecEnv<'_>) -> Result<Value, 
             }
             let s = value_to_string(&vals[0]);
             let delim = value_to_string(&vals[1]);
+            env.pay((s.matches(&delim).count() + 1).saturating_mul(VALUE_SIZE))?;
             Ok(Value::Array(
                 s.split(&delim)
                     .map(|part| Value::String(part.to_owned()))

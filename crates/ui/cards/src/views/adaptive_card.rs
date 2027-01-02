@@ -532,6 +532,15 @@ pub(super) fn element_view(
     context: &CardContext,
     bleed: Option<BleedEdges>,
 ) -> AnyElement {
+    let changed = match (element, context.element_text(element_id)) {
+        (CardElement::Text(text), Some(spans)) => {
+            let mut text = text.clone();
+            text.spans = spans.to_vec();
+            Some(CardElement::Text(text))
+        }
+        _ => None,
+    };
+    let element = changed.as_ref().unwrap_or(element);
     let tells_itself = matches!(
         element,
         CardElement::CodeBlock(_) | CardElement::CompoundButton(_)
@@ -543,7 +552,7 @@ pub(super) fn element_view(
         context.count_control();
     }
     match element {
-        CardElement::Text(text) => text_view(text, element_id, id, context),
+        CardElement::Text(text) => text_view(text, id, context),
         CardElement::Image(image) => aligned_image(image, id, context),
         CardElement::ImageSet(images) => {
             h_flex()
@@ -723,12 +732,7 @@ pub(super) fn card_color(color: TextColor, subtle: bool) -> Hsla {
     }
 }
 
-fn text_view(
-    text: &CardText,
-    element_id: Option<&String>,
-    id: &str,
-    context: &CardContext,
-) -> AnyElement {
+fn text_view(text: &CardText, id: &str, context: &CardContext) -> AnyElement {
     div()
         .w_full()
         .min_w(px(0.))
@@ -756,11 +760,7 @@ fn text_view(
             (true, Some(lines)) => element.text_ellipsis().line_clamp(lines),
             (true, None) => element,
         })
-        .child(card_words(
-            context.element_text(element_id).unwrap_or(&text.spans),
-            id,
-            context,
-        ))
+        .child(card_words(&text.spans, id, context))
         .into_any_element()
 }
 

@@ -223,6 +223,8 @@ impl AppState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cards
+            .forget_changes_of_another(&scope.card_key(), card);
         let inputs = card.all_inputs();
         for input in &inputs {
             let key = scope.input_key(&input.id);
