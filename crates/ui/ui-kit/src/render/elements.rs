@@ -13,6 +13,7 @@ use super::spoken_links::{has_links, spoken_links};
 use super::syntax::{self, Token};
 use crate::copied::CopyButton;
 use crate::emoji::fluent;
+use crate::key_stops::StopScroll;
 use crate::scroll_edge::{EdgeTags, edge_lines};
 use crate::spoken::SpokenControl as _;
 use crate::theme;
@@ -1013,10 +1014,12 @@ struct TableScroll {
 
 impl RenderOnce for TableScroll {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let handle = window
-            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::default())
+        let scroll = window
+            .use_keyed_state(self.id.clone(), cx, |_, _| StopScroll::default())
             .read(cx)
             .clone();
+        let (before, after) = scroll.around(Axis::Horizontal);
+        let handle = scroll.handle;
 
         // GPUI measures scroll extent from immediate children. Keep the table directly
         // inside the viewport so the columns' minimum widths contribute to that extent.
@@ -1035,7 +1038,9 @@ impl RenderOnce for TableScroll {
                     .track_scroll(&handle)
                     .debug_selector(|| TABLE_SCROLL_TAG.into())
                     .when(self.marked, |viewport| viewport.pb(px(TABLE_BAR_ROOM)))
-                    .child(self.table.flex_none().debug_selector(|| TABLE_TAG.into())),
+                    .child(before)
+                    .child(self.table.flex_none().debug_selector(|| TABLE_TAG.into()))
+                    .child(after),
             )
             .map(|area| {
                 if !self.marked {
