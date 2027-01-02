@@ -89,7 +89,10 @@ pub fn start_share(app: &Entity<AppState>, start: ShareStart, window: &mut Windo
                     ),
             )
             .on_ok(move |_, window, cx| {
-                on_enter(window, cx);
+                // The Enter that opened the question can still be held.
+                if !window.key_is_held() {
+                    on_enter(window, cx);
+                }
                 // Already closed. A second close would take the next question away.
                 false
             })

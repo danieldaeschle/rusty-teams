@@ -1,6 +1,8 @@
 //! Pick what to share, built like the share panel of Teams: screens and windows on the left, the
 //! picked one large on the right with the options and the Share button.
 
+use std::cell::Cell;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use calling::{ShareKind, ShareSource};
@@ -18,6 +20,7 @@ use gpui_kit::*;
 use super::call_share_prompt::{ShareStart, start_share};
 use super::call_view::HEADER_HEIGHT;
 use super::call_view_menu::menu_switch;
+use super::covers::Covers;
 use super::presenter_mode::mode_tiles;
 use super::share_camera::{content_camera_row, more_row};
 use super::widgets::icon;
@@ -25,7 +28,10 @@ use crate::app_state::AppState;
 use crate::call::{ActiveCall, CallModel};
 use crate::i18n::{tr, tr_with};
 use crate::theme::{self, ElevatedSurface as _};
+use app_ui_kit::key_stops::{StopScroll, held_key_presses_nothing};
 use app_ui_kit::layout::ISLAND_GAP;
+use app_ui_kit::list_cursor::{RING_WIDTH, TabStop as _};
+use app_ui_kit::spoken::{SpokenControl as _, joined, open_words, read_heading, read_text};
 
 pub const SHARE_PANEL_TAG: &str = "call-share-panel";
 pub const SHARE_CONFIRM_TAG: &str = "call-share-panel/share";
@@ -47,6 +53,8 @@ const CARD_GAP: f32 = 12.;
 const CARD_PADDING: f32 = 8.;
 const CARD_RADIUS: f32 = 8.;
 const PICTURE_RADIUS: f32 = 6.;
+const RING_GAP: f32 = 1.;
+const OPTION_PADDING: f32 = 6.;
 const SECTION_HEIGHT: f32 = 32.;
 const LIST_ROW_HEIGHT: f32 = 36.;
 const APP_ICON: f32 = 16.;
@@ -54,6 +62,40 @@ const EMPTY_ICON: f32 = 28.;
 const WIDE: f32 = 16. / 9.;
 
 type SourceKey = (ShareKind, u64);
+
+/// The parts of the left side, which can be folded.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Section {
+    Screens,
+    Windows,
+    More,
+}
+
+impl Section {
+    fn id(self) -> &'static str {
+        match self {
+            Section::Screens => "call-share-screens",
+            Section::Windows => "call-share-windows",
+            Section::More => "call-share-more",
+        }
+    }
+
+    fn kind(self) -> Option<ShareKind> {
+        match self {
+            Section::Screens => Some(ShareKind::Screen),
+            Section::Windows => Some(ShareKind::Window),
+            Section::More => None,
+        }
+    }
+
+    fn title(self) -> String {
+        tr(match self {
+            Section::Screens => "calls.share.entire_screen",
+            Section::Windows => "calls.share.windows",
+            Section::More => "calls.share.more",
+        })
+    }
+}
 
 fn key_of(source: &ShareSource) -> SourceKey {
     (source.kind, source.id)
@@ -70,10 +112,16 @@ pub fn card_tag((kind, id): SourceKey) -> String {
 
 /// The panel over the call while the user picks what to share. The system's own picker replaces
 /// it where the system has one.
-pub fn share_panel(app: &Entity<AppState>, call: &ActiveCall, width: f32) -> Option<AnyElement> {
+pub fn share_panel(
+    app: &Entity<AppState>,
+    call: &ActiveCall,
+    covers: &Covers,
+    width: f32,
+) -> Option<AnyElement> {
     is_open(call).then(|| {
         ShareLayer {
             app: app.clone(),
+            focus: covers.share_panel(),
             width,
         }
         .into_any_element()
@@ -92,46 +140,50 @@ pub fn is_open(call: &ActiveCall) -> bool {
 #[derive(IntoElement)]
 struct ShareLayer {
     app: Entity<AppState>,
+    focus: FocusHandle,
     width: f32,
 }
 
 impl RenderOnce for ShareLayer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let app = self.app;
-        let panel = window.use_keyed_state(
-            "call-share-panel-state",
-            cx,
-            |window, cx: &mut Context<_>| SharePanel::new(app, window, cx),
-        );
-        panel.update(cx, |panel, _| panel.width = self.width);
+        let Self { app, focus, width } = self;
+        let panel = window.use_keyed_state("call-share-panel-state", cx, |_, cx| {
+            SharePanel::new(app, focus, cx)
+        });
+        panel.update(cx, |panel, _| panel.width = width);
         panel
     }
 }
 
 pub struct SharePanel {
     app: Entity<AppState>,
+    /// While it has the keyboard itself, the keys pick and share a source.
     focus: FocusHandle,
+    sources_scroll: StopScroll,
+    preview_scroll: StopScroll,
+    /// The picked source, where the keyboard is now, can lie outside the view.
+    shows_picked: Cell<bool>,
+    /// The panel itself, none of its controls, when it was last drawn.
+    has_keyboard: bool,
     width: f32,
     chosen: Option<SourceKey>,
-    screens_folded: bool,
-    windows_folded: bool,
-    more_folded: bool,
+    folded: HashSet<Section>,
     _app_changes: Subscription,
 }
 
 impl SharePanel {
-    fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
+    fn new(app: Entity<AppState>, focus: FocusHandle, cx: &mut Context<Self>) -> Self {
         let changes = cx.observe(&app, |_, _, cx| cx.notify());
         SharePanel {
             app,
             focus,
+            sources_scroll: StopScroll::default(),
+            preview_scroll: StopScroll::default(),
+            shows_picked: Cell::new(false),
+            has_keyboard: false,
             width: PANEL_WIDTH,
             chosen: None,
-            screens_folded: false,
-            windows_folded: false,
-            more_folded: false,
+            folded: HashSet::new(),
             _app_changes: changes,
         }
     }
@@ -151,6 +203,15 @@ impl SharePanel {
                 .chain(model.windows())
                 .next()
                 .cloned(),
+        }
+    }
+
+    /// The Tab key can come back to the sources when the picked one is out of view.
+    fn follow_keyboard(&mut self, window: &Window) {
+        let had_keyboard = self.has_keyboard;
+        self.has_keyboard = self.focus.is_focused(window);
+        if self.has_keyboard && !had_keyboard && window.last_input_was_keyboard() {
+            self.shows_picked.set(true);
         }
     }
 
@@ -185,9 +246,13 @@ impl SharePanel {
                 .collect();
             keys.chunks(columns).map(<[_]>::to_vec).collect::<Vec<_>>()
         };
-        let mut lines = keys(model.screens(), self.screens_folded, columns);
+        let mut lines = keys(model.screens(), !self.is_open(Section::Screens), columns);
         let columns = if list { 1 } else { columns };
-        lines.extend(keys(model.windows(), self.windows_folded, columns));
+        lines.extend(keys(
+            model.windows(),
+            !self.is_open(Section::Windows),
+            columns,
+        ));
         lines
     }
 
@@ -201,21 +266,21 @@ impl SharePanel {
             let current = self.picked(&call.model).map(|source| key_of(&source));
             next_source(&lines, current, key)
         };
-        if chosen.is_some() {
-            self.chosen = chosen;
-            cx.notify();
-        }
+        self.chosen = chosen.or(self.chosen);
+        self.shows_picked.set(true);
+        cx.notify();
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.modifiers.modified() {
             return;
         }
+        // A control of the panel takes its keys itself.
+        let on_sources = self.focus.is_focused(window);
         match reading_key(&event.keystroke.key) {
             "escape" => self.close(cx),
-            // A focused button takes Enter itself.
-            "enter" if self.focus.is_focused(window) => self.share(window, cx),
-            key @ ("up" | "down" | "left" | "right") => self.step(key, cx),
+            "enter" if on_sources && !event.is_held => self.share(window, cx),
+            key @ ("up" | "down" | "left" | "right") if on_sources => self.step(key, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -245,30 +310,50 @@ impl SharePanel {
         }
     }
 
+    fn is_open(&self, section: Section) -> bool {
+        !self.folded.contains(&section)
+    }
+
+    fn fold(&mut self, section: Section, cx: &mut Context<Self>) {
+        if !self.folded.remove(&section) {
+            self.folded.insert(section);
+        }
+        cx.notify();
+    }
+
+    /// The header stands for the picked source while that is folded away.
     fn section_header(
         &self,
-        id: &'static str,
-        title: String,
-        folded: bool,
-        fold: fn(&mut Self),
+        section: Section,
+        shown: &Shown,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let arrow = if folded {
-            IconName::ChevronRight
-        } else {
+        let (open, title) = (self.is_open(section), section.title());
+        let arrow = if open {
             IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+        let panel = cx.weak_entity();
+        let is_open = move |cx: &App| {
+            let panel = panel.upgrade();
+            panel.is_some_and(|panel| panel.read(cx).is_open(section))
         };
         h_flex()
-            .id(id)
+            .id(section.id())
             .flex_1()
             .min_w_0()
             .h(px(SECTION_HEIGHT))
             .gap(px(8.))
             .items_center()
             .cursor_pointer()
-            .role(Role::Button)
-            .aria_label(title.clone())
-            .aria_expands_on_click(!folded)
+            .rounded(px(PICTURE_RADIUS))
+            .tab_stop_with_ring_inside()
+            .button_named(joined([title.clone(), open_words(open)]))
+            .when(!open && shown.picks_from(section), |header| {
+                let header = header.child(self.mark_on_picked(PICTURE_RADIUS));
+                header.when(self.has_keyboard, |header| header.aria_active_descendant())
+            })
             .child(icon(arrow, 14., theme::text_muted()))
             .child(
                 div()
@@ -277,10 +362,11 @@ impl SharePanel {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .on_click(cx.listener(move |panel, _, _, cx| {
-                fold(panel);
-                cx.notify();
-            }))
+            .on_fold(
+                open,
+                is_open,
+                cx.listener(move |panel, _, _, cx| panel.fold(section, cx)),
+            )
     }
 
     fn view_switch(&self, list: bool, cx: &mut Context<Self>) -> Div {
@@ -291,7 +377,6 @@ impl SharePanel {
             } else {
                 theme::text_muted()
             };
-            let tooltip = label.clone();
             div()
                 .id(id)
                 .debug_selector(move || tag.into())
@@ -303,12 +388,11 @@ impl SharePanel {
                 .cursor_pointer()
                 .when(shown, |button| button.bg(theme::popup_hover()))
                 .hover(|button| button.bg(theme::popup_hover()))
-                .role(Role::Button)
-                .aria_label(label)
+                .tab_stop_with_ring_inside()
+                .icon_button_named(label)
                 .aria_toggled(Toggled::from(shown))
-                .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
                 .child(icon(glyph, 16., color))
-                .on_click(cx.listener(move |panel, _, _, cx| {
+                .on_press(cx.listener(move |panel, _, _, cx| {
                     panel
                         .app
                         .update(cx, |state, cx| state.set_call_share_as_list(as_list, cx));
@@ -373,11 +457,13 @@ impl SharePanel {
             .flex_none()
             .rounded(px(CARD_RADIUS))
             .cursor_pointer()
-            .role(Role::Button)
+            .role(Role::RadioButton)
             .aria_label(entry.spoken())
-            .aria_selected(picked)
+            .aria_toggled(Toggled::from(picked))
             .when(picked, |item| {
-                item.aria_active_descendant().bg(theme::accent())
+                item.aria_active_descendant()
+                    .bg(theme::accent())
+                    .child(self.mark_on_picked(CARD_RADIUS))
             })
             .when(!picked, |item| {
                 item.when(!as_row, |item| item.bg(theme::surface_raised()))
@@ -402,7 +488,7 @@ impl SharePanel {
                 }
             })
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .on_click(cx.listener(move |panel, event: &ClickEvent, window, cx| {
+            .on_press(cx.listener(move |panel, event: &ClickEvent, window, cx| {
                 panel.chosen = Some(key);
                 if event.click_count() == 2 {
                     panel.share(window, cx);
@@ -412,11 +498,35 @@ impl SharePanel {
             }))
     }
 
+    /// Lies over the picked source: the ring of the keyboard, and what brings it into view.
+    fn mark_on_picked(&self, radius: f32) -> impl IntoElement + use<> {
+        let comes_into_view = self.shows_picked.take();
+        let (focus, scroll) = (self.focus.clone(), self.sources_scroll.clone());
+        canvas(
+            |_, _, _| {},
+            move |source, _, window, cx| {
+                let ring = source.dilate(px(RING_GAP + RING_WIDTH));
+                if focus.is_focused(window) && window.last_input_was_keyboard() {
+                    let radius = radius + RING_GAP + RING_WIDTH;
+                    let ring = outline(ring, theme::text(), BorderStyle::Solid)
+                        .border_widths(px(RING_WIDTH))
+                        .corner_radii(px(radius));
+                    window.paint_quad(ring);
+                }
+                if comes_into_view {
+                    scroll.scroll_to(ring, window, cx);
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
     fn sources(&self, shown: &Shown, cx: &mut Context<Self>) -> impl IntoElement {
         let width = self.sources_width(shown.preview_small);
         let columns = self.columns(shown.preview_small) as f32;
         let card = ((width - CARD_GAP * (columns - 1.)) / columns).floor();
-        let mut items = |kind: ShareKind, as_row: bool| {
+        let mut items = |section: Section, kind: ShareKind, as_row: bool| {
             let width = if as_row { width } else { card };
             let entries: Vec<_> = shown
                 .entries
@@ -428,74 +538,70 @@ impl SharePanel {
                 })
                 .collect();
             h_flex()
+                .id((section.id(), 1usize))
+                .role(Role::RadioGroup)
+                .aria_label(section.title())
                 .w_full()
                 .flex_wrap()
                 .items_start()
                 .gap(px(if as_row { 2. } else { CARD_GAP }))
                 .children(entries)
         };
-        let screens = (!self.screens_folded).then(|| items(ShareKind::Screen, false));
-        let windows = (!self.windows_folded).then(|| items(ShareKind::Window, shown.as_list));
         let no_windows = !shown
             .entries
             .iter()
             .any(|(source, _)| source.kind == ShareKind::Window);
-        let screens_header = self.section_header(
-            "call-share-screens",
-            tr("calls.share.entire_screen"),
-            self.screens_folded,
-            |panel| panel.screens_folded = !panel.screens_folded,
-            cx,
-        );
-        let windows_header = self.section_header(
-            "call-share-windows",
-            tr("calls.share.windows"),
-            self.windows_folded,
-            |panel| panel.windows_folded = !panel.windows_folded,
-            cx,
-        );
-        let more_header = self.section_header(
-            "call-share-more",
-            tr("calls.share.more"),
-            self.more_folded,
-            |panel| panel.more_folded = !panel.more_folded,
-            cx,
-        );
+        let screens = self
+            .is_open(Section::Screens)
+            .then(|| items(Section::Screens, ShareKind::Screen, false));
+        let windows = (self.is_open(Section::Windows) && !no_windows)
+            .then(|| items(Section::Windows, ShareKind::Window, shown.as_list));
+        let sections = v_flex()
+            .w_full()
+            .gap(px(8.))
+            .child(
+                h_flex()
+                    .w_full()
+                    .child(self.section_header(Section::Screens, shown, cx)),
+            )
+            .children(screens)
+            .child(
+                h_flex()
+                    .w_full()
+                    .pt(px(8.))
+                    .gap(px(8.))
+                    .child(self.section_header(Section::Windows, shown, cx))
+                    .child(self.view_switch(shown.as_list, cx)),
+            )
+            .children(windows)
+            .when(no_windows && self.is_open(Section::Windows), |list| {
+                list.child(
+                    read_text("call-share-no-windows", tr("calls.chrome.no_windows"))
+                        .text_size(theme::text_label())
+                        .text_color(theme::text_muted()),
+                )
+            })
+            .child(h_flex().w_full().pt(px(8.)).child(self.section_header(
+                Section::More,
+                shown,
+                cx,
+            )))
+            .when(self.is_open(Section::More), |list| {
+                list.child(content_camera_row(&self.app)).children(
+                    self.app
+                        .read(cx)
+                        .can_share_board()
+                        .then(|| whiteboard_row(&self.app)),
+                )
+            });
         div().flex_1().min_w_0().h_full().child(
             v_flex()
                 .id("call-share-sources")
                 .size_full()
                 .overflow_y_scrollbar()
+                .track_scroll(&self.sources_scroll.handle)
                 .p(px(PANEL_PADDING))
-                .gap(px(8.))
-                .child(h_flex().w_full().child(screens_header))
-                .children(screens)
-                .child(
-                    h_flex()
-                        .w_full()
-                        .pt(px(8.))
-                        .gap(px(8.))
-                        .child(windows_header)
-                        .child(self.view_switch(shown.as_list, cx)),
-                )
-                .children(windows)
-                .when(no_windows && !self.windows_folded, |list| {
-                    list.child(
-                        div()
-                            .text_size(theme::text_label())
-                            .text_color(theme::text_muted())
-                            .child(tr("calls.chrome.no_windows")),
-                    )
-                })
-                .child(h_flex().w_full().pt(px(8.)).child(more_header))
-                .when(!self.more_folded, |list| {
-                    list.child(content_camera_row(&self.app)).children(
-                        self.app
-                            .read(cx)
-                            .can_share_board()
-                            .then(|| whiteboard_row(&self.app)),
-                    )
-                }),
+                .child(self.sources_scroll.content(sections)),
         )
     }
 
@@ -507,7 +613,6 @@ impl SharePanel {
         } else {
             tr("calls.share.minimize_preview")
         };
-        let toggle_tooltip = toggle_label.clone();
         let toggle = div()
             .id("call-share-preview-size")
             .size(px(SECTION_HEIGHT))
@@ -517,11 +622,10 @@ impl SharePanel {
             .rounded(px(PICTURE_RADIUS))
             .cursor_pointer()
             .hover(|button| button.bg(theme::popup_hover()))
-            .role(Role::Button)
-            .aria_label(toggle_label)
-            .tooltip(move |window, cx| Tooltip::new(toggle_tooltip.clone()).build(window, cx))
+            .tab_stop_with_ring_inside()
+            .icon_button_named(toggle_label)
             .child(icon(IconName::PanelRight, 16., theme::text()))
-            .on_click(cx.listener(move |panel, _, _, cx| {
+            .on_press(cx.listener(move |panel, _, _, cx| {
                 panel.app.update(cx, |state, cx| {
                     state.set_call_share_preview_small(!small, cx)
                 });
@@ -540,11 +644,10 @@ impl SharePanel {
                 .text_color(theme::text_soft())
                 .child(entry.icon(source.kind, theme::text_soft()))
                 .child(
-                    div()
+                    read_text("call-share-preview-name", entry.title.clone())
                         .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .child(entry.title.clone()),
+                        .truncate(),
                 )
         });
         let shown_picture = entry.map(|(source, entry)| {
@@ -555,11 +658,10 @@ impl SharePanel {
             )
             .debug_selector(|| SHARE_PREVIEW_TAG.into())
         });
-        let heading = |text: String| {
-            div()
+        let heading = |id: &'static str, text: String| {
+            read_heading(id, text)
                 .text_size(theme::text_body())
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(text)
         };
         let share = Button::new("call-share-confirm")
             .custom(
@@ -576,6 +678,24 @@ impl SharePanel {
             .when(shown.picked.is_some(), |button| button.bg(theme::accent()))
             .disabled(shown.picked.is_none())
             .on_click(cx.listener(|panel, _, window, cx| panel.share(window, cx)));
+        let parts = v_flex()
+            .w_full()
+            .gap(px(12.))
+            .child(
+                h_flex()
+                    .gap(px(8.))
+                    .items_center()
+                    .child(heading(
+                        "call-share-preview-title",
+                        tr("calls.share.preview"),
+                    ))
+                    .child(toggle),
+            )
+            .children(name)
+            .children(shown_picture)
+            .child(heading("call-share-options-title", tr("calls.share.options")).pt(px(8.)))
+            .children(self.options(cx))
+            .child(mode_tiles(&self.app, width - 2. * PANEL_PADDING, cx));
         v_flex()
             .w(px(width))
             .flex_none()
@@ -588,20 +708,9 @@ impl SharePanel {
                     .min_h_0()
                     .w_full()
                     .overflow_y_scrollbar()
+                    .track_scroll(&self.preview_scroll.handle)
                     .p(px(PANEL_PADDING))
-                    .gap(px(12.))
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .items_center()
-                            .child(heading(tr("calls.share.preview")))
-                            .child(toggle),
-                    )
-                    .children(name)
-                    .children(shown_picture)
-                    .child(heading(tr("calls.share.options")).pt(px(8.)))
-                    .children(self.options(cx))
-                    .child(mode_tiles(&self.app, width - 2. * PANEL_PADDING, cx)),
+                    .child(self.preview_scroll.content(parts)),
             )
             .child(
                 h_flex()
@@ -670,7 +779,13 @@ fn option_row(
     v_flex()
         .id(ElementId::Name(format!("{id}-row").into()))
         .debug_selector(move || format!("{SHARE_PANEL_TAG}/{}", &id["call-share-".len()..]))
-        .w_full()
+        // The ring of the keyboard stands beside the text, which stays in line with the others.
+        .mx(px(-OPTION_PADDING))
+        .px(px(OPTION_PADDING))
+        .py(px(OPTION_PADDING / 2.))
+        .my(px(-OPTION_PADDING / 2.))
+        .rounded(px(PICTURE_RADIUS))
+        .tab_stop_with_ring_inside()
         .role(Role::Switch)
         .aria_label(label.clone())
         .aria_toggled(Toggled::from(on))
@@ -685,7 +800,7 @@ fn option_row(
                 .child(menu_switch(id, on)),
         )
         .cursor_pointer()
-        .on_click(toggle)
+        .on_press(toggle)
         .into_any_element()
 }
 
@@ -786,6 +901,11 @@ struct Shown {
 }
 
 impl Shown {
+    fn picks_from(&self, section: Section) -> bool {
+        let picked = self.picked.as_ref().map(|source| source.kind);
+        picked.is_some() && picked == section.kind()
+    }
+
     fn of(panel: &SharePanel, model: &CallModel) -> Self {
         let screens = model
             .screens()
@@ -822,7 +942,8 @@ impl Shown {
 }
 
 impl Render for SharePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_keyboard(window);
         let shown = {
             let state = self.app.read(cx);
             state.call.as_ref().map(|call| Shown::of(self, &call.model))
@@ -845,8 +966,7 @@ impl Render for SharePanel {
             .flex()
             .justify_center()
             .child(
-                h_flex()
-                    .id(SHARE_PANEL_TAG)
+                held_key_presses_nothing(h_flex().id(SHARE_PANEL_TAG))
                     .debug_selector(|| SHARE_PANEL_TAG.into())
                     .on_key_down(cx.listener(Self::on_key_down))
                     .on_click(|_, _, cx| cx.stop_propagation())

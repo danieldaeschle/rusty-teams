@@ -2064,8 +2064,8 @@ pub fn render_call_view(
         .child(row)
         // Dialogs cover the whole call, the toolbar included.
         .children(state.transfer_picker.clone())
-        .children(share_panel(app, call, call_width))
-        .children(share_camera_page(app, call))
+        .children(share_panel(app, call, covers, call_width))
+        .children(share_camera_page(app, call, covers))
         .children(options_dialog(app, call, covers))
         .children(consent_overlay(app, model, covers))
         .children(alone_overlay(app, call, covers));

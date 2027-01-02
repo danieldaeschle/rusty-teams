@@ -9,12 +9,16 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::{Disableable as _, FocusTrapElement as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_news, read_text};
+use app_ui_kit::key_stops::held_key_presses_nothing;
+use app_ui_kit::list_cursor::TabStop as _;
+use app_ui_kit::spoken::{SpokenControl as _, read_heading, read_news};
 
 use super::call_share_prompt::{ShareStart, start_share};
 use super::call_view::camera_on;
+use super::covers::Covers;
 use super::settings_rows::{Choice, select_with_width};
 use super::widgets::icon;
 use crate::app_state::AppState;
@@ -44,8 +48,18 @@ const LOOKS: [(ContentLook, &str); 3] = [
     (ContentLook::Video, "calls.share.camera_video"),
 ];
 
-pub fn share_camera_page(app: &Entity<AppState>, call: &ActiveCall) -> Option<AnyElement> {
-    is_open(call).then(|| ShareCameraLayer { app: app.clone() }.into_any_element())
+pub fn share_camera_page(
+    app: &Entity<AppState>,
+    call: &ActiveCall,
+    covers: &Covers,
+) -> Option<AnyElement> {
+    is_open(call).then(|| {
+        ShareCameraLayer {
+            app: app.clone(),
+            focus: covers.share_camera(),
+        }
+        .into_any_element()
+    })
 }
 
 pub fn is_open(call: &ActiveCall) -> bool {
@@ -56,16 +70,15 @@ pub fn is_open(call: &ActiveCall) -> bool {
 #[derive(IntoElement)]
 struct ShareCameraLayer {
     app: Entity<AppState>,
+    focus: FocusHandle,
 }
 
 impl RenderOnce for ShareCameraLayer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let app = self.app;
-        window.use_keyed_state(
-            "call-share-camera-state",
-            cx,
-            |window, cx: &mut Context<_>| ShareCameraPage::new(app, window, cx),
-        )
+        let Self { app, focus } = self;
+        window.use_keyed_state("call-share-camera-state", cx, |_, cx| {
+            ShareCameraPage::new(app, focus, cx)
+        })
     }
 }
 
@@ -84,9 +97,7 @@ struct ShareCameraPage {
 }
 
 impl ShareCameraPage {
-    fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
+    fn new(app: Entity<AppState>, focus: FocusHandle, cx: &mut Context<Self>) -> Self {
         let app_changes = cx.observe(&app, |page, _, cx| {
             page.sync_preview(cx);
             cx.notify();
@@ -367,8 +378,7 @@ impl Render for ShareCameraPage {
             .bg(black().opacity(BACKDROP_OPACITY))
             .occlude()
             .child(
-                v_flex()
-                    .id(SHARE_CAMERA_TAG)
+                held_key_presses_nothing(v_flex().id(SHARE_CAMERA_TAG))
                     .debug_selector(|| SHARE_CAMERA_TAG.into())
                     .on_key_down(cx.listener(|page, event: &KeyDownEvent, _, cx| {
                         if event.keystroke.key == "escape" {
@@ -440,7 +450,9 @@ pub fn more_row(
         .bg(theme::surface_raised())
         .hover(|row| row.bg(theme::popup_hover()))
         .cursor_pointer()
+        .tab_stop_with_ring_inside()
         .button_named(name.clone())
+        .when_some(detail.clone(), |row, detail| row.aria_description(detail))
         .on_press(move |_, _, cx| {
             cx.stop_propagation();
             act(cx)
@@ -453,7 +465,8 @@ pub fn more_row(
                 .text_size(theme::text_label())
                 .child(name)
                 .children(detail.map(|detail| {
-                    read_text("call-share-more-detail", detail)
+                    div()
+                        .child(detail)
                         .text_size(theme::text_caption())
                         .text_color(theme::text_muted())
                 })),
