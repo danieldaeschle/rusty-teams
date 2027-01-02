@@ -1125,6 +1125,8 @@ impl NotificationCenter {
         source: &Entity<AppState>,
         cx: &App,
     ) {
+        // One of them can be from before the org was loaded.
+        self.withdraw_native_watched(conversation_id, cx);
         for id in self
             .desktop_targets
             .withdraw_messages(conversation_id, source)
@@ -1135,6 +1137,10 @@ impl NotificationCenter {
 
     /// The chat of an org that is not loaded got a newer message, or is open now.
     fn withdraw_native_watched(&mut self, conversation_id: &str, cx: &App) {
+        // As in `withdraw_native`.
+        if cfg!(target_os = "linux") && !self.demo_mode {
+            return;
+        }
         for id in self.desktop_targets.withdraw_watched(conversation_id) {
             cx.dismiss_system_notification(&format!("{}{id}", native_prefix()));
         }
@@ -1218,10 +1224,7 @@ impl NotificationCenter {
             .map(|selection| selection.conversation_id().to_owned());
         if let Some(conversation_id) = selected {
             self.withdraw_native(Some((&conversation_id, &self.app.clone())), cx);
-            // As in `withdraw_native`.
-            if !cfg!(target_os = "linux") || self.demo_mode {
-                self.withdraw_native_watched(&conversation_id, cx);
-            }
+            self.withdraw_native_watched(&conversation_id, cx);
             self.stack.remove_conversation(&conversation_id);
             self.urgent_repeats.stop_conversation(&conversation_id);
             self.tag_lookups
@@ -5865,16 +5868,29 @@ mod tests {
         assert_eq!(shown.len(), 2);
         assert_eq!(shown[1].title, "Chat - Guest");
         assert!(shown[1].actions.is_empty());
-        assert_eq!(window.dismissed_system_notifications(), [tag(older)]);
+        // The Linux desktop keeps its alerts, and a click on one needs its target.
+        let replaced = window.update(|_, cx| center.read(cx).desktop_targets.get(older).is_none());
+        assert_eq!(replaced, !cfg!(target_os = "linux"));
+        if replaced {
+            assert_eq!(window.dismissed_system_notifications(), [tag(older)]);
+        }
         respond(window, &tag(newer), Some("rusty:accepted"));
         respond(window, &tag(newer), None);
         assert_eq!(*asked.borrow(), ["guest"]);
+        // The org is loaded now and its chat gets a newer message.
+        let before = hand(window);
+        window.update(|_, cx| {
+            center.update(cx, |center, cx| {
+                center.withdraw_native_messages(&message.conversation_id, &first, cx);
+                let kept = center.desktop_targets.get(before).is_some();
+                assert_eq!(kept, cfg!(target_os = "linux"));
+            });
+        });
         let opened = hand(window);
         window.update(|_, cx| {
             let chat = Selection::Chat(message.conversation_id.clone());
             first.update(cx, |state, _| state.selection = Some(chat));
             center.update(cx, |center, cx| center.on_selection(cx));
-            // The Linux desktop keeps the alert, and a click on it needs its target.
             let kept = center.read(cx).desktop_targets.get(opened).is_some();
             assert_eq!(kept, cfg!(target_os = "linux"));
         });
