@@ -4672,6 +4672,7 @@ cross_post:
   limit: "Sie können maximal %{count} Kanäle auswählen."
   update: "Aktualisieren"
   not_scheduled: "Das Planen von Nachrichten ist für in mehreren Kanälen veröffentlichte Nachrichten nicht verfügbar."
+  files_not_shared: "Die Dateien Ihres Beitrags konnten nicht für die anderen Teams freigegeben werden. Die Mitglieder dort können sie möglicherweise nicht öffnen."
   posted: "In mehreren Kanälen veröffentlicht."
   posted_in: "Gepostet in"
   failed_in: "Fehler beim Posten in"

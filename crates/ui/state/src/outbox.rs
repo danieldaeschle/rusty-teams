@@ -145,6 +145,7 @@ pub async fn deliver(
         .map(|reply| reply.message_id.as_str())
         .collect();
     let others = &outgoing.cross_post_channels;
+    let mut files_not_shared = false;
     if !others.is_empty() {
         let files: Vec<_> = (outgoing.files.iter())
             .filter_map(|file| file.uploaded.clone())
@@ -155,6 +156,7 @@ pub async fn deliver(
             .await
         {
             log::warn!("files not shared with the other teams of a post: {error}");
+            files_not_shared = true;
         }
     }
     let record = match (target, quoted.is_empty()) {
@@ -192,6 +194,9 @@ pub async fn deliver(
                 }
                 match posted {
                     Err(teams_core::Error::PostedWithoutBanner) => {
+                        if files_not_shared {
+                            engine.announce_files_not_shared();
+                        }
                         return Ok(Delivered::WithoutBanner);
                     }
                     other => other,
@@ -215,6 +220,9 @@ pub async fn deliver(
                 .await
         }
     }?;
+    if files_not_shared {
+        engine.announce_files_not_shared();
+    }
     // A post for several channels took its preview along.
     let preview =
         (outgoing.link_preview.clone()).filter(|_| outgoing.cross_post_channels.is_empty());

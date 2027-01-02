@@ -4208,6 +4208,13 @@ impl AppState {
                 replies,
             }) => self.keep_suggested_replies(&conversation_id, replies, cx),
             BackendEvent::Core(CoreEvent::DraftsChanged) => self.sync_drafts_soon(true, cx),
+            BackendEvent::Core(CoreEvent::PostFilesNotShared) => {
+                self.raise_notice(
+                    app_base::ui_locale::tr("cross_post.files_not_shared"),
+                    None,
+                    cx,
+                );
+            }
             BackendEvent::Core(CoreEvent::PinsChanged { conversation_id }) => {
                 self.refresh_pins(&conversation_id, cx);
             }
@@ -5207,6 +5214,19 @@ mod tests {
     }
 
     /// Rows saved by a lookup that could not find pictures must not hide them for good.
+    #[gpui_kit::test]
+    fn files_that_the_other_teams_cannot_open_are_told(cx: &mut TestAppContext) {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let app = cx.new(|_| AppState::new(store, Mode::default()));
+        app.update(cx, |state, cx| {
+            state.apply(BackendEvent::Core(CoreEvent::PostFilesNotShared), cx);
+            assert_eq!(
+                state.notice.as_ref().map(|notice| notice.text.as_str()),
+                Some(app_base::ui_locale::tr("cross_post.files_not_shared").as_str())
+            );
+        });
+    }
+
     #[gpui_kit::test]
     fn only_a_recent_answer_says_a_person_has_no_picture(cx: &mut TestAppContext) {
         let store = Arc::new(Store::open_in_memory().unwrap());

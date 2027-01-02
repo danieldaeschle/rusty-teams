@@ -4671,6 +4671,7 @@ cross_post:
   limit: "Môžete vybrať maximálne tento počet kanálov: %{count}."
   update: "Aktualizovať"
   not_scheduled: "Plánovanie správ nie je k dispozícii pre krížovo publikované správy."
+  files_not_shared: "Súbory vášho príspevku sa nepodarilo zdieľať s ostatnými tímami. Ich členovia ich možno nebudú môcť otvoriť."
   posted: "Uverejnené vo viacerých kanáloch."
   posted_in: "Uverejnené v"
   failed_in: "Nepodarilo sa publikovať v"

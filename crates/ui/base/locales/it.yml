@@ -4671,6 +4671,7 @@ cross_post:
   limit: "Puoi selezionare un massimo di %{count} canali."
   update: "Aggiorna"
   not_scheduled: "La pianificazione non è disponibile per i messaggi pubblicati in più canali."
+  files_not_shared: "Impossibile condividere i file del post con gli altri team. I loro membri potrebbero non riuscire ad aprirli."
   posted: "Pubblicato su più canali."
   posted_in: "Pubblicato in"
   failed_in: "Impossibile pubblicare in"

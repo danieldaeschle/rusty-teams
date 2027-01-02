@@ -4671,6 +4671,7 @@ cross_post:
   limit: "%{count} kanala kadar seçebilirsiniz."
   update: "Güncelleştir"
   not_scheduled: "Aynı anda birden fazla gruba gönderilen mesajlar için mesaj zamanlama özelliği kullanılamaz."
+  files_not_shared: "Gönderinizdeki dosyalar diğer ekiplerle paylaşılamadı. Oradaki üyeler dosyaları açamayabilir."
   posted: "Birden çok kanala gönderildi."
   posted_in: "Şuraya gönderildi:"
   failed_in: "Gönderilemedi:"

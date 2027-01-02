@@ -4671,6 +4671,7 @@ cross_post:
   limit: "最多可以选择 %{count} 个频道。"
   update: "更新"
   not_scheduled: "转载消息不支持定时发送功能。"
+  files_not_shared: "无法与其他团队共享你帖子中的文件。那些团队的成员可能无法打开这些文件。"
   posted: "已发布到多个频道。"
   posted_in: "发布位置"
   failed_in: "未能在以下位置发布"

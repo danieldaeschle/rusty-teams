@@ -1636,13 +1636,13 @@ impl ConversationView {
                         .map_err(|error| short_error(&error));
                 }
                 // As for a new post, a file that stays closed to others does not stop the edit.
-                if let Err(error) = engine
+                let shared = engine
                     .share_edited_files(&conversation_id, &edit.message_id, &uploads)
-                    .await
-                {
+                    .await;
+                if let Err(error) = &shared {
                     log::warn!("new files not shared with the other teams of a post: {error}");
                 }
-                engine
+                let edited = engine
                     .edit_post_with(
                         &conversation_id,
                         &edit.message_id,
@@ -1651,8 +1651,11 @@ impl ConversationView {
                         subject.as_deref(),
                         &added,
                     )
-                    .await
-                    .map_err(|error| short_error(&error))
+                    .await;
+                if edited.is_ok() && shared.is_err() {
+                    engine.announce_files_not_shared();
+                }
+                edited.map_err(|error| short_error(&error))
             } else {
                 let session = personal_session.expect("personal session");
                 let messages = chatsvc::personal::messages(&session);

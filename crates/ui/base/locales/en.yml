@@ -4671,6 +4671,7 @@ cross_post:
   limit: "You can select a maximum of %{count} channels."
   update: "Update"
   not_scheduled: "Scheduling messages is not available for cross-posted messages."
+  files_not_shared: "The files of your post could not be shared with the other teams. People there may not be able to open them."
   posted: "Posted to multiple channels."
   posted_in: "Posted in"
   failed_in: "Failed to post in"
