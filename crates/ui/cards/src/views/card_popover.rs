@@ -1,10 +1,9 @@
 //! `Action.Popover`: a button of a card that opens a panel over it.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
-use app_ui_kit::key_stops::{StopArea, key_stop, key_stops_wanted, with_key_stops};
-use app_ui_kit::list_cursor::RING_WIDTH;
+use app_ui_kit::key_stops::{StopArea, StopScroll, key_stop, key_stops_wanted, with_key_stops};
 use app_ui_kit::spoken::{joined, open_words};
 use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::popover::Popover;
@@ -61,7 +60,7 @@ pub(super) fn popover_button(
         })
         .content(move |_, window, cx| {
             let scroll =
-                window.use_keyed_state(format!("{id}-scroll"), cx, |_, _| PanelScroll::default());
+                window.use_keyed_state(format!("{id}-scroll"), cx, |_, _| StopScroll::default());
             let scroll = scroll.read(cx).clone();
             let cx: &App = cx;
             let context = CardContext {
@@ -91,66 +90,11 @@ pub(super) fn popover_button(
                 .role(Role::Group)
                 .aria_label(told.words)
                 .map(|panel| match is_key_stop {
-                    true => panel.child(scroll.content(items)),
+                    true => panel.child(scroll.content(items).child(StopArea::default().ring())),
                     false => panel.child(items),
                 })
         })
         .into_any_element()
-}
-
-/// A panel that scrolls to the stop that the Tab key went to.
-#[derive(Clone, Default)]
-struct PanelScroll {
-    handle: ScrollHandle,
-    shown: Rc<RefCell<Option<FocusHandle>>>,
-}
-
-impl PanelScroll {
-    /// What the panel holds, with the ring of its stops.
-    fn content(self, content: impl IntoElement) -> Div {
-        let area = StopArea::default();
-        let follow = {
-            let area = area.clone();
-            canvas(
-                |_, _, _| {},
-                move |_, _, window, cx| self.follow_keyboard(&area, window, cx),
-            )
-        };
-        div()
-            .relative()
-            .child(content)
-            .child(area.ring())
-            .child(follow.absolute().inset_0())
-    }
-
-    fn follow_keyboard(&self, area: &StopArea, window: &mut Window, cx: &mut App) {
-        let focused = window.focused(cx);
-        if *self.shown.borrow() == focused {
-            return;
-        }
-        let Some(stop) = area.stop_with_keyboard(window) else {
-            return;
-        };
-        self.shown.replace(focused);
-        if window.last_input_was_keyboard() {
-            self.scroll_to(stop.dilate(px(RING_WIDTH)), window, cx);
-        }
-    }
-
-    fn scroll_to(&self, place: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let view = self.handle.bounds();
-        let to_top = view.top() - place.top();
-        let distance = if place.top() < view.top() {
-            to_top
-        } else if place.bottom() > view.bottom() {
-            (view.bottom() - place.bottom()).max(to_top)
-        } else {
-            return;
-        };
-        self.handle
-            .set_offset(self.handle.offset() + point(px(0.), distance));
-        window.defer(cx, |window, _| window.refresh());
-    }
 }
 
 #[derive(IntoElement)]

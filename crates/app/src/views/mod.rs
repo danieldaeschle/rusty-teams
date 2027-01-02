@@ -56,6 +56,8 @@ mod dialog_speech_tests;
 #[cfg(test)]
 mod downloads_speech_tests;
 #[cfg(test)]
+mod file_picker_key_tests;
+#[cfg(test)]
 mod find_speech_tests;
 #[cfg(test)]
 mod form_speech_tests;
