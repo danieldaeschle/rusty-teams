@@ -1950,7 +1950,7 @@ mod tests {
             watch(&app, cx);
             first(cx).unwrap().read(cx).hub.clone()
         });
-        hub.set_policy(AgentPolicy {
+        hub.set_policy(mcp::AgentPolicy {
             calls: true,
             ..hub.saved_policy()
         });
