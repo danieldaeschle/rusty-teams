@@ -11,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::avatar::person_avatar;
-use super::new_chat::{Pick, find_people, floating_list, search_results};
+use super::new_chat::{Pick, find_people, floating_list, search_failed_note, search_results};
 use super::switcher::{Candidate, candidate_avatar, clamp_highlight};
 use super::widgets::icon;
 use crate::app_state::{AppState, Selection};
@@ -64,6 +64,7 @@ pub struct ChatTarget {
     input: Entity<InputState>,
     chosen: Chosen,
     remote: Vec<Pick>,
+    search_failed: bool,
     rows: Vec<Row>,
     highlighted: usize,
     search: Option<Task<()>>,
@@ -116,6 +117,7 @@ impl ChatTarget {
             input,
             chosen: Chosen::People(Vec::new()),
             remote: Vec::new(),
+            search_failed: false,
             rows: Vec::new(),
             highlighted: 0,
             search: None,
@@ -267,6 +269,7 @@ impl ChatTarget {
         let query = self.query(cx);
         self.highlighted = 0;
         self.remote.clear();
+        self.search_failed = false;
         self.search = (!query.is_empty()).then(|| {
             let app = self.app.clone();
             cx.spawn(async move |this, cx| {
@@ -276,7 +279,8 @@ impl ChatTarget {
                 };
                 let found = found.await;
                 this.update(cx, |this, cx| {
-                    this.remote = found;
+                    this.search_failed = found.is_err();
+                    this.remote = found.unwrap_or_default();
                     this.rebuild_rows(cx);
                     cx.notify();
                 })
@@ -537,6 +541,7 @@ impl Render for ChatTarget {
         } else {
             Vec::new()
         };
+        let failed = show_rows && self.search_failed;
         // A scrolling list has no height of its own.
         let list_height = (ROW_HEIGHT * rows.len() as f32).min(LIST_MAX_HEIGHT);
         let view = cx.weak_entity();
@@ -548,7 +553,7 @@ impl Render for ChatTarget {
                 div()
                     .relative()
                     .w_full()
-                    .child(self.field(cx))
+                    // Before the field: what measures sits where the next child would.
                     .on_prepaint(move |bounds, _, cx| {
                         view.update(cx, |this, cx| {
                             if this.bounds != bounds {
@@ -558,6 +563,7 @@ impl Render for ChatTarget {
                         })
                         .ok();
                     })
+                    .child(self.field(cx))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
@@ -568,7 +574,7 @@ impl Render for ChatTarget {
             )
             // The first frame does not know yet where the field is.
             .when(
-                !rows.is_empty() && self.bounds != Bounds::default(),
+                (!rows.is_empty() || failed) && self.bounds != Bounds::default(),
                 |target| {
                     let list = v_flex()
                         .p(px(6.))
@@ -586,7 +592,8 @@ impl Render for ChatTarget {
                                 .h(px(list_height))
                                 .overflow_y_scrollbar()
                                 .children(rows),
-                        );
+                        )
+                        .when(failed, |list| list.child(search_failed_note()));
                     target.child(floating_list(self.bounds, list))
                 },
             )
@@ -595,8 +602,17 @@ impl Render for ChatTarget {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_CHATS_IN_SEARCH, MAX_RESULTS, Pick, Row, rows_for};
-    use crate::app_state::Selection;
+    use std::sync::Arc;
+
+    use gpui_kit::{
+        AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, WindowOptions,
+        px,
+    };
+
+    use super::{
+        ChatTarget, MAX_CHATS_IN_SEARCH, MAX_RESULTS, Pick, Row, SEARCH_DEBOUNCE, rows_for,
+    };
+    use crate::app_state::{AppState, Selection};
     use crate::views::switcher::{Candidate, CandidateAvatar};
 
     fn chats(count: usize) -> Vec<(String, Candidate)> {
@@ -615,6 +631,52 @@ mod tests {
                 (title, candidate)
             })
             .collect()
+    }
+
+    fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<ChatTarget>) {
+        let store = Arc::new(store::Store::open_in_memory().unwrap());
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let app = cx.new(|_| AppState::new(store, Default::default()));
+            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+                cx.new(|cx| ChatTarget::new(app, Vec::new(), window, cx))
+            })
+            .unwrap()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_list_opens_right_below_the_field(cx: &mut TestAppContext) {
+        let (window, view) = open(cx);
+        let mut drawn = VisualTestContext::from_window(window, cx);
+        drawn.update(|window, cx| window.draw(cx).clear(cx));
+        let field = view.read_with(&drawn, |target, _| target.bounds);
+        assert_eq!(field.top(), px(0.));
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_search_says_so_until_the_next_one(cx: &mut TestAppContext) {
+        let (window, view) = open(cx);
+        let search = |demo: bool, cx: &mut TestAppContext| {
+            window
+                .update(cx, |_, window, cx| {
+                    view.update(cx, |target, cx| {
+                        target.app.update(cx, |state, _| state.mode.demo = demo);
+                        let input = target.input.clone();
+                        input.update(cx, |input, cx| input.set_value("lea", window, cx));
+                        target.on_query_changed(cx);
+                        assert!(!target.search_failed, "a new search starts");
+                    })
+                })
+                .unwrap();
+            cx.executor().advance_clock(SEARCH_DEBOUNCE);
+            cx.run_until_parked();
+            let mut drawn = VisualTestContext::from_window(window, cx);
+            drawn.update(|window, cx| window.draw(cx).clear(cx));
+            drawn.debug_bounds("people-note").is_some()
+        };
+        assert!(search(false, cx), "nobody is signed in");
+        assert!(!search(true, cx));
     }
 
     fn person(name: &str) -> Pick {

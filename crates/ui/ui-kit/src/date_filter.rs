@@ -297,9 +297,15 @@ impl DateForm {
                     .text_color(theme::text_soft())
                     .child(field.label()),
             )
-            .child(div().child(calendar).on_prepaint(move |bounds, _, cx| {
-                measured_form.update(cx, |form, _| form.field_bounds[field as usize] = bounds);
-            }))
+            .child(
+                div()
+                    // Before the field: what measures sits where the next child would.
+                    .on_prepaint(move |bounds, _, cx| {
+                        measured_form
+                            .update(cx, |form, _| form.field_bounds[field as usize] = bounds);
+                    })
+                    .child(calendar),
+            )
     }
 
     fn calendar(&self, field: Field, cx: &mut Context<Self>) -> Div {

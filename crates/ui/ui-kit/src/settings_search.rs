@@ -71,7 +71,7 @@ pub fn marked(text: SharedString) -> AnyElement {
     };
     div()
         .relative()
-        .child(StyledText::new(text).with_highlights(ranges.into_iter().map(|range| (range, mark))))
+        // Before the text: what measures sits where the next child would.
         .child(
             canvas(
                 |bounds, _, _| {
@@ -85,6 +85,7 @@ pub fn marked(text: SharedString) -> AnyElement {
             .absolute()
             .size_full(),
         )
+        .child(StyledText::new(text).with_highlights(ranges.into_iter().map(|range| (range, mark))))
         .into_any_element()
 }
 
