@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::time::Duration as Wait;
 
 use chrono::{DateTime, Duration, Utc};
 use gpui_kit::Context;
@@ -6,9 +7,18 @@ use store::{MessageImportance, MessageRecord};
 
 use crate::app_state::AppState;
 use crate::notify::urgent_repeat::{REPEAT_INTERVAL_MINUTES, REPEAT_WINDOW_MINUTES};
+use crate::outbox::is_permanent;
+use crate::read_receipt::failure_kind;
 use crate::runtime;
 
 const RECENT_MESSAGES: usize = 30;
+/// A short loss of the connection must not leave the message unconfirmed. The last try comes long
+/// before the repeat window ends.
+const RETRY_WAITS: [Wait; 3] = [
+    Wait::from_secs(5),
+    Wait::from_secs(30),
+    Wait::from_secs(120),
+];
 
 /// Teams acknowledges an urgent message from someone else once it is shown; after the repeat window there is nothing left to stop.
 pub fn urgent_to_ack(
@@ -34,6 +44,20 @@ pub fn urgent_to_ack(
         .collect()
 }
 
+/// Sends until it worked or cannot work, and waits before every new try.
+async fn until_sent<Sending>(mut send: impl FnMut() -> Sending) -> teams_core::Result<()>
+where
+    Sending: Future<Output = teams_core::Result<()>>,
+{
+    for wait in RETRY_WAITS {
+        match send().await {
+            Err(error) if !is_permanent(&error) => tokio::time::sleep(wait).await,
+            answer => return answer,
+        }
+    }
+    send().await
+}
+
 impl AppState {
     pub fn ack_urgent_messages(&mut self, chat_id: &str, _cx: &mut Context<Self>) {
         if self.mode.demo || self.mode.read_only {
@@ -50,12 +74,18 @@ impl AppState {
             return;
         }
         self.acked_urgent.extend(message_ids.iter().cloned());
-        let chat_id = chat_id.to_owned();
-        drop(runtime::spawn(async move {
-            for message_id in message_ids {
-                let _ = engine.ack_urgent_message(&chat_id, &message_id).await;
-            }
-        }));
+        // Each on its own: one that fails must not hold up the others.
+        for message_id in message_ids {
+            let (engine, log) = (engine.clone(), self.diagnostics.clone());
+            let chat_id = chat_id.to_owned();
+            drop(runtime::spawn(async move {
+                let sent = until_sent(|| engine.ack_urgent_message(&chat_id, &message_id)).await;
+                if let Err(error) = sent {
+                    let kind = failure_kind(&error);
+                    log.record_debug(format!("urgent message not confirmed: {kind}"));
+                }
+            }));
+        }
     }
 }
 
@@ -96,5 +126,24 @@ mod tests {
         ];
         let acked = HashSet::from(["done".to_owned()]);
         assert_eq!(urgent_to_ack(&records, "me", now(), &acked), ["urgent"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_confirmation_is_sent_again_unless_teams_refuses_it() {
+        for (status, fails, sent) in [(0, 0, 1), (0, 2, 3), (503, 9, 4), (403, 9, 1)] {
+            let mut tries = 0;
+            let outcome = until_sent(|| {
+                tries += 1;
+                let worked = tries > fails;
+                let error = session::Error::api(status, "", serde_json::Value::Null);
+                async move {
+                    worked
+                        .then_some(())
+                        .ok_or(graph::Error::Session(error).into())
+                }
+            })
+            .await;
+            assert_eq!((outcome.is_ok(), tries), (fails < 4, sent));
+        }
     }
 }
