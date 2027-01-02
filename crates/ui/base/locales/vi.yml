@@ -1527,6 +1527,7 @@ calls:
     hide_for_me: "Ẩn đối với tôi"
     hold: "Giữ máy"
     lobby_view: "Xem"
+    lobby_title: "Phòng đợi"
     lobby_mute: "Tắt tiếng thông báo"
     lobby_muted: "Thông báo phòng đợi bị tắt tiếng trong phần còn lại của cuộc họp."
     lobby_many: "%{count} người đang chờ trong phòng chờ"

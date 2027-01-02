@@ -1203,6 +1203,7 @@ impl PrejoinView {
         let app = self.app.clone();
         Some(
             Popover::new("prejoin-people")
+                .accessibility_label(tr("calls.prejoin.in_meeting"))
                 .anchor(Anchor::TopRight)
                 .offset(px(6.))
                 .trigger(

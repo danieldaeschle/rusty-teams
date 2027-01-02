@@ -1527,6 +1527,7 @@ calls:
     hide_for_me: "Für mich ausblenden"
     hold: "Halten"
     lobby_view: "Anzeigen"
+    lobby_title: "Wartebereich"
     lobby_mute: "Benachrichtigungen stummschalten"
     lobby_muted: "Wartebereichsbenachrichtigungen sind für den Rest der Besprechung stummgeschaltet."
     lobby_many: "%{count} Personen warten im Wartebereich"

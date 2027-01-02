@@ -1329,6 +1329,7 @@ calls:
     hide_for_me: "自分に対して非表示"
     hold: "保留"
     lobby_view: "表示"
+    lobby_title: "ロビー"
     lobby_mute: "通知をミュート"
     lobby_muted: "会議の残りの部分では、ロビー通知がミュートになっています。"
     lobby_many: "%{count} 人がロビーで待機しています"

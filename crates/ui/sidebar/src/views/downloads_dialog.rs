@@ -169,6 +169,7 @@ fn downloads_popover(app: &Entity<AppState>, window: &mut Window, cx: &mut App) 
     let panel = slot.read(cx).clone();
     let reset = panel.clone();
     Popover::new("downloads-popover")
+        .accessibility_label(tr("downloads.title"))
         .anchor(Anchor::TopRight)
         .offset(px(8.))
         .p(px(0.))

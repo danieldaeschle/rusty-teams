@@ -1527,6 +1527,7 @@ calls:
     hide_for_me: "Ocultar para mim"
     hold: "Colocar em espera"
     lobby_view: "Exibir"
+    lobby_title: "Lobby"
     lobby_mute: "Silenciar notificações"
     lobby_muted: "As notificações de lobby estão com o mudo ativado para o restante da reunião."
     lobby_many: "%{count} pessoas estão aguardando no lobby"

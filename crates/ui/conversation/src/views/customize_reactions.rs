@@ -158,6 +158,7 @@ impl CustomizeForm {
         let (picker, view) = (self.picker.clone(), cx.entity().downgrade());
         let selected: HashSet<String> = glyph.iter().cloned().collect();
         let popover = Popover::new(("customize-reaction-picker", index))
+            .accessibility_label(tr("reactions.choose_emoji"))
             .anchor(Anchor::TopLeft)
             .trigger(trigger)
             .on_open_change({

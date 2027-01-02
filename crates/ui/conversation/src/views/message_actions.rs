@@ -215,6 +215,7 @@ fn picker_popover(
     } = adder;
     let picker_reset = picker.clone();
     Popover::new(element_id(prefix, &key))
+        .accessibility_label(tr("reactions.choose_emoji"))
         .anchor(anchor)
         .trigger(trigger)
         .default_open(open)

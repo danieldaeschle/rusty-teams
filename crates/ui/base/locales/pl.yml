@@ -1527,6 +1527,7 @@ calls:
     hide_for_me: "Ukryj dla mnie"
     hold: "Wstrzymaj"
     lobby_view: "Wyświetl"
+    lobby_title: "Poczekalnia"
     lobby_mute: "Wycisz powiadomienia"
     lobby_muted: "Powiadomienia poczekalni są wyciszone przez pozostałą część spotkania."
     lobby_many: "Osoby czekające w poczekalni: %{count}"

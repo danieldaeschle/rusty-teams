@@ -162,6 +162,7 @@ pub fn group_name_button(
     let form = slot.0.clone();
     let reset = form.clone();
     Popover::new("group-name")
+        .accessibility_label(tr("group_name.button_tooltip"))
         .anchor(Anchor::TopLeft)
         .p(px(0.))
         .trigger(
