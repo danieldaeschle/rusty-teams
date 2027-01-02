@@ -64,8 +64,8 @@ struct Active {
 #[derive(Default)]
 pub struct VoicePlayer {
     active: Option<Active>,
-    /// Where a recording was left, as long as the app runs.
-    places: HashMap<String, Duration>,
+    /// Where a recording was left and its length, as long as the app runs.
+    places: HashMap<String, (Duration, Duration)>,
 }
 
 struct PlayerHandle(Entity<VoicePlayer>);
@@ -107,10 +107,7 @@ impl VoicePlayer {
         let written = Duration::from_secs(u64::from(note.seconds));
         match self.playback(&note.url) {
             Some(playback) => (playback.position(), playback.length()),
-            None => (
-                self.places.get(&note.url).copied().unwrap_or_default(),
-                written,
-            ),
+            None => (self.places.get(&note.url).copied()).unwrap_or((Duration::ZERO, written)),
         }
     }
 
@@ -145,7 +142,7 @@ impl VoicePlayer {
         match self.playback(&note.url) {
             Some(playback) => playback.seek(place),
             None => {
-                self.places.insert(note.url.clone(), place);
+                self.places.insert(note.url.clone(), (place, length));
             }
         }
         cx.notify();
@@ -158,7 +155,8 @@ impl VoicePlayer {
             && let Phase::Playing(playback) = active.phase
             && !playback.ended()
         {
-            self.places.insert(active.url, playback.position());
+            let times = (playback.position(), playback.length());
+            self.places.insert(active.url, times);
         }
     }
 
@@ -168,7 +166,7 @@ impl VoicePlayer {
         let work = cx.spawn(async move |this, cx| {
             let recording = recording(&app, &wanted, cx).await;
             let started = this.update(cx, |this, cx| {
-                let from = this.places.remove(&wanted).unwrap_or_default();
+                let (from, _) = this.places.remove(&wanted).unwrap_or_default();
                 let Some(active) = this.active.as_mut().filter(|active| active.url == wanted)
                 else {
                     return false;
@@ -448,13 +446,14 @@ impl RenderOnce for VoiceTrack {
         let told = self.told(window, cx);
         let seek = self.seek(&told);
         let Told { focus, place } = told.read(cx);
+        let told_place = Duration::from_secs(place.as_secs());
         let (share, length, end) = (self.share(), self.times.1, self.end_for_keys());
         div()
             .id(ElementId::Name(self.id.clone()))
             .debug_selector(|| TRACK_TAG.into())
             .role(Role::Slider)
             .aria_label(tr("voice_note.position"))
-            .aria_numeric_value(place.as_secs() as f64)
+            .aria_numeric_value(told_place.as_secs_f64())
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(length.as_secs() as f64)
             .aria_numeric_value_step(STEP.as_secs_f64())
@@ -468,7 +467,8 @@ impl RenderOnce for VoiceTrack {
             })
             .when(self.enabled, |track| {
                 let track = moved_by_keys(track, &seek, end);
-                moved_by_mouse(moved_by_screen_reader(track, &seek, end), &seek)
+                let track = moved_by_screen_reader(track, &seek, told_place, end);
+                moved_by_mouse(track, &seek)
             })
     }
 }
@@ -494,7 +494,12 @@ fn moved_by_keys(track: Stateful<Div>, seek: &Seek, end: Duration) -> Stateful<D
 }
 
 /// macOS asks for a step, Windows and Linux for a value.
-fn moved_by_screen_reader(track: Stateful<Div>, seek: &Seek, end: Duration) -> Stateful<Div> {
+fn moved_by_screen_reader(
+    track: Stateful<Div>,
+    seek: &Seek,
+    told: Duration,
+    end: Duration,
+) -> Stateful<Div> {
     let (back, forward) = (back(seek), forward(seek, end));
     let to_value = seek.clone();
     track
@@ -502,9 +507,22 @@ fn moved_by_screen_reader(track: Stateful<Div>, seek: &Seek, end: Duration) -> S
         .on_a11y_action(AccessibleAction::Increment, move |_, _, cx| forward(cx))
         .on_a11y_action(AccessibleAction::SetValue, move |value, _, cx| {
             if let Some(wanted) = wanted_place(value) {
-                to_value(&|_, _| wanted.min(end), cx);
+                let to_wanted = |place, _| place_for(wanted, told, place).min(end.max(place));
+                to_value(&to_wanted, cx);
             }
         })
+}
+
+/// A step arrives as the place that was told and one step more or less. The recording has played on
+/// since then, so the step goes from where it is now.
+fn place_for(wanted: Duration, told: Duration, place: Duration) -> Duration {
+    if wanted == told + STEP {
+        place + STEP
+    } else if wanted + STEP == told {
+        place.saturating_sub(STEP)
+    } else {
+        wanted
+    }
 }
 
 fn wanted_place(value: Option<&accesskit::ActionData>) -> Option<Duration> {
@@ -591,7 +609,9 @@ mod tests {
     };
     use teams_core::VoiceNote;
 
-    use super::{Shown, VoiceTrack, bind_keys, clock, time_left, voice_player, wanted_place};
+    use super::{
+        Shown, VoiceTrack, bind_keys, clock, place_for, time_left, voice_player, wanted_place,
+    };
 
     fn note(url: &str, seconds: u32) -> VoiceNote {
         VoiceNote {
@@ -707,5 +727,29 @@ mod tests {
         assert_eq!(wanted(-2.), Some(Duration::ZERO));
         assert_eq!(wanted(f64::INFINITY), None);
         assert_eq!(wanted_place(None), None);
+    }
+
+    #[test]
+    fn a_step_of_a_screen_reader_goes_from_where_the_recording_is_now() {
+        let seconds = Duration::from_secs;
+        for (wanted, place) in [(5, 31), (3, 29), (4, 4), (6, 6), (0, 0)] {
+            let found = place_for(seconds(wanted), seconds(4), seconds(30));
+            assert_eq!(found, seconds(place), "{wanted}");
+        }
+        assert_eq!(place_for(seconds(0), seconds(1), seconds(0)), seconds(0));
+    }
+
+    /// Teams leaves the length out at times, and the recording knows it only once it was loaded.
+    #[gpui_kit::test]
+    fn a_recording_that_was_left_keeps_its_length(cx: &mut TestAppContext) {
+        let without_length = note("a", 0);
+        let player = cx.update(voice_player);
+        player.update(cx, |player, cx| {
+            let known = (Duration::from_secs(3), Duration::from_secs(6));
+            player.places.insert("a".into(), known);
+            assert_eq!(player.times(&without_length), known);
+            player.seek(&without_length, |place, _| place * 3, cx);
+            assert_eq!(player.times(&without_length), (known.1, known.1));
+        });
     }
 }
